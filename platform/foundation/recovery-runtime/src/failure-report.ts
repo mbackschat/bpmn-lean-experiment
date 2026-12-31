@@ -11,3 +11,12 @@ export function guardedFailureReport(report: FailureReport): FailureReport {
     }
   };
 }
+
+/** Delivers the events of `outbox` beside an action. A delivery that fails is told and keeps no action: what it did not deliver stays in the outbox, and only a look at the history needs it. */
+export async function deliverBesideAction(outbox: Readonly<{ reconcileAll(): Promise<void> }>, report: FailureReport): Promise<void> {
+  try {
+    await outbox.reconcileAll();
+  } catch (error: unknown) {
+    guardedFailureReport(report)(error);
+  }
+}

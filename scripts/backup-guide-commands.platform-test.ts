@@ -26,6 +26,7 @@ const guideRunners: readonly Runner[] = [
   { file: "platform/apps/recovery-worker/test/postgresql/postgresql-lists-during-starts.test.ts", headings: ["If records of instances are lost"] },
   { file: "platform/modules/definitions/test/support/single-record-repair-contract.ts", headings: headingsOfDefinitionRepairs },
   { file: "platform/modules/operate/test/support/instance-search-anew-contract.ts", headings: ["Beginning the search for instances anew"] },
+  { file: "platform/modules/operate/test/support/incident-action-repository-contract.ts", headings: ["Who acted on an instance"] },
   { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
   { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode", "If a file of the local mode is damaged or missing"] },
 ];

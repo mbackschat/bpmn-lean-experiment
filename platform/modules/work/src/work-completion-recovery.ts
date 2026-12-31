@@ -1,4 +1,3 @@
-import { isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
@@ -32,8 +31,7 @@ export async function recoverCompletion(
 
 export type WorkCompletionReconciliationOptions = StartRecoveryOptions & Readonly<{
   repository: Readonly<{ listOpenCompletionActionIds(reportUnreadable: (error: unknown) => void): Promise<readonly string[]> }>;
-  mutations: Readonly<{ recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
-  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
+  mutations: Readonly<{ deliverEvents(): Promise<void>; recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
 }>;
 
 /** Recovers every open completion action of a local platform once, at its start, after the pending audit. */
@@ -41,14 +39,8 @@ export class WorkCompletionReconciliationService {
   constructor(private readonly options: WorkCompletionReconciliationOptions) {}
 
   async reconcileAll(): Promise<void> {
-    const { repository, mutations, outbox } = this.options;
-    try {
-      await outbox.reconcileAll();
-    } catch (error: unknown) {
-      if (!isUnreadableAuditEvent(error)) throw error;
-      // No completion is sent before its earlier events are delivered, so the open ones wait for a later start.
-      return;
-    }
+    const { repository, mutations } = this.options;
+    await mutations.deliverEvents();
     await recoverAtStart(
       await repository.listOpenCompletionActionIds(this.options.reportFailure),
       (actionId) => mutations.recoverCompletion(actionId),

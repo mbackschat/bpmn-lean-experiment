@@ -15,6 +15,7 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
+  isUndeliveredHistory,
   isUnreadableAuditEvent,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
@@ -88,8 +89,6 @@ type WorkAuditOperations = Readonly<{
 type WorkHttpRoutesOptions = Readonly<{
   tasks: WorkTaskOperations;
   audit: WorkAuditOperations;
-  /** Delivers what was done before, ahead of an action and of the action history. It tells itself of an event that cannot be read. */
-  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   /** Whether the platform found instances in the engine that it has not taken up, so that the list lacks their tasks. */
   hasUnrecordedInstances(): Promise<boolean>;
   reportInternalFailure: InternalFailureReporter;
@@ -140,14 +139,6 @@ export class WorkHttpRoutes {
         : this.#internalFailure(request, error);
     }
     if (route === null) return null;
-    // What only reads the tasks goes on, whatever keeps the delivery.
-    if (route.kind !== RouteKind.Tasks && route.kind !== RouteKind.Detail) {
-      try {
-        await this.options.outbox.reconcileAll();
-      } catch (error: unknown) {
-        return isUnreadableAuditEvent(error) ? operatorNeeded() : this.#internalFailure(request, error);
-      }
-    }
     try {
       return await this.#dispatch(route, request);
     } catch (error: unknown) {
@@ -160,6 +151,9 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
+      if (isUndeliveredHistory(error)) this.#report(request, error);
+      // Who delivers tells of the event, so it is no internal failure of this request.
+      if (isUndeliveredHistory(error) || isUnreadableAuditEvent(error)) return operatorNeeded();
       return this.#internalFailure(request, error);
     }
   }

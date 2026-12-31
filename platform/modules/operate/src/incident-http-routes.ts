@@ -11,6 +11,7 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  isUndeliveredHistory,
   isUnreadableAuditEvent,
   matchIncidentActionPath,
   matchIncidentAuditPath,
@@ -75,7 +76,7 @@ type IncidentHttpRoutesOptions = Readonly<{
   aggregation: IncidentAggregationOperations;
   mutations: IncidentMutationOperations;
   audit: IncidentAuditOperations;
-  /** Delivers what was done before, ahead of an action and of the action history. It tells itself of an event that cannot be read. */
+  /** Delivers what was done before, ahead of the action history. It tells itself of an event that cannot be read. */
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   reportInternalFailure: InternalFailureReporter;
 }>;
@@ -135,11 +136,6 @@ export class IncidentHttpRoutes {
       const actionRequest = route.kind === RouteKind.Action
         ? await readActionRequest(request)
         : await requireEmptyGet(request);
-      // What only reads the incidents goes on, whatever keeps the delivery.
-      if (route.kind === RouteKind.Action || route.kind === RouteKind.Audit) {
-        const refusal = await this.#undelivered(request);
-        if (refusal !== null) return refusal;
-      }
       return await this.#dispatch(route, actorId, actionRequest, request.signal);
     } catch (error: unknown) {
       if (error instanceof IncidentHttpRequestError) {
@@ -158,17 +154,8 @@ export class IncidentHttpRoutes {
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);
       }
-      return this.#internalFailure(request, error);
-    }
-  }
-
-  /** Delivers what waits, and gives the answer where that cannot be done. */
-  async #undelivered(request: Request): Promise<Response | null> {
-    try {
-      await this.options.outbox.reconcileAll();
-      return null;
-    } catch (error: unknown) {
-      return isUnreadableAuditEvent(error)
+      if (isUndeliveredHistory(error)) this.#report(request, error);
+      return isUndeliveredHistory(error) || isUnreadableAuditEvent(error)
         ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage)
         : this.#internalFailure(request, error);
     }
@@ -203,6 +190,8 @@ export class IncidentHttpRoutes {
         if (actionRequest === null) throw new TypeError("action request is missing");
         return await this.#action(route.actionId, actorId, actionRequest);
       case RouteKind.Audit:
+        // The history is shown whole or not at all.
+        await this.options.outbox.reconcileAll();
         return jsonResponse(
           200,
           decodeIncidentAuditPage(await this.options.audit.search(route.request, signal)),

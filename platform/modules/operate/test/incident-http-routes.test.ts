@@ -21,6 +21,7 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
+  AuditDeliveryStandsStillMessage, DiagnosedFailure, FailureDiagnosis,
   decodeIncidentActionApiResponse, decodeIncidentAuditApiResponse, decodeIncidentDetailApiResponse, decodeIncidentListApiResponse,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -237,7 +238,7 @@ test("maps committed, rejected, and indeterminate action results without changin
       actionId: "action-1",
       interaction: retry,
     }]);
-    assert.equal(calls.outbox, 1);
+    assert.equal(calls.outbox, 0, "the service delivers for itself");
   }
 });
 
@@ -267,7 +268,7 @@ test("denies every surface before a known foreign action or any protected access
   assert.equal(calls.auditRequests.length, 0);
 });
 
-test("a delivery that fails suppresses the audit and every action, and neither the list nor an incident", async () => {
+test("a delivery that fails suppresses the audit, and neither the list nor an incident", async () => {
   const calls = counters();
   const recorded = recordingInternalFailures();
   const routes = createRoutes({
@@ -276,18 +277,25 @@ test("a delivery that fails suppresses the audit and every action, and neither t
     reportInternalFailure: recorded.reporter,
   });
 
-  for (const suppressed of [request("/api/v1/incident-audit"), actionRequest("action-1", retry)]) {
-    const response = await routes.handle(suppressed);
-    assert.equal(response?.status, 500);
-    await assertError(
-      response,
-      "internalFailure",
-      "The incident request could not be completed.",
-    );
-  }
-  assert.deepEqual([calls.outbox, calls.auditRequests.length, calls.mutations.length, recorded.reports.length], [2, 0, 0, 2]);
+  const response = await routes.handle(request("/api/v1/incident-audit"));
+  assert.equal(response?.status, 500);
+  await assertError(
+    response,
+    "internalFailure",
+    "The incident request could not be completed.",
+  );
+  assert.deepEqual([calls.outbox, calls.auditRequests.length, recorded.reports.length], [1, 0, 1]);
   for (const path of ["/api/v1/incidents", "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"]) assert.equal((await routes.handle(request(path)))?.status, 200, path);
-  assert.deepEqual([calls.outbox, recorded.reports.length], [2, 2]);
+  assert.deepEqual([calls.outbox, recorded.reports.length], [1, 1]);
+});
+
+test("a look that waited in vain for the delivery is told as the history standing still, and names its reason in the log", async () => {
+  const recorded = recordingInternalFailures();
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered) });
+  const response = await createRoutes({ calls: counters(), outboxFailure: failure, reportInternalFailure: recorded.reporter }).handle(request("/api/v1/incident-audit"));
+  assert.equal(response?.status, 503);
+  await assertError(response, "operatorNeeded", AuditDeliveryStandsStillMessage);
+  assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
 });
 
 test("reports the caught error, route, method and pathname without the query for each unexpected failure", async () => {

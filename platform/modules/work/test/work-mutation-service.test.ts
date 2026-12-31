@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
@@ -139,6 +140,43 @@ test("hidden release and completion actions leave both audit stores unchanged", 
     } finally {
       await harness.close();
     }
+  }
+});
+
+test("a task is claimed, released and completed beside an event that cannot be read, and the delivery passes nothing over", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    const database = new DatabaseSync(harness.databaseFile);
+    database.exec("UPDATE work_audit_outbox SET delivered = 0, event_json = '['");
+    database.close();
+    const before = harness.audit.length;
+    assert.equal((await harness.service.releaseTask(task.id, { actionId: "release-1", generation: 1 })).kind, "released");
+    assert.equal((await harness.service.claimTask(task.id, { actionId: "claim-2", expectedGeneration: 2 })).kind, "claimed");
+    const completed = await harness.service.completeTask("complete-1", { taskId: task.id, expectedClaimGeneration: 3, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }] });
+    assert.equal(completed.kind === "result" && completed.result.state, "committed");
+    assert.equal(harness.audit.length, before);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a task is claimed and completed once while the history's store fails, which is told, and the events arrive later", async () => {
+  const harness = await createHarness();
+  try {
+    harness.failHistory(true);
+    await claim(harness);
+    const completed = await harness.service.completeTask("complete-1", completionRequest());
+    assert.equal(completed.kind === "result" && completed.result.state, "committed");
+    assert.equal(harness.completionCalls, 1);
+    assert.ok(harness.told.length > 0 && harness.told.every((error) => (error as Error).message === "the history's store fails"));
+    assert.equal(harness.audit.length, 0);
+    harness.failHistory(false);
+    await harness.service.completeTask("complete-1", completionRequest());
+    assert.equal(harness.completionCalls, 1);
+    assert.deepEqual(harness.audit.map(({ action }) => action.outcome), ["claimed", "reserved", "committed"]);
+  } finally {
+    await harness.close();
   }
 });
 
@@ -629,7 +667,8 @@ type HarnessOptions = Readonly<{
 
 async function createHarness(options: HarnessOptions = {}) {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-mutation-"));
-  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
+  const databaseFile = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(databaseFile);
   await repository.recordConfirmedProcessInstance({
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
@@ -644,8 +683,10 @@ async function createHarness(options: HarnessOptions = {}) {
   const completions: string[] = [];
   const told: unknown[] = [];
   let eventOrdinal = 0;
+  let historyFails = false;
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
+      if (historyFails) throw new Error("the history's store fails");
       audit.push(structuredClone(event));
       return audit.length;
     },
@@ -710,11 +751,13 @@ async function createHarness(options: HarnessOptions = {}) {
     });
   }
   return {
+    databaseFile,
     repository,
     openTasks,
     audit,
     completions,
     told,
+    failHistory: (fails: boolean) => { historyFails = fails; },
     serviceFor,
     service: serviceFor("demo-user", ["reviewers"]),
     moveTaskToHost: async (hostingProcessInstanceId: string) => {

@@ -61,29 +61,7 @@ if (baseUrl === undefined) {
       return {
         processes: new PostgresqlProcessInstanceRepository(runtime),
         incidents: new PostgresqlIncidentActionRepository(runtime),
-        damageReservedAudit: async (actionId, damage) => {
-          switch (damage) {
-            case "missing":
-              await runtime.query({
-                text: `
-                  DELETE FROM bpmn_platform.operate_incident_action_audit_outbox
-                  WHERE action_id = $1 AND action_outcome = 'reserved'
-                `,
-                values: [Buffer.from(actionId, "utf8")],
-              });
-              return;
-            case "corrupt":
-              await runtime.query({
-                text: `
-                  UPDATE bpmn_platform.operate_incident_action_audit_outbox
-                  SET event_json = ' ' || event_json
-                  WHERE action_id = $1 AND action_outcome = 'reserved'
-                `,
-                values: [Buffer.from(actionId, "utf8")],
-              });
-              return;
-          }
-        },
+        ask: async (statement) => (await runtime.query({ text: statement })).rows,
         dispose: async () => undefined,
       };
     },
@@ -190,7 +168,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("incident recovery mutates only inside the supplied completion session", async () => {
+  test("incident recovery mutates only inside the supplied completion session, also while the event of the request cannot be read", async () => {
     await resetOperateDatabase(runtime);
     const processes = new PostgresqlProcessInstanceRepository(runtime);
     const incidents = new PostgresqlIncidentActionRepository(runtime);
@@ -202,7 +180,7 @@ if (baseUrl === undefined) {
     const outbox = new IncidentActionAuditOutboxService(incidents, {
       record: async ({ ordinal }) => ordinal,
     });
-    await outbox.reconcileBatch(1);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = ' ' || event_json" });
     let gatewayCalls = 0;
     const gateway = {
       observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
@@ -234,7 +212,6 @@ if (baseUrl === undefined) {
     const reconciliation = new IncidentActionReconciliationService(
       incidents,
       mutations,
-      outbox,
     );
 
     const submission = await reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: Date.now() + 10_000 });
@@ -248,13 +225,13 @@ if (baseUrl === undefined) {
     assert.equal(outcome.kind, "complete");
     assert.equal(gatewayCalls, 1);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
-    assert.deepEqual(await incidents.listUndeliveredAuditEvents(), []);
     if (outcome.kind !== "complete") assert.fail("outcome was not prepared");
     await runtime.transaction(outcome.apply);
     assert.equal((await incidents.get(binding.actionId))?.state, "committed");
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = ltrim(event_json)" });
     assert.deepEqual(
       (await incidents.listUndeliveredAuditEvents()).map(({ event }) => event.outcome),
-      ["committed"],
+      ["reserved", "committed"],
     );
   });
 

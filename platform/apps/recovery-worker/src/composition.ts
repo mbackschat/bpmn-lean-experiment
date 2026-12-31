@@ -315,7 +315,6 @@ function createDomainRecoveryBindings(
   const incidentReconciliation = new IncidentActionReconciliationService(
     incidentActions,
     incidentMutations,
-    incidentOutbox,
   );
 
   const enginePopulation = new EnginePopulationService({

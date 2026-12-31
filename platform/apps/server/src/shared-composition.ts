@@ -730,7 +730,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
         dependencies.workMutations.completeTask(actionId, request),
     },
     audit: workAudit,
-    outbox: backgroundAuditDelivery,
     hasUnrecordedInstances: async () => await dependencies.instanceSearch.hasUnrecorded(),
     reportInternalFailure,
   });

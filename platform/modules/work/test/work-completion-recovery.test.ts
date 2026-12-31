@@ -71,6 +71,27 @@ test("a completion whose answer was lost is decided at the next start without it
   });
 });
 
+test("a start sends the open completions although none of their events can be read, and the history gets them all once they can", async () => {
+  await withPlatform(async ({ databaseFile, claim, reserve, start, audited, repository }) => {
+    await claim();
+    await reserve("complete-1");
+    await start(lost);
+    const swap = (from: string, to: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.prepare("UPDATE work_audit_outbox SET delivered = 0, event_json = replace(event_json, ?, ?) WHERE ordinal <= 3").run(from, to);
+      database.close();
+    };
+    swap("{", "[");
+    const before = audited().length;
+    assert.equal((await start(committed)).requests.length, 1);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.equal(audited().length, before, "nothing is passed over");
+    swap("[", "{");
+    assert.equal((await start(committed)).requests.length, 0);
+    assert.deepEqual(audited().slice(before).map(([, outcome]) => outcome), ["claimed", "reserved", "indeterminate", "committed"]);
+  });
+});
+
 test("a start takes over a submission that stopped in the middle as one whose answer was lost", async () => {
   await withPlatform(async ({ claim, reserve, start, repository }) => {
     await claim();
@@ -392,7 +413,7 @@ async function withPlatform(
           },
         });
         await new WorkCompletionReconciliationService({
-          repository, mutations, outbox, reportFailure: (error) => reported.push(error), answerWaitMs,
+          repository, mutations, reportFailure: (error) => reported.push(error), answerWaitMs,
         }).reconcileAll();
         return { requests, pending: () => pending };
       },

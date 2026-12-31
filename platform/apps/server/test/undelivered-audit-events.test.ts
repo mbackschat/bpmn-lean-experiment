@@ -1,4 +1,4 @@
-/** An event of the action history that cannot be read holds back the delivery, and the actions with it, but neither the start nor what only reads. */
+/** An event of the action history that cannot be read holds back the delivery and every look at the history, but neither the start nor any action. */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -108,7 +108,7 @@ for (const one of stores) test(`${one.table} is delivered up to an event that ca
   }
 });
 
-test("the local server starts and shows its lists beside an audit event that cannot be read, and refuses the actions in words until it can", async () => {
+test("the local server starts and shows its lists beside an audit event that cannot be read, takes every action, and refuses a look at the history in words until it can", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-undelivered-server-"));
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
@@ -135,7 +135,7 @@ test("the local server starts and shows its lists beside an audit event that can
     return [response.status, error?.code, error?.message];
   };
   const files = [join(dataDirectory, "work.sqlite"), join(dataDirectory, "process-instances.sqlite")];
-  /** Each with the status it gets once the delivery goes on, since nobody has such a task or incident. */
+  /** Each with the status it gets once it is looked at, since nobody has such a task or incident. */
   const actions: readonly (readonly [string, unknown, number])[] = [
     [workTaskClaimPath(taskId), { actionId: "claim-1", expectedGeneration: 0 }, 404],
     [workTaskCompletionPath("complete-1"), { taskId, expectedClaimGeneration: 1, submittedValues: [] }, 404],
@@ -147,12 +147,13 @@ test("the local server starts and shows its lists beside an audit event that can
     for (const [index, one] of stores.entries()) store(files[index]!, one, "{");
     runtime = await start();
     const failures = told.splice(0).filter((error) => error instanceof DiagnosedFailure && error.entry !== undefined) as DiagnosedFailure[];
-    assert.deepEqual(failures.map(({ diagnosis, entry }) => [diagnosis, entry]).toSorted(),
+    // The log names each once, however often the start meets it.
+    assert.deepEqual([...new Set(failures.map(({ diagnosis, entry }) => JSON.stringify([diagnosis, entry])))].toSorted().map((told) => JSON.parse(told) as unknown),
       [DamagedEntryKind.IncidentAuditEvent, DamagedEntryKind.WorkAuditEvent].map((kind) => [FailureDiagnosis.AuditEventDamaged, { kind, ordinal: 1 }]));
 
     for (const path of [workTasksPath(), incidentsPath(), processInstancesPath({})]) assert.deepEqual(await ask(path), [200, undefined, undefined], path);
     const refused = [503, "operatorNeeded", AuditDeliveryStandsStillMessage];
-    for (const [path, body] of actions) assert.deepEqual(await ask(path, body), refused, path);
+    for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
     for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
     assert.ok(told.length > 0 && told.every(isUnreadableAuditEvent), "no refusal is an internal failure of its own");
     assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[1], [1]]);

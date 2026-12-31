@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  AuditDeliveryStandsStillMessage,
+  DiagnosedFailure,
+  FailureDiagnosis,
   PublicApiErrorCode,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkApiErrorCodes,
@@ -202,7 +205,7 @@ test("answers a type error of the work as an internal failure and only one of th
       overrides: { completeTask: fail },
       request: new Request("http://platform.test/api/v1/work-task-completions/complete-1", json("PUT", completion)),
     },
-    { overrides: { claimTask: async () => assert.fail("no action before the delivery") }, reconcileAll: fail, request: new Request(`${taskUrl()}/claim`, json("PUT", { actionId: "claim-1", expectedGeneration: 0 })) },
+    { overrides: {}, reconcileAll: fail, request: new Request("http://platform.test/api/v1/work-audit") },
   ];
   for (const { overrides, reconcileAll, request } of cases) {
     const recorded = recordingInternalFailures();
@@ -502,6 +505,14 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   assert.equal(structuredCalls, 2);
 });
 
+test("a look that waited in vain for the delivery is told as the history standing still, and names its reason in the log", async () => {
+  const recorded = recordingInternalFailures();
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered) });
+  const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
+  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: AuditDeliveryStandsStillMessage } }]);
+  assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+});
+
 test("the page takes every code that the Work routes name", async () => {
   const source = await readFile(new URL("../src/work-http-routes.ts", import.meta.url), "utf8");
   const named = [...source.matchAll(/PublicApiErrorCode\.(\w+)/gu)].map(([, name]) => PublicApiErrorCode[name as keyof typeof PublicApiErrorCode]);
@@ -520,8 +531,7 @@ function createRoutes(
       listTasks: async () => ({ value: { tasks: [] }, freshness: null }),
       ...overrides,
     } as never,
-    audit: { search: async () => ({ events: [], nextCursor: null }) },
-    outbox: { reconcileAll },
+    audit: { search: async () => { await reconcileAll(); return { events: [], nextCursor: null }; } },
     hasUnrecordedInstances,
     reportInternalFailure,
   }), () => decodeWorkApiErrorResponse);
@@ -565,6 +575,5 @@ test("a claim, a release and a completion are taken under an actionId of 1,024 b
     assert.deepEqual(await answer.json(), { error: { code: "invalidRequest",
       message: "The actionId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
   }
-  // A claim's body is read after the audits still owed are recorded.
-  assert.equal(calls, 1);
+  assert.equal(calls, 0);
 });

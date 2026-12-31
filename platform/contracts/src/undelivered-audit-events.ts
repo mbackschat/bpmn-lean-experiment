@@ -2,9 +2,9 @@ import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "./diagnose
 
 type AuditEventKind = typeof DamagedEntryKind.WorkAuditEvent | typeof DamagedEntryKind.IncidentAuditEvent;
 
-/** What a refused action tells its caller while the delivery stands still. */
+/** What a look at the action history tells its caller while the delivery stands still. */
 export const AuditDeliveryStandsStillMessage =
-  "Nothing was done with this request. The platform cannot read an event of its action history, and until it can, it takes no action and shows no action history. Tell whoever runs the platform: the server's log names the event.";
+  "The action history cannot be shown now, because the platform could not take over everything that was done into it. Nothing is lost. Try again in a moment. If it stays so, tell whoever runs the platform: the server's log says why.";
 
 /**
  * The events of `rows` in their order, up to the first that nobody can read, so that no event is passed over. Where that is the very
@@ -33,4 +33,9 @@ export function readableAuditEvents<Row extends Readonly<Record<string, unknown>
 export function isUnreadableAuditEvent(error: unknown): error is DiagnosedFailure {
   return error instanceof DiagnosedFailure
     && (error.entry?.kind === DamagedEntryKind.WorkAuditEvent || error.entry?.kind === DamagedEntryKind.IncidentAuditEvent);
+}
+
+/** Whether `error` ended a look at a shared history that waited in vain for the recovery Worker to deliver what was done before. */
+export function isUndeliveredHistory(error: unknown): boolean {
+  return error instanceof Error && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryUndelivered;
 }

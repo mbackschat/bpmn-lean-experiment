@@ -14,15 +14,14 @@ import type {
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { guide, inLocalMode, printedBlocks } from "../../../../../scripts/backup-guide-commands.ts";
 import { processPublication } from "./process-instance-repository-contract.ts";
 
 export type IncidentRepositoryContractFixture = Readonly<{
   processes: ProcessInstanceRepository;
   incidents: IncidentActionRepository;
-  damageReservedAudit: (
-    actionId: string,
-    damage: "missing" | "corrupt",
-  ) => Promise<void>;
+  /** The rows of one statement in the words of PostgreSQL. */
+  ask: (statement: string) => Promise<readonly Readonly<Record<string, unknown>>[]>;
   dispose: () => Promise<void>;
 }>;
 
@@ -259,6 +258,35 @@ export function registerIncidentActionRepositoryContract(
     }
   });
 
+  test(`${label}: the printed queries name who cancelled an instance beside a damaged event, and the actions that are open before an update`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const cancelled = cancellationBinding("a cancellation");
+      const waits = incidentBinding("b waits", "operator-b", 2);
+      for (const binding of [cancelled, waits]) await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      const [[shownTo, inFile], [openTo, openInFile]] = [
+        await printedBlocks(guide, "Who acted on an instance", "sql"),
+        await printedBlocks(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "If you go on all the same", "sql"),
+      ];
+      assert.deepEqual([inFile, openInFile], [inLocalMode(shownTo!), inLocalMode(openTo!)]);
+      const open = (actor: string, action_kind: string) => ({ instance: "incident-instance", action_kind, state: "reserved", actor });
+      assert.deepEqual(await fixture.ask(openTo!), [open("operator-a", "cancelInstance"), open("operator-b", "retryIncident")]);
+
+      await fixture.incidents.beginSubmission(cancelled.actionId, cancelled);
+      const committed = incidentAudit(cancelled, "committed");
+      await fixture.incidents.recordOutcome(cancelled, outcome(cancelled, "committed"), committed);
+      await fixture.ask("UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = '{' WHERE action_outcome = 'reserved' AND action_id = convert_to('a cancellation', 'UTF8')");
+      const shown = await fixture.ask(shownTo!.replace("the ID of the instance", "incident-instance"));
+      assert.deepEqual(shown.map(({ actor, action_kind, state }) => [actor, action_kind, state]),
+        [["operator-a", "cancelInstance", "committed"], ["operator-b", "retryIncident", "reserved"], ["operator-a", "cancelInstance", "committed"]]);
+      assert.deepEqual([shown[0]!.event_json, JSON.parse(String(shown[2]!.event_json))], ["{", committed]);
+      assert.deepEqual(await fixture.ask(openTo!), [open("operator-b", "retryIncident")]);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   test(`${label} ends an action whose outcome nobody can tell any more as unknown, for good`, async () => {
     const fixture = await create();
     try {
@@ -266,7 +294,9 @@ export function registerIncidentActionRepositoryContract(
       const binding = incidentBinding("unknown-repair", "operator-a", 2);
       const result = (state: "committed" | "indeterminate" | "outcomeUnknown") =>
         ({ state, actionId: binding.actionId, interaction: binding.interaction }) as const;
+      const open = () => fixture.incidents.listReconciliableActionIds((error) => { throw error; });
       await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      assert.deepEqual(await open(), [binding.actionId]);
       await fixture.incidents.beginSubmission(binding.actionId, binding);
       await fixture.incidents.recordOutcome(binding, result("indeterminate"), incidentAudit(binding, "indeterminate"));
       const again = await fixture.incidents.beginSubmission(binding.actionId, binding);
@@ -282,7 +312,7 @@ export function registerIncidentActionRepositoryContract(
         await fixture.incidents.recordOutcome(binding, result("committed"), incidentAudit(binding, "committed")),
         { kind: "conflict" },
       );
-      assert.deepEqual(await fixture.incidents.listReconciliableActionIds((error) => { throw error; }), []);
+      assert.deepEqual(await open(), []);
       assert.deepEqual(
         (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, incidentAuditSubjectColumns(event).incident_generation, event.outcome]),
         ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),
@@ -420,47 +450,6 @@ export function registerIncidentActionRepositoryContract(
       );
       assert.equal(await fixture.incidents.get(binding.actionId), null);
       assert.deepEqual(await fixture.incidents.listUndeliveredAuditEvents(), []);
-    } finally {
-      await fixture.dispose();
-    }
-  });
-
-  test(`${label} reads one exact snapshotted reserved-audit delivery state`, async () => {
-    const fixture = await create();
-    try {
-      await fixture.processes.recordConfirmed(
-        processPublication("incident-instance", "Incident_Process"),
-      );
-      const exact = incidentBinding("reserved\u0000action");
-      await fixture.incidents.reserve(exact, incidentAudit(exact, "reserved"));
-      const mutable = structuredClone(exact);
-      const pending = fixture.incidents.getReservedAuditDelivery(mutable);
-      (mutable as { actionId: string }).actionId = "changed-after-call";
-      (mutable as { actorId: string }).actorId = "changed-after-call";
-      assert.deepEqual(await pending, { kind: "pending" });
-      await fixture.incidents.acknowledgeAuditEvent(
-        incidentAudit(exact, "reserved").eventId,
-      );
-      assert.deepEqual(
-        await fixture.incidents.getReservedAuditDelivery(exact),
-        { kind: "acknowledged" },
-      );
-
-      const missing = incidentBinding("missing-reserved-audit");
-      await fixture.incidents.reserve(missing, incidentAudit(missing, "reserved"));
-      await fixture.damageReservedAudit(missing.actionId, "missing");
-      await assert.rejects(
-        fixture.incidents.getReservedAuditDelivery(missing),
-        { name: "OperateIncidentIntegrityError" },
-      );
-
-      const corrupt = incidentBinding("corrupt-reserved-audit");
-      await fixture.incidents.reserve(corrupt, incidentAudit(corrupt, "reserved"));
-      await fixture.damageReservedAudit(corrupt.actionId, "corrupt");
-      await assert.rejects(
-        fixture.incidents.getReservedAuditDelivery(corrupt),
-        { name: "OperateIncidentStoredValueError" },
-      );
     } finally {
       await fixture.dispose();
     }

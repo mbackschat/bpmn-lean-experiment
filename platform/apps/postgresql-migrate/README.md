@@ -61,6 +61,20 @@ Set the new version up as a second installation and let the first one finish **w
 
 No test covers running instances across an update, and nobody repairs what it breaks. Single instances can stand still for good, because the new engine works out a step otherwise than their history holds it. Such an instance answers nobody, takes no completion and no Message, and Product 2 cannot cancel it. It shows on the Incidents page under ["Steps the engine fails to carry out"](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), with the reason that its release could not continue what an earlier one began. Others go on beside it. The [backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says how to copy both stores before.
 
+**Look before the update which actions of operators are still open.** This version sends each of them by itself, with a shared database when its first recovery Worker starts and in local mode at the first start of the server: also those that the earlier version kept back because it could not read [an event of the action history](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read). A cancellation then ends its instance, also when somebody has repaired it meanwhile. Nothing takes an open action back, so not updating is the only way to stop one that nobody wants any more. These statements only read. With a shared database:
+
+```sql
+SELECT convert_from(hosting_process_instance_id, 'UTF8') AS instance, action_kind, state, convert_from(actor_id, 'UTF8') AS actor
+FROM bpmn_platform.operate_incident_actions WHERE state IN ('reserved', 'submitting', 'indeterminate') ORDER BY action_id;
+```
+
+In local mode, in the root directory of the checkout with `node scripts/local-database.ts .data/platform/process-instances.sqlite`:
+
+```sql
+SELECT hosting_process_instance_id AS instance, action_kind, state, actor_id AS actor
+FROM incident_actions WHERE state IN ('reserved', 'submitting', 'indeterminate') ORDER BY action_id;
+```
+
 Everything below about stored rows, versions deployed earlier and running instances is only for this case.
 
 ## Before a migration
@@ -385,6 +399,10 @@ The `engineResult` of a refused completion with the kind `notTaken` can have the
 Migration 0053 adds a column for the due steps of an instance that wait, each with why. It changes no row, and a row from before the update says that no step of its instance waits. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
 
 - `GET /api/v1/incidents` has the new optional field `waitingSteps`, present while it names an instance with such steps, or one of which this cannot be told. A strict reader of the former answer refuses such an answer, and so does a page that was opened before the update until it is reloaded.
+
+### A look at the action history that cannot be answered
+
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
 
 ## Tests
 

@@ -107,16 +107,6 @@ test("a release is stored and audited before it is sent, and names its hold whol
   });
 });
 
-test("nothing is sent while the release's audit cannot be delivered", async () => {
-  await withStores(async (stores) => {
-    const held = heldStep(1);
-    const gateway = gatewayFor([held], async () => assert.fail("nothing is sent"));
-    const refusing = service(stores, gateway, () => { throw new Error("audit unavailable"); });
-    await assert.rejects(refusing.submitAuthorized(actor, "release", releaseOf(held)), /audit unavailable/u);
-    assert.equal((await stores.actions.get("release"))?.state, "reserved");
-  });
-});
-
 test("an answer that proves nothing leaves the release open, and only one that proves a refusal ends it as refused", async () => {
   await withStores(async (stores) => {
     const held = heldStep(1);

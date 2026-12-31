@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -168,7 +169,7 @@ test("keeps distinct Retry and Cancel action IDs independent without a platform 
   });
 });
 
-test("delivers and acknowledges reserved audit before the first engine action call", async () => {
+test("a local action goes to the engine once while the history's store fails, which is told, and its events arrive later", async () => {
   await withStore(async ({ processRepository, actionRepository }) => {
     const published = incidentPublication("instance", false);
     await processRepository.recordConfirmed(publication("instance"));
@@ -178,16 +179,16 @@ test("delivers and acknowledges reserved audit before the first engine action ca
       outcome: "committed",
       code: null,
     }));
+    const told: unknown[] = [];
     const failing = service(processRepository, actionRepository, gateway, {
       record: async () => { throw new Error("audit unavailable"); },
-    });
+    }, IncidentMutationDeliveryMode.Immediate, (error) => { told.push(error); });
 
-    await assert.rejects(
-      failing.submitAuthorized({ actorId: "operator" }, "action", published.interactions[0]),
-      /audit unavailable/u,
-    );
-    assert.equal(gateway.actionCalls.length, 0);
-    assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 1);
+    const carriedOut = await failing.submitAuthorized({ actorId: "operator" }, "action", published.interactions[0]);
+    assert.equal(carriedOut.kind === "result" && carriedOut.result.state, "committed");
+    assert.ok(told.length > 0 && told.every((error) => (error as Error).message === "audit unavailable"));
+    assert.equal(gateway.actionCalls.length, 1);
+    assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 2);
 
     const events: IncidentAuditEvent[] = [];
     const recovered = service(processRepository, actionRepository, gateway, {
@@ -205,6 +206,32 @@ test("delivers and acknowledges reserved audit before the first engine action ca
     assert.equal(gateway.actionCalls.length, 1);
     assert.deepEqual(events.map(({ outcome }) => outcome), ["reserved", "committed"]);
     assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 0);
+  });
+});
+
+test("a local action goes to the engine beside an event that cannot be read, its own request too, and the delivery passes nothing over", async () => {
+  await withStore(async ({ processRepository, actionRepository, databaseFile }) => {
+    const published = incidentPublication("instance", true);
+    await processRepository.recordConfirmed(publication("instance"));
+    let answers = false;
+    const gateway = gatewayFor([published], async ({ stimulus }) => {
+      if (!answers) throw new Error("response lost");
+      return { kind: "semantic", commandId: stimulus.commandId, outcome: "committed", code: null };
+    });
+    let delivered = 0;
+    const mutations = service(processRepository, actionRepository, gateway, { record: async () => { delivered += 1; return delivered; } });
+    const submit = async (actionId: string, interaction: IncidentActionRequest) => {
+      const answer = await mutations.submitAuthorized({ actorId: "operator" }, actionId, interaction);
+      return answer.kind === "result" ? answer.result.state : answer.kind;
+    };
+    assert.equal(await submit("first", published.interactions[0]), "indeterminate");
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE incident_action_audit_outbox SET delivered = 0, event_json = '{' WHERE action_id = 'first' AND action_outcome = 'reserved'");
+    database.close();
+    [answers, delivered] = [true, 0];
+    assert.equal(await submit("second", published.interactions[1]!), "committed");
+    assert.equal(await submit("first", published.interactions[0]), "committed");
+    assert.equal(delivered, 0);
   });
 });
 

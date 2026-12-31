@@ -40,7 +40,7 @@ const answers = {
   formValueIncompatible: { status: 422, firstSubmission: "notAccepted" },
   formValidationFailed: { status: 422, firstSubmission: "validationFailed" },
   workSnapshotUnavailable: { status: 503, firstSubmission: "notAccepted" },
-  operatorNeeded: { status: 503, firstSubmission: "notAccepted" },
+  operatorNeeded: { status: 503, firstSubmission: "transportFailed" },
   internalFailure: { status: 500, firstSubmission: "transportFailed" },
 } as const satisfies Record<WorkApiErrorCode, Readonly<{
   status: number;
@@ -89,7 +89,7 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(outdatesTaskDetail(resolution), firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
-      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "operatorNeeded" || code === "payloadTooLarge");
+      assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "payloadTooLarge");
       assert.equal(view.message.includes("shorten your longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
     }
@@ -103,7 +103,7 @@ for (const code of WorkApiErrorCodes) {
       const { settle, sent } = answering(uncertain, errorAnswer(status, code), completion(200, "committed"));
       const first = await settle(begin());
       const repeat = await settle(requireRetained(first));
-      assert.deepEqual(repeat.view, { kind: "transportFailed", ...code === "operatorNeeded" ? { reason: `server reason for ${code}` } : {} });
+      assert.deepEqual(repeat.view, { kind: "transportFailed" });
       assert.equal(outdatesTaskDetail(repeat), false);
       const last = await settle(requireRetained(repeat));
       assert.equal(last.operation, null);

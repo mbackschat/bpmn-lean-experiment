@@ -65,23 +65,6 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
     return row === undefined ? null : decodeActionRow(row);
   }
 
-  async getReservedAuditDelivery(
-    bindingValue: IncidentActionBinding,
-  ): Promise<Readonly<{ kind: "pending" | "acknowledged" }>> {
-    const binding = snapshotActionBinding(bindingValue);
-    const row = this.#database.prepare(`
-      SELECT action_id, action_outcome, event_json, delivered
-      FROM incident_action_audit_outbox
-      WHERE action_id = ? AND action_outcome = 'reserved'
-    `).get(binding.actionId);
-    if (row === undefined) {
-      throw new OperateIncidentIntegrityError(
-        `incident action ${binding.actionId} has no reserved audit`,
-      );
-    }
-    return decodeReservedAuditDelivery(row, binding);
-  }
-
   async reserve(
     bindingValue: IncidentActionBinding,
     auditValue: IncidentAuditEvent,
@@ -212,7 +195,7 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
   async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
       SELECT CAST(action_id AS BLOB) AS action_id FROM incident_actions
-      WHERE state IN ('submitting','indeterminate')
+      WHERE state IN ('reserved','submitting','indeterminate')
       ORDER BY action_id COLLATE BINARY ASC
     `).all(), (row) => requireNonemptyString(withExactTexts(row, "action_id").action_id, "action_id"), reportUnreadable);
   }
@@ -364,28 +347,6 @@ function decodeAuditRow(value: unknown): IncidentAuditEvent {
     return event;
   } catch (error: unknown) {
     throw error instanceof UndecodableValueError ? new OperateIncidentStoredValueError(error) : error;
-  }
-}
-
-function decodeReservedAuditDelivery(
-  row: Record<string, SQLOutputValue>,
-  binding: IncidentActionBinding,
-): Readonly<{ kind: "pending" | "acknowledged" }> {
-  try {
-    const event = decodeAuditRow(row.event_json);
-    if (
-      requireNonemptyString(row.action_id, "action_id") !== binding.actionId ||
-      row.action_outcome !== "reserved"
-    ) {
-      throw new TypeError("stored reserved audit columns disagree");
-    }
-    requireAuditMatches(event, binding, "reserved");
-    if (row.delivered === 0) return { kind: "pending" };
-    if (row.delivered === 1) return { kind: "acknowledged" };
-    throw new TypeError("stored reserved audit delivery state is invalid");
-  } catch (error: unknown) {
-    if (error instanceof OperateIncidentStoredValueError) throw error;
-    throw new OperateIncidentStoredValueError(error);
   }
 }
 

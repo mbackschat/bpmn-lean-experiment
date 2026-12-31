@@ -4,7 +4,7 @@ import type {
   WorkAuditEvent,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import { deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 
 import { submissionOwnedMs } from "./work-contracts.js";
@@ -205,7 +205,7 @@ export class WorkCompletionSubmission {
       const recorded = await this.options.repository.recordCompletionOutcome(
         await this.#outcomeInput(binding, outcome, lostBefore === null ? null : locator),
       );
-      await this.options.outbox.reconcileAll();
+      await deliverBesideAction(this.options.outbox, this.#reportFailure);
       switch (recorded.kind) {
         case "conflict":
           throw new WorkCompletionIntegrityError("completion outcome conflicted with retained action");
