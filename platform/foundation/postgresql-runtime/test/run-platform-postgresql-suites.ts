@@ -17,7 +17,20 @@ export const platformPostgresqlSuites = Object.freeze([
   Object.freeze({ label: "server", packageName: "@bpmn-lean/platform-server" }),
 ] as const);
 
-export const platformPostgresqlSuiteTimeoutMs = 60_000;
+/** What one suite may take on a hosted runner. */
+export const platformPostgresqlSuiteBudgetMs = 60_000;
+
+/**
+ * When a suite is ended. A time budget missed by under half its value warns instead of failing (owner, 2026-12-12), and
+ * hosted runners differ in speed by up to 1.7 times: on 2026-12-31 one took 60 s for a suite that others end in 36 to 42.
+ */
+export const platformPostgresqlSuiteTimeoutMs = 1.5 * platformPostgresqlSuiteBudgetMs;
+
+/** The annotation of a suite that took longer than its budget, as `scripts/time-budget-warnings.ts` reads it; `null` for none. */
+export function suiteBudgetWarning(label: string, elapsedMs: number): string | null {
+  return elapsedMs <= platformPostgresqlSuiteBudgetMs ? null
+    : `::warning title=time budget::PostgreSQL suite ${label} took ${(elapsedMs / 1_000).toFixed(1)} s of its ${platformPostgresqlSuiteBudgetMs / 1_000} s`;
+}
 
 const projectRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 
@@ -89,6 +102,7 @@ async function runSuiteProcess(
   connectionString: string,
   environment: NodeJS.ProcessEnv,
 ): Promise<void> {
+  const startedAt = performance.now();
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       `${projectRoot}/scripts/pnpm.sh`,
@@ -115,6 +129,8 @@ async function runSuiteProcess(
       } else if (code !== 0) {
         reject(new Error(`PostgreSQL suite ${suite.label} failed with ${signal ?? code}`));
       } else {
+        const warning = suiteBudgetWarning(suite.label, performance.now() - startedAt);
+        if (warning !== null) process.stdout.write(`${warning}\n`);
         resolve();
       }
     });
