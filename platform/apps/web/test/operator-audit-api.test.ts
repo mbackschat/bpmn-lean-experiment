@@ -117,14 +117,15 @@ test("maps the exact fail-closed public unavailability without returning either 
   await assert.rejects(api.get(instance), OperatorAuditUnavailableError);
 });
 
-test("invalidating a request prevents its delayed response from becoming current", async () => {
+test("a later request prevents the delayed response of the one before from becoming current", async () => {
   const delayed = Promise.withResolvers<Response>();
-  const api = new OperatorAuditApiClient("https://platform.test", async () => delayed.promise);
+  const api = new OperatorAuditApiClient("https://platform.test", async () => (await delayed.promise).clone());
   const abandoned = api.get(instance);
-  api.invalidate();
+  const latest = api.get(instance);
   delayed.resolve(attachment(serializeOperatorAuditExport(exportValue, instance)));
 
   await assert.rejects(abandoned, OperatorAuditUnavailableError);
+  assert.deepEqual((await latest).value, exportValue);
 });
 
 function attachment(bytes: Uint8Array): Response {

@@ -79,6 +79,26 @@ test("the Operator history is read anew when the reader returns from another tab
   await expect.poll(() => readings).toBe(1);
 });
 
+test("the Operator history stays on a return at which it cannot be read, and says since when", async ({ page }) => {
+  await openProcessDetail(page);
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  const actions = history.getByRole("heading", { name: "Operator actions (2)" });
+  await expect(actions).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await expect(history).toBeHidden();
+  await page.route("**/operator-audit/export", (route) => route.abort());
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(history.locator('[data-ui="not-read-again"]')).toContainText("The operator history could not be read again since", { timeout: 15_000 });
+  await expect(actions).toBeVisible();
+  await expect(history.getByRole("button", { name: "Download operator audit", exact: true })).toBeVisible();
+  await expect(history.getByRole("alert")).toHaveCount(0);
+  await page.unroute("**/operator-audit/export");
+  await expect(history.locator('[data-ui="not-read-again"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(actions).toBeVisible();
+});
+
 test("execution unavailability leaves the independently usable operator audit", async ({ page }) => {
   await openProcessDetail(page, {
     execution: OperatorAuditExecutionState.Unavailable,

@@ -1,3 +1,7 @@
+.history {
+  position: relative;
+}
+
 .history,
 .collections {
   display: grid;

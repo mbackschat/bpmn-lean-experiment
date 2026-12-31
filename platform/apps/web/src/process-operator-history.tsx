@@ -20,8 +20,9 @@ import {
 } from "./operator-audit-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import styles from "./process-operator-history.module.css";
-import { OperatorHistoryLoadKind, useOperatorHistory } from "./use-operator-history.ts";
-import type { OperatorHistoryLoadState } from "./use-operator-history.ts";
+import { RefreshNote } from "./refresh-note.tsx";
+import { NotReadAgain } from "./unread-instances.tsx";
+import { useOperatorHistory } from "./use-operator-history.ts";
 
 export type ProcessOperatorHistoryProps = Readonly<{
   api: OperatorAuditApi;
@@ -32,14 +33,14 @@ export type ProcessOperatorHistoryProps = Readonly<{
 
 /** Instance-local platform action history, independent from semantic execution publication. */
 export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOperatorHistoryProps) {
-  const state = useOperatorHistory(api, instance, isActive);
-  const failure = useRef<HTMLParagraphElement>(null);
+  const { shown, failure, isRefreshing, notReadSinceMs } = useOperatorHistory(api, instance, isActive);
+  const alert = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
-    if (isActive && state.kind === OperatorHistoryLoadKind.Failed) {
-      requestAnimationFrame(() => { failure.current?.focus(); });
+    if (isActive && failure !== null) {
+      requestAnimationFrame(() => { alert.current?.focus(); });
     }
-  }, [isActive, state]);
+  }, [isActive, failure]);
 
   return (
     <section className={styles.history} data-ui="operator-history" aria-labelledby="operator-history-heading">
@@ -50,36 +51,19 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
           <p>Who performed which actions, and their recorded outcomes.</p>
           <p>Task actions and operator actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
         </div>
-        {state.kind === OperatorHistoryLoadKind.Current ? (
-          <Button onPress={() => { downloadOperatorAudit(state.download); }}>
+        {shown === null ? null : (
+          <Button onPress={() => { downloadOperatorAudit(shown); }}>
             Download operator audit
           </Button>
-        ) : null}
+        )}
       </div>
-      <OperatorHistoryState state={state} failure={failure} />
+      {isRefreshing ? <RefreshNote>Loading later actions…</RefreshNote> : null}
+      <NotReadAgain sinceMs={notReadSinceMs} what="The operator history" />
+      {shown !== null ? <OperatorAuditCollections value={shown.value} />
+        : failure === null ? <p className={styles.status} role="status">Loading the complete operator audit…</p>
+          : <p className={styles.error} ref={alert} role="alert" tabIndex={-1}>Operator audit unavailable. {failure.message}</p>}
     </section>
   );
-}
-
-function OperatorHistoryState({
-  failure,
-  state,
-}: Readonly<{
-  failure: React.RefObject<HTMLParagraphElement | null>;
-  state: OperatorHistoryLoadState;
-}>) {
-  switch (state.kind) {
-    case OperatorHistoryLoadKind.Pending:
-      return <p className={styles.status} role="status">Loading the complete operator audit…</p>;
-    case OperatorHistoryLoadKind.Current:
-      return <OperatorAuditCollections value={state.download.value} />;
-    case OperatorHistoryLoadKind.Failed:
-      return (
-        <p className={styles.error} ref={failure} role="alert" tabIndex={-1}>
-          Operator audit unavailable. {state.message}
-        </p>
-      );
-  }
 }
 
 /** Renders source arrays exactly as received, without timestamp sorting or interleaving. */
