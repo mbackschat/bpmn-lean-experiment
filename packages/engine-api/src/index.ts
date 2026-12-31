@@ -288,6 +288,7 @@ export {
 export {
   EngineInstanceStart, type EngineInstanceStartAnswer,
   engineInstanceStart,
+  engineInstanceIdAt,
   engineInstancesSince,
   type EngineListedInstance,
   type EngineListedInstances,

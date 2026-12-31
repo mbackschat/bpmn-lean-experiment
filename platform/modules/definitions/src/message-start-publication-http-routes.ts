@@ -6,6 +6,7 @@ import {
   parseWireJson,
   PublicApiErrorCode,
   reportInternalFailure,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -18,6 +19,7 @@ import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway
 import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
+  MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
@@ -133,6 +135,15 @@ export class MessageStartPublicationHttpRoutes {
       request,
       error,
     );
+    // The engine told nothing of a start that may have been sent, as of a direct start.
+    if (error instanceof MessageStartPublicationDeliveryUnavailableError) {
+      return errorResponse(
+        503,
+        PublicApiErrorCode.StartUndecided,
+        "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can.",
+        { "retry-after": String(undecidedStartRetrySeconds) },
+      );
+    }
     return internalFailure();
   }
 

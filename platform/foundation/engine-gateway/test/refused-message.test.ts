@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NotTakenError, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { NotTakenError, enginePopulationStandsCode, engineShardLostCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import { BpmnDefinitionCorrelatedMessageGateway, BpmnEngineGateway, DefinitionCompilationStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
 import { correlationProfile, limits, profileRelations, register, scenarioBytes, sha256, testContext, testHost } from "./support.ts";
@@ -77,9 +77,12 @@ test("a Message that leads to more steps at once than the engine publishes is re
   assert.deepEqual(await publish("first"), refused("first", 1, { outcome: "unsupported", code: "host.capacity.publicationBatch", reason: "tooManySteps" }));
 });
 
-test("a waiting instance whose key has no value to compare keeps the Message from everybody and is told as that", async () => {
-  const { publish } = await waiting(async () => await scenarioBytes("message-key-correlation/tasked-key.bpmn"), false);
-  assert.deepEqual(await publish("first"), { kind: "semantic", commandId: "first", ingressOrdinal: 1, outcome: { kind: "rejectedKeyUnreadable" } });
+test("a waiting instance whose key has no value to compare keeps the Message from everybody and is named", async () => {
+  const { publish, answering } = await waiting(async () => await scenarioBytes("message-key-correlation/tasked-key.bpmn"), false);
+  const told = (ingressOrdinal: number, target: object | null) => ({ kind: "semantic", commandId: "first", ingressOrdinal, outcome: { kind: "rejectedKeyUnreadable", target } });
+  assert.deepEqual(await publish("first"), told(1, { processInstanceId: "I" }));
+  assert.deepEqual(await publish("first"), told(2, { processInstanceId: "I" }), "the engine keeps which one it was");
+  for (const chain of [null, "of nobody"]) assert.deepEqual(await publish("first", answering({ kind: "unsupported", code: "correlation-key-empty" }, chain)), told(4, null));
 });
 
 test("an instance that went on, ended or changed its key before the Message reached it is told as no longer waiting", async () => {
@@ -105,6 +108,9 @@ test("a full queue is told as for the moment, a refused sending as not accepted,
   const { publish } = await waiting(unedited);
   assert.deepEqual(await publish("first", () => Promise.reject(new NotTakenError("host.population.queueFull"))),
     { kind: "notTaken", commandId: "first", code: "host.population.queueFull" });
+  for (const code of [enginePopulationStandsCode, engineShardLostCode]) {
+    assert.deepEqual(await publish("first", () => Promise.reject(new NotTakenError(code))), { kind: "notAccepted", commandId: "first", code }, "waiting does not end it");
+  }
   assert.deepEqual(await publish("first", async () => ({ refused: "malformed-command: secret" })), { kind: "notAccepted", commandId: "first", code: "malformed-command…" });
   const cause = new Error("connection lost");
   assert.deepEqual(await publish("first", () => Promise.reject(cause)), { kind: "indeterminate", commandId: "first", cause });

@@ -201,7 +201,7 @@ test("unusable source DI and digest-invalid retained sidecars fail closed", asyn
   unusable.adapter.resolution = { kind: "unusable", evidence: "missing edge" };
   await assert.rejects(
     unusable.service.resolve(unusable.reference),
-    /source BPMN DI is unusable: missing edge/u,
+    { name: "DefinitionDrawingUnusableError", message: "source BPMN DI is unusable: missing edge" },
   );
   assert.equal(unusable.adapter.generations, 0);
 

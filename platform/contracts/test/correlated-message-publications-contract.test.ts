@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   CompletionRefusalReason,
+  correlatedMessagePublicationAnswer,
   CorrelatedMessageApiErrorCodes,
   decodeDefinitionCorrelatedMessageCapabilities,
   decodeDefinitionCorrelatedMessagePublication,
@@ -17,6 +18,7 @@ import {
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionCorrelatedMessageOutcome,
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
   DeployedDefinitionVersion,
@@ -209,7 +211,8 @@ test("decodes each way in which a Message was not delivered, without host identi
   const refusal = { outcome: "unsupported", code: "host.capacity.pendingTimers", reason: CompletionRefusalReason.TooManyTimers } as const;
   const target = { processInstanceId: "process-instance-42" };
   const publications = [
-    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: null }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target, refusal }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: { outcome: "rejected", code: "some-code" } }),
@@ -219,6 +222,22 @@ test("decodes each way in which a Message was not delivered, without host identi
   ] as const satisfies readonly DefinitionCorrelatedMessagePublication[];
 
   for (const publication of publications) assert.deepEqual(decodeDefinitionCorrelatedMessagePublication(publication), publication);
+});
+
+test("only a delivered Message has a status of success, and a status that asks for a repeat has a pause where waiting helps", () => {
+  const { Semantic, NotTaken, NotAccepted, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const { Committed, RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable, RejectedNoLongerWaiting, Refused } = DefinitionCorrelatedMessageSemanticOutcomeKind;
+  const target = { processInstanceId: "process-instance-42" };
+  const semantic = (outcome: DefinitionCorrelatedMessageOutcome) =>
+    correlatedMessagePublicationAnswer({ kind: Semantic, commandId: "command", ingressOrdinal: 1, outcome });
+  assert.deepEqual(semantic({ kind: Committed, target }), { status: 200 });
+  for (const kind of [RejectedNoMatch, RejectedAmbiguous] as const) assert.deepEqual(semantic({ kind }), { status: 409 }, kind);
+  assert.deepEqual(semantic({ kind: RejectedNoLongerWaiting, target }), { status: 409 });
+  assert.deepEqual(semantic({ kind: RejectedKeyUnreadable, target: null }), { status: 409 });
+  assert.deepEqual(semantic({ kind: Refused, target, refusal: { outcome: "rejected", code: null } }), { status: 422 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotTaken, commandId: "command", code: "full" }), { status: 503, retryAfterSeconds: 5 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotAccepted, commandId: "command", code: "conflict" }), { status: 503 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: Indeterminate, commandId: "command" }), { status: 503, retryAfterSeconds: 5 });
 });
 
 test("rejects private targets and impossible resolution combinations", () => {
@@ -341,7 +360,7 @@ test("rejects malformed or noncanonical correlated Message route identities", ()
   );
 });
 
-test("answers 503 correlationUnavailable on top of the ordinary route errors, and only there", () => {
+test("answers 503 correlationUnavailable and engineUnanswered on top of the ordinary route errors, and only there", () => {
   assert.deepEqual(CorrelatedMessageApiErrorCodes, [
     PublicApiErrorCode.InvalidRequest,
     PublicApiErrorCode.MethodNotAllowed,
@@ -351,6 +370,7 @@ test("answers 503 correlationUnavailable on top of the ordinary route errors, an
     PublicApiErrorCode.InternalFailure,
     PublicApiErrorCode.Conflict,
     PublicApiErrorCode.CorrelationUnavailable,
+    PublicApiErrorCode.EngineUnanswered,
   ]);
   for (const code of CorrelatedMessageApiErrorCodes) {
     const input = { error: { code, message: `${code} response` } };

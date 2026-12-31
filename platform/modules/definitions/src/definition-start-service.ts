@@ -298,10 +298,10 @@ export class DefinitionStartService {
       }
       case "divergent":
         if (isOwn && held.state === ConfirmedProcessInstanceState.IntegrityFailure) await this.#confirmedInstances.endAsAddressTaken(held);
-        return conflict(heldStartAddress(found.held, definition), reference);
+        return conflict(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : heldStartAddress(found.held, definition), reference);
       case "missing":
         if (held.state === ConfirmedProcessInstanceState.AddressTaken) return conflict(HeldStartAddress.Gone, reference);
-        if (!isOwn) return conflict(HeldStartAddress.OtherStart, reference);
+        if (!isOwn) return conflict(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : HeldStartAddress.OtherStart, reference);
         // Its row ended as a start that nothing came of, and the engine keeps the verdict no longer.
         if (held.state === ConfirmedProcessInstanceState.IntegrityFailure) return refused(definition, null);
         throw new DefinitionStartIntegrityError(reference);
@@ -316,6 +316,13 @@ export class DefinitionStartService {
       default:
         return assertNever(found.status);
     }
+  }
+
+  /** Whether the engine refused the stored start of another request, as a repeat of it would be told. */
+  async #isRefused({ state, instance, locator, intent, startCommandBytes }: ConfirmedProcessInstanceRecord, isOwn: boolean): Promise<boolean> {
+    if (isOwn || state !== ConfirmedProcessInstanceState.IntegrityFailure || intent === null || startCommandBytes === null) return false;
+    const { status } = await this.#describe({ instance, locator, intent, startCommandBytes });
+    return status === "notCommitted" || status === "missing";
   }
 
   /** Brings a start to its confirmation through its stored row; one that stays undecided throws. */

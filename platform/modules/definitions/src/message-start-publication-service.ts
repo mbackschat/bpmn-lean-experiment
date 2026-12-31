@@ -217,10 +217,10 @@ export class MessageStartPublicationService {
       }
       case "divergent":
         if (isOwn && held.state === MessageStartPublicationState.IntegrityFailure) await this.#move(held, MessageStartPublicationState.AddressTaken);
-        throw new MessageStartPublicationConflictError(heldStartAddress(found.held, start.definition));
+        throw new MessageStartPublicationConflictError(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : heldStartAddress(found.held, start.definition));
       case "missing":
         if (held.state === MessageStartPublicationState.AddressTaken) throw new MessageStartPublicationConflictError(HeldStartAddress.Gone);
-        if (!isOwn) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
+        if (!isOwn) throw new MessageStartPublicationConflictError(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : HeldStartAddress.OtherStart);
         throw await this.#failure(held, found);
       case "notCommitted":
         throw new MessageStartPublicationRefusedError(start, found.refusal ?? null);
@@ -495,6 +495,11 @@ export class MessageStartPublicationService {
     const { status, refusal } = found ?? await this.#describe(record);
     if (status === "notCommitted" || status === "missing") return new MessageStartPublicationRefusedError(record, refusal ?? null);
     return status === "unavailable" ? new MessageStartPublicationDeliveryUnavailableError() : this.#integrityError();
+  }
+
+  /** Whether the engine refused the stored start of another request, as a repeat of it would be told. */
+  async #isRefused(held: MessageStartPublicationRecord, isOwn: boolean): Promise<boolean> {
+    return !isOwn && held.state === MessageStartPublicationState.IntegrityFailure && await this.#failure(held) instanceof MessageStartPublicationRefusedError;
   }
 
   #integrityError(): MessageStartPublicationIntegrityError {

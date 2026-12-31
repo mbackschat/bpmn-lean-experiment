@@ -4,7 +4,7 @@ import {
   decodePutMessageStartPublicationRequest,
   messageStartPublicationPath,
   MessageStartPublicationStatus,
-  LegacyPublicApiErrorCodes,
+  MessageStartApiErrorCodes,
   parseWireJson,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -94,7 +94,7 @@ export class MessageStartPublicationApiClient {
   async #throwApiError(response: Response): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, MessageStartApiErrorCodes),
       "Message Start publication API error response",
     );
     throw new DefinitionApiError(

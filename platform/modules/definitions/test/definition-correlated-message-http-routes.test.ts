@@ -18,6 +18,7 @@ import {
   DefinitionCorrelatedMessageIntegrityError,
   DefinitionCorrelatedMessagePublishStatus,
   DefinitionCorrelatedMessageUnavailableError,
+  unansweredCorrelatedMessage,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionCorrelatedMessagePublishCommand,
@@ -76,7 +77,7 @@ const putBody = {
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies PutDefinitionCorrelatedMessagePublicationRequest;
 
-test("returns exact capabilities and every resolved publication as 200", async () => {
+test("returns exact capabilities as 200 and an undelivered publication as 409 with its body", async () => {
   const fixture = createFixture();
 
   const capabilitiesResponse = await fixture.routes.handle(
@@ -86,7 +87,7 @@ test("returns exact capabilities and every resolved publication as 200", async (
 
   assert.equal(capabilitiesResponse?.status, 200);
   assert.deepEqual(await responseJson(capabilitiesResponse), capabilities);
-  assert.equal(publicationResponse?.status, 200);
+  assert.equal(publicationResponse?.status, 409);
   assert.deepEqual(await responseJson(publicationResponse), publication);
   assert.deepEqual(fixture.describes, [{
     processId: definition.processId,
@@ -109,9 +110,33 @@ test("a publication whose outcome nobody knows is answered as that, and its caus
   const response = await createFixture({
     publishResult: { status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: uncertain, cause }, reportInternalFailure: recorded.reporter,
   }).routes.handle(validPutRequest());
-  assert.equal(response?.status, 200);
+  assert.deepEqual([response?.status, response?.headers.get("retry-after")], [503, "5"]);
   assert.deepEqual(await responseJson(response), uncertain);
   assert.deepEqual(recorded.reports.map(({ error }) => String(error)), [String(cause)]);
+});
+
+test("a delivered Message is answered 200, and one the engine does not accept 503 without a pause", async () => {
+  const resolved = async (resolution: DefinitionCorrelatedMessagePublication["resolution"]) => {
+    const response = await createFixture({ publishResult: { status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: { ...publication, resolution } } })
+      .routes.handle(validPutRequest());
+    return [response?.status, response?.headers.get("retry-after"), (await responseJson(response) as { resolution: unknown }).resolution];
+  };
+  const { Semantic, NotAccepted } = DefinitionCorrelatedMessageResolutionKind;
+  const delivered = { kind: Semantic, commandId: "command/42", ingressOrdinal: 1, outcome: { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target: { processInstanceId: "I" } } } as const;
+  const notAccepted = { kind: NotAccepted, commandId: "command/42", code: "code" } as const;
+  assert.deepEqual(await resolved(delivered), [200, null, delivered]);
+  assert.deepEqual(await resolved(notAccepted), [503, null, notAccepted]);
+});
+
+test("a publication that got no answer in time is told as open and says that a repeat is safe, which no other request is", async () => {
+  const response = unansweredCorrelatedMessage(validPutRequest());
+  assert.deepEqual([response?.status, response?.headers.get("retry-after")], [503, "5"]);
+  assert.deepEqual(await responseJson(response), { error: { code: "engineUnanswered",
+    message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } });
+  for (const other of [new Request(collectionUrl()), new Request(publicationUrl()), new Request("http://platform.test/api/v1/definitions/P/versions/1/starts/s", { method: "PUT" }),
+    new Request("http://platform.test/api/v1/definitions/%E0%A4%A/versions/1/correlated-messages/publications/c", { method: "PUT" })]) {
+    assert.equal(unansweredCorrelatedMessage(other), null);
+  }
 });
 
 test("rejects target smuggling and malformed bodies before service entry", async () => {
@@ -357,7 +382,7 @@ test("a correlated Message is taken under a commandId of 1,024 bytes, and refuse
   const under = (commandId: string) => putRequest(JSON.stringify(putBody), `${collectionUrl()}/publications/${commandId}`);
   const longest = "c".repeat(1_024);
   const fixture = createFixture();
-  assert.equal((await fixture.routes.handle(under(longest)))?.status, 200);
+  assert.deepEqual(await responseJson(await fixture.routes.handle(under(longest))), publication);
   const refused = await fixture.routes.handle(under(`${longest}c`));
   assert.equal(refused?.status, 400);
   assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,

@@ -5,6 +5,7 @@ import {
   decodePublicCorrelatedMessageCapability,
   decodePutDefinitionCorrelatedMessagePublicationRequest,
   CorrelatedMessageApiErrorCodes,
+  correlatedMessagePublicationAnswer,
   definitionCorrelatedMessagePublicationPath,
   definitionCorrelatedMessagesPath,
   isSameCorrelatedMessageAddress,
@@ -129,11 +130,11 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
       },
       body: JSON.stringify(expected.request),
     }).catch((cause: unknown): never => { throw new CorrelatedMessageUnansweredError(cause); });
-    if (response.status !== 200) {
-      return await this.#throwApiError(response);
-    }
+    const isPublicationStatus = [200, 409, 422, 503].includes(response.status);
+    const body = isPublicationStatus ? await readStrictJson(response) : undefined;
+    if (!isPublicationStatus || (response.status !== 200 && !tellsPublication(body))) return await this.#throwApiError(response, body);
     const publication = decodeResponse(
-      await readStrictJson(response),
+      body,
       decodeDefinitionCorrelatedMessagePublication,
       "correlated Message publication response",
     );
@@ -149,17 +150,21 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
         "correlated Message publication response does not match the requested identity",
       );
     }
+    if (correlatedMessagePublicationAnswer(publication.resolution).status !== response.status) {
+      throw new DefinitionProtocolError("correlated Message publication HTTP status does not match what became of the Message");
+    }
     return publication;
   }
 
-  async #throwApiError(response: Response): Promise<never> {
+  /** `body` is what was read of the response already. */
+  async #throwApiError(response: Response, body?: unknown): Promise<never> {
     if (!isApprovedErrorStatus(response.status)) {
       throw new DefinitionProtocolError(
         `correlated Message API returned unexpected HTTP status ${response.status}`,
       );
     }
     const decoded = decodeResponse(
-      await readStrictJson(response),
+      body ?? await readStrictJson(response),
       (value) => decodePublicApiErrorResponse(value, CorrelatedMessageApiErrorCodes),
       "correlated Message API error response",
     );
@@ -169,6 +174,9 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
       );
     }
     const { code, message } = decoded.error;
+    if (code === PublicApiErrorCode.EngineUnanswered) {
+      throw new CorrelatedMessageUnansweredError(new Error(message));
+    }
     if (code === PublicApiErrorCode.CorrelationUnavailable) {
       throw new CorrelatedMessageUnavailableError(message);
     }
@@ -212,6 +220,11 @@ function snapshotPublication(
       channel: snapshotMessage.channel, correlationKeyId: snapshotMessage.correlationKeyId, payload,
     }),
   };
+}
+
+/** Whether a status that errors have as well answers with a publication. */
+function tellsPublication(body: unknown): boolean {
+  return typeof body === "object" && body !== null && Object.hasOwn(body, "resolution");
 }
 
 async function readStrictJson(response: Response): Promise<unknown> {
@@ -321,7 +334,7 @@ function statusMatchesCode(
     case 500:
       return code === PublicApiErrorCode.InternalFailure;
     case 503:
-      return code === PublicApiErrorCode.CorrelationUnavailable;
+      return code === PublicApiErrorCode.CorrelationUnavailable || code === PublicApiErrorCode.EngineUnanswered;
     default:
       return false;
   }

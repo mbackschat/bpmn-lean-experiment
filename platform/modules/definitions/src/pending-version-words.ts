@@ -1,5 +1,5 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
+import { definitionCalledOvertakenCode, notTakenNeedsOperator } from "@bpmn-lean/platform-engine-gateway";
 
 import {
   DefinitionArtifactIntegrityError, DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError, PendingVersionUnreadableError,
@@ -23,7 +23,7 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
       `${isForOperator(unfit.failure) ? `, and ${needsOperator}` : `. ${again}`} ` +
       `The page of version ${String(definition.version)} tells how it stands.`;
   }
-  if (cause instanceof DefinitionRegistrationNotTakenError) {
+  if (cause instanceof DefinitionRegistrationNotTakenError && !isForOperator(cause)) {
     const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it has no room for it at the moment";
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
@@ -33,6 +33,7 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
 
 /** Whether no repetition ends what kept the engine from taking a version. */
 const isForOperator = (cause: unknown): boolean => (cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone) ||
+  (cause instanceof DefinitionRegistrationNotTakenError && notTakenNeedsOperator(cause.code)) ||
   cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError;
 
 /**

@@ -280,8 +280,8 @@ test("decodes every code in one exact route-owned public API error set", () => {
   }
 });
 
-test("legacy Definition, Schedule, Message, and Search sets reject every later route code", () => {
-  const legacyRoutes = ["Definition", "Schedule", "Message Start", "Search"];
+test("legacy Definition, Schedule, and Search sets reject every later route code", () => {
+  const legacyRoutes = ["Definition", "Schedule", "Search"];
   const laterRouteCodes = [
     PublicApiErrorCode.Forbidden,
     PublicApiErrorCode.FormValidationFailed,

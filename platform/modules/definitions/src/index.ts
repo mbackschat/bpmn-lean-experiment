@@ -71,6 +71,7 @@ export {
 } from "./definition-correlated-message-service.js";
 export {
   DefinitionCorrelatedMessageHttpRoutes,
+  unansweredCorrelatedMessage,
 } from "./definition-correlated-message-http-routes.js";
 export {
   ConfirmedProcessInstanceIntegrityError,
