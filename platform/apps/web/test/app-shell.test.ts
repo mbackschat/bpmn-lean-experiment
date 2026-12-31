@@ -169,5 +169,5 @@ test("says in a live region that the platform was updated, as soon as an answer 
   await assert.rejects(new WorkApiClient("https://platform.test/").listTasks());
 
   assert.match(shell(),
-    /aria-live="polite"><p>The platform was updated\. Reloading this page loses what you entered and what it knows of actions whose outcome is open\. Of a start or a Message without an answer it keeps the ID: with the same values entered again, it asks what became of it\. Copy what you need, then reload the page\.<\/p><\/div>/u);
+    /aria-live="polite"><p>The platform was updated\. Reloading this page loses what you entered and what it knows of actions whose outcome is open\. Of a start or a Message without an answer it keeps the ID where the browser lets the page store something: with the same values entered again, it asks what became of it\. Copy what you need, then reload the page\.<\/p><\/div>/u);
 });

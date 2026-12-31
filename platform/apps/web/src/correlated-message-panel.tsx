@@ -17,7 +17,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
-import { CorrelatedMessageUnavailableError } from "./correlated-message-api.ts";
+import { CorrelatedMessageUnavailableError, requireSendable } from "./correlated-message-api.ts";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import styles from "./correlated-message-panel.module.css";
 import { messageRefusalText } from "./correlated-message-refusal.ts";
@@ -88,6 +88,9 @@ export function CorrelatedMessagePanel({
   }, [api, definition]);
 
   const selected = capabilities?.messages[selectedIndex];
+  /** This mounting of the panel, which stays the same while the panel is only hidden. */
+  const [panel] = useState(() => ({}));
+  useEffect(() => { requests.show(OpenRequestKind.CorrelatedMessage, panel); }, [requests, panel]);
 
   async function publish(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -95,23 +98,29 @@ export function CorrelatedMessagePanel({
     setBusy("publish");
     setFailure(null);
     setPublication(null);
-    const sending = await requests.send(
-      { kind: OpenRequestKind.CorrelatedMessage, definition, values: JSON.stringify([selected.channel, selected.correlationKeyId, messageValue]) },
-      // The field's ID may stand for a Message of another value that is still open.
-      () => requests.holds(commandId) ? globalThis.crypto.randomUUID() : commandId,
-      isIdChosen ? commandId : undefined,
-    );
-    setCommandId(sending.id);
-    // Chosen for this sending: sent again, its values find it, and other values need another one.
-    setIdChosen(false);
+    const payload = { kind: "string", value: messageValue } as const;
+    let sending: Sending | undefined;
     try {
-      const answer = await api.publish(sending.id, capabilities, selected, { kind: "string", value: messageValue });
+      // Nothing is remembered that never goes.
+      requireSendable(commandId, capabilities, selected, payload);
+      sending = await requests.send(
+        { kind: OpenRequestKind.CorrelatedMessage, definition, values: JSON.stringify([selected.channel, selected.correlationKeyId, messageValue]) },
+        // The field's ID may stand for a Message of another value that is still open.
+        () => requests.holds(commandId) ? globalThis.crypto.randomUUID() : commandId,
+        isIdChosen ? commandId : undefined,
+      );
+      setCommandId(sending.id);
+      // Chosen for this sending: sent again, its values find it, and other values need another one.
+      setIdChosen(false);
+      const answer = await api.publish(sending.id, capabilities, selected, payload);
       settle(sending, answer);
       setPublication(answer);
     } catch (cause: unknown) {
-      const isUnserved = cause instanceof CorrelatedMessageUnavailableError && !sending.sentBefore;
-      if (isUnserved || nothingDone(cause, sending.sentBefore)) sending.decided();
-      else sending.unanswered();
+      if (sending !== undefined) {
+        const isUnserved = cause instanceof CorrelatedMessageUnavailableError && !sending.sentBefore;
+        if (isUnserved || nothingDone(cause, sending.sentBefore)) sending.unused();
+        else sending.unanswered();
+      }
       setFailure(failureOf(cause));
     } finally {
       setBusy(null);
@@ -236,7 +245,12 @@ export function CorrelatedMessagePanel({
                 New command
               </Button>
             </div>
-            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} />
+            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} onForgotten={(id) => {
+              // Under the ID that was sent, the engine would answer for the forgotten one.
+              if (id !== commandId) return;
+              setCommandId(globalThis.crypto.randomUUID());
+              setIdChosen(false);
+            }} />
           </form>
         </>
       )}
@@ -256,7 +270,7 @@ function settle(sending: Sending, { resolution }: DefinitionCorrelatedMessagePub
       return sending.decided();
     case DefinitionCorrelatedMessageResolutionKind.NotTaken:
     case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
-      return sending.sentBefore ? sending.unanswered() : sending.decided();
+      return sending.sentBefore ? sending.unanswered() : sending.unused();
     case DefinitionCorrelatedMessageResolutionKind.Held:
     case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
       return sending.unanswered();

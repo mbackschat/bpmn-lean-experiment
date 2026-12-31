@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { MessageStartPublicationStatus } from "@bpmn-lean/platform-contracts";
@@ -9,12 +9,13 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
+import { requireSendable } from "./message-start-publication-api.ts";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import { refusedStartMessage } from "./start-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { nothingDone, OpenRequestKind } from "./open-requests.ts";
-import type { OpenRequests } from "./open-requests.ts";
+import type { OpenRequests, Sending } from "./open-requests.ts";
 import styles from "./message-start-publication-panel.module.css";
 
 export type MessageStartPublicationPanelProps = Readonly<{
@@ -43,6 +44,10 @@ export function MessageStartPublicationPanel({
   const [busy, setBusy] = useState<"publish" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** This mounting of the panel, which stays the same while the panel is only hidden. */
+  const [panel] = useState(() => ({}));
+  useEffect(() => { requests.show(OpenRequestKind.MessageStart, panel); }, [requests, panel]);
+
   function show(answer: MessageStartPublication): void {
     setPublication(answer);
     // Its ID is used up, and the form that is shown again needs another.
@@ -50,7 +55,6 @@ export function MessageStartPublicationPanel({
       setPublicationId(globalThis.crypto.randomUUID());
       setIdChosen(false);
     }
-    if (isOver(answer)) requests.drop(OpenRequestKind.MessageStart, definition, answer.publicationId);
   }
 
   const isOpen = publication === null || publication.status === MessageStartPublicationStatus.Refused;
@@ -63,24 +67,27 @@ export function MessageStartPublicationPanel({
     setBusy("publish");
     setError(null);
     setPublication(null);
-    const key = startedBusinessKey(businessKey);
-    const sending = await requests.send(
-      { kind: OpenRequestKind.MessageStart, definition, values: JSON.stringify([selectedCapability.startEventId, key]) },
-      // The field's ID may stand for a publication of another business key that is still open.
-      () => requests.holds(publicationId) ? globalThis.crypto.randomUUID() : publicationId,
-      isIdChosen ? publicationId : undefined,
-    );
-    setPublicationId(sending.id);
-    // Chosen for this sending: sent again, its values find it, and other values need another one.
-    setIdChosen(false);
+    let sending: Sending | undefined;
     try {
+      const key = startedBusinessKey(businessKey);
+      // Nothing is remembered that never goes.
+      requireSendable(publicationId, definition, selectedCapability, key);
+      sending = await requests.send(
+        { kind: OpenRequestKind.MessageStart, definition, values: JSON.stringify([selectedCapability.startEventId, key]) },
+        // The field's ID may stand for a publication of another business key that is still open.
+        () => requests.holds(publicationId) ? globalThis.crypto.randomUUID() : publicationId,
+        isIdChosen ? publicationId : undefined,
+      );
+      setPublicationId(sending.id);
+      // Chosen for this sending: sent again, its values find it, and other values need another one.
+      setIdChosen(false);
       const answer = await api.publish(sending.id, definition, selectedCapability, key);
       if (isOver(answer)) sending.decided();
       else sending.unanswered();
       show(answer);
     } catch (cause: unknown) {
-      if (nothingDone(cause, sending.sentBefore)) sending.decided();
-      else sending.unanswered();
+      if (sending !== undefined && nothingDone(cause, sending.sentBefore)) sending.unused();
+      else sending?.unanswered();
       setError(errorMessage(cause));
     } finally {
       setBusy(null);
@@ -93,12 +100,16 @@ export function MessageStartPublicationPanel({
     }
     setBusy("refresh");
     setError(null);
+    const isStillShown = requests.stillShown(OpenRequestKind.MessageStart);
     try {
-      show(await api.get(
+      const answer = await api.get(
         publication.publicationId,
         definition,
         selectedCapability,
-      ));
+      );
+      show(answer);
+      // An answer for a panel that is gone was seen by nobody, so its request stays.
+      if (isOver(answer) && isStillShown()) requests.drop(OpenRequestKind.MessageStart, definition, answer.publicationId);
     } catch (cause: unknown) {
       setError(errorMessage(cause));
     } finally {
@@ -178,7 +189,12 @@ export function MessageStartPublicationPanel({
           <Button type="submit" isPending={busy !== null}>
             {busy === "publish" ? "Publishing…" : "Publish Message Start"}
           </Button>
-          <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} afterwards={publicationIdField} />
+          <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} afterwards={publicationIdField} onForgotten={(id) => {
+            // Under the ID that was sent, a further publication would ask after the forgotten one.
+            if (id !== publicationId) return;
+            setPublicationId(globalThis.crypto.randomUUID());
+            setIdChosen(false);
+          }} />
         </form>
       ) : null}
 

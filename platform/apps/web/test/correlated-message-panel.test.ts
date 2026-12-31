@@ -240,6 +240,13 @@ test("sending again takes the result of the sending before away, also where no a
     await page.settle();
   };
   await page.settle();
+  // The form sends no Message without a value.
+  type Field = ReactElement<{ name?: string; children?: unknown; onChange?: (event: object) => void }>;
+  const fieldOf = (node: unknown): Field | undefined => Array.isArray(node) ? node.map(fieldOf).find((found) => found !== undefined)
+    : typeof node !== "object" || node === null || !("props" in node) ? undefined
+    : (node as Field).props.name === "messageValue" ? node as Field : fieldOf((node as Field).props.children);
+  fieldOf(page.result)!.props.onChange!({ currentTarget: { value: "4711" } });
+  await page.settle();
   await send();
   assert.match(told(), /Delivered to one matching Process/u);
   await send();

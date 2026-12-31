@@ -179,7 +179,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
@@ -233,7 +233,7 @@ test("a publication without an answer goes under its ID again after another vers
   await publish("4711");
   requests = new OpenRequests(storage);
   assert.equal(requests.open(OpenRequestKind.MessageStart, definition).length, 1);
-  assert.match(mounted(MessageStartPublicationPanel!, { api, definition, requests }).markup(), /A publication sent at .+ got no answer/u);
+  assert.match(mounted(MessageStartPublicationPanel!, { api, definition, requests }).markup(), /no final answer for the publication sent at/u);
   await publish("4712");
   answer = "accepted";
   await publish("4711");
@@ -305,7 +305,7 @@ test("the notice of an open request tells when it was sent and forgets it at the
   const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
   const markup = notice.markup();
   assert.match(markup, /<time dateTime="2026-05-04T03:02:01\.000Z">/u);
-  assert.match(markup, /Enter the same values and start again: that asks what became of it and gives no second instance\./u);
+  assert.match(markup, /Enter the same values and start again: that asks what became of it and gives no second instance\. With other values it is a new start\./u);
   assert.match(markup, /another tab or browser/u);
   await notice.press("Forget it: a further start is a new one");
   assert.deepEqual([notice.markup(), storage.read(), (await requests.send(start("one"), () => "second")).id], ["", "[]", "second"]);
@@ -348,4 +348,126 @@ test("each panel gives the notice its own first field to go on to", async () => 
     assert.equal(afterwards, page.drawn().find(({ name }) => name === field)!.ref, field);
     page.leave();
   }
+});
+
+test("a forgotten ID leaves the field, so that the further publication is a new one", async () => {
+  for (const [panel, field, kind] of [[MessageStartPublicationPanel!, "businessKey", OpenRequestKind.MessageStart], [CorrelatedMessagePanel!, "messageValue", OpenRequestKind.CorrelatedMessage]] as const) {
+    const sent: string[] = [];
+    const requests = new OpenRequests(tab());
+    const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async (id: string) => { sent.push(id); throw unanswered; } };
+    const page = mounted(panel, { api, definition, requests });
+    await page.settle();
+    await page.enter(field, "4711");
+    await page.submit();
+    // What the notice does when its button is pressed.
+    requests.drop(kind, definition, sent[0]!);
+    page.drawn().find((element) => element.onForgotten !== undefined)!.onForgotten!(sent[0]!);
+    await page.settle();
+    await page.submit();
+    page.leave();
+    assert.equal(sent.length, 2);
+    assert.notEqual(sent[1], sent[0], kind);
+  }
+});
+
+test("a business key of spaces is told, and the form goes on answering", async () => {
+  const sent: string[] = [];
+  const api = { publish: async (id: string) => { sent.push(id); throw unanswered; } };
+  const page = mounted(MessageStartPublicationPanel!, { api, definition, requests: new OpenRequests(tab()) });
+  await page.enter("businessKey", "   ");
+  await page.submit();
+  assert.match(page.markup(), /only spaces/u);
+  assert.match(page.markup(), />Publish Message Start</u);
+  await page.enter("businessKey", "4711");
+  await page.submit();
+  page.leave();
+  assert.equal(sent.length, 1);
+});
+
+test("an answer that comes after another version was shown leaves its request for the panel that is mounted then", async () => {
+  const requests = new OpenRequests(tab());
+  const sent: string[] = [];
+  let answer = (): void => undefined;
+  const api = {
+    publish: (publicationId: string) => {
+      sent.push(publicationId);
+      return new Promise((resolve) => {
+        answer = () => { resolve({ publicationId, definition, messageStart: definition.startCapabilities.messageStarts[0], status: "accepted", instance: { processInstanceId: "I", definition } }); };
+      });
+    },
+  };
+  const openPublications = () => requests.open(OpenRequestKind.MessageStart, definition).length;
+  const show = async (version: number) => {
+    const panel = mounted(MessageStartPublicationPanel!, { api, definition: { ...definition, version }, requests });
+    await panel.settle();
+    return panel;
+  };
+  const first = await show(2);
+  await first.enter("businessKey", "4711");
+  await first.submit();
+  first.leave();
+  (await show(1)).leave();
+  answer();
+  await new Promise(setImmediate);
+  assert.equal(openPublications(), 1, "nobody has seen the answer");
+  const back = await show(2);
+  await back.enter("businessKey", "4711");
+  await back.submit();
+  answer();
+  await back.settle();
+  back.leave();
+  assert.deepEqual([sent[1], openPublications()], [sent[0], 0]);
+});
+
+test("what the page itself refuses to send is not remembered as sent", async () => {
+  const requests = new OpenRequests(tab());
+  let sendings = 0;
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async () => { sendings += 1; throw unanswered; } };
+  for (const [panel, kind, entries] of [
+    [MessageStartPublicationPanel!, OpenRequestKind.MessageStart, [["businessKey", "x".repeat(300)]]],
+    [CorrelatedMessagePanel!, OpenRequestKind.CorrelatedMessage, [["commandId", "\ud800"], ["messageValue", "4711"]]],
+  ] as const) {
+    const page = mounted(panel, { api, definition, requests });
+    await page.settle();
+    for (const [field, value] of entries) await page.enter(field, value);
+    await page.submit();
+    assert.match(page.markup(), /role="alert"/u);
+    page.leave();
+    assert.deepEqual([sendings, requests.open(kind, definition).length], [0, 0], kind);
+  }
+});
+
+test("the notice promises a reload nothing where the browser lets the page store nothing", async () => {
+  const refusing: RequestStorage = { getItem: () => null, setItem: () => { throw new Error("The quota has been exceeded."); } };
+  for (const requests of [new OpenRequests(refusing), new OpenRequests()]) {
+    (await requests.send(start("one"), () => "first")).unanswered();
+    const markup = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } }).markup();
+    assert.match(markup, /until it is reloaded or closed/u);
+    assert.doesNotMatch(markup, /over a reload/u);
+  }
+});
+
+test("an ID that the person chose leaves the open request of the same values where it is", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "first")).unanswered();
+  (await requests.send(start("one"), () => "unused", "chosen")).decided();
+  assert.deepEqual(open(requests), ["first"]);
+  assert.equal((await requests.send(start("one"), () => "second")).id, "first");
+});
+
+test("each “Forget it” names its request to a screen reader", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "first")).unanswered();
+  (await requests.send(start("two"), () => "second")).unanswered();
+  const forgotten: string[] = [];
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null }, onForgotten: (id: string) => { forgotten.push(id); } });
+  const buttons = () => notice.drawn().filter(({ onPress }) => onPress !== undefined);
+  const described = buttons().map((button) => button["aria-describedby"]);
+  assert.equal(new Set(described).size, 2);
+  const paragraphs = notice.drawn().filter(({ id }) => id !== undefined).map(({ id }) => id);
+  assert.ok(described.every((id) => paragraphs.includes(id)), `${described.join()} among ${paragraphs.join()}`);
+  buttons()[0]!.onPress!();
+  await notice.settle();
+  notice.leave();
+  assert.deepEqual(forgotten, ["first"]);
 });

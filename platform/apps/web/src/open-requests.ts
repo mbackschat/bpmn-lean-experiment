@@ -3,9 +3,9 @@
  * identity under which the same values sent again ask what became of it and do nothing twice.
  *
  * They are kept in the tab's `sessionStorage`, so a reload does not lose them, and nowhere that outlives the tab: somebody else who
- * sends the same values from the same computer means a request of their own, and must not be answered with an old instance. Of what
- * was sent only a SHA-256 digest is kept, never a value or a business key. Where the browser gives no storage, they last as long as
- * the page.
+ * sends the same values from the same computer means a request of their own, and must not be answered with an old instance. Of the
+ * values only a SHA-256 digest is kept, which for a short value can be found by trying, and an ID that the person typed is kept as
+ * typed. Where the browser gives no storage, they last as long as the page.
  */
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
@@ -35,7 +35,7 @@ export type RequestStorage = Readonly<{
   setItem: (key: string, value: string) => void;
 }>;
 
-/** One sending of a request; exactly one of its three ends is called with what the answer told. */
+/** One sending of a request; exactly one of its four ends is called with what the answer told. */
 export type Sending = Readonly<{
   id: string;
   /** Whether this identity was sent before, so that what an answer says of this sending says nothing of the earlier one. */
@@ -46,6 +46,8 @@ export type Sending = Readonly<{
   answered: () => void;
   /** An answer decided what became of it. */
   decided: () => void;
+  /** An answer told that nothing was done, and the identity is not held for the values. */
+  unused: () => void;
 }>;
 
 /** The requests of one kind that a tab keeps; a person who has more open has lost track of them anyway. */
@@ -75,8 +77,11 @@ type Held = OpenRequest & {
 };
 
 export class OpenRequests {
-  /** By kind, version and digest, the one sent last at the end. */
+  /** By kind, version, digest and identity, the one sent last at the end. */
   readonly #held = new Map<string, Held>();
+  /** Of each kind the panel that was mounted last: an earlier one is gone, and an answer that reaches it is seen by nobody. */
+  readonly #panels = new Map<OpenRequestKind, object>();
+  #isKept: boolean;
   readonly #storage: RequestStorage | null;
   readonly #now: () => Date;
   readonly #watchers = new Set<() => void>();
@@ -86,7 +91,24 @@ export class OpenRequests {
   constructor(storage: RequestStorage | null = null, now: () => Date = () => new Date()) {
     this.#storage = storage;
     this.#now = now;
+    this.#isKept = storage !== null;
     for (const kept of readKept(storage)) this.#held.set(keyOf(kept), { ...kept, sending: 0, answered: false });
+  }
+
+  /** Whether the last change could be written to the storage, so that the requests outlive a reload. */
+  isKept(): boolean {
+    return this.#isKept;
+  }
+
+  /** A panel tells that it is mounted, and tells it again with the same `panel` after it was hidden. */
+  show(kind: OpenRequestKind, panel: object): void {
+    this.#panels.set(kind, panel);
+  }
+
+  /** Tells later whether the panel that is mounted now is still the last one, and so still there to show an answer. */
+  stillShown(kind: OpenRequestKind): () => boolean {
+    const asked = this.#panels.get(kind);
+    return () => asked === this.#panels.get(kind);
   }
 
   /**
@@ -98,20 +120,21 @@ export class OpenRequests {
     draw: () => string,
     chosen?: string,
   ): Promise<Sending> {
+    const isStillShown = this.stillShown(kind);
     const digest = await digestOf(values);
     const { processId, version } = definition;
-    const key = keyOf({ kind, processId, version, digest });
-    const held = this.#held.get(key);
-    const id = chosen ?? held?.id ?? draw();
-    const same = held?.id === id ? held : undefined;
+    // Of several identities of these values, the one sent last is asked after.
+    const last = [...this.#held.values()].findLast((held) => held.kind === kind && held.processId === processId && held.version === version && held.digest === digest);
+    const id = chosen ?? last?.id ?? draw();
+    const key = keyOf({ kind, processId, version, digest, id });
+    const same = this.#held.get(key);
     this.#held.delete(key);
     this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false });
     this.#forgetOldest(kind);
     this.#changed();
     const end = (apply: (entry: Held) => void): void => {
       const entry = this.#held.get(key);
-      // A later request of the same values has another identity, and this answer says nothing of it.
-      if (entry?.id !== id) return;
+      if (entry === undefined) return;
       apply(entry);
       this.#changed();
     };
@@ -120,7 +143,9 @@ export class OpenRequests {
       sentBefore: same !== undefined,
       unanswered: () => { end((entry) => { entry.sending -= 1; }); },
       answered: () => { end((entry) => { entry.sending -= 1; entry.answered = true; }); },
-      decided: () => { end(() => { this.#held.delete(key); }); },
+      // What no panel shows stays open, so that the panel mounted next does not offer it as never sent.
+      decided: () => { end((entry) => { if (isStillShown()) this.#held.delete(key); else entry.sending -= 1; }); },
+      unused: () => { end(() => { this.#held.delete(key); }); },
     };
   }
 
@@ -139,7 +164,7 @@ export class OpenRequests {
 
   /** The requests of one kind and version that have been sent and are neither on their way nor decided, the oldest sent first. */
   open(kind: OpenRequestKind, definition: DeployedDefinitionVersion): readonly OpenRequest[] {
-    const asked = keyOf({ kind, processId: definition.processId, version: definition.version, digest: "" });
+    const asked = keyOf({ kind, processId: definition.processId, version: definition.version, digest: "", id: "" });
     let shown = this.#shown.get(asked);
     if (shown === undefined) {
       shown = [...this.#held.values()]
@@ -172,15 +197,17 @@ export class OpenRequests {
       .map(({ kind, processId, version, id, sentAt, digest }): OpenRequest => ({ kind, processId, version, id, sentAt, digest }));
     try {
       this.#storage?.setItem(storageKey, JSON.stringify(kept));
+      this.#isKept = this.#storage !== null;
     } catch {
       // Without storage the requests last as long as the page.
+      this.#isKept = false;
     }
     for (const changed of this.#watchers) changed();
   }
 }
 
-const keyOf = ({ kind, processId, version, digest }: Pick<OpenRequest, "kind" | "processId" | "version" | "digest">): string =>
-  JSON.stringify([kind, processId, version, digest]);
+const keyOf = ({ kind, processId, version, digest, id }: Pick<OpenRequest, "kind" | "processId" | "version" | "digest" | "id">): string =>
+  JSON.stringify([kind, processId, version, digest, id]);
 
 async function digestOf(values: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(values));

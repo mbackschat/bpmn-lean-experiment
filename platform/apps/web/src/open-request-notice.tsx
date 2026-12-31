@@ -12,17 +12,17 @@ import { useSpentPress } from "./use-spent-press.ts";
 const told = {
   [OpenRequestKind.Start]: {
     one: "start",
-    again: "Enter the same values and start again: that asks what became of it and gives no second instance.",
+    again: "Enter the same values and start again: that asks what became of it and gives no second instance. With other values it is a new start.",
     forget: "Forget it: a further start is a new one",
   },
   [OpenRequestKind.MessageStart]: {
     one: "publication",
-    again: "Enter the same business key and publish again: that asks what became of it and starts no second instance.",
+    again: "Enter the same business key and publish again: that asks what became of it and starts no second instance. With another business key it is a new publication.",
     forget: "Forget it: a further publication is a new one",
   },
   [OpenRequestKind.CorrelatedMessage]: {
     one: "Message",
-    again: "Choose the same Message, enter the same value and publish again: that asks what became of it and does not deliver it twice.",
+    again: "Choose the same Message, enter the same value and publish again: that asks what became of it and, as long as the engine keeps its answer to the command, does not deliver it twice. With another Message or value it is a new one.",
     forget: "Forget it: a further publication is a new one",
   },
 } as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; forget: string }>>;
@@ -34,16 +34,19 @@ const told = {
  * Forgetting one takes its button away and puts the next one under the pointer, where the second click of a double click would forget
  * that one too. So after one the others wait until the person says that another is to go.
  */
-export function OpenRequestNotice({ requests, kind, definition, afterwards }: Readonly<{
+export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten }: Readonly<{
   requests: OpenRequests;
   kind: OpenRequestKind;
   definition: DeployedDefinitionVersion;
   /** What the focus goes on to when no request is left: the first field of the panel's form. */
   afterwards: RefObject<HTMLElement | null>;
+  /** Told which identity the person gave up, which a field may still hold. */
+  onForgotten?: (id: string) => void;
 }>) {
   const open = useSyncExternalStore(requests.watch, () => requests.open(kind, definition), () => requests.open(kind, definition));
   const forgetting = useSpentPress();
   const waits = useId();
+  const entries = useId();
   const notice = useRef<HTMLDivElement>(null);
   const hasForgotten = useRef(false);
   useEffect(() => {
@@ -57,18 +60,21 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards }: Re
   const { one, again, forget } = told[kind];
   return (
     <div ref={notice} className={styles.notice} role="status" tabIndex={-1}>
-      {open.map(({ id, sentAt }) => (
-        <div key={id}>
-          <p>A {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time> got no answer that says what became of it. {again}</p>
-          <Button variant={ButtonVariant.Secondary} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true, "aria-describedby": waits } : {})} onPress={() => {
+      {open.map(({ id, sentAt, digest }, index) => (
+        <div key={`${digest}:${id}`}>
+          <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
+          <Button variant={ButtonVariant.Secondary} aria-describedby={forgetting.isSpentOn(kind) ? `${entries}${index} ${waits}` : `${entries}${index}`} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true } : {})} onPress={() => {
             if (forgetting.refuses(kind)) return;
             forgetting.spend(kind);
             hasForgotten.current = true;
             requests.drop(kind, definition, id);
+            onForgotten?.(id);
           }}>{forget}</Button>
         </div>
       ))}
-      <p>Only this tab remembers it, also over a reload. Once the tab is closed, and in another tab or browser, sending it again does it a second time.</p>
+      <p>{requests.isKept()
+        ? "Only this tab remembers it, also over a reload. Once the tab is closed, and in another tab or browser, sending it again does it a second time."
+        : "The browser did not let the page store it, so this page remembers it only until it is reloaded or closed. After that, and in another tab or browser, sending it again does it a second time."}</p>
       {forgetting.isSpentOn(kind) ? (
         <div>
           <p id={waits}>So that a double click forgets one only, the other “Forget it” buttons now wait: to forget a further one, select “Forget another” first.</p>

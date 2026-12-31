@@ -122,6 +122,16 @@ type PublicationTargetSnapshot = Readonly<{
   request: PutMessageStartPublicationRequest;
 }>;
 
+/** Refuses what `publish` refuses before it sends anything. */
+export function requireSendable(
+  publicationId: string,
+  definition: DeployedDefinitionVersion,
+  messageStart: PublicMessageStartCapability,
+  key: Readonly<{ businessKey?: string }>,
+): void {
+  snapshotTarget(publicationId, definition, messageStart, key);
+}
+
 function snapshotTarget(
   publicationId: string,
   definition: DeployedDefinitionVersion,
