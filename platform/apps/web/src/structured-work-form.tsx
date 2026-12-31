@@ -20,6 +20,7 @@ import type {
   StructuredFieldV1,
 } from "@bpmn-lean/platform-contracts";
 
+import { characters } from "./character-count.ts";
 import {
   ChangedValueNote,
   changedValueMessage,
@@ -619,6 +620,9 @@ function issueMessage(
 ): string {
   const { code, target } = issue;
   const field = target.kind === "field" ? form.taskDefinition.form.fields.find(({ key }) => key === target.key) : undefined;
+  if (issue.excessCharacters !== undefined) {
+    return `The new texts of this form are too long altogether, by about ${characters(issue.excessCharacters)}. Shorten the longest of them; what was stored before and you left as it is does not count.`;
+  }
   if (field !== undefined && code === FormValidationIssueCode.CurrentValueChanged) return changedValueMessage(field.label, changeOf(field.key), isRead);
   const isRange = code === FormValidationIssueCode.ValueOutOfRange;
   if (field?.kind === "integer" && (isRange || code === FormValidationIssueCode.WrongValueKind)) return `Enter a whole number from ${field.minimum} to ${field.maximum}.`;
@@ -658,6 +662,6 @@ function validationIssueMessage(code: FormValidationIssueCode): string {
     case FormValidationIssueCode.ValueTooLarge:
       return "The text is too long. Shorten it.";
     case FormValidationIssueCode.ComputedPatchTooLarge:
-      return "The new texts of this form are too long altogether. Shorten the longest of them; what was stored before and you left as it is does not count.";
+      return "The new texts of this form are too long altogether. Shorten the longest of them.";
   }
 }

@@ -1,4 +1,4 @@
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { CallerIdentifierTooLongError, PublicApiErrorCode, withinIdentifierLimit } from "@bpmn-lean/platform-contracts";
 import type { PublicApiErrorCode as PublicApiErrorCodeValue } from "@bpmn-lean/platform-contracts";
 
 export const deploymentMediaType = /^(?:application\/xml|text\/xml|application\/bpmn\+xml)(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]*=[ \t]*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\\r\n]|\\[\t -~])*"))*[ \t]*$/iu;
@@ -87,6 +87,7 @@ export function decodeStartId(rawSegment: string): string {
     throw invalidRequest("The start identity is malformed.");
   }
   requireWellFormedNonempty(startId, "startId");
+  requireCallerIdentifier(startId, "startId");
   return startId;
 }
 
@@ -210,6 +211,15 @@ function decodeQueryComponent(value: string): string {
     return decodeURIComponent(value.replaceAll("+", " "));
   } catch {
     throw invalidRequest("The deployment query is malformed.");
+  }
+}
+
+/** Refuses an identifier of the caller's that is over the limit, with the limit named. */
+export function requireCallerIdentifier(value: string, name: string): void {
+  try {
+    withinIdentifierLimit(value, name);
+  } catch (error: unknown) {
+    throw error instanceof CallerIdentifierTooLongError ? invalidRequest(error.message) : error;
   }
 }
 

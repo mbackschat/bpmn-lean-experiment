@@ -234,6 +234,7 @@ export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUnta
 export {
   engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
+export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {
   EngineOpenWorkStatus,
   EngineWorkDetailStatus,

@@ -342,8 +342,10 @@ private theorem spelledStart_apart (commandId : String) (deploymentId : Nat) (st
   rw [spelled, lead, String.append_assoc] at same
   exact length_no_letter (letter := 's') (letters := ['h', 'a', '2', '5', '6', ':']) (by decide +kernel) (by decide +kernel) same
 
-/-- **What a started instance's identity promises**: two starts share one only if one text spells what started both, each
-part after its length, or if their two texts are both too long to be spelled out and collide under SHA-256. -/
+/-- **What a started instance's identity promises**: two starts share one only if their spelled texts are equal, or if both
+texts are too long to be spelled out and collide under SHA-256. It speaks of texts alone: that a text determines the command,
+the deployment, the start Event and the thrower it spells is not proved, nor that `sha256` is SHA-256, for which the published
+vectors speak, nor anything of the names of Timer starts (`timer:`) and of called instances (`call:`). -/
 theorem derived_apart {commandId commandId' : String} {deploymentId deploymentId' : Nat} {startEvent startEvent' : String}
     {emitter emitter' : Option OccurrenceRef}
     (same : derivedStart commandId deploymentId startEvent emitter = derivedStart commandId' deploymentId' startEvent' emitter') :

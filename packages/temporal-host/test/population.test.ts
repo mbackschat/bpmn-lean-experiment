@@ -517,7 +517,7 @@ function refusingAfter(commits: number) {
       taken: (workflowId: string) => chains.has(workflowId),
       get: (workflowId: string) => chains.get(workflowId),
       set: (workflowId: string, chain: PopulationChain<Program, State>) => {
-        if (stored >= commits) return "host.capacity.state";
+        if (stored >= commits) return { kind: "failed" as const, failure: binding.populationPort.capacityFailure("host.capacity.state") };
         stored += 1;
         chains.set(workflowId, chain);
         return null;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  charactersToShorten,
   engineValueMaximumBytes,
   FormValidationIssueCode,
   textFieldRoom,
@@ -44,21 +45,23 @@ export type StructuredFormComputationResult =
 
 const bindingByteLimit = 20_480;
 const requestCandidateByteLimit = 131_072;
-/** What the engine counts of a completion beside its values and its task: the action's identifier and the names of the members. */
+/** At least what the engine counts of a completion beside its values, its task and its identifier: the names of the members. */
 const commandByteReserve = 1_024;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 /**
  * The sole server authority for Product 2 action selection, field validation,
  * default/current resolution, multiple-choice normalization, and patch bounds. A request that names what it was shown
- * was compared with `currentFields` before ({@link changedSinceShown}).
+ * was compared with `currentFields` before ({@link changedSinceShown}). `actionId` is what the engine is sent it under.
  */
 export function computeStructuredFormCompletion(
   taskDefinition: HumanTaskDefinitionV1,
   currentFields: readonly PublicStructuredFormFieldValueV1[],
   request: StructuredWorkCompletionRequestV1,
+  actionId: string,
 ): StructuredFormComputationResult {
-  return completionOf(taskDefinition, currentFields, request, null);
+  const room = workCompletionPatchByteLimit - commandByteReserve - [request.taskId, actionId].reduce((sum, part) => sum + workCompletionCanonicalJsonByteLength(part), 0);
+  return completionOf(taskDefinition, currentFields, request, { room });
 }
 
 /**
@@ -75,22 +78,24 @@ export function repeatsStructuredCompletion(
   const sent = projectStructuredCurrentFieldValues(taskDefinition,
     submittedValues.filter(({ key }) => fieldKeys.has(key) && !kept.has(key)).map(({ key, value }) => ({ name: key, value })));
   if (sent === null) return false;
-  const computation = completionOf(taskDefinition, sent, request, kept);
+  const computation = completionOf(taskDefinition, sent, request, { kept });
   // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
   return computation.kind === "accepted" && JSON.stringify(computation.submittedValues) === JSON.stringify(submittedValues) &&
     JSON.stringify(computation.submittedKeys) === JSON.stringify(submittedKeys);
 }
 
 /**
- * The completion `request` asks for. `keptBefore` are the fields that an accepted completion kept, which `request` repeats,
- * and `null` for a first one: only that decides what is kept, since a repeat sees what was sent and not what was stored.
+ * The completion `request` asks for: a first one within the `room` that the engine leaves its values, or the repeat of an
+ * accepted one, which `kept` those fields. Only the first decides what is kept, since a repeat sees what was sent and not what
+ * was stored, and only the first is judged by the room, since an earlier version accepted more.
  */
 function completionOf(
   taskDefinition: HumanTaskDefinitionV1,
   currentFields: readonly PublicStructuredFormFieldValueV1[],
   request: StructuredWorkCompletionRequestV1,
-  keptBefore: ReadonlySet<string> | null,
+  as: Readonly<{ room: number }> | Readonly<{ kept: ReadonlySet<string> }>,
 ): StructuredFormComputationResult {
+  const keptBefore = "kept" in as ? as.kept : null;
   const action = taskDefinition.form.actions.find(
     ({ id }) => id === request.resolutionActionId,
   );
@@ -137,8 +142,10 @@ function completionOf(
     // Whoever names what they were shown answers for a stored value without repeating it, as a form does that shows it.
     const isShown = request.shownVersions !== undefined && hasStoredValue(field, current);
     if (!supplied && !isShown && field.requiredForActions.includes(action.id)) {
+      // A proposed value and the same value stored have one version, so the one shown may have been stored and is gone since.
+      const mayBeGone = request.shownVersions !== undefined && current.kind === "absent" && field.defaultValue !== null;
       issues.push(issue(
-        FormValidationIssueCode.RequiredFieldMissing,
+        mayBeGone ? FormValidationIssueCode.CurrentValueChanged : FormValidationIssueCode.RequiredFieldMissing,
         { kind: "field", key: field.key },
       ));
       continue;
@@ -180,14 +187,14 @@ function completionOf(
     value: { kind: "string", value: action.resolutionValue },
   });
   submittedValues.sort((left, right) => compareScalarStrings(left.key, right.key));
-  if (keptBefore === null) {
-    keepLongest(submittedValues, unchanged, workCompletionPatchByteLimit - commandByteReserve - workCompletionCanonicalJsonByteLength(request.taskId));
-  }
-  if (exceedsCanonicalCeiling(submittedValues, request)) {
-    return rejected([issue(
-      FormValidationIssueCode.ComputedPatchTooLarge,
-      { kind: "form" },
-    )]);
+  const room = "room" in as ? as.room : workCompletionPatchByteLimit;
+  if ("room" in as) keepLongest(submittedValues, unchanged, room);
+  if (exceedsCanonicalCeiling(submittedValues, request) || workCompletionCanonicalJsonByteLength(submittedValues) > room) {
+    return rejected([{
+      code: FormValidationIssueCode.ComputedPatchTooLarge,
+      target: { kind: "form" },
+      excessCharacters: excessOf(submittedValues.filter(({ key }) => key !== taskDefinition.form.resolutionVariable), workCompletionCanonicalJsonByteLength(submittedValues) - room),
+    }]);
   }
   return {
     kind: "accepted",
@@ -214,6 +221,13 @@ function keepLongest(submittedValues: ComputedWorkSubmittedBinding[], unchanged:
     submittedValues[index] = { key: submittedValues[index]!.key, value: kept };
     bytes -= saved;
   }
+}
+
+/** How many characters the texts of `values` have to lose, each what it is over its own limit and all of them `over` bytes. */
+function excessOf(values: readonly ComputedWorkSubmittedBinding[], over: number): number {
+  const texts = values.flatMap(({ value }) => value.kind === "string" ? [value] : []);
+  const alone = texts.reduce((sum, text) => sum + charactersToShorten([text.value], workCompletionCanonicalJsonByteLength(text) - engineValueMaximumBytes), 0);
+  return Math.max(1, alone, charactersToShorten(texts.map(({ value }) => value), over));
 }
 
 /** Whether `request` gives `field` the very value it says the form showed there. */

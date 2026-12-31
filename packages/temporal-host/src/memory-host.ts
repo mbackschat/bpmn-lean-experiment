@@ -506,11 +506,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry,
         };
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
-        if (!judged.committed) return judged.code;
+        if (!judged.committed) return { kind: "failed", failure: this.populationPort.capacityFailure(judged.code) };
         this.#chains.set(workflowId, chain);
         this.#startedMs.set(workflowId, this.now());
         this.#commit(chain, judged);
-        return null;
+        return judged.answer;
       },
       refused: (workflowId, deploymentId, program, origin, input) =>
         derivedRefusal(this.#frame(this.#chains.get(workflowId) ?? made(deploymentId, program)), origin, input),

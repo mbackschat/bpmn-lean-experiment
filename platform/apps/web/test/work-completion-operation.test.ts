@@ -109,6 +109,15 @@ for (const code of WorkApiErrorCodes) {
   }
 }
 
+test("entries of a form that no request can carry are told by how many characters they are too long", async () => {
+  const { settle } = answering(errorAnswer(413, "payloadTooLarge"));
+  const form = { schemaVersion: "bpmn-lean-structured-task-form/v1", valueVersions: [] };
+  const fields = Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`text${String(index)}`, "a".repeat(8_192)]));
+  const { view } = await settle(createRetainedCompletionOperation({ ...detail, form } as unknown as PublicTaskDetail, { resolutionActionId: "done", fields }, () => "action"));
+  assert.ok(view.kind === "notAccepted");
+  assert.match(view.message, /too long altogether, by about 73,9[0-9][0-9] characters\. Nothing was sent: shorten your longest texts/u);
+});
+
 const stopped = { status: 422, body: { error: { code: "formValidationFailed", message: "changed", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "approved" } }] } } } as const;
 
 test("a repeat of a submission that never arrived is released where a value was changed meanwhile, and says that the first one may still come", async () => {

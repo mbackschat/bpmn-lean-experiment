@@ -154,13 +154,15 @@ export function decodeWorkApiErrorResponse(value: unknown): WorkApiErrorResponse
   const issues = issuesValue.map((issueValue, index) => {
     const label = `Work form validation error.issues[${index}]`;
     requireObject(issueValue, label);
-    requireExactKeys(issueValue, label, ["code", "target"]);
     const code = decodeFormValidationIssueCode(readOwn(issueValue, "code"), label);
+    const isTooLarge = code === FormValidationIssueCode.ComputedPatchTooLarge;
+    requireExactKeys(issueValue, label, isTooLarge ? ["code", "excessCharacters", "target"] : ["code", "target"]);
     const target = decodeValidationTarget(readOwn(issueValue, "target"), `${label}.target`);
     requireIssueTarget(code, target, label);
     return {
       code,
       target,
+      ...(isTooLarge ? { excessCharacters: requirePositiveSafeInteger(readOwn(issueValue, "excessCharacters"), `${label}.excessCharacters`) } : {}),
     };
   });
   const [first, ...rest] = issues;

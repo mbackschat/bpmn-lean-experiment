@@ -18,6 +18,7 @@ import {
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
+import { commandIdentifierRefusal } from "./command-identifier.js";
 import type { EngineMessageChannel, EngineStartCapability } from "./definition-capabilities.js";
 import { compileStoredProgram, engineDeploymentScope, runnableProgram, type EngineDeploymentScope } from "./definition-deployment.js";
 import { atVersion, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
@@ -210,6 +211,8 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
 }
 
 async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | Refusal> {
+  const tooLong = commandIdentifierRefusal(snapshot.commandId);
+  if (tooLong !== null) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: tooLong };
   const read = await compileStoredProgram({ ...snapshot, host });
   if (!("program" in read)) {
     return {

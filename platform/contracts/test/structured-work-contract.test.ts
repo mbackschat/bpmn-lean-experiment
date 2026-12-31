@@ -238,7 +238,12 @@ test("decodes only the issue-first form validation error envelope", () => {
   assert.throws(() => decodeWorkApiErrorResponse({
     error: {
       ...response.error,
-      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" } }],
+      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" }, excessCharacters: 1 }],
     },
   }), /does not match its issue code/u);
+  const tooLarge = { code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 12 };
+  const withIssue = (issue: unknown) => ({ error: { ...response.error, issues: [issue] } });
+  assert.deepEqual(decodeWorkApiErrorResponse(withIssue(tooLarge)), withIssue(tooLarge));
+  for (const issue of [{ code: tooLarge.code, target: tooLarge.target }, { ...tooLarge, excessCharacters: 0 }, { ...tooLarge, excessCharacters: "12" },
+    { ...response.error.issues[0], excessCharacters: 12 }]) assert.throws(() => decodeWorkApiErrorResponse(withIssue(issue)), /excessCharacters|exactly its public fields/u);
 });

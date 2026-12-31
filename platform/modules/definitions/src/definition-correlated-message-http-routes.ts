@@ -1,4 +1,5 @@
 import {
+  CallerIdentifierTooLongError,
   CorrelatedMessageApiErrorCodes,
   decodePutDefinitionCorrelatedMessagePublicationRequest,
   matchDefinitionCorrelatedMessagePublicationPath,
@@ -58,7 +59,7 @@ export class DefinitionCorrelatedMessageHttpRoutes {
         return errorResponse(
           400,
           PublicApiErrorCode.InvalidRequest,
-          "The correlated Message route identity is malformed.",
+          error instanceof CallerIdentifierTooLongError ? error.message : "The correlated Message route identity is malformed.",
         );
       }
       throw error;

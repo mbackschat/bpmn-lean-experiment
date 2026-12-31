@@ -1,6 +1,7 @@
 import {
   decodePublicProcessInstanceIdentity,
   decodePublicFormValue,
+  decodeValueVersions,
   decodePublicWorkTaskId,
   decodeWorkAuditEvent,
   decodeWorkClaimResult,
@@ -124,6 +125,7 @@ function snapshotStructuredCompletion(
   requireExactKeys(completion, "structured completion", [
     "catalogIdentity",
     "resolutionActionId",
+    ...(completion.shownVersions === undefined ? [] : ["shownVersions"]),
     "submittedKeys",
     "submittedValues",
   ]);
@@ -173,6 +175,7 @@ function snapshotStructuredCompletion(
       completion.resolutionActionId,
       "structured completion resolutionActionId",
     ),
+    ...(completion.shownVersions === undefined ? {} : { shownVersions: decodeValueVersions(completion.shownVersions, null, "structured completion shownVersions") }),
     submittedKeys: snapshotSubmittedKeys(completion.submittedKeys, submittedValues),
     submittedValues,
   };

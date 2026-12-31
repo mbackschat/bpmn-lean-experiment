@@ -49,7 +49,7 @@ The repository remains pre-release. A new shared `database-schema-epoch.ts` owne
 
 ## Public contract
 
-The global public identity is `publicationId`, a caller-owned nonempty well-formed Unicode value encoded as one URI segment. The body is closed and repeats the complete immutable target so retry comparison does not depend on a mutable route context:
+The global public identity is `publicationId`, a caller-owned nonempty well-formed Unicode value encoded as one URI segment, of at most 1,024 UTF-8 bytes in a `PUT`. The body is closed and repeats the complete immutable target so retry comparison does not depend on a mutable route context:
 
 ```ts
 type PublicOperationMessageChannel = Readonly<{

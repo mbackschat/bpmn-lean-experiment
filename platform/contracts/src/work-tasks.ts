@@ -42,7 +42,7 @@ export {
   workCompletionPatchByteLimit,
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";
-export { workCompletionCanonicalJsonByteLength } from "./work-completion-canonical-json.js";
+export { charactersToShorten, workCompletionCanonicalJsonByteLength } from "./work-completion-canonical-json.js";
 export {
   FormValidationIssueCode,
   structuredTaskFormSchemaVersion,

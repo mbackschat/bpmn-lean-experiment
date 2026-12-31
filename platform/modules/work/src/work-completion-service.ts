@@ -98,6 +98,7 @@ export class WorkCompletionService {
         form.taskDefinition,
         form.fields,
         request,
+        actionId,
       );
       if (computation.kind === "formValidationFailed") return computation;
       binding = {
@@ -108,6 +109,7 @@ export class WorkCompletionService {
         structuredCompletion: {
           catalogIdentity: form.catalogIdentity,
           resolutionActionId: computation.resolutionActionId,
+          ...(request.shownVersions === undefined ? {} : { shownVersions: request.shownVersions }),
           submittedKeys: computation.submittedKeys,
           submittedValues: computation.submittedValues,
         },

@@ -31,6 +31,7 @@ import {
 import {
   HttpRequestFailure,
   readBoundedBody,
+  requireCallerIdentifier,
   requireEmptyRequestBody,
 } from "./http-request.js";
 import type {
@@ -139,6 +140,7 @@ export class MessageStartPublicationHttpRoutes {
     url: URL,
   ): Promise<Response> {
     requireNoQuery(request, url);
+    requireCallerIdentifier(publicationId, "publicationId");
     const input = await readPublicationRequest(request);
     const result = await this.#publications.put(publicationId, input);
     return jsonResponse(

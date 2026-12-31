@@ -63,13 +63,14 @@ export interface PopulationChain<P, S> {
 /**
  * Where the chains live. `set` is called only for a population input, a delivery or a start, which committed `state`
  * under the chain's input identifier `commandId`; a chain's own inputs are its holder's, reported through `committed`.
- * It answers the host's capacity refusal of the candidate, which leaves the chain as it was, or `null` once stored.
+ * It answers as the holder judged the candidate: with the answer it recorded, or with a refusal, which leaves the chain as
+ * it was. `null` is the answer of a holder that stores without judging.
  */
 export interface PopulationChains<P, S> {
   /** Whether a start used the Workflow ID, one that committed nothing or belongs to no population included. */
   taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
-  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): string | null;
+  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): ReachOutcome | null;
   /** The answer of an `input` of `origin` to the Workflow ID over a bound of the holder, which the kernel then never sees; `null` for none. */
   refused(workflowId: string, deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
   /** Notes that a population start of the Workflow ID committed nothing, which uses the ID all the same. */
@@ -363,10 +364,10 @@ export class MemoryPopulation<P, S, M> {
       case "failed":
         return outcome;
       case "committed": {
-        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
-        if (refused !== null) return { kind: "failed", failure: this.port.capacityFailure(refused) };
+        const judged = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
+        if (judged?.kind === "failed") return judged;
         this.settle(workflowId, deploymentId, program, outcome.state);
-        return { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
+        return judged ?? { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
       }
     }
   }

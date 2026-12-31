@@ -39,7 +39,8 @@ Interpretation M8 (2026-11-11; cold interpretation review approved with required
 ### Names of started instances
 
 - The text that spells what started an instance is its name while it has at most 255 UTF-8 bytes, else the name is `start:sha256:<SHA-256 of the whole text>:<len>:<deploymentId>`, at most 97 bytes ([`Population.derivedInstanceId`](../../../Kernel/Population/InstanceNames.lean)). The text of a start that a throw reached holds the thrower's name, so without the digest every instance of a chain, each starting the next, would have a longer name than the one before, and the chain would end at the identity bound.
-- A name is a function of its text alone, so a retried command finds the instance it started. Two texts share a name only where they are equal or where both are longer than 255 bytes and collide under SHA-256 ([`Laws.Population.derived_apart`](../../../Kernel/Laws/Population.lean)).
+- A name is a function of its text alone, so a retried command finds the instance it started. Two texts share a name only where they are equal or where both are longer than 255 bytes and collide under SHA-256 ([`Laws.Population.derived_apart`](../../../Kernel/Laws/Population.lean)). That a text determines the parts it spells is not proved.
+- A name of the second form no longer shows what started the instance, and the instance's state does not hold it elsewhere. In a chain of instances that each start the next, only the first names are spelled out.
 - A Timer start's name, whose text holds no other instance's name, and a called instance's (`State.calledInstanceId`) are always spelled out, so nested Calls can still reach the identity bound.
 
 ### Timer starts

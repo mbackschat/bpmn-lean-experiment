@@ -11,6 +11,7 @@
  */
 import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
+import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineFailedSignal, type EngineFailedSignal } from "./failed-signals.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
@@ -233,6 +234,8 @@ export async function releaseEngineHold(request: EngineHoldReleaseRequest, sendB
   if (!Number.isSafeInteger(hold.number) || hold.number < 1) throw new RangeError("hold.number must be a positive safe integer");
   const unknown = { kind: "processUnknown", commandId, processInstanceId } as const;
   if (workflowId !== engineProcessWorkflowId(host.population.population, processInstanceId)) return unknown;
+  const refusal = commandIdentifierRefusal(commandId);
+  if (refusal !== null) return { kind: "refused", commandId, code: refusal.code };
   let answer;
   try {
     answer = await host.processes.release(workflowId, { life, number: hold.number, occurrence, commandId }, sendBeforeEpochMs);

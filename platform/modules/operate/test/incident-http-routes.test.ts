@@ -604,3 +604,16 @@ async function assertError(
 ): Promise<void> {
   assert.deepEqual(await response?.json(), { error: { code, message } });
 }
+
+test("an action is taken under an actionId of 1,024 bytes, and refused under a longer one with a sentence before anything is asked", async () => {
+  const calls = counters();
+  const routes = createRoutes({ calls });
+  const longest = "a".repeat(1_024);
+  const refused = await routes.handle(actionRequest(`${longest}a`, retry));
+  assert.equal(refused?.status, 400);
+  await assertError(refused, "invalidRequest",
+    "The actionId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one.");
+  assert.deepEqual([calls.outbox, calls.mutations.length], [0, 0]);
+  await routes.handle(actionRequest(longest, retry));
+  assert.equal(calls.mutations.length, 1);
+});
