@@ -24,6 +24,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
   const planned = useSpentPress();
+  const [isStoredOnly, setStoredOnly] = useState(false);
 
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
   const loadOccurrences = useCallback(async (from: string | null) => {
@@ -84,11 +85,13 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     try {
       replace(await api.create(definition, scheduleId, { dueAt }));
       planned.spend(dueAt);
+      setStoredOnly(false);
       setScheduleId(globalThis.crypto.randomUUID());
     } catch (cause: unknown) {
       if (await tellFailure(cause, scheduleId)) {
         // It is stored, so the date is planned: a further press would only replace what was just told.
         planned.spend(dueAt);
+        setStoredOnly(true);
         setScheduleId(globalThis.crypto.randomUUID());
       }
     } finally {
@@ -136,6 +139,8 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     listError, scheduleId, setScheduleId, page, pageFrom,
     /** Whether the chosen date has just been planned, so that its button takes no press. */
     isPlanned: page !== null && page.selected !== null && planned.isSpentOn(page.selected),
+    /** Whether the plan of that date is stored without standing in the engine. */
+    isStoredOnly,
     select: (dueAt: string) => {
       if (dueAt !== page?.selected) planned.again();
       setPage((current) => current === null ? current : { ...current, selected: dueAt });

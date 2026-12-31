@@ -121,3 +121,17 @@ test("a press after a planned start was made sends nothing, until another date i
   assert.deepEqual(planned, [one, two, two]);
   page.leave();
 });
+
+test("a plan that is stored without standing in the engine is not told as created", async () => {
+  const notInForce = async (): Promise<never> => { throw new DefinitionApiError(409, PublicApiErrorCode.ScheduleNotInForce, "It is stored, but not confirmed."); };
+  const stored = await opened({ create: notInForce, get: async () => entry("evening", DefinitionScheduleStatus.Unconfirmed) });
+  await stored.result.create();
+  await stored.settle();
+  assert.deepEqual([stored.result.isPlanned, stored.result.isStoredOnly], [true, true]);
+  stored.leave();
+  const created = await opened({ create: async (_definition: unknown, scheduleId: string) => entry(scheduleId, DefinitionScheduleStatus.Scheduled) });
+  await created.result.create();
+  await created.settle();
+  assert.deepEqual([created.result.isPlanned, created.result.isStoredOnly], [true, false]);
+  created.leave();
+});
