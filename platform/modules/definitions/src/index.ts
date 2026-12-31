@@ -74,6 +74,7 @@ export {
 } from "./definition-correlated-message-http-routes.js";
 export {
   ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstanceRefusedError,
   ConfirmedProcessInstanceState,
   ConfirmedProcessInstanceStoredValueError,
 } from "./confirmed-process-instance-contracts.js";

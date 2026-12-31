@@ -56,7 +56,9 @@ export class MessageStartPublicationApiClient {
     switch (response.status) {
       case 200:
       case 201:
-      case 202: {
+      case 202:
+      case 422: {
+        if (response.status === 422 && !await tellsPublication(response)) return await this.#throwApiError(response);
         const publication = await readPublication(response);
         requirePublicationIdentity(publication, expected);
         requirePutStatus(response.status, publication.status);
@@ -164,6 +166,12 @@ async function readPublication(response: Response): Promise<MessageStartPublicat
   );
 }
 
+/** Whether a 422 answers with a refused publication, and not with an error whose request stored nothing. */
+async function tellsPublication(response: Response): Promise<boolean> {
+  const body = await readJson(response.clone());
+  return typeof body === "object" && body !== null && Object.hasOwn(body, "publicationId");
+}
+
 async function readJson(response: Response): Promise<unknown> {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
@@ -210,7 +218,7 @@ function requirePublicationIdentity(
 }
 
 function requirePutStatus(
-  httpStatus: 200 | 201 | 202,
+  httpStatus: 200 | 201 | 202 | 422,
   publicationStatus: MessageStartPublication["status"],
 ): void {
   switch (httpStatus) {
@@ -222,8 +230,15 @@ function requirePutStatus(
         );
       }
       return;
+    case 422:
+      if (publicationStatus !== MessageStartPublicationStatus.Refused) {
+        throw new DefinitionProtocolError(
+          "Message Start publication HTTP status does not match its public status",
+        );
+      }
+      return;
     case 202:
-      if (publicationStatus === MessageStartPublicationStatus.Accepted) {
+      if (publicationStatus === MessageStartPublicationStatus.Accepted || publicationStatus === MessageStartPublicationStatus.Refused) {
         throw new DefinitionProtocolError(
           "Message Start publication HTTP status does not match its public status",
         );

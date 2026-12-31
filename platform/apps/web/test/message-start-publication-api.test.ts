@@ -325,6 +325,12 @@ test("accepts the documented public lifecycle and HTTP status combinations", asy
       status: MessageStartPublicationStatus.Indeterminate,
       instance: null,
     }],
+    [422, {
+      ...accepted,
+      status: MessageStartPublicationStatus.Refused,
+      instance: null,
+      refusal: { outcome: "rejected", code: "host.capacity.pendingTimers", reason: "tooManyTimers" },
+    }],
   ] as const;
 
   for (const [status, publication] of publications) {

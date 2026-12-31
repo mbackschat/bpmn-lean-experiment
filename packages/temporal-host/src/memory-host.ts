@@ -161,6 +161,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
    * the population made and nothing committed: its Workflow ID stays taken, as a closed Run holds it.
    */
   readonly #unstarted = new Map<string, Chain<P, S>["memo"]>();
+  /** The answer to each start of a caller that committed nothing. */
+  readonly #refusedStarts = new Map<string, CommandResult>();
   /** When each Workflow ID was first used, in that order, by the host clock. */
   readonly #startedMs = new Map<string, number>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
@@ -179,6 +181,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async start(request: StartRequest): Promise<CommandResult> {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
+    const answer = this.#started(request);
+    if (answer.outcome !== "committed") this.#refusedStarts.set(request.workflowId, answer);
+    return answer;
+  }
+
+  #started(request: StartRequest): CommandResult {
     this.#startedMs.set(request.workflowId, this.now());
     const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
     if ("refused" in received) {
@@ -397,6 +405,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   #runs(workflowId: string): boolean {
     const chain = this.#chains.get(workflowId);
     return chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0);
+  }
+
+  async startVerdict(workflowId: string): Promise<CommandResult | null> {
+    return this.#refusedStarts.get(workflowId) ?? null;
   }
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {

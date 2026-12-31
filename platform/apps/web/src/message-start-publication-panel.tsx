@@ -11,6 +11,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
+import { refusedStartMessage } from "./start-refusal.ts";
 import styles from "./message-start-publication-panel.module.css";
 
 export type MessageStartPublicationPanelProps = Readonly<{
@@ -33,6 +34,14 @@ export function MessageStartPublicationPanel({
   const [busy, setBusy] = useState<"publish" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  function show(answer: MessageStartPublication): void {
+    setPublication(answer);
+    // Its ID is used up, and the form that is shown again needs another.
+    if (answer.status === MessageStartPublicationStatus.Refused) setPublicationId(globalThis.crypto.randomUUID());
+  }
+
+  const isOpen = publication === null || publication.status === MessageStartPublicationStatus.Refused;
+
   async function publish(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (selectedCapability === undefined) {
@@ -40,8 +49,9 @@ export function MessageStartPublicationPanel({
     }
     setBusy("publish");
     setError(null);
+    setPublication(null);
     try {
-      setPublication(await api.publish(
+      show(await api.publish(
         publicationId,
         definition,
         selectedCapability,
@@ -61,7 +71,7 @@ export function MessageStartPublicationPanel({
     setBusy("refresh");
     setError(null);
     try {
-      setPublication(await api.get(
+      show(await api.get(
         publication.publicationId,
         definition,
         selectedCapability,
@@ -83,7 +93,7 @@ export function MessageStartPublicationPanel({
             One publication remains bound to {definition.processId}, version {definition.version}.
           </p>
         </div>
-        {publication === null ? null : (
+        {isOpen ? null : (
           <Button
             variant={ButtonVariant.Secondary}
             isPending={busy !== null}
@@ -111,7 +121,7 @@ export function MessageStartPublicationPanel({
             Publication is unavailable because this version publishes multiple Message Start capabilities.
           </p>
         ) : null
-      ) : publication === null ? (
+      ) : isOpen ? (
         <form
           className={styles.form}
           onSubmit={(event) => { void publish(event); }}
@@ -219,6 +229,15 @@ function PublicationResult({
           <strong>Delivery indeterminate</strong>
           <code>{publication.publicationId}</code>
           <p>No retained host execution establishes acceptance. No Process instance is published.</p>
+        </div>
+      );
+    case MessageStartPublicationStatus.Refused:
+      return (
+        <div className={`${styles.result} ${styles.indeterminate}`} aria-live="polite">
+          <strong>Process instance not started</strong>
+          <code>{publication.publicationId}</code>
+          {publication.refusal?.code == null ? null : <code>{publication.refusal.code}</code>}
+          <p>{refusedStartMessage(publication.refusal, "businessKey")}</p>
         </div>
       );
     default:

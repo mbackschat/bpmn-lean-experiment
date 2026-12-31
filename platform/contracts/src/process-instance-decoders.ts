@@ -15,6 +15,13 @@ import type {
   RejectedProcessInstanceStartResult,
   StartedProcessInstanceResult,
 } from "./process-instances.js";
+import { decodeEngineRefusal } from "./engine-refusals.js";
+import type { EngineRefusal } from "./engine-refusals.js";
+
+/** Why the engine refused a start, `null` where nobody knows it any more. */
+export function decodeStartRefusal(value: unknown): EngineRefusal | null {
+  return value === null ? null : decodeEngineRefusal(value, "refusal");
+}
 
 /** Decodes one closed start response and rejects private fields at every level. */
 export function decodeProcessInstanceStartResult(
@@ -27,9 +34,16 @@ export function decodeProcessInstanceStartResult(
       return decodeStartedResult(value);
     case ProcessInstanceStartStatus.Rejected:
       return decodeRejectedResult(value);
+    case ProcessInstanceStartStatus.Refused:
+      requireExactKeys(value, "process instance start result", ["definition", "refusal", "status"]);
+      return {
+        status: ProcessInstanceStartStatus.Refused,
+        definition: decodeDeployedDefinitionVersion(readOwn(value, "definition"), "definition"),
+        refusal: decodeStartRefusal(readOwn(value, "refusal")),
+      };
     default:
       throw new TypeError(
-        "process instance start result.status must be started or rejected",
+        "process instance start result.status must be started, rejected or refused",
       );
   }
 }

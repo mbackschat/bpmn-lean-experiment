@@ -224,7 +224,7 @@ function answeringAs(processes: EngineHost["processes"]): EngineHost["processes"
     start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
     taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id),
-    publication: (...given) => processes.publication(...given), describe: (id) => processes.describe(id), failing: (taskQueue) => processes.failing(taskQueue), instancesSince: (...given) => processes.instancesSince(...given), retentionMs: () => processes.retentionMs(),
+    publication: (...given) => processes.publication(...given), describe: (id) => processes.describe(id), failing: (taskQueue) => processes.failing(taskQueue), instancesSince: (...given) => processes.instancesSince(...given), startVerdict: (workflowId) => processes.startVerdict(workflowId), retentionMs: () => processes.retentionMs(),
   };
 }
 

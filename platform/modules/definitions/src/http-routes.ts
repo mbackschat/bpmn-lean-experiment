@@ -530,6 +530,7 @@ export class DefinitionHttpRoutes {
       case DefinitionVersionStartStatus.Started:
         return jsonResponse(result.created ? 201 : 200, toPublicStartResult(result));
       case DefinitionVersionStartStatus.Rejected:
+      case DefinitionVersionStartStatus.Refused:
         return jsonResponse(422, toPublicStartResult(result));
       case DefinitionVersionStartStatus.NotFound:
         return errorResponse(
@@ -693,6 +694,8 @@ function toPublicStartResult(
         definition: toPublicDefinition(result.definition),
         failure: { ...result.failure },
       };
+    case DefinitionVersionStartStatus.Refused:
+      return { status: ProcessInstanceStartStatus.Refused, definition: toPublicDefinition(result.definition), refusal: result.refusal };
     default:
       return assertNever(result);
   }

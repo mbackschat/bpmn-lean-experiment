@@ -94,6 +94,7 @@ function silenceable() {
   let waitMs: number | undefined;
   let nowMs = 0;
   let pages = 0;
+  let forgotten = false;
   const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
     get: (target, name) => {
       const value: unknown = Reflect.get(target, name);
@@ -104,6 +105,7 @@ function silenceable() {
           pages += 1;
           return Reflect.apply(value, target, [given[0], given[1], 1]);
         }
+        if (forgotten && name === "describe") return Promise.resolve(null);
         if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
         unanswered += 1;
         return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
@@ -137,6 +139,8 @@ function silenceable() {
       silent = null;
     },
     unanswered: () => unanswered,
+    /** From now on the engine has no Workflow of any instance, as after the retention period of ended ones. */
+    forget: () => { forgotten = true; },
   };
 }
 

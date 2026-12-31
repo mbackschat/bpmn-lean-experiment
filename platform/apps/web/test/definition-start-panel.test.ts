@@ -84,3 +84,8 @@ test("retains the exact Alpha input and does not offer generic edits for that pr
   assert.match(html, /contract, invoice, receipt/u);
   assert.doesNotMatch(html, /Add input/u);
 });
+
+test("a start that the engine refused is told with the engine's code, what to do and that nothing runs", () => {
+  const html = renderToStaticMarkup(createElement(module.StartResult, { result: { status: "refused", definition, refusal: { outcome: "rolledBack", code: "multiInstance.negativeCount" } } }));
+  assert.match(html, /Process instance not started.*GenericProcess, version 1.*<code>multiInstance\.negativeCount<\/code>.*Nothing was started, and nothing runs\./u);
+});

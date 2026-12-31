@@ -23,7 +23,7 @@ import type {
   MessageStartPublicationBase,
   PutMessageStartPublicationRequest,
 } from "./message-start-publications.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity, decodeStartRefusal } from "./process-instance-decoders.js";
 
 /** Decodes the closed exact-target Message Start publication request. */
 export function decodePutMessageStartPublicationRequest(
@@ -67,6 +67,7 @@ export function decodeMessageStartPublication(
     "instance",
     "messageStart",
     "publicationId",
+    ...(readOwn(value, "status") === MessageStartPublicationStatus.Refused ? ["refusal"] : []),
     "status",
   ]);
   const base = decodePublicationBase(value);
@@ -79,6 +80,9 @@ export function decodeMessageStartPublication(
         throw new TypeError(`${status} publication.instance must be null`);
       }
       return { ...base, status, instance };
+    case MessageStartPublicationStatus.Refused:
+      if (instance !== null) throw new TypeError("refused publication.instance must be null");
+      return { ...base, status, instance, refusal: decodeStartRefusal(readOwn(value, "refusal")) };
     case MessageStartPublicationStatus.Accepted: {
       if (instance === null) {
         throw new TypeError(

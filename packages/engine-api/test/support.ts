@@ -66,7 +66,7 @@ export const rolling = (host: EngineHost): EngineHost => {
     command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
     taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
-    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), instancesSince: (...given) => processes.instancesSince(...given), retentionMs: () => processes.retentionMs(),
+    describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), instancesSince: (...given) => processes.instancesSince(...given), startVerdict: (workflowId) => processes.startVerdict(workflowId), retentionMs: () => processes.retentionMs(),
   };
   return { ...host, processes: bound };
 };
@@ -109,6 +109,7 @@ export function heldStart(host: TestHost): Readonly<{
     publication: (workflowId, afterRevision, limit) => host.processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => host.processes.failing(taskQueue),
     instancesSince: (...given) => host.processes.instancesSince(...given),
+    startVerdict: (workflowId) => host.processes.startVerdict(workflowId),
     retentionMs: () => host.processes.retentionMs(),
     describe: async (workflowId) => {
       const described = await host.processes.describe(workflowId);

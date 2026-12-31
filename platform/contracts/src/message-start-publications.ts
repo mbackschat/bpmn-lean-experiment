@@ -3,12 +3,15 @@ import type {
   PublicMessageStartCapability,
 } from "./definitions.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { EngineRefusal } from "./engine-refusals.js";
 
 /** Public lifecycle states of one immutable Message Start publication. */
 export const MessageStartPublicationStatus = {
   Pending: "pending",
   Accepted: "accepted",
   Indeterminate: "indeterminate",
+  /** The engine took the start and refused it: nothing runs, and the publication ID is used up. */
+  Refused: "refused",
 } as const;
 
 export type MessageStartPublicationStatus =
@@ -46,4 +49,10 @@ export type MessageStartPublication =
   | (MessageStartPublicationBase & Readonly<{
       status: typeof MessageStartPublicationStatus.Indeterminate;
       instance: null;
+    }>)
+  | (MessageStartPublicationBase & Readonly<{
+      status: typeof MessageStartPublicationStatus.Refused;
+      instance: null;
+      /** As of a direct start (`RefusedProcessInstanceStartResult`). */
+      refusal: EngineRefusal | null;
     }>);

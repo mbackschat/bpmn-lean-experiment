@@ -359,9 +359,11 @@ test("a lost response over an undecided Message start stays pending, and the ker
     host.descriptionStatus = "notCommitted";
     await assert.rejects(
       () => sut.reconcilePublication("undecided"),
-      (error: unknown) => error instanceof MessageStartPublicationIntegrityError,
+      { name: "MessageStartPublicationRefusedError" },
     );
     assert.equal((await repository.get("undecided"))?.state, MessageStartPublicationState.IntegrityFailure);
+    const told = await sut.get("undecided");
+    assert.ok(told?.status === "refused" && told.refusal === null);
     assert.equal(host.starts, 1);
     assert.deepEqual(capture.confirmedPublications, []);
     repository.close();

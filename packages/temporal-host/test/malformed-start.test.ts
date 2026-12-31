@@ -110,6 +110,7 @@ for (const { what, program, start, outcome, code } of refusedStarts) {
       assert.deepEqual([answer.outcome, answer.revision], [outcome, null]);
       assert.match(answer.code ?? "", code);
       assert.equal(await running("W"), false);
+      assert.deepEqual(await ask(() => processes.startVerdict("W")), answer, "whoever asks later is told the same");
       assert.deepEqual(await ask(() => processes.start({ workflowId: "W", program: readable, config, start: starting([]) })),
         { outcome: "rejected", code: "workflow-already-started", revision: null });
       assert.deepEqual(await ask(() => processes.command("W", completing([]))), { outcome: "rejected", code: "workflow-closed", revision: null });
