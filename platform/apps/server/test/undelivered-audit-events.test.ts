@@ -1,4 +1,4 @@
-/** An event of the action history that cannot be read holds back the delivery, and in local mode the actions on tasks with it, but neither the start, nor what only reads, nor the actions on incidents. */
+/** An event of the action history that cannot be read holds back the delivery and every look at the history, but neither the start nor any action. */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -108,7 +108,7 @@ for (const one of stores) test(`${one.table} is delivered up to an event that ca
   }
 });
 
-test("the local server starts and shows its lists beside an audit event that cannot be read, takes actions on incidents, and refuses those on tasks in words until it can", async () => {
+test("the local server starts and shows its lists beside an audit event that cannot be read, takes every action, and refuses a look at the history in words until it can", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-undelivered-server-"));
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
@@ -153,8 +153,7 @@ test("the local server starts and shows its lists beside an audit event that can
 
     for (const path of [workTasksPath(), incidentsPath(), processInstancesPath({})]) assert.deepEqual(await ask(path), [200, undefined, undefined], path);
     const refused = [503, "operatorNeeded", AuditDeliveryStandsStillMessage];
-    for (const [path, body] of actions.slice(0, 2)) assert.deepEqual(await ask(path, body), refused, path);
-    assert.equal((await ask(actions[2]![0], actions[2]![1]))[0], 409);
+    for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
     for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
     assert.ok(told.length > 0 && told.every(isUnreadableAuditEvent), "no refusal is an internal failure of its own");
     assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[1], [1]]);

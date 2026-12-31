@@ -169,7 +169,7 @@ test("keeps distinct Retry and Cancel action IDs independent without a platform 
   });
 });
 
-test("delivers and acknowledges reserved audit before the first engine action call", async () => {
+test("a local action goes to the engine once while the history's store fails, which is told, and its events arrive later", async () => {
   await withStore(async ({ processRepository, actionRepository }) => {
     const published = incidentPublication("instance", false);
     await processRepository.recordConfirmed(publication("instance"));
@@ -179,16 +179,16 @@ test("delivers and acknowledges reserved audit before the first engine action ca
       outcome: "committed",
       code: null,
     }));
+    const told: unknown[] = [];
     const failing = service(processRepository, actionRepository, gateway, {
       record: async () => { throw new Error("audit unavailable"); },
-    });
+    }, IncidentMutationDeliveryMode.Immediate, (error) => { told.push(error); });
 
-    await assert.rejects(
-      failing.submitAuthorized({ actorId: "operator" }, "action", published.interactions[0]),
-      /audit unavailable/u,
-    );
-    assert.equal(gateway.actionCalls.length, 0);
-    assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 1);
+    const carriedOut = await failing.submitAuthorized({ actorId: "operator" }, "action", published.interactions[0]);
+    assert.equal(carriedOut.kind === "result" && carriedOut.result.state, "committed");
+    assert.ok(told.length > 0 && told.every((error) => (error as Error).message === "audit unavailable"));
+    assert.equal(gateway.actionCalls.length, 1);
+    assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 2);
 
     const events: IncidentAuditEvent[] = [];
     const recovered = service(processRepository, actionRepository, gateway, {

@@ -1,7 +1,6 @@
-import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import { deliverBesideAction, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
-import { deliverReadableEvents } from "./incident-audit-outbox-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import type { IncidentActionRepository } from "./incident-contracts.js";
 import type { IncidentMutationService } from "./incident-mutation-service.js";
@@ -17,13 +16,13 @@ export class IncidentActionReconciliationService {
 
   /** Recovers every open action of a local platform once, at its start, within a bounded wait. */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
-    await deliverReadableEvents(this.outbox);
+    await deliverBesideAction(this.outbox, options.reportFailure);
     await recoverAtStart(
       await this.repository.listReconciliableActionIds(options.reportFailure),
       (actionId) => this.mutations.reconcileRetained(actionId),
       options,
     );
-    await deliverReadableEvents(this.outbox);
+    await deliverBesideAction(this.outbox, options.reportFailure);
   }
 
   /** Prepares one exact action step whose mutation remains behind the lease fence. */

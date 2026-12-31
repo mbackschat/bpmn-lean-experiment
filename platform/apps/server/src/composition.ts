@@ -334,10 +334,10 @@ async function createLocalPlatformServer(
       occurrences: flowNodeOccurrenceReconciliation,
       now,
     });
-    const auditOutbox = toldDelivery(new WorkAuditOutboxService(work, auditRepository),
-      (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error));
-    const incidentAuditOutbox = toldDelivery(new IncidentActionAuditOutboxService(incidentActions, incidentAuditRepository),
-      (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error));
+    const workDelivery = new WorkAuditOutboxService(work, auditRepository);
+    const auditOutbox = toldDelivery(workDelivery, (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error));
+    const incidentDelivery = new IncidentActionAuditOutboxService(incidentActions, incidentAuditRepository);
+    const incidentAuditOutbox = toldDelivery(incidentDelivery, (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error));
     const isReleased = async (processInstanceId: string) => await instanceReleases.audit(processInstanceId) !== null;
     const incidentMutations = new IncidentMutationService({
       isReleased,
@@ -345,7 +345,7 @@ async function createLocalPlatformServer(
       aggregation: incidents,
       repository: incidentActions,
       gateway: engineRuntime.processOperations,
-      outbox: incidentAuditOutbox,
+      outbox: incidentDelivery,
       auditEvents: new IncidentAuditEventFactory({
         generateId: randomUUID,
         now: () => new Date(),
@@ -354,7 +354,7 @@ async function createLocalPlatformServer(
     const incidentReconciliation = new IncidentActionReconciliationService(
       incidentActions,
       incidentMutations,
-      incidentAuditOutbox,
+      incidentDelivery,
     );
     await new ConfirmedProcessInstanceOperateBootstrap({
       repository: confirmedRepository,
@@ -652,7 +652,7 @@ async function createLocalPlatformServer(
       repository: work,
       isReleased,
       gateway: engineRuntime.processWork,
-      outbox: auditOutbox,
+      outbox: workDelivery,
       auditEvents: new AuditEventFactory({
         generateId: randomUUID,
         now: () => new Date(),
@@ -662,7 +662,7 @@ async function createLocalPlatformServer(
     await new WorkCompletionReconciliationService({
       repository: work,
       mutations: workMutations,
-      outbox: auditOutbox,
+      outbox: workDelivery,
       reportFailure: (error) => reportInternalFailure({
         route: "workCompletionRecovery",
         method: "START",
@@ -716,7 +716,6 @@ async function createLocalPlatformServer(
           workMutations.completeTask(actionId, request),
       },
       audit: workAudit,
-      outbox: auditOutbox,
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportInternalFailure,
     });
@@ -773,7 +772,7 @@ async function createLocalPlatformServer(
   }
 }
 
-/** The delivery of `outbox`, which tells `report` of an event that cannot be read, whoever asked for the delivery. */
+/** The delivery of `outbox` ahead of a look at the history, which tells `report` of an event that cannot be read: the look answers it in words of its own. */
 function toldDelivery(outbox: Readonly<{ reconcileAll(): Promise<void> }>, report: (failure: unknown) => void): Readonly<{ reconcileAll(): Promise<void> }> {
   return {
     reconcileAll: async () => {

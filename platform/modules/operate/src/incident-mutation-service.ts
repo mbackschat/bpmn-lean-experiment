@@ -17,11 +17,10 @@ import type {
   StoredIncidentAction,
 } from "./incident-contracts.js";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { answerWithinAttempt, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import { answerWithinAttempt, deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
-import { deliverReadableEvents } from "./incident-audit-outbox-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import type { PublishedInteraction } from "./incident-subjects.js";
 import {
@@ -189,7 +188,7 @@ export class IncidentMutationService {
   async #deliverImmediately(): Promise<void> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        await deliverReadableEvents(this.#options.outbox);
+        await deliverBesideAction(this.#options.outbox, this.#reportFailure);
         return;
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         return;
@@ -198,7 +197,7 @@ export class IncidentMutationService {
 
   /** Takes an open action further after a restart. One that was only reserved was never sent, though the page told its user that the platform would. */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
-    await deliverReadableEvents(this.#options.outbox);
+    await deliverBesideAction(this.#options.outbox, this.#reportFailure);
     return this.#advance(actionId);
   }
 
@@ -331,7 +330,7 @@ export class IncidentMutationService {
       result,
       this.#audit(binding, result.state),
     );
-    await deliverReadableEvents(this.#options.outbox);
+    await deliverBesideAction(this.#options.outbox, this.#reportFailure);
     switch (recorded.kind) {
       case "conflict":
         throw new OperateIncidentIntegrityError("incident action outcome conflicted");

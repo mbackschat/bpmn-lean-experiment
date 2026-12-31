@@ -11,6 +11,7 @@ import type {
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
 import type { ActorResolver } from "@bpmn-lean/platform-identity-policy";
+import { deliverBesideAction } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   WorkCompletionBinding,
@@ -76,7 +77,7 @@ export class WorkCompletionService {
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getCompletionAction(actionId);
     if (retained !== null) {
-      await this.options.outbox.reconcileAll();
+      await deliverBesideAction(this.options.outbox, this.options.reportFailure);
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
       if (!await this.#requestMatches(retained.binding, actionId, request)) {
         return { kind: "conflict" };
@@ -148,7 +149,7 @@ export class WorkCompletionService {
     if (claim.actorId !== actorId || claim.generation !== request.expectedClaimGeneration) {
       return { kind: "conflict" };
     }
-    await this.options.outbox.reconcileAll();
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     const reservation = await this.options.repository.reserveCompletion({
       binding,
       audit: this.#audit(binding.actorId, binding.task, {
@@ -163,7 +164,7 @@ export class WorkCompletionService {
         return { kind: "conflict" };
       case "reserved":
       case "retained":
-        await this.options.outbox.reconcileAll();
+        await deliverBesideAction(this.options.outbox, this.options.reportFailure);
         return submissionResult(
           await this.#submission.advance(reservation.action, visible.registration.locator),
         );

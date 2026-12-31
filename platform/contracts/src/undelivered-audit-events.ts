@@ -2,9 +2,9 @@ import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "./diagnose
 
 type AuditEventKind = typeof DamagedEntryKind.WorkAuditEvent | typeof DamagedEntryKind.IncidentAuditEvent;
 
-/** What a refused action on a task, or a look at the history, tells its caller while the delivery stands still. */
+/** What a look at the action history tells its caller while the delivery stands still. */
 export const AuditDeliveryStandsStillMessage =
-  "Nothing was done with this request. The platform cannot read an event of its action history, and until it can, it refuses requests like this one. Tell whoever runs the platform: the server's log names the event.";
+  "The action history cannot be shown now, because the platform cannot read an event of it. Nothing of it is lost. Tell whoever runs the platform: the server's log names the event.";
 
 /**
  * The events of `rows` in their order, up to the first that nobody can read, so that no event is passed over. Where that is the very

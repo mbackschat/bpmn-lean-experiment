@@ -77,7 +77,7 @@ async function undeliveredServer() {
   const work = new WorkHttpRoutes({
     tasks: {} as never,
     audit: new WorkAuditService({ actors, authorization: new TaskAuthorizationPolicy(), outbox, audit: new AuditSearchService(workAudit) }),
-    outbox, hasUnrecordedInstances: async () => false, reportInternalFailure,
+    hasUnrecordedInstances: async () => false, reportInternalFailure,
   });
   const incidents = new IncidentHttpRoutes({
     actors, authorization, aggregation: {} as never, mutations: {} as never,

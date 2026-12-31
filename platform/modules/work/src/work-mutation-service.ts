@@ -1,3 +1,4 @@
+import { deliverBesideAction } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   PublicWorkTaskId,
   WorkAuditAction,
@@ -80,7 +81,7 @@ export class WorkMutationService {
     taskId: PublicWorkTaskId,
     request: WorkClaimRequest,
   ): Promise<WorkClaimServiceResult> {
-    await this.options.outbox.reconcileAll();
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
@@ -96,7 +97,7 @@ export class WorkMutationService {
     taskId: PublicWorkTaskId,
     request: WorkReleaseRequest,
   ): Promise<WorkReleaseServiceResult> {
-    await this.options.outbox.reconcileAll();
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
@@ -147,7 +148,7 @@ export class WorkMutationService {
         }),
       },
     });
-    await this.options.outbox.reconcileAll();
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     switch (result.kind) {
       case "claimed":
       case "idempotent":
@@ -185,7 +186,7 @@ export class WorkMutationService {
         }),
       },
     });
-    await this.options.outbox.reconcileAll();
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     switch (result.kind) {
       case "released":
       case "idempotent":

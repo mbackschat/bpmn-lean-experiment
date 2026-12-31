@@ -1,5 +1,3 @@
-import { isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
-
 import type { IncidentAuditOutboxItem } from "./incident-contracts.js";
 import { requireIncidentAuditDeliveryLimit } from "./incident-contracts.js";
 
@@ -40,14 +38,5 @@ export class IncidentActionAuditOutboxService {
       // A list can end before an event that cannot be read, so only an empty one tells that all are delivered.
       if (limit !== undefined || items.length === 0) return delivered;
     }
-  }
-}
-
-/** Delivers up to an event that cannot be read, which holds back no action. The caller of `outbox` that shows the history hears of it instead. */
-export async function deliverReadableEvents(outbox: Pick<IncidentActionAuditOutboxService, "reconcileAll">): Promise<void> {
-  try {
-    await outbox.reconcileAll();
-  } catch (error: unknown) {
-    if (!isUnreadableAuditEvent(error)) throw error;
   }
 }

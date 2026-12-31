@@ -133,7 +133,7 @@ async function answer(form: "structured" | "string" | "boolean", values: Readonl
   });
   const failures = recordingInternalFailures();
   const routes = new WorkHttpRoutes({
-    tasks, audit: {}, outbox: { reconcileAll: async () => undefined }, reportInternalFailure: failures.reporter,
+    tasks, audit: {}, reportInternalFailure: failures.reporter,
   } as never);
   const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks/host-1/Review/1"));
   assert.ok(response !== null);
