@@ -14,7 +14,7 @@ jobs:
       matrix:
         # Each replica has a machine of its own; GitHub's machines differ in speed.
         replica: [1, 2]
-        part: [temporal-rebuild, temporal-capacity]
+        part: [temporal-rebuild, temporal-capacity, missed-dates]
         include:
           - replica: 1
             part: host-and-held-step
@@ -62,6 +62,9 @@ jobs:
             host-and-held-step)
               timeout 660 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 --test-force-exit \
                 packages/temporal-host/test/host.temporal-test.ts packages/temporal-host/test/held-step.temporal-test.ts 2>&1 | tee "$RUNNER_TEMP/tests.log" || status=$? ;;
+            missed-dates)
+              timeout 660 node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 --test-timeout=180000 --test-force-exit \
+                packages/temporal-host/test/measure/missed-dates.temporal-test.ts 2>&1 | tee "$RUNNER_TEMP/tests.log" || status=$? ;;
             *) timeout 660 ./scripts/verify.sh "$PART" 2>&1 | tee "$RUNNER_TEMP/tests.log" || status=$? ;;
           esac
           echo "READING $PART: exit $status after $(( $(date +%s) - began )) s (124: cut off after 660 s)" | tee -a "$RUNNER_TEMP/tests.log"
