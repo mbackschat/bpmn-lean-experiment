@@ -37,7 +37,7 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
   const { processId, version } = reference;
   if (await owners.get(reference) === null) return null;
   const registration = await owners.engineRegistration(reference);
-  const pending = registration === null ? new PendingVersions(await owners.pendingProcesses()) : null;
+  const pending = registration === null ? new PendingVersions(await owners.pendingProcesses(passOver)) : null;
   const waits = pending?.waitsFor(processId, version) ?? null;
   const own = await owners.registeredProcesses(reference);
   const declared = pending !== null ? pending.unreadable(processId, version) === null ? pending.declaredBy(processId, version) : null : await declaredIn(reference, own, registration, readDeclared);

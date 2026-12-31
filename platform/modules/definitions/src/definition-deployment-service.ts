@@ -298,11 +298,11 @@ export class DefinitionDeploymentService {
     });
     const compilation = await compile();
     const called = compilation.status === DefinitionCompilationStatus.Accepted ? compilation.processes?.called ?? [] : [];
-    const held = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
+    const held = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses(this.#reportFailure));
     const asked = asksAgain && compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
     if (asked.length === 0) return { compilation, pending: held, failures: new Map() };
     const failures = await this.#askAgain(asked, Date.now() + engineAskedMs);
-    const pending = new PendingVersions(await this.#repository.pendingProcesses());
+    const pending = new PendingVersions(await this.#repository.pendingProcesses(this.#reportFailure));
     return { compilation: held.hasEnded(asked.map(({ processId }) => processId), pending) ? await compile() : compilation, pending, failures };
   }
 

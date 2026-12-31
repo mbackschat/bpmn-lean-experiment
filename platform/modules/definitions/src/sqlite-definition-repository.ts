@@ -297,10 +297,10 @@ export class SqliteDefinitionRepository implements
     `);
     // As a number, one integer beyond 2^53 would fail the read of every row.
     pending.setReadBigInts(true);
-    return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
+    return unplacedFirst(readableEntries(DamagedEntryKind.DefinitionVersion, pending.all(processId ?? null, processId ?? null), decodePendingReference, failTheList));
   }
 
-  async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
+  async pendingProcesses(passOver: PassOver = failTheList): Promise<ReadonlyArray<PendingProcesses>> {
     const pending = this.#database.prepare(`
       SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version, processes.declared_json, processes.called_json, processes.refusal_json
       FROM definition_versions AS definition LEFT JOIN definition_processes AS processes USING (process_id, version)
@@ -311,7 +311,7 @@ export class SqliteDefinitionRepository implements
       ORDER BY definition.process_id ASC, definition.version ASC
     `);
     pending.setReadBigInts(true);
-    return pending.all().map((row) => decodePending(decodePendingReference(row), row));
+    return readableEntries(DamagedEntryKind.DefinitionVersion, pending.all(), (row) => decodePending(decodePendingReference(row), row), passOver);
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {

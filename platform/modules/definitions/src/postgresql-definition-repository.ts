@@ -2,6 +2,7 @@ import { DamagedEntryKind, publicationDefinition } from "@bpmn-lean/platform-con
 import type { HumanTaskCatalogV1, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
+  PostgresqlRow,
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -244,13 +245,10 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [processId === undefined ? null : encodePostgresqlText(processId)],
     });
-    return unplacedFirst(result.rows.map((row) => ({
-      processId: requireNonemptyByteText(row, "process_id"),
-      version: storedVersionNumber(row.version),
-    })));
+    return unplacedFirst(readableEntries(DamagedEntryKind.DefinitionVersion, result.rows, decodePendingReference, failTheList));
   }
 
-  async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
+  async pendingProcesses(passOver: PassOver = failTheList): Promise<ReadonlyArray<PendingProcesses>> {
     const { rows } = await this.#runtime.query({
       text: `
         SELECT definition.process_id, definition.version, processes.declared_json, processes.called_json, processes.refusal_json
@@ -262,7 +260,7 @@ export class PostgresqlDefinitionRepository implements
         ORDER BY definition.process_id ASC, definition.version ASC
       `,
     });
-    return rows.map((row) => decodePending({ processId: requireNonemptyByteText(row, "process_id"), version: storedVersionNumber(row.version) }, row));
+    return readableEntries(DamagedEntryKind.DefinitionVersion, rows, (row) => decodePending(decodePendingReference(row), row), passOver);
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {
@@ -579,3 +577,5 @@ export async function recordPostgresqlEngineRegistration(
     ],
   });
 }
+
+const decodePendingReference = (row: PostgresqlRow): PendingDefinitionReference => ({ processId: requireNonemptyByteText(row, "process_id"), version: storedVersionNumber(row.version) });

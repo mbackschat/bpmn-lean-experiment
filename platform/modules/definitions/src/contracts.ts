@@ -307,8 +307,11 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
-  /** The pending versions of every process with what they declare and call, for the order in which the engine is asked, one whose record cannot be read as well. */
-  pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>>;
+  /**
+   * The pending versions of every process with what they declare and call, for the order in which the engine is asked, one whose record cannot be read as well. One
+   * whose process identifier cannot be read is told to `passOver`, for a page or a deployment; without it, as for that order, it rejects like the list above.
+   */
+  pendingProcesses(passOver?: PassOver): Promise<ReadonlyArray<PendingProcesses>>;
   /**
    * The newest version of one of the processes `declared` of a pending version, where it came with another file saved after it (`saved_order`);
    * `null` for none. A version from before the platform kept that order counts as saved before every other, and two such stand in none.
