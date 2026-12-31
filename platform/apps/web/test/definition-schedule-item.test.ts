@@ -11,7 +11,7 @@ import { build } from "vite";
 
 import type { DefinitionScheduleItemProps } from "../src/definition-schedule-item.tsx";
 
-const dependencies = ["react/jsx-runtime", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const built = await build({
   configFile: false, logLevel: "silent",
   build: {

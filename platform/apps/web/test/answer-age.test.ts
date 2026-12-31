@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 
 import { projectionFreshnessResponseHeaders } from "@bpmn-lean/platform-contracts";
 
-import { readAgainWhileFresh, thisInstant, useOldSince, withAge } from "../src/answer-age.ts";
+import { readAgainWhileFresh, thisInstant, useHasPassed, useOldSince, withAge } from "../src/answer-age.ts";
 import type { AnswerAge } from "../src/answer-age.ts";
 import { pageOf } from "./hook-page.ts";
 
@@ -101,6 +101,29 @@ test("an answer without an age, as in local mode, is never told as old and chang
   await page.settle();
   assert.equal(page.result, null);
   assert.equal(readAgainWhileFresh(answer.age, 30_000), 30_000);
+  page.leave();
+});
+
+test("a date that passes while nothing else changes on the page is told a second later at most, and a later one is still to come", async (t) => {
+  const clock = clocks(t);
+  let date: number | undefined = Date.now() + 90_000;
+  const page = pageOf(() => useHasPassed(date));
+  clock.pass(89_999);
+  await page.settle();
+  assert.equal(page.result, false);
+  clock.pass(1);
+  await page.settle();
+  assert.equal(page.result, true);
+  date = Date.now() + 3_600_000;
+  page.draw();
+  assert.equal(page.result, false, "the date was changed");
+  clock.set(3_600_000);
+  clock.pass(1_000);
+  await page.settle();
+  assert.equal(page.result, true, "the computer slept past it");
+  date = undefined;
+  page.draw();
+  assert.equal(page.result, false);
   page.leave();
 });
 

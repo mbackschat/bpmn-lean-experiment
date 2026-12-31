@@ -2,6 +2,7 @@ import { DefinitionScheduleStatus } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSchedule } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
+import { useHasPassed } from "./answer-age.ts";
 import styles from "./definition-schedule-panel.module.css";
 import { refusedDateMessage } from "./start-refusal.ts";
 
@@ -36,6 +37,7 @@ function label(schedule: DefinitionSchedule): string {
 /** One schedule with what may be done to it. */
 export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onCancel }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
+  const isUnanswered = useHasPassed(schedule.status === DefinitionScheduleStatus.Scheduled ? Date.parse(schedule.dueAt) + answeredWithinMs : undefined);
   const canCancel = schedule.status === DefinitionScheduleStatus.Scheduled || ("cancelling" in schedule && !schedule.cancelling);
   return (
     <li>
@@ -69,7 +71,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
         ) : null}
       </dl>
       {schedule.status === DefinitionScheduleStatus.Refused ? <p className={styles.hint}>{refusedDateMessage(schedule.refusal, "planned", schedule.refusalReason)}</p> : null}
-      {schedule.status === DefinitionScheduleStatus.Scheduled && Date.parse(schedule.dueAt) + answeredWithinMs < Date.now() ? (
+      {isUnanswered ? (
         <p className={styles.hint}>
           Its date has passed, and the engine has not said yet whether an instance started. Refresh to ask again. If it is still so after some minutes, tell whoever runs the platform.
         </p>

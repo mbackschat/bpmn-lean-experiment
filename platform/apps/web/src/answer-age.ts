@@ -38,20 +38,34 @@ const lookEveryMs = 1_000;
 
 /** Since when what a page shows may have changed, from the moment on at which it is older than permitted, and `null` until then. */
 export function useOldSince(age: AnswerAge | undefined): number | null {
-  const [told, setTold] = useState<AnswerAge | null>(null);
+  return useIsOver(age, leftMs) && age !== undefined ? age.oldestEpochMs : null;
+}
+
+/** Whether `epochMs` has passed by the computer's date, also where it passes while the page is open and nothing else changes. */
+export function useHasPassed(epochMs: number | undefined): boolean {
+  return useIsOver(epochMs, leftUntil);
+}
+
+/** Whether nothing is left of the time that `left` tells of `timed`. Once it is told as over it stays so. `left` must be the same function at every drawing. */
+function useIsOver<Timed>(timed: Timed | undefined, left: (timed: Timed) => number): boolean {
+  const [told, setTold] = useState<Timed | null>(null);
   useEffect(() => {
-    if (age === undefined) return;
+    if (timed === undefined) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // One timer for the whole time would run on after a sleep as if there had been none, and it may fire before a coarse clock is there.
     const look = (): void => {
-      const left = leftMs(age);
-      if (left <= 0) setTold(age);
-      else timer = setTimeout(look, Math.min(left, lookEveryMs));
+      const ms = left(timed);
+      if (ms <= 0) setTold(() => timed);
+      else timer = setTimeout(look, Math.min(ms, lookEveryMs));
     };
     look();
     return () => { clearTimeout(timer); };
-  }, [age]);
-  return age !== undefined && (told === age || leftMs(age) <= 0) ? age.oldestEpochMs : null;
+  }, [timed, left]);
+  return timed !== undefined && (told === timed || left(timed) <= 0);
+}
+
+function leftUntil(epochMs: number): number {
+  return epochMs - Date.now();
 }
 
 /** Time for the next answer, which is to come before the shown one is too old. */
