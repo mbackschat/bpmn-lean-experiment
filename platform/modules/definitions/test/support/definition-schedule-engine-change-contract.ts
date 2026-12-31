@@ -63,6 +63,8 @@ export async function recoverScheduleThroughWorker(
   const key = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference });
   for (let step = 0; step < steps; step += 1) {
     const prepared = await recovery.prepare(key);
+    // Without a cause nothing failed: the engine is not done yet, and the worker asks again later.
+    if (prepared.kind === PostgresqlDefinitionsRecoveryStepKind.Undecided && prepared.cause === null) return [];
     if (prepared.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete) return [prepared];
     await runtime.transaction(prepared.apply);
   }
