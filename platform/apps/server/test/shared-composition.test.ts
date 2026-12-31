@@ -197,7 +197,8 @@ test("shared composition contains no local owner, startup scan, or request-time 
   ]) {
     assert.equal(source.includes(required), true, required);
   }
-  assert.equal(source.split("sharedForMs: listReadingSharedForMs").length - 1, 3, "both lists share their reading, and the questions about an instance without a record their answers");
+  assert.equal(source.split("sharedForMs: listReadingSharedForMs").length - 1, 2, "both lists share their reading");
+  assert.equal(source.split("sharedForMs: listedInstancesSharedForMs").length - 1, 1, "the questions about an instance without a record share their answers");
 });
 
 function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime {
