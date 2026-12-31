@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   BPMN_AUTO_LAYOUT_EFFECTIVE_GENERATOR_SHA256,
   BpmnAutoLayoutPresentationAdapter,
+  LayoutLimit,
+  LayoutUnsupportedError,
 } from "../dist/index.js";
 import { runLayoutWorker } from "../dist/layout-worker-client.js";
 
@@ -58,7 +60,7 @@ test("refuses the two-root Call Activity instead of returning partial DI", async
 
   await assert.rejects(
     adapter.generate(sourceXml, "CallerProcess"),
-    /exactly one root Process/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.SeveralProcesses,
   );
 });
 
@@ -128,7 +130,7 @@ test("reads a Conversation's BPMN 2.0.2 messageFlowRef children and refuses layo
   const sourceXml = await readFile(conversationSourcePath, "utf8");
   await assert.rejects(
     new BpmnAutoLayoutPresentationAdapter().generate(sourceXml, "Process_SettlementCorrelation"),
-    /generated layout does not support Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 });
 
@@ -202,7 +204,7 @@ test("source DI resolves a runtime-renamed Process through its exact Collaborati
   );
   await assert.rejects(
     adapter.generate(runtimeSource, runtimeProcessId),
-    /Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 
   const foreignProcess = runtimeSource
@@ -298,7 +300,7 @@ test("fails closed for every construct outside the generated-layout slice", asyn
   for (const excluded of excludedProcessContent) {
     await assert.rejects(
       adapter.generate(insertBeforeProcessEnd(sourceXml, `    ${excluded}`), "Process_UserTaskMetadata"),
-      /does not support/u,
+      LayoutUnsupportedError,
       excluded,
     );
   }
@@ -309,7 +311,7 @@ test("fails closed for every construct outside the generated-layout slice", asyn
   );
   await assert.rejects(
     adapter.generate(collaboration, "Process_UserTaskMetadata"),
-    /Collaborations/u,
+    (error: unknown) => error instanceof LayoutUnsupportedError && error.limit === LayoutLimit.Collaboration,
   );
 });
 

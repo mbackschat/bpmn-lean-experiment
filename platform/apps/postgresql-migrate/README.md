@@ -246,6 +246,10 @@ A version offers each Message once, for its channel and correlation key, however
   - `indeterminate` means that nobody knows. Send the same request again: the engine does not deliver it twice. It was 500 `internalFailure` before.
 - **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
 
+### Versions without a diagram
+
+`GET /api/v1/definitions/{processId}/versions/{version}/presentation` answers 404 with the new error code `noDiagram` where the file contains no drawing and the platform cannot draw it, as for a file with more than one process or with a call activity. The message says which. It was 500 `internalFailure` before, with a line in the operator log at each look. No migration belongs to it.
+
 ### Incidents in called processes
 
 A service task or Script that failed inside a called process now has [Retry and Cancel](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-in-called-processes). It was a notice without an action before. No migration of its own belongs to this; replace all servers and all recovery Workers together, as migration 0051 asks anyway.

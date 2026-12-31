@@ -215,7 +215,7 @@ test("incident Diagram shows a step in a called process on the diagram of that p
   await page.getByRole("tab", { name: "Diagram" }).click();
   await waitForStableUi(page, { diagram: true });
   const detail = page.locator('[data-ui="incident-detail"]');
-  await expect(detail).toContainText("The called process Payment, version 4, has a file of its own, whose diagram this is. The file is listed under Definitions as Payment, version 2.");
+  await expect(detail).toContainText("The called process Payment, version 4, has a file of its own, shown here. The file is listed under Definitions as Payment, version 2.");
   await expect(page.getByLabel(`BPMN diagram for Payment, version 2, highlighting ${operationsFixtureLabels.element}`, { exact: true })).toBeVisible();
   await expect(detail.locator(`.djs-element[data-element-id="${operationsFixtureLabels.element}"].bpmn-platform-incident`)).toHaveCount(1);
   expect(new Set(drawn)).toEqual(new Set(["/api/v1/definitions/Payment/versions/2/presentation"]));

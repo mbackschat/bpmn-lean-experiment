@@ -15,6 +15,7 @@ import {
 import type { BpmnDiagramViewer } from "./bpmn-viewer.ts";
 import type { DefinitionApiClient } from "./definitions-api";
 import { downloadDefinitionPresentation } from "./definition-presentation-download";
+import { DiagramFailure, hasNoDiagram } from "./diagram-failure.tsx";
 import type { FlowNodeMetricBadge } from "./flow-node-metric-overlay.ts";
 import { partFile } from "./later-part.ts";
 import { RefreshNote } from "./refresh-note.tsx";
@@ -62,7 +63,7 @@ function DefinitionDiagramContent({
   // The key above holds one version, and a later reading of the same version is no reason to draw it again.
   const [drawn] = useState(definition);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [renderError, setRenderError] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState<unknown>(null);
   const [rendering, setRendering] = useState(true);
   const [renderedGeneration, setRenderedGeneration] = useState(0);
   const [viewerReady, setViewerReady] = useState(false);
@@ -89,7 +90,7 @@ function DefinitionDiagramContent({
       setViewerReady(true);
     }).catch((error: unknown) => {
       if (!active) return;
-      setRenderError(errorMessage(error));
+      setRenderError(error);
       setRendering(false);
     });
     return () => {
@@ -150,7 +151,7 @@ function DefinitionDiagramContent({
       } catch (error: unknown) {
         if (generation.current === activeGeneration) {
           viewer.current?.clearMetricBadges();
-          setRenderError(errorMessage(error));
+          setRenderError(error);
         }
       } finally {
         if (generation.current === activeGeneration) {
@@ -189,7 +190,7 @@ function DefinitionDiagramContent({
     } catch (error: unknown) {
       activeViewer.clearMetricBadges();
       onMissingMetricElementIds?.([]);
-      setRenderError(errorMessage(error));
+      setRenderError(error);
     }
   }, [metricBadges, onMissingMetricElementIds, renderedGeneration]);
 
@@ -197,7 +198,7 @@ function DefinitionDiagramContent({
     <section
       className={styles.panel}
       aria-label={`Complete diagram workspace for ${definition.processId}, version ${definition.version}`}
-      data-diagram-status={rendering ? "rendering" : renderError === null ? "ready" : "failed"}
+      data-diagram-status={rendering ? "rendering" : renderError === null ? "ready" : hasNoDiagram(renderError) ? "none" : "failed"}
       data-ui="definition-diagram-surface"
     >
       <div className={styles.heading}>
@@ -236,12 +237,11 @@ function DefinitionDiagramContent({
         </p>
       )}
       {renderError === null ? null : (
-        <p className={styles.error} role="alert">
-          Diagram view is unavailable: {renderError}
-        </p>
+        <DiagramFailure error={renderError} />
       )}
       <div
         className={styles.canvas}
+        hidden={hasNoDiagram(renderError)}
         ref={container}
         style={{ visibility: rendering || renderError !== null ? "hidden" : "visible" }}
         aria-hidden={rendering || renderError !== null}

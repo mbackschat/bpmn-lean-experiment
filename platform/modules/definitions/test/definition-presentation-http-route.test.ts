@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
+import { BpmnAutoLayoutPresentationAdapter } from "@bpmn-lean/platform-bpmn-definition-projection";
 import {
   DefinitionHttpRoutes,
+  DefinitionPresentationService,
 } from "@bpmn-lean/platform-definitions";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeploymentService,
   DefinitionPresentationResolver,
+  DefinitionRepository,
   DefinitionStartService,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -72,6 +76,38 @@ test("presentation route rejects query, wrong method, and missing version", asyn
     )),
   ]);
   assert.deepEqual(responses.map((response) => response?.status), [400, 405, 404]);
+});
+
+test("a file without a drawing that the platform cannot draw is told as that, for every such file, and is no failure for the operator", async () => {
+  const processes = (...contents: string[]) => contents.map((content, index) =>
+    `<bpmn:process id="P${String(index)}" isExecutable="true"><bpmn:startEvent id="S${String(index)}"/>${content}</bpmn:process>`).join("");
+  const files = [
+    [processes("", ""), "has more than one process"],
+    [`${processes("")}<bpmn:collaboration id="C"><bpmn:participant id="Pool" processRef="P0"/></bpmn:collaboration>`, "has pools"],
+    [processes('<bpmn:callActivity id="A" calledElement="Other"/>'), "has a call activity"],
+    [processes('<bpmn:dataStoreReference id="A"/>'), "has a data store"],
+    [processes('<bpmn:group id="A"/>'), "has a group"],
+    [processes('<bpmn:subProcess id="B"><bpmn:textAnnotation id="A"/><bpmn:association id="L" sourceRef="S0" targetRef="A"/></bpmn:subProcess>'), "has a text annotation"],
+    [processes('<bpmn:association id="A" sourceRef="S0" targetRef="P0"/>'), "has an association without two drawn ends"],
+    [processes(`<bpmn:dataObjectReference id="D1"/><bpmn:dataObjectReference id="D2"/><bpmn:task id="T"><bpmn:dataInputAssociation id="A">
+      <bpmn:sourceRef>D1</bpmn:sourceRef><bpmn:sourceRef>D2</bpmn:sourceRef></bpmn:dataInputAssociation></bpmn:task>`), "has a data association with several sources"],
+  ] as const;
+  for (const [content, why] of files) {
+    const bytes = new TextEncoder().encode(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="t">${content}</bpmn:definitions>`);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const stored = { ...definition, processId: "P0", source: { ...definition.source, sha256, byteLength: bytes.byteLength } };
+    const unused = async (): Promise<never> => { throw new Error("nothing is stored for a file that cannot be drawn"); };
+    const routes = createRoutes(new DefinitionPresentationService({
+      definitions: { get: async () => stored } as unknown as DefinitionRepository,
+      artifacts: { get: async () => bytes, put: unused },
+      presentations: { get: async () => null, insertOrCompare: unused },
+      adapter: new BpmnAutoLayoutPresentationAdapter(), maxSourceBytes: 10_000, generationDeadlineMs: 1_000,
+    }));
+    const response = await routes.handle(new Request("http://platform.test/api/v1/definitions/P0/versions/7/presentation"));
+    assert.equal(response?.status, 404, why);
+    assert.deepEqual(await response?.json(), { error: { code: "noDiagram",
+      message: `The file of P0, version 7, contains no drawing, and the platform cannot draw it because the file ${why}. That changes nothing in how the version runs. To see a diagram, draw the file in a BPMN editor and deploy it as a new version.` } });
+  }
 });
 
 test("presentation failures return a generic response without private evidence", async () => {
