@@ -142,7 +142,8 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
       </p>
       <p>
         First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do. The engine goes on by itself once the instance
-        answers, and else gives it up, after at least ten minutes and later if there are many. Until the instance answers, Cancel Process on its page gets no answer either.
+        answers, and else gives it up, after at least ten minutes and later if there are many, or sooner if it gave another one up within the last hour. Until the
+        instance answers, Cancel Process on its page gets no answer either.
       </p>
       <p>
         If a Message from outside asks the instance, it waits as well, and is refused once the engine gives the instance up: send it again as a new one once the instance answers.
