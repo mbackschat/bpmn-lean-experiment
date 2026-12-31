@@ -393,6 +393,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
   let commits = 0;
+  /** When the first step committed that the work was not planned for yet: no wait that is new to the plan opened before. */
+  let committedMs: number | null = null;
   /** The bytes of the present state, and what the steps weigh that this Run judged (`weigh`). */
   let stateBytes = args.kind === RunKind.Continue ? canonicalBytes(args.state) : 0;
   let stepsWeigh = 0;
@@ -603,6 +605,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     held = judged.carry;
     stateBytes = judged.stateBytes;
     commits += 1;
+    committedMs ??= Date.now();
   };
   /**
    * One input through the kernel. The Signals a committed input throws go to the population ingress (`emit`); a
@@ -948,6 +951,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
+    const openedMs = committedMs ?? Number.POSITIVE_INFINITY;
+    committedMs = null;
     // The work of a held step counts as live, so the plan neither sleeps for it nor starts it.
     const live = (owned: ReadonlyMap<string, unknown>, kind: WorkKind): ReadonlySet<string> =>
       new Set([...owned.keys(), ...holds.open.flatMap(({ work }) => work.kind === kind ? [work.key] : [])]);
@@ -962,7 +967,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       madeUp.set(arm, Date.now(), runRoom[WayIn.LateTimer](used()).room !== Room.Take);
       if (deadlineMs <= Date.now()) {
         timers.set(key, new CancellationScope());
-        dueList.set(arm, moment());
+        dueList.set(arm, moment(), deadlineMs >= openedMs);
         continue;
       }
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),

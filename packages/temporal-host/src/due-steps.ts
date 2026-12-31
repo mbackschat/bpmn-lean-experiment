@@ -7,6 +7,11 @@
  * A round takes each step that stood on the list at its start once, in the order of their dates; what they open is for the next round.
  * One list by date would let a person's next step, which is due now, wait for every missed date.
  *
+ * What is due only as it opens, as an automatic step is, has rounds of its own, and as long as both have steps to go they take turns, one
+ * each. So a person's next steps do not wait for the round of sixty reminders, and the missed dates lose no more than every other firing
+ * to them, however many inputs come. Which of two may not pass the other is decided as one is judged (`waiting-timers.ts`): a step that
+ * would end the reminders of a task still waits for those due before it.
+ *
  * A turn is a second of Workflow time, with room for a few firings and a bounded weight. Every Timer counts, also one that Temporal
  * fired: after an outage all of a Run fire in one Workflow Task. A round may so take several turns.
  *
@@ -32,8 +37,8 @@ export const turnMs = 1_000;
 /**
  * Not `chainCapacity.pendingTimers`: a Worker has up to 100 Workflow Tasks under way (`workflowPolls`) on one thread, which takes them one
  * after another, and each has 30 s from the moment the server hands it over. After an outage a hundred instances may ask for a full turn at
- * the same time, and everybody else's input waits behind them. The date of an instance with 40 Timers takes 7 to 8 ms on GitHub's machines
- * (hosted run 53035204726, 2026-12-31), so that a hundred turns take about 9 s, and 18 s on a machine half as fast (calculated).
+ * the same time, and everybody else's input waits behind them. With a hundred instances of 40 Timers on GitHub's machines the longest Task
+ * took 10.8 s at 12 firings, 24.2 s at 25, and at 64 it took 29.0 s and two ran out (hosted run 53050287023, 2026-12-31).
  */
 export const turnFirings = 12;
 /** At 0.35 to 0.39 s for each MiB (`run-weight.ts`), and twice that on GitHub's machines, as long as `turnFirings`. A heavier step goes alone. */
@@ -56,6 +61,8 @@ interface Entry {
   readonly behind: readonly Taken[];
   /** Whether it waits until the turn is over. */
   readonly braked: boolean;
+  /** Whether it was due only as it opened. */
+  readonly fresh: boolean;
 }
 
 export interface DueSteps {
@@ -63,8 +70,8 @@ export interface DueSteps {
   readonly goesOn: (at: Moment) => void;
   /** An Update came; the function returned tells of its answer. */
   readonly updateTaken: () => (at: Moment) => void;
-  /** Puts a step on the list that is due. */
-  readonly set: (arm: TimerArm, at: Moment) => void;
+  /** Puts a step on the list that is due, `fresh` where it was due only as it opened. */
+  readonly set: (arm: TimerArm, at: Moment, fresh: boolean) => void;
   /** Whether `arrival`, which waited and may go now, is to go behind an Update's answer. It is put on the list then. */
   readonly follows: (arrival: TimerArrival, at: Moment) => boolean;
   /** Whether the turn has room for `arrival`, which then counts. Else it is put on the list. */
@@ -87,19 +94,20 @@ export interface DueSteps {
 
 export function dueSteps(): DueSteps {
   let entries: ReadonlyMap<string, Entry> = new Map();
-  /** What is left of the round, by the keys. */
-  let round: readonly string[] = [];
+  /** What is left of the round of the missed dates and of that of the fresh steps, by the keys. */
+  let rounds: Readonly<Record<"missed" | "fresh", readonly string[]>> = { missed: [], fresh: [] };
+  let freshWent = false;
   let turn = { beganMs: Number.NEGATIVE_INFINITY, firings: 0, weightBytes: 0 };
   let updates: readonly Taken[] = [];
   /** For each element that went lately the date it went for, and when. */
   let lately: ReadonlyMap<string, { readonly dateMs: number; readonly atMs: number }> = new Map();
 
   const hasRoom = (weightBytes: number): boolean => turn.firings < turnFirings && weightBytes - turn.weightBytes < turnWeightBytes;
-  const isFree = (entry: Entry | undefined): boolean => entry !== undefined && entry.behind.length === 0 && !entry.braked;
+  const isFree = (entry: Entry): boolean => entry.behind.length === 0 && !entry.braked;
   /** The Updates of which Event History does not hold the answer in the Workflow Task `task`. */
   const owed = (task: number): readonly Taken[] => updates.filter(({ answeredIn }) => answeredIn === null || answeredIn === task);
-  const put = ({ key, timer, deadlineMs }: TimerArm, behind: readonly Taken[], braked: boolean): void => {
-    entries = new Map([...entries, [key, { arm: { key, timer, deadlineMs }, behind, braked }]]);
+  const put = ({ key, timer, deadlineMs }: TimerArm, behind: readonly Taken[], braked = false, fresh = false): void => {
+    entries = new Map([...entries, [key, { arm: { key, timer, deadlineMs }, behind, braked, fresh }]]);
   };
   /** A Workflow's clock may move back, which ends a turn too, or it could last for hours. */
   const isOver = (nowMs: number): boolean => nowMs < turn.beganMs || nowMs - turn.beganMs >= turnMs;
@@ -120,15 +128,15 @@ export function dueSteps(): DueSteps {
         updates = owed(task);
       };
     },
-    set: (arm, { nowMs, task }) => {
+    set: (arm, { nowMs, task }, fresh) => {
       const last = lately.get(arm.timer.elementId);
       const comesAgain = last !== undefined && Math.abs(nowMs - last.atMs) < remembersMs;
       const braked = comesAgain && !(arm.deadlineMs > last.dateMs && arm.deadlineMs < turn.beganMs);
-      put(arm, owed(task), braked);
+      put(arm, owed(task), braked, fresh);
     },
     follows: (arrival, { task }) => {
       const behind = owed(task);
-      if (behind.length > 0) put(arrival, behind, false);
+      if (behind.length > 0) put(arrival, behind);
       return behind.length > 0;
     },
     takes: (arrival, weightBytes) => {
@@ -136,7 +144,7 @@ export function dueSteps(): DueSteps {
         turn = { ...turn, firings: turn.firings + 1 };
         return true;
       }
-      put(arrival, [], false);
+      put(arrival, []);
       return false;
     },
     went: ({ timer, deadlineMs }, nowMs) => { lately = new Map([...lately, [timer.elementId, { dateMs: deadlineMs, atMs: nowMs }]]); },
@@ -144,14 +152,20 @@ export function dueSteps(): DueSteps {
     mayGo: (weightBytes) => hasRoom(weightBytes) && [...entries.values()].some(isFree),
     next: (view, weightBytes) => {
       if (!hasRoom(weightBytes)) return null;
-      round = round.filter((key) => entries.has(key));
-      if (!round.some((key) => isFree(entries.get(key)))) round = inTurn(view, new Set()).map(({ key }) => key).filter((key) => isFree(entries.get(key)));
-      const first = round.find((key) => isFree(entries.get(key)));
-      const entry = first === undefined ? undefined : entries.get(first);
-      if (entry === undefined) return null;
-      round = round.filter((key) => key !== first);
-      entries = new Map([...entries].filter(([key]) => key !== first));
-      return { kind: ArrivalKind.Timer, ...entry.arm };
+      const free = inTurn(view, new Set()).flatMap(({ key }) => {
+        const entry = entries.get(key);
+        return entry !== undefined && isFree(entry) ? [{ key, ...entry }] : [];
+      });
+      const fresh = free.some((entry) => entry.fresh) && !(freshWent && free.some((entry) => !entry.fresh));
+      const line = free.filter((entry) => entry.fresh === fresh);
+      const which = fresh ? "fresh" : "missed";
+      const left = line.filter(({ key }) => rounds[which].includes(key));
+      const [first, ...others] = left.length > 0 ? left : line;
+      if (first === undefined) return null;
+      freshWent = fresh;
+      rounds = { ...rounds, [which]: others.map(({ key }) => key) };
+      entries = new Map([...entries].filter(([key]) => key !== first.key));
+      return { kind: ArrivalKind.Timer, ...first.arm };
     },
     waits: (weightBytes, others) => hasRoom(weightBytes) ? entries.size > 0 && ![...entries.values()].some(isFree) : entries.size > 0 || others,
     ringInMs: ({ nowMs, weightBytes }) =>

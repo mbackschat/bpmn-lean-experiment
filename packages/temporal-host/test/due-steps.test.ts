@@ -92,6 +92,51 @@ test("a person beside a catch-up has the next task after one turn, and an input 
   await world.replays();
 });
 
+/** `U`, reminded of each second by `count` Timers, beside `rest`, which follows `Split`. */
+const manyReminders = (count: number, line: readonly string[], ...rest: readonly string[]) => model(split, user("U"), ...range(count).map((index) => boundary(`Tick${String(index)}`, "U", each("PT1S"))), end("End2"), end("End3"),
+  ...rest, along(["Start", "Split", "U", "End"], ...range(count).map((index) => [`Tick${String(index)}`, "End2"]), ["Split", ...line]));
+
+test("a row of ten steps behind a person's completion goes before the missed dates of sixty reminders, which keep half of each turn", async (context) => {
+  const ids = range(10).map((index) => `A${String(index)}`);
+  const world = await onLateServer(context, await manyReminders(60, ["Q", ...ids, "V", "End3"], user("Q"), ...ids.map((id) => asyncBefore(plain(id))), user("V")));
+  await world.outage(60_000);
+  await world.pass(3_500);
+  world.complete("Q");
+  assert.ok(await world.until(() => world.judged.some(([id]) => id === "A0")) <= 1_100, "the first comes with the next turn");
+  await world.until(() => world.waits("V").length === 1);
+  const since = world.judged.slice(world.judged.findIndex(([id]) => id === "A0"), world.judged.findIndex(([id]) => id === "A9") + 1);
+  assert.deepEqual(since.map(([id]) => id.startsWith("A")), since.map((_, index) => index % 2 === 0));
+  await world.replays();
+});
+
+test("steps that are due as they open take no more than half of the turns from the missed dates, however heavy they are", async (context) => {
+  // Each step loops until the kernel's limit, so that it fills a turn alone and is held.
+  const loops = range(6).map(String);
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1S")), end("End2"), user("Q"), `<bpmn:parallelGateway id="Fan"/>`,
+    ...loops.map((n) => asyncBefore(plain(`J${n}`)) + xor(`G${n}`) + plain(`A${n}`) + plain(`B${n}`)),
+    along(["Start", "Split", "U", "End"], ["Tick", "End2"], ["Split", "Q", "Fan"], ...loops.map((n) => ["Fan", `J${n}`, `G${n}`, `A${n}`, `B${n}`, `G${n}`]))));
+  await world.outage(600_000);
+  world.complete("Q");
+  await world.until(() => world.snapshot()?.holds.length === loops.length);
+  const from = world.judged.findIndex(([id]) => id === "J0");
+  const between = world.judged.slice(from, world.judged.findIndex(([id]) => id === "J5") + 1).map(([id]) => id === "Tick" ? "date" : "step");
+  assert.deepEqual(between, between.map((_, index) => index % 2 === 0 ? "step" : "date"));
+  await world.replays();
+});
+
+test("a person's next step that would end the reminders of another task still waits for those due before it", async (context) => {
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1S")), end("End2"), user("Q"), asyncBefore(plain("A")), `<bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent>`,
+    along(["Start", "Split", "U", "End"], ["Tick", "End2"], ["Split", "Q", "A", "Stop"])));
+  await world.outage(60_000);
+  const answer = world.complete("Q");
+  await world.until(() => world.temporal.run("W")!.status === "COMPLETED");
+  assert.equal(answer(), "committed");
+  const [dates, step] = [world.judged.filter(([id]) => id === "Tick").map(([, dateMs]) => dateMs), world.judged.find(([id]) => id === "A")!];
+  assert.deepEqual(dates, dates.map((_, index) => dates[0]! + index * 1_000), "each date once");
+  assert.ok(dates.at(-1)! <= step[1] && dates.at(-1)! >= step[1] - 1_000, `the last date ${String(dates.at(-1))}, the step's ${String(step[1])}`);
+  await world.replays();
+});
+
 test("two reminders take turns by their dates", async (context) => {
   const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1S")), boundary("Tock", "U", each("PT2S")), end("End2"), end("End3"),
     along(["Start", "U", "End"], ["Tick", "End2"], ["Tock", "End3"])));
