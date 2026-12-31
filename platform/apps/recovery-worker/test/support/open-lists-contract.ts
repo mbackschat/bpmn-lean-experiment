@@ -62,10 +62,16 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     const p = openLists(runtime);
     const lists = p.lists();
     await p.start("a", "b");
-    await assert.rejects(lists[0].read(), IncidentSnapshotUnavailableError);
-    await assert.rejects(lists[1].read(), WorkSnapshotUnavailableError);
+    for (let looks = 0; looks < 2; looks += 1) {
+      await assert.rejects(lists[0].read(), IncidentSnapshotUnavailableError);
+      await assert.rejects(lists[1].read(), WorkSnapshotUnavailableError);
+    }
+    const { reported } = lists[0];
+    const once = [FailureDiagnosis.NothingReadYet, FailureDiagnosis.NothingReadYet];
+    assert.deepEqual(reported.map((failure) => (failure as DiagnosedFailure).diagnosis), once, "each list says once why it is not there");
     assert.equal(await p.look(), null);
     await bothSeen(lists, [], { notReadYet: 2 });
+    assert.equal(reported.length, once.length);
     for (const list of lists) assert.equal((await list.read()).aged, undefined);
     const [first, second] = await p.due();
     await p.store(await p.prepare(first!));

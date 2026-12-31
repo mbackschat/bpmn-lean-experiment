@@ -46,7 +46,7 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   maxIncidentsPerProcess: number;
   /** How many incidents, and how many held steps, the list shows; the rest are counted. */
   shownEntries: number;
-  /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on. */
+  /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on, and once while nothing was ever read. */
   reportUnread(failure: DiagnosedFailure): void;
   /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
   sharedForMs?: number;
@@ -72,6 +72,7 @@ export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
   /** The instances whose damage has been reported and lasts, by their place in the population. */
   #reported: ReadonlySet<string> = new Set();
+  #hasToldNothingRead = false;
   readonly #shared: SharedReading<DecodedRead> | null;
 
   constructor(options: PostgresqlIncidentSnapshotReaderOptions) {
@@ -104,6 +105,10 @@ export class PostgresqlIncidentSnapshotReader {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: incidentSnapshotReadSql,
     });
+    if (result.rows[0]?.has_begun === false && !this.#hasToldNothingRead) {
+      this.#hasToldNothingRead = true;
+      this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
+    }
     try {
       const decoded = decodeRead(result.rows, this.#options);
       for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
@@ -242,7 +247,7 @@ function decodeRead(
   { maxAgeMs, maxIncidentsPerProcess }: PostgresqlIncidentSnapshotReaderOptions,
 ): DecodedRead {
   const first = rows[0];
-  // Before a recovery Worker has read anything there is nothing to tell of any instance. That is no failure to report.
+  // Before a recovery Worker has read anything there is nothing to tell of any instance.
   if (first === undefined || first.has_begun !== true) throw new IncidentSnapshotUnavailableError();
   if (safeCount(first.registration_count) > safeCount(first.population_head)) throw new TypeError("more instances are registered than the population head says");
   const lostRecords = safeCount(first.lost_records);

@@ -31,7 +31,7 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
   runtime: PostgresqlRuntime;
   /** The age from which on the list says how old it is. No age takes it away. */
   maxAgeMs: number;
-  /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on. */
+  /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on, and once while nothing was ever read. */
   reportUnread(failure: DiagnosedFailure): void;
   /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
   sharedForMs?: number;
@@ -63,6 +63,7 @@ export class PostgresqlWorkSnapshotReader {
   readonly #options: PostgresqlWorkSnapshotReaderOptions;
   /** The instances whose damage has been reported and lasts, by their place in the population. */
   #reported: ReadonlySet<string> = new Set();
+  #hasToldNothingRead = false;
   readonly #shared: SharedReading<DecodedRead> | null;
 
   constructor(options: PostgresqlWorkSnapshotReaderOptions) {
@@ -83,6 +84,10 @@ export class PostgresqlWorkSnapshotReader {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
     });
+    if (result.rows[0]?.has_begun === false && !this.#hasToldNothingRead) {
+      this.#hasToldNothingRead = true;
+      this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
+    }
     try {
       const decoded = decodeRead(result.rows, this.#options.maxAgeMs);
       for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
@@ -290,7 +295,7 @@ type ReadingOfInstance = Readonly<{ hostingInstance: PublicUnreadInstance["hosti
 
 function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
   const first = rows[0];
-  // Before a recovery Worker has read anything there is nothing to tell of any instance. That is no failure to report.
+  // Before a recovery Worker has read anything there is nothing to tell of any instance.
   if (first === undefined || first.has_begun !== true) throw new WorkSnapshotUnavailableError();
   if (safeCount(first.registration_count, "registration count") > safeCount(first.population_head, "population head")) {
     throw new TypeError("more instances are registered than the population head says");
