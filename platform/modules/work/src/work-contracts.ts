@@ -206,6 +206,7 @@ export type WorkCompletionOutcome =
       kind: "semanticRejected";
       outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
       reason?: CompletionRefusalReason;
+      names?: readonly string[];
     }>
   | DeepReadonly<{ kind: "processClosed" }>
   | DeepReadonly<{ kind: "indeterminate" }>;

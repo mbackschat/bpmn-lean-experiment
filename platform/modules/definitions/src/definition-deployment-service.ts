@@ -61,7 +61,7 @@ import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { claimNotices } from "./claim-notices.js";
-import { lostEntryNotices, lostFieldRefusal } from "./lost-entries.js";
+import { counterFieldRefusals, lostEntryNotices, lostFieldRefusal } from "./lost-entries.js";
 import { recoverPendingRegistrations, type RegistrationRecoveryMemory } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -202,6 +202,8 @@ export class DefinitionDeploymentService {
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
         // One that the platform lost comes back whatever its form loses, since its instances run already.
         const lostField = plan.restore !== null ? null : lostFieldRefusal(catalog.catalog, compilation.userTasks);
+        const counterFields = plan.restore !== null ? [] : counterFieldRefusals(compilation.userTasks);
+        if (counterFields.length > 0) return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: counterFields, definition: undefined };
         if (lostField !== null) {
           return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: [catalogRejection(lostField).diagnostic], definition: undefined };
         }

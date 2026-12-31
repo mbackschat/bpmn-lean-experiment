@@ -42,9 +42,10 @@ export {
   stimulusFromJson,
   type TimerFiring,
 } from "./il/codec/stimulus.js";
+export { endConditions } from "./il/footprint.js";
 export { hooks } from "./registry.js";
 export { integerBound } from "./hooks.js";
-export { defaultBounds, MultiInstanceOutputs, OutputContext, type Bounds } from "./il/types/options.js";
+export { defaultBounds, multiInstanceCounterNames, MultiInstanceCounters, MultiInstanceOutputs, OutputContext, type Bounds } from "./il/types/options.js";
 export { step } from "./step.js";
 export {
   definitionCapabilities, hostRequirements, hostView, instanceText, nameWithinBound, publishedNameCharacters, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,
@@ -52,7 +53,7 @@ export {
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, candidateSplit, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
-  keptDouble, programElement, programFramesElement, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, utf8ByteSize,
+  keptDouble, programElement, programFramesElement, programItemScope, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, utf8ByteSize,
   valueSourceLiteral,
 } from "./il/types.js";
 export type {

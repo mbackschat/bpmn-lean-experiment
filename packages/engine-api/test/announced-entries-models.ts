@@ -62,6 +62,7 @@ const shapes: readonly Shape[] = [
   { name: "an input of the name of a field", copies: [["A", "Near"]], fields: ["B"], inputs: ["B"], profiles: [cib] },
   { name: "an output parameter without a value over one of two targets", copies: [["A", "Far"], ["A", "Near"]], fields: ["A"], written: { Far: "${null}" }, profiles: [cib] },
   { name: "an output parameter under the name of the entry", copies: [["A", "Near"]], fields: [], written: { A: "the parameter" }, profiles: [cib] },
+  { name: "an output parameter that reads what is no entry", copies: [["A", "Far"]], fields: [], written: { Beside: "${Other}" }, profiles: [standard] },
   { name: "an output parameter under the name of an entry that goes nowhere else", copies: [["A", "Far"], ["B", "Far"]], fields: [], written: { A: "the parameter" }, profiles: [cib] },
 ];
 
@@ -172,4 +173,31 @@ const repeating = profileNames.flatMap((profile) => [false, true].flatMap((isSeq
   };
 })));
 
-export const announcedModels: readonly AnnouncedModel[] = [...copying, ...repeating];
+/** A Sub-Process around `inside` with these parameters, or this loop. */
+const scoped = (id: string, inside: string, inputs: readonly string[], written: Shape["written"] = {}, loop = ""): string =>
+  `<subProcess id="${id}">${extended(parameters(inputs, (name) => `the input ${name} of ${id}`, written))}${loop}${inside}</subProcess>`;
+const behindIt = (first: string, id: string): readonly AnnouncedModel["files"][number][] =>
+  [file("P", process("P", `${ofProcess}${items}<startEvent id="Start"/>${first}<userTask id="${behindScope}"/><endEvent id="End"/>${flows("Start", id, behindScope, "End")}`))];
+const counted = { name: "", copies: [], fields: ["loopCounter"] };
+const asked = { name: "", copies: [], fields: ["A"] };
+const nested = (inner: Shape["written"], outerInput: string, outer: Shape["written"] = {}) => behindIt(scoped("Outer",
+  `<startEvent id="Start2"/>${scoped("Inner", around(userTask(asked, []), "Inside"), ["A"], inner)}<endEvent id="End2"/>${flows("Start2", "Inner", "End2")}`, [outerInput], outer), "Outer");
+
+/** CIB, which alone sets an entry as a variable of its name: what a loop holds under that name, and what passes it on through two scopes. */
+const ending: readonly AnnouncedModel[] = [
+  ...[false, true].flatMap((isSequential): readonly (readonly [name: string, files: AnnouncedModel["files"], opening: number])[] => {
+    const order = isSequential ? "one after the other" : "at once";
+    const overItems = `<multiInstanceLoopCharacteristics isSequential="${String(isSequential)}" camunda:collection="Items" camunda:elementVariable="A"/>`;
+    const task = userTask(asked, []).replace("</userTask>", `${overItems}</userTask>`);
+    return [
+      [`the element of the loop of the task, ${order}`, [file("P", process("P", items + around(task)))], isSequential ? 1 : 2],
+      [`the element of the loop of the sub-process, ${order}`, behindIt(scoped("Sub", around(userTask(asked, []), "Inside"), [], {}, overItems), "Sub"), isSequential ? 1 : 2],
+      [`an input of the name of a counter, ${order}`, behindIt(scoped("Sub", around(userTask(counted, ["loopCounter"]), "Inside"), [], {}, repeated(cib, isSequential, false)), "Sub"), isSequential ? 1 : 2],
+    ];
+  }),
+  ["two sub-processes with an input of the name, the inner passing it on", nested({ A: "${A}" }, "A"), 1] as const,
+  ["the inner of two sub-processes passing it on to an input of the outer", nested({ Kept: "${A}" }, "Kept"), 1] as const,
+  ["two sub-processes that both pass it on", nested({ A: "${A}" }, "A", { Far: "Dear ${A}" }), 1] as const,
+].map(([name, files, opening]) => ({ name: `${cib}: a field under ${name}`, profile: cib, files, variables: [twoItems], kind: "nothingNeeded", opening }));
+
+export const announcedModels: readonly AnnouncedModel[] = [...copying, ...repeating, ...ending];

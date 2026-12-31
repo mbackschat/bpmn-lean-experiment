@@ -243,6 +243,8 @@ export type WorkCompletionResult =
             kind: "semantic";
             outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
             reason?: CompletionRefusalReason;
+            /** The variables that `EntriesExpected` is about, never none; there only where the engine could tell them. */
+            names?: string[];
           }
         | { kind: "processClosed" }
         /** The instance had no room for the completion at that moment and took nothing: a new action may try again. */

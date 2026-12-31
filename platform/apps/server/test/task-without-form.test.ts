@@ -86,7 +86,7 @@ test("a task of a called process whose model expects a value says that nobody ca
     assert.deepEqual([detail.form, detail.emptyCompletion], [null, { kind: "notKnown" }]);
     const { status, body } = await complete();
     assert.equal(status, 200);
-    assert.deepEqual((body as { engineResult: unknown }).engineResult, { kind: "semantic", outcome: "rejected", reason: "entriesExpected" });
+    assert.deepEqual((body as { engineResult: unknown }).engineResult, { kind: "semantic", outcome: "rejected", reason: "entriesExpected", names: ["Out"] });
     assert.equal(await left(), 1);
     assert.deepEqual(await outcomes(), ["claimed", "reserved", "rejected"]);
   });

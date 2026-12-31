@@ -10,6 +10,9 @@ export const engineTaskNotOpenCode = "unknown-user-task";
 /** A Data Output, or the output data item of a loop's instance, got no value, and no output parameter reads it, which fails first. */
 export const engineEntriesExpectedCode = "output-unavailable";
 
+/** A name that something reads has no value: an entry of the task, or in the second case what a later step reads. */
+export const engineMissingValueCodes: readonly string[] = [engineEntriesExpectedCode, "unknown-variable"];
+
 /** A submitted value lies outside what the engine stores, or all of them together are more than one command carries. */
 export const engineValueTooLargeCodes: readonly string[] = ["value-outside-domain", capacityCode(CapacityBound.Stimulus)];
 

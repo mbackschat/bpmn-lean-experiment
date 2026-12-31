@@ -397,6 +397,10 @@ test("semantic rejection and exact process-closed receipt remain distinct result
         { kind: "semantic", outcome },
       ] as const),
     [{ kind: "semantic", commandId: "complete-1", outcome: "rejected", reason: null }, { kind: "semantic", outcome: "rejected" }],
+    [
+      { kind: "semantic", commandId: "complete-1", outcome: "rolledBack", reason: CompletionRefusalReason.EntriesExpected, names: ["Out", "Other"] },
+      { kind: "semantic", outcome: "rolledBack", reason: CompletionRefusalReason.EntriesExpected, names: ["Out", "Other"] },
+    ],
     ...Object.values(CompletionRefusalReason).map((reason) => [
       { kind: "semantic", commandId: "complete-1", outcome: "unsupported", reason },
       { kind: "semantic", outcome: "unsupported", reason },
@@ -596,7 +600,7 @@ test("two servers that send one completion agree on its first final outcome", as
 });
 
 type CompletionResult =
-  | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: CompletionRefusalReason | null }>
+  | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: CompletionRefusalReason | null; names?: readonly string[] }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
   | Readonly<{ kind: "notTaken"; commandId: string }>;

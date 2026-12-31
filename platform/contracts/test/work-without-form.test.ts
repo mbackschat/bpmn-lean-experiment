@@ -49,7 +49,10 @@ test("only the detail of a task without a form says what its completion means", 
   }), /public fields/u);
 });
 
-test("a completion refused because the model expects entries says so", () => {
+test("a completion refused because the model expects entries says so, and for which names where they are known", () => {
   const result = { state: "rejected", actionId: "a", taskId, engineResult: { kind: "semantic", outcome: "rejected", reason: "entriesExpected" } };
   assert.deepEqual(decodeWorkCompletionResult(result), result);
+  const withNames = (names: unknown, reason = "entriesExpected") => ({ ...result, engineResult: { ...result.engineResult, reason, names } });
+  assert.deepEqual(decodeWorkCompletionResult(withNames(["Out"])), withNames(["Out"]));
+  for (const wrong of [withNames([]), withNames("Out"), withNames([""]), withNames(["Out"], "taskNotOpen")]) assert.throws(() => decodeWorkCompletionResult(wrong), TypeError);
 });
