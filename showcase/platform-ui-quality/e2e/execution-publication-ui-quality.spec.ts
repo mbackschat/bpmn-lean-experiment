@@ -289,12 +289,12 @@ test("a download given up by going to another tab costs nothing at the return", 
   const download = page.getByRole("button", { name: "Download execution history" });
   await download.click();
   const late = await asked.promise;
+  // Going away ends the request itself, which the held answer then has nobody for.
+  const givenUp = page.waitForEvent("requestfailed", (request) => request === late.request());
   const tabs = page.getByRole("tablist", { name: "Operations" });
   await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await givenUp;
   await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
-  const answered = page.waitForResponse((response) => response.request() === late.request());
-  await late.fallback();
-  await answered;
   await waitForStableUi(page);
   await expect(page.getByRole("alert").filter({ hasText: "The execution history was not downloaded." })).toHaveCount(0);
   const saved = page.waitForEvent("download");

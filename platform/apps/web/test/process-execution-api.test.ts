@@ -293,12 +293,24 @@ test("an export that did not arrive whole is no file", async () => {
   assert.equal(await unpacked.file.text(), `{${wholeEnd}`);
 });
 
-test("a download that its owner ends is ended at the server too", async () => {
-  const owner = new AbortController();
+test("a download that its owner ends is ended at the server too, before the answer's head and within its body", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answered: Response | null = null;
   let asked: AbortSignal | null | undefined;
-  const api = new ProcessExecutionApiClient("https://platform.test", async (_input, init) => { asked = init?.signal; return exportResponse(); });
-  await api.getExport(instance, owner.signal);
-  assert.equal(asked, owner.signal);
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
+    asked = init.signal;
+    return answered ?? await new Promise<Response>((_resolve, reject) => { asked!.addEventListener("abort", () => { reject(asked!.reason); }); });
+  });
+  for (const body of [null, new ReadableStream<Uint8Array>()]) {
+    answered = body === null ? null : new Response(body, { headers: exportHeaders });
+    const owner = new AbortController();
+    // The client fetches as the shipped page does, through its one way to the server.
+    const download = new ProcessExecutionApiClient("https://platform.test").getExport(instance, owner.signal);
+    await new Promise(setImmediate);
+    owner.abort();
+    assert.equal(asked?.aborted, true);
+    await assert.rejects(download, (error: Error) => (body === null ? error : error.cause) === owner.signal.reason);
+  }
 });
 
 test("a delayed response cannot satisfy a superseded complete-history request", async () => {
