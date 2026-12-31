@@ -25,8 +25,8 @@ function file(...processes: readonly Process[]): Uint8Array {
 }
 
 /** A platform whose engine fails the next registrations of a process in the ways given, and what its senders and its operator are told. */
-function platform() {
-  const { deployment, engine, definitions, starts, host } = decisionPlatform(undefined, CallerGateway);
+function platform(engineHost?: Parameters<typeof decisionPlatform>[0]) {
+  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, CallerGateway);
   const failing = new Map<string, (() => never)[]>();
   const asked: string[] = [];
   const register = engine.registerDefinitionVersion.bind(engine);
@@ -195,6 +195,18 @@ test("a version still pending in a restored store, whose engine has a later one,
   definitions.recordEngineRegistration = async ({ processId, version }, registration) => { recorded.push([processId, version, registration]); };
   await deployment.reconcileAll(unreported);
   assert.deepEqual(recorded, [["Order", 1, { state: "refused", code: versionReplacedCode }]]);
+});
+
+test("a version that the platform lost comes back with the calls it has, also where the process that it calls no longer fits it", async () => {
+  const { deploy, host } = platform();
+  for (const process of [{ id: "Check" }, { id: "Order", calls: ["Check"] }]) assert.equal((await deploy(file(process)))[0], 201);
+  assert.equal((await deploy(file({ id: "Check" }), standardReading))[0], 201);
+  const emptied = platform(host);
+  assert.deepEqual(await emptied.deploy(file({ id: "Order", calls: ["Check"] })), [201, "Order version 1 calls Check version 1"]);
+  assert.deepEqual(await emptied.state("Order", 1), { state: "registered" });
+  // The same file once more is a new version, which does take the newest of what it calls.
+  assert.deepEqual(await emptied.deploy(file({ id: "Order", calls: ["Check"] })),
+    [422, "host.call.crossDeployment: `Check` version 2 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
 });
 
 test("a version overtaken by other deployments is told as saved", async () => {

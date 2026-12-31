@@ -179,19 +179,6 @@ export class DefinitionDeploymentService {
             definition: undefined,
           };
         }
-        // A version waits for a called process that is on its way. It is refused now for any other that does not fit: it would wait for good.
-        const processes = compilation.processes;
-        const called = processes?.called ?? [];
-        const pending = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
-        const unfit = (processes?.unbound ?? []).filter(({ curedBy }) => !curedBy.some((each) => pending.isAwaited(processId, each)));
-        if (unfit.length > 0) {
-          return { status: DefinitionDeploymentStatus.Rejected, source, definition: undefined, diagnostics: unfit.map(({ code, evidence, curedBy }) => ({
-            code, element: null, evidence: curedBy.reduce((words, each) => {
-              const by = pending.heldBack(processId, each);
-              return by === null ? words : `${words} ${heldBackWords(each, by)}`;
-            }, evidence),
-          })) };
-        }
         const metadata = {
           processId,
           source,
@@ -207,6 +194,20 @@ export class DefinitionDeploymentService {
         const stored = await this.#repository.storedNumbers(processId);
         const plan = planNumber(content, asVersion, versions, stored);
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
+        // A version waits for a called process that is on its way. It is refused now for any other that does not fit: it would wait for good.
+        // One that the platform lost is taken up as it is: the engine has it, with the versions it calls, and its instances run already.
+        const processes = compilation.processes;
+        const called = processes?.called ?? [];
+        const pending = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
+        const unfit = plan.restore !== null ? [] : (processes?.unbound ?? []).filter(({ curedBy }) => !curedBy.some((each) => pending.isAwaited(processId, each)));
+        if (unfit.length > 0) {
+          return { status: DefinitionDeploymentStatus.Rejected, source, definition: undefined, diagnostics: unfit.map(({ code, evidence, curedBy }) => ({
+            code, element: null, evidence: curedBy.reduce((words, each) => {
+              const by = pending.heldBack(processId, each);
+              return by === null ? words : `${words} ${heldBackWords(each, by)}`;
+            }, evidence),
+          })) };
+        }
         const unrecordedAfter = async (above: number): Promise<number> => await unrecordedNumber(this.#compiler, content, above, untilEpochMs);
         let unrecorded = unreadable.length === 0 ? null : await unrecordedAfter(Math.max(plan.above, ...stored.all));
         await this.#artifacts.put({
