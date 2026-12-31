@@ -350,7 +350,7 @@ test("a Query its Workflow refuses is asked again without end, and those before 
   assert.ok(before.length > 0 && before.every((workflowId) => asked.filter((each) => each === workflowId).length === 1), "all but the refused one's own group");
 });
 
-/** How the message begins that a client hears of an instance whose replay fails (Server 1.31.2, `failing/silent-query.temporal-test.ts` on GitHub, 2026-12-31). */
+/** How the message begins that a client hears of an instance whose replay fails (Server 1.31.2, `silent/silent-query.temporal-test.ts` on GitHub, 2026-12-31). */
 const noReplay = "[TMPRL1100] Nondeterminism error: ";
 
 test("an instance whose replay fails did not answer, by that very error, which the look keeps and an operator reads", async () => {
