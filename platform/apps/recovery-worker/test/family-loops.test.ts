@@ -20,6 +20,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
+  handleInstanceLook,
   handleInstanceSearch,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
@@ -56,20 +57,21 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
     RecoveryWorkerFamily.WorkReplacedSnapshots,
+    RecoveryWorkerFamily.InstancesLook,
   ]);
 });
 
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 19);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 20);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 19 family bindings/u,
+    /exactly 20 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 19 family bindings/u,
+    /exactly 20 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -147,6 +149,17 @@ test("a step of the search that failed tells its cause, and waits longer each ti
     assert.deepEqual([kind, cause], [RecoveryHandlerOutcomeKind.Complete, failure]);
   }
   assert.equal((await step(null, false)).kind, RecoveryHandlerOutcomeKind.Complete);
+});
+
+test("a look at the engine's list goes on at the next poll, and a page that failed is asked for again without a growing wait", async () => {
+  const error = new Error("System Persistence Max QPS Reached.");
+  const context = handlerContext(async () => LeaseMutationResult.Applied);
+  const step = async (cause: { error: unknown } | null) => await handleInstanceLook({ step: async (deadlineEpochMs) => {
+    assert.equal(deadlineEpochMs, context.deadlineEpochMs);
+    return cause;
+  } }, context);
+  assert.deepEqual(await step({ error }), { kind: RecoveryHandlerOutcomeKind.Retry, cause: { error } });
+  assert.equal((await step(null)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
 test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {

@@ -5,6 +5,11 @@
  * states exactly. Every receiver steps at its command's time, which the kernel runner also uses. The driver may reach as
  * many receivers per command as the kernel's cascade bound, so a cascade stops where the kernel's does; the host's
  * smaller capacity and its code are the driver's own rule, which `temporal-host/test/population.test.ts` holds.
+ *
+ * The chains here are bare kernel states without a mark, so `UnmovedMarks`, the guard that a chain whose mark stands is told as before,
+ * cannot look at them. It covers every single-instance scenario, and chains that the population starts or reaches by a Message or a Signal
+ * (the users of `temporal-host/test/fixtures/both-hosts.ts`). It leaves out what a condition or a Timer Start of the population starts, what
+ * a condition reaches, and the cascades over several instances that the scenarios here have.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

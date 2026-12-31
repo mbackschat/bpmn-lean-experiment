@@ -156,7 +156,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
     run("platform/apps/server/dist/main.js", {
       ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
     }),
-    run("platform/apps/recovery-worker/dist/main.js", { ...shared, PLATFORM_RECOVERY_WORKER_ID: "bpmn-restore-recovery", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "1000" }),
+    run("platform/apps/recovery-worker/dist/main.js", { ...shared, PLATFORM_RECOVERY_WORKER_ID: "bpmn-restore-recovery", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000" }),
   ];
   const ask: Platform["ask"] = async (method, path, body) => {
     const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, {

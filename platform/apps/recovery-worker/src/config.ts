@@ -44,6 +44,9 @@ const limits = Object.freeze({
   workerIdBytes: 1_024,
 });
 
+/** A look reads all running instances, 500 a page, so a shorter pause would only ask Temporal for what the last look just told. */
+const shortestLookPauseMs = 5_000;
+
 export type RecoveryWorkerConfig = Readonly<{
   postgresqlRuntimeUrl: string;
   workerId: string;
@@ -274,6 +277,9 @@ export function snapshotRecoveryWorkerConfig(
     ["maxIncidentsPerProcess", limits.projectionItems],
   ] as const) {
     requireInteger(value[name], name, maximum);
+  }
+  if (value.projectionRefreshAfterMs < shortestLookPauseMs) {
+    throw new RangeError(`PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least ${String(shortestLookPauseMs)}: it is the pause between two looks at Temporal's whole list of running instances`);
   }
   requireText(value.temporalAddress, "temporalAddress");
   requireText(value.temporalNamespace, "temporalNamespace");

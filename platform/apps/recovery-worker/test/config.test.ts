@@ -9,7 +9,7 @@ import {
 const required = {
   PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://runtime:secret@127.0.0.1/platform",
   PLATFORM_RECOVERY_WORKER_ID: "worker-a",
-  PLATFORM_PROJECTION_REFRESH_AFTER_MS: "3000",
+  PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000",
   PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({
     profiles: { standard: [] },
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
@@ -49,6 +49,11 @@ test("requires the runtime credential, worker identity, and projection refresh a
   );
 });
 
+test("refuses a pause between two looks at the engine's list below five seconds, with the reason", () => {
+  assert.throws(() => readRecoveryWorkerConfig({ ...required, PLATFORM_PROJECTION_REFRESH_AFTER_MS: "4999" }),
+    /^RangeError: PLATFORM_PROJECTION_REFRESH_AFTER_MS must be at least 5000: it is the pause between two looks at Temporal's whole list of running instances$/u);
+});
+
 test("requires the engine deployment the server reads too", () => {
   const { PLATFORM_ENGINE_DEPLOYMENT_JSON: _deployment, ...withoutDeployment } = required;
   assert.throws(() => readRecoveryWorkerConfig(withoutDeployment), /PLATFORM_ENGINE_DEPLOYMENT_JSON is required/u);
@@ -75,7 +80,7 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   assert.equal(config.auditBatchSize, 100);
   assert.equal(config.maxWorkTasksPerProcess, 1_000);
   assert.equal(config.maxIncidentsPerProcess, 1_000);
-  assert.equal(config.projectionRefreshAfterMs, 3_000);
+  assert.equal(config.projectionRefreshAfterMs, 5_000);
 });
 
 test("an engine address needs a word on TLS, and the files of a secured connection are only named", () => {

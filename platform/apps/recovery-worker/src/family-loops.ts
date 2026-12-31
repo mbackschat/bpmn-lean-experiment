@@ -23,6 +23,7 @@ import {
   RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
+  InstanceLookService,
   RecoveryCause,
   RecoveryHandlerContext,
   RecoveryHandlerOutcome,
@@ -62,6 +63,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
   WorkReplacedSnapshots: "work.replaced-snapshots",
+  InstancesLook: "instances.look",
 } as const);
 
 export type RecoveryWorkerFamily = typeof RecoveryWorkerFamily[
@@ -88,6 +90,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
   RecoveryWorkerFamily.WorkReplacedSnapshots,
+  RecoveryWorkerFamily.InstancesLook,
 ]);
 
 /**
@@ -290,6 +293,12 @@ export async function handleEnginePopulation(population: Pick<EnginePopulationSe
 export async function handleInstanceSearch(search: Pick<InstanceSearchService, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
   const { again, failure: cause } = await search.step(context.deadlineEpochMs);
   return cause === null || again ? { ...completeWithoutChange(), cause } : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
+}
+
+/** Goes on with the look at the engine's list. A page that failed is asked for again soon, since every instance of both lists waits for the look. */
+export async function handleInstanceLook(look: Pick<InstanceLookService, "step">, context: Pick<RecoveryHandlerContext, "deadlineEpochMs">): Promise<RecoveryHandlerOutcome> {
+  const cause = await look.step(context.deadlineEpochMs);
+  return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Retry, cause };
 }
 
 export function mapOperateRecoveryStep(

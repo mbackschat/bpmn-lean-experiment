@@ -275,6 +275,13 @@ For every update:
 
 - A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
+### Looks at Temporal's list
+
+Migration 0052 adds two empty tables and a view: when the recovery Workers last looked at [Temporal's list of running instances](../recovery-worker/README.md), what each open instance was last read with, and which instances are open. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+
+- `PLATFORM_PROJECTION_REFRESH_AFTER_MS` below 5000 is refused, and the recovery Worker does not start. Raise it before the update.
+- A recovery Worker has the new family `instances.look`, which its lines in the log can name. It asks Temporal for the list at most a fifth of the time, one page for 500 running instances. For each look it reads one row and writes one, and one row more for each instance of which the list tells something new.
+
 ## Tests
 
 The ordinary package loop is database-free:

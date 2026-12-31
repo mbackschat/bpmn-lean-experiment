@@ -5,7 +5,7 @@
  * cancelled or goes on in a new Temporal Run while it waits in a called file.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -70,8 +70,7 @@ before(async () => {
     await untilTasksOf(platform, [instance]);
     return instance;
   });
-  await undoMigration51(live);
-  await migrate(live);
+  await repeatMigration51(live);
   for (const copy of databases.slice(1)) await copyDatabase(base, databases[0]!, copy);
 });
 
@@ -270,15 +269,26 @@ async function formOf(platform: Platform, { task }: PublicWorkTask) {
   return decodePublicTaskDetail(body).form?.fields ?? [];
 }
 
-/** Makes of a database of this release one of the release before migration 0051, which only added what is dropped here. */
-async function undoMigration51(database: string): Promise<void> {
+/**
+ * Leaves the database as an update from the release before migration 0051 does: that one only added what is dropped here, so its own
+ * statements, run once more, make it anew and empty. The later migrations stay as they are, since none of them touches it.
+ */
+async function repeatMigration51(database: string): Promise<void> {
+  const directory = new URL("../../../../platform/modules/definitions/migrations/", import.meta.url);
+  const name = (await readdir(directory)).find((candidate) => candidate.startsWith("0051_")) ?? assert.fail("migration 0051 is gone");
+  const migration = await readFile(new URL(name, directory), "utf8");
   await withDatabase(database, async (sql) => {
+    const setEpoch = async (epoch: number) => {
+      await sql("ALTER TABLE bpmn_platform_meta.schema_epoch DROP CONSTRAINT schema_epoch_epoch_check");
+      await sql(`UPDATE bpmn_platform_meta.schema_epoch SET epoch = ${String(epoch)}`);
+      await sql(`ALTER TABLE bpmn_platform_meta.schema_epoch ADD CONSTRAINT schema_epoch_epoch_check CHECK (epoch = ${String(epoch)})`);
+    };
+    const present = Number((await sql("SELECT epoch FROM bpmn_platform_meta.schema_epoch"))[0]?.epoch);
     await sql("DROP TABLE bpmn_platform.definition_reached_processes, bpmn_platform.definition_newest_processes, bpmn_platform.definition_processes");
     await sql("DROP SEQUENCE bpmn_platform.definition_saved_order");
-    await sql("ALTER TABLE bpmn_platform_meta.schema_epoch DROP CONSTRAINT schema_epoch_epoch_check");
-    await sql("UPDATE bpmn_platform_meta.schema_epoch SET epoch = 50 WHERE epoch = 51");
-    await sql("ALTER TABLE bpmn_platform_meta.schema_epoch ADD CONSTRAINT schema_epoch_epoch_check CHECK (epoch = 50)");
-    assert.equal((await sql("DELETE FROM bpmn_platform_meta.schema_migrations WHERE name LIKE '0051%' RETURNING name")).length, 1);
+    await setEpoch(50);
+    await sql(migration);
+    await setEpoch(present);
   });
 }
 

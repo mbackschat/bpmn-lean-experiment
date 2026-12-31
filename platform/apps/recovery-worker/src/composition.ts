@@ -71,7 +71,11 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  instanceLookDueSql,
+  InstanceLookService,
+  PostgresqlInstanceLookRepository,
   PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
@@ -98,6 +102,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
+  handleInstanceLook,
   handleInstanceSearch,
   handleIncidentActionRecovery,
   handleReplacedSnapshots,
@@ -126,6 +131,8 @@ import {
 import type {
   RecoveryRunReporter,
 } from "./runtime.js";
+
+const instanceLookKey = new TextEncoder().encode("look");
 
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
@@ -334,6 +341,12 @@ function createDomainRecoveryBindings(
     deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
+  const instanceLook = new InstanceLookService({
+    repository: new PostgresqlInstanceLookRepository(database),
+    listRunning: async (page, sendBeforeEpochMs) => await engine.processOperations.instancesSince(null, page, sendBeforeEpochMs, true),
+    everyMs: config.projectionRefreshAfterMs,
+  });
+  const lookCandidates = new RecoveryCandidatePager();
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
     artifacts,
@@ -587,6 +600,11 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
       ),
       handle: async (_lease, context) => await handleReplacedSnapshots(workSnapshotTables, context),
+    },
+    {
+      family: RecoveryWorkerFamily.InstancesLook,
+      listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
+      handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
     },
   ];
 }

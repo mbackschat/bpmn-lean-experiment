@@ -75,6 +75,7 @@ function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array):
     case RecoveryWorkerFamily.WorkAudit:
     case RecoveryWorkerFamily.WorkCompletion:
     case RecoveryWorkerFamily.WorkReplacedSnapshots:
+    case RecoveryWorkerFamily.InstancesLook:
       return null;
   }
 }
