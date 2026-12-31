@@ -315,9 +315,9 @@ class ScanUnanswered extends Error {
   }
 }
 
-/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran. */
+/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran, and `pauses` is kept for all deliveries of an item. */
 async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void,
-  reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
+  reach: string, collected: <O>(handed: Handed<O>) => Promise<O>, pauses: { paused?: number }): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
       return { kind: "record", record: await calls.readCommandRecord({ population: population.population, commandId: action.commandId }) };
@@ -357,7 +357,9 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
     case "readRegistry":
       return { kind: "registry", records: await readAsked(calls, shards, population.population, action.ask) };
     case "deliver": {
-      const outcome = await collected(await calls.deliverInOrder({ ...action, reach }));
+      const { paused, ...given } = await calls.deliverInOrder({ ...action, reach, ...pauses });
+      if (paused !== undefined) pauses.paused = paused;
+      const outcome = await collected(given);
       return outcome.kind === "owes" ? { kind: "owes", workflowId: action.workflowId, emit: outcome.emit } : { kind: "reached", outcome };
     }
     case "start":
@@ -879,6 +881,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   stampSettled();
   /** Whether the driver's last action failed for good and is performed again (`unending`). */
   let stands = false;
+  /** What was last taken from the queue, and how long its deliveries paused in this Run (`DeliverRequest`), those it was interrupted for included. */
+  let pausing: { readonly item: Queued | undefined; readonly pauses: { paused?: number } } = { item: undefined, pauses: {} };
   for (;;) {
     stepped();
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
@@ -933,11 +937,13 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     reaching = action.kind === "deliver" ? { workflowId: action.workflowId, instanceId: null }
       : action.kind === "start" ? { workflowId: null, instanceId: action.instanceId } : null;
     performed += 1;
+    const item = itemsInFlight(state).at(-1);
+    if (pausing.item !== item) pausing = { item, pauses: {} };
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
     const work = async (): Promise<Answer | null | "failed" | "failed again"> => {
       try {
-        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, reach(), collected);
+        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, reach(), collected, pausing.pauses);
       } catch (error) {
         if (error instanceof ScanUnanswered) {
           silences = remembered(silences, { workflowId: error.workflowId, atMs: Date.now() });

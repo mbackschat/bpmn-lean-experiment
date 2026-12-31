@@ -332,6 +332,8 @@ export interface DeliverRequest {
   readonly deliveryId: string;
   readonly delivery: Wire;
   readonly performing: number | null;
+  /** The milliseconds for which the deliveries before it, of the same item from the queue, paused in all for Runs about to go on, absent for none. */
+  readonly paused?: number;
 }
 
 export interface PopulationStartRequest {
@@ -513,7 +515,7 @@ export interface PopulationActivities {
   readonly readSnapshot: (request: SnapshotRequest) => Promise<AtShard<SnapshotPage>>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly findFirstReceiver: (request: ClosingRequest & Pick<SnapshotRequest, "openShards">) => Promise<AtShard<ClosingAnswer>>;
-  readonly deliverInOrder: (request: DeliverRequest) => Promise<Handed<ReachOutcome | OwesEarlier | { readonly kind: "gone" }>>;
+  readonly deliverInOrder: (request: DeliverRequest) => Promise<Handed<ReachOutcome | OwesEarlier | { readonly kind: "gone" }> & Pick<DeliverRequest, "paused">>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
   /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
   readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;

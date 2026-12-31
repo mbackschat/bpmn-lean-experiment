@@ -180,9 +180,9 @@ test("a Message that leaves a full instance waiting for its service is refused, 
   assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined], "though another step still waits");
 });
 
-/** `R` waits for `Q` after `Cancel` withdrew its service, in a full Run that only its own registration under way, `registered`, still holds. */
-async function goingOn(context: TestContext) {
-  const world = await hanging(await cancellable(`${catching("Then", "Q")}${catching("Last", "Q2")}`, ["Start", "S"], ["S", "End"], ["Late", "Then"], ["Then", "Last"], ["Last", "End"]));
+/** `R` of `program` waits for `Q` after `Cancel` withdrew its service, in a full Run that only its own registration under way, `registered`, still holds. */
+async function goingOn(context: TestContext, program?: Awaited<ReturnType<typeof wireProgram>>) {
+  const world = await hanging(program ?? await cancellable(`${catching("Then", "Q")}${catching("Last", "Q2")}`, ["Start", "S"], ["S", "End"], ["Late", "Then"], ["Then", "Last"], ["Last", "End"]));
   const { promise: registered, resolve: register } = Promise.withResolvers<void>();
   world.registers((make) => registered.then(make));
   await filled(context, world, "R");
@@ -206,4 +206,17 @@ test("the ingress asks such a Run again three times, within two seconds", async 
   const began = temporal.read();
   assert.deepEqual(failure(await answer(publish("then", "Q"))), ["failed", "R", fullCode]);
   assert.deepEqual([refusals() - from, temporal.read() - began < 2_000], [4, true]);
+});
+
+test("the pauses for one Signal end after ten seconds together, whatever the number of its receivers", async (context) => {
+  const waits = Array.from({ length: 10 }, (_, index) => `W${String(index)}`);
+  const { broadcast, answer, temporal, refusals, from } = await goingOn(context, await wireProgram("message", ["Cancel"],
+    [service("S"), catching("Late", "Cancel", "S"), '<bpmn:parallelGateway id="Split"/>',
+      ...waits.map((id) => `<bpmn:intermediateCatchEvent id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="Q"/></bpmn:intermediateCatchEvent><bpmn:endEvent id="${id}E"/>`),
+      flows(["Start", "S"], ["S", "End"], ["Late", "Split"], ...waits.flatMap((id) => [["Split", id], [id, `${id}E`]] as const))].join(""), "Q", { key: "Cancellable" }));
+  const began = temporal.read();
+  const { entries } = resolutionOf(await answer(broadcast("then", "Q"))) as unknown as { readonly entries: readonly Entry[] };
+  assert.deepEqual(entries.map(({ kind }) => kind), waits.map(() => "failed"));
+  assert.equal(refusals() - from, 5 * 4 + 3 + 2 + 2 + 1 + 1, "each is sent at least once");
+  assert.ok(temporal.read() - began < 11_000);
 });

@@ -150,10 +150,12 @@ async function unlessGone<T>(client: Client, workflowId: string, call: () => Pro
 
 /**
  * The pauses, in milliseconds, before a delivery is sent again to a Run that is about to go on in the next one (`runGoesOn`),
- * which takes it. The whole population waits meanwhile, 1.75 s at most beside the calls, since what the Run still waits for,
- * a registration or a hand-off, may not be answered either.
+ * which takes it. The whole population waits meanwhile, since what the Run still waits for, a registration or a hand-off, may
+ * not be answered either: 1.75 s at most for one delivery beside the calls, and `goingOnPausedMs` for all of one command. The
+ * Runs of its other receivers go on during the same pauses, so a command for many needs few of them.
  */
 const goingOnPausesMs: readonly number[] = [250, 500, 1_000];
+const goingOnPausedMs = 10_000;
 
 /**
  * What `send`, which sends a chain the Update `update`, answers, or what its sender goes by where the chain's Run had taken
@@ -748,6 +750,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
+      let paused = request.paused ?? 0;
       const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
         for (let asked = 0; ; asked += 1) {
           try {
@@ -756,7 +759,8 @@ export function createPopulationActivities(clock: () => number = () => performan
             const refused = isRejection(error) ? error.cause : null;
             if (refused?.message === earlierEmitOwed) return { outcome: { kind: "owes", emit: refused.details![0] as OwedEmit } as const, handOver: null };
             const pauseMs = refused?.message === runGoesOn ? goingOnPausesMs[asked] : undefined;
-            if (pauseMs !== undefined) {
+            if (pauseMs !== undefined && paused + pauseMs <= goingOnPausedMs) {
+              paused += pauseMs;
               await Context.current().sleep(pauseMs);
               continue;
             }
@@ -768,7 +772,7 @@ export function createPopulationActivities(clock: () => number = () => performan
           }
         }
       }));
-      if (told !== null && told !== OnceSpent.Recorded) return handed<ReachOutcome | OwesEarlier>(told, request.reach);
+      if (told !== null && told !== OnceSpent.Recorded) return { ...handed<ReachOutcome | OwesEarlier>(told, request.reach), ...(paused === 0 ? {} : { paused }) };
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed before it answered in its last
