@@ -182,7 +182,7 @@ export const kibibytes = (bytes: number): string => String(Math.ceil(bytes / 1_0
  * the others are. The parts of a copy are known by the identifiers they carry (`carriedId`); all else is the caller's own.
  */
 export function sharesOf(registered: RegisteredProgram): string {
-  const program = registered.program as { readonly identity: { readonly processId: string }; readonly elements: readonly JsonValue[]; readonly flows: readonly JsonValue[] };
+  const program = registered.program as unknown as { readonly identity: { readonly processId: string }; readonly elements: readonly JsonValue[]; readonly flows: readonly JsonValue[] };
   const root = program.identity.processId;
   const copied = new Map<number, number>();
   for (const part of [...program.elements, ...program.flows]) {
@@ -204,8 +204,8 @@ export function sharesOf(registered: RegisteredProgram): string {
 
 /** The identifier of a flow, or of an element, which its kind stands around. */
 function identifierOf(part: JsonValue): string {
-  const [first] = Object.values(part as Readonly<Record<string, unknown>>) as readonly [string | { readonly header: { readonly id: string } }];
-  return typeof first === "string" ? (part as { readonly id: string }).id : first.header.id;
+  const [first] = Object.values(part as Readonly<Record<string, string | { readonly header: { readonly id: string } }>>);
+  return typeof first === "string" ? (part as { readonly id: string }).id : first!.header.id;
 }
 
 /**
