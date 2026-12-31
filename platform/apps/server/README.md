@@ -68,7 +68,7 @@ The last setting tells the server which profiles the engine offers, read from `p
 temporal server start-dev --db-filename .data/temporal.db
 ```
 
-It worked if it prints `Temporal Persistence:` with the name of the file and goes on running. If it says `in-memory` there, stop it before you deploy anything. Use the same file at each start.
+It worked if it prints `Temporal Persistence:` with the name of the file and goes on running. If it says `in-memory` there, stop it before you deploy anything. **Use the same file at each start, in the root directory of the same checkout:** the path counts from there, and in another directory Temporal begins with a new, empty file and names that.
 
 ### 4. Set the engine up once, then start its Worker, in the second terminal
 
@@ -82,7 +82,7 @@ It worked if the last line is `The engine is set up.` An error begins with `Eval
 
 - **`initialize-fresh-namespace`** makes the Namespace, in which Temporal keeps an ended instance for seven days (604,800 seconds), and in it the engine's population, the one Workflow through which every deployed version and every Message goes. Run it once for each new Temporal file, never as part of a restart. On a Namespace that exists it stops with `already exists` and changes nothing.
 - **`create-population`** makes only the population, in a Namespace that exists. You need it only if the command above broke off after it had made the Namespace: `node packages/temporal-host/dist/evaluation-worker-main.js create-population`.
-- **Run neither if the file of Temporal is lost or empty but `.data/platform` is still there.** Both would make a new engine that knows none of your instances and versions, and the server does not go on with it. Put [your copy of `.data`](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode) back, or [begin anew](#begin-anew).
+- **Run neither if the file of Temporal is lost or empty but `.data/platform` is still there.** Both would make a new engine that knows none of your instances and versions, and the server does not go on with it. First look whether Temporal was started in another directory. Else put [a copy of `.data`](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode) back, if you made one, or [begin anew](#begin-anew).
 
 Now start the Worker in the same terminal. It goes on running:
 
@@ -106,7 +106,7 @@ curl --silent --output /dev/null --write-out '%{http_code}\n' http://127.0.0.1:8
 node platform/apps/server/dist/main.js
 ```
 
-It worked if it prints a line with `"event":"engineRecorded"` and `"temporalNamespace":"bpmn-local"`, and then `http://127.0.0.1:3000`. Without the first line it found no engine: stop it and look at step 4. If it ends instead, its last line says why.
+It worked if it prints a line with `"event":"engineRecorded"` and `"temporalNamespace":"bpmn-local"`, and then `http://127.0.0.1:3000`. Without the first line it found no engine: stop it and look at step 4. If it has worked before, set nothing up again, but read the last point of that step. If it ends instead, its last line says why.
 
 ### 6. Deploy a model, start it and complete its task
 

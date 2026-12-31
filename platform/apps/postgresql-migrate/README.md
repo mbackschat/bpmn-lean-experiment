@@ -4,6 +4,20 @@
 
 API and recovery-worker processes never import or run migrations. The migration credential is not accepted as a runtime fallback, and failure output never includes it.
 
+## Running it
+
+With Compose, `docker compose up` runs it by itself, as `platform-migrate`. Otherwise build it once in a checkout of the release and start it with the address of the database and the password of the role `bpmn_migration`:
+
+```sh
+./scripts/pnpm.sh run build:platform-postgresql
+export PLATFORM_POSTGRESQL_MIGRATION_URL='postgresql://bpmn_migration:...@localhost:5432/bpmn_platform'
+node platform/apps/postgresql-migrate/dist/main.js
+```
+
+A character of the password that has a meaning in an address, such as `@`, `:` or `/`, is written [percent-encoded](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING-URIS). It worked if it says how many `PostgreSQL migrations are applied`.
+
+**A new, empty database needs more than its name:** the two roles, two schemas and the rights on them. [`001_roles.sql`](../../../deploy/evaluation/postgresql/001_roles.sql) makes them. Copy it, write passwords of your own into the copy, and run it once as an administrator, after `createdb bpmn_platform`: `psql -X --dbname=bpmn_platform --set=ON_ERROR_STOP=1 --file=` with the name of the copy. On a server that has the two roles already, leave out the statements that create them.
+
 ## When the command fails
 
 It ends with 1 and says why once: a wrong setting as a sentence, anything else as one JSON line whose `error` has the class as `name` and, where there is one, a `code`. No line quotes the address, the password or a stored value. A migration that failed changed nothing, and those before it stay applied, so the command can simply be run again. With Compose, `docker compose logs platform-migrate` shows the line and `docker compose logs postgresql` what PostgreSQL itself says.
@@ -12,8 +26,8 @@ It ends with 1 and says why once: a wrong setting as a sentence, anything else a
 |---|---|---|
 | `ECONNREFUSED`, `ENOTFOUND`, `57P03`, or `Error` without a code | the server does not run, has another address, is still starting, or did not answer within ten seconds | start it, or correct the address in `PLATFORM_POSTGRESQL_MIGRATION_URL` |
 | `28P01`, `28000` | the role or its password is wrong | on a new server, [make the two roles first](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) |
-| `3D000` | there is no such database | create it |
-| `42501` | the role may not do this, mostly because the tables belong to another one | [give them to the right owner](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) |
+| `3D000` | there is no such database | in a restore, [put the backup back](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#putting-the-backup-back) first, which creates it; for a new installation [set up an empty one](#running-it) |
+| `42501` | the role may not do this | in a restore the tables were put back without their owner: [begin again](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-again), with [the two roles](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) there first; in a new database [the schemas and rights](#running-it) are missing |
 | `53100` | the disk is full | [what to do then](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#when-the-disk-is-full) |
 | `55P03`, `57014` | another process held a table, or one step took longer than five minutes | stop all servers and recovery Workers, then run it again |
 | `P0001` | a migration refused, as it does while a recovery Worker of the version before still holds work | read its sentence in the log of the PostgreSQL server |

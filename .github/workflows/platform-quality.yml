@@ -17,7 +17,9 @@ on:
       - "platform/contracts/**"
       - "platform/foundation/**"
       - "platform/modules/**"
+      - "docs/BACKUP-AND-RESTORE-GUIDE.md"
       - "scripts/*.platform-test.ts"
+      - "scripts/backup-guide-commands.ts"
       - "scripts/ci-change-selection.ts"
   push:
     branches:
@@ -37,7 +39,9 @@ on:
       - "platform/contracts/**"
       - "platform/foundation/**"
       - "platform/modules/**"
+      - "docs/BACKUP-AND-RESTORE-GUIDE.md"
       - "scripts/*.platform-test.ts"
+      - "scripts/backup-guide-commands.ts"
       - "scripts/ci-change-selection.ts"
   workflow_dispatch:
 

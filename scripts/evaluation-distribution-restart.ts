@@ -19,7 +19,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { backupGuideCommands } from "./backup-guide-commands.ts";
+import { backupGuideCommands, guide, printedBlocks } from "./backup-guide-commands.ts";
 
 /** The model that the proof deploys, which is also the first one of the local quick start. */
 export const proofModelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
@@ -231,29 +231,81 @@ export function restartCommands(stack: "source" | "published", launcher?: string
   return [[launcher, "stop"], [launcher, "start"]];
 }
 
+/** The blocks of the guide under `heading` that keep what is there and that put the backup back. */
+async function keepAndPutBack(heading: string): Promise<readonly [string, string]> {
+  const [keep, putBack, ...others] = await printedBlocks(guide, heading);
+  if (putBack === undefined || others.length > 0) throw new Error(`"${heading}" does not print two blocks`);
+  return [keep!, putBack];
+}
+
 /**
- * One shell that takes a backup, puts it back beside what is there, then loses both volumes and puts it back once more. All its commands
- * but the loss and the comparison of the file are the guide's own.
+ * Pastes `block` into a shell that goes on after an error, as a person's does, where it cannot succeed. It must not say that it did,
+ * and must have stopped at the first error, whose words are `error`.
+ */
+export function pastedAndFailing(block: string, error: string, lastLine: string): string {
+  return `pasted="$(bash 2>&1 <<'PASTED' || true
+${block}
+PASTED
+)"
+grep --fixed-strings "${error}" <<< "$pasted"
+if grep --fixed-strings "${lastLine}" <<< "$pasted"; then exit 1; fi`;
+}
+
+/**
+ * One shell that takes a backup, puts it back beside what is there, then loses both volumes, puts it back once more and goes on on a
+ * copy of PostgreSQL's files. All its commands but the loss, the failures and the comparisons are the guide's own.
  */
 export async function restoreCommand(): Promise<readonly string[]> {
   const model = path.relative(process.cwd(), fileURLToPath(proofModelUrl));
-  const putBack = [
-    await backupGuideCommands("Putting back Temporal with Compose"),
-    await backupGuideCommands("Putting back Product 2's database with Compose"),
-  ];
+  const [keepTemporal, putBackTemporal] = await keepAndPutBack("Putting back Temporal with Compose");
+  const [keepDatabase, putBackDatabase] = await keepAndPutBack("Putting back Product 2's database with Compose");
+  const [copyFiles, startOnCopy] = await keepAndPutBack("Copying PostgreSQL's files with Compose");
+  const settings = await backupGuideCommands("What to set first with Compose");
+  const back = await backupGuideCommands("Seeing that it is back with Compose");
   const start = await backupGuideCommands("Starting with Compose");
+  const psql = "docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --tuples-only --no-align";
+  const named = (name: string): string => `test "$(${psql} --command="SELECT count(*) FROM pg_database WHERE datname LIKE '${name}'")" = 1`;
   const script = [
-    await backupGuideCommands("The folder of the backup"),
     await backupGuideCommands("Taking a backup of both"),
-    ...putBack,
+    settings,
+    keepTemporal,
+    putBackTemporal,
+    // Somebody is still connected, so the renaming fails: the database is as it was, and the shell of a person goes on.
+    `docker compose exec -T --detach postgresql psql --username=bpmn_admin --dbname=bpmn_platform --command="SELECT pg_sleep(600)"`,
+    `until ${psql} --command="SELECT state FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(600)'" | grep active; do sleep 1; done`,
+    pastedAndFailing(keepDatabase, "is being accessed by other users", "The database that was there is kept."),
+    named("bpmn_platform"),
+    `${psql} --command="SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(600)'"`,
+    await backupGuideCommands("Seeing that nobody is connected with Compose"),
+    keepDatabase,
+    putBackDatabase,
+    // As if it had stopped halfway.
+    await backupGuideCommands("Beginning again with Compose"),
+    named("bpmn_platform_unfinished_%"),
+    putBackDatabase,
+    back,
     `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
     await backupGuideCommands("Getting the file of a lost version with Compose"),
     `cmp "$CHECKSUM" "${model}" && rm "$CHECKSUM"`,
+    await backupGuideCommands("Starting only the servers with Compose"),
+    `test -z "$(docker compose ps --quiet --status running platform-recovery-worker)"`,
     start,
     "docker compose down --volumes --remove-orphans",
     await backupGuideCommands("On a new computer, or where the volumes are gone"),
-    ...putBack,
+    settings,
+    keepTemporal,
+    putBackTemporal,
+    keepDatabase,
+    putBackDatabase,
     start,
+    copyFiles,
+    settings,
+    startOnCopy,
+    start,
+    back,
+    // The three commands name what the two restores and the copy have kept.
+    `kept="$(${(await backupGuideCommands("Removing what was kept with Compose")).replaceAll("\n", " && ")})"`,
+    `grep bpmn_platform_before_ <<< "$kept" && grep /var/lib/temporal/before_ <<< "$kept" && grep /var/lib/postgresql/before_ <<< "$kept"`,
   ];
   return ["bash", "-euxo", "pipefail", "-c", script.join("\n")];
 }

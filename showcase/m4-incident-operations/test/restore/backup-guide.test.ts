@@ -1,6 +1,6 @@
 /**
  * The commands of the backup and restore guide, run as they stand there: a backup of a used database is put back on a server that has
- * nothing of the platform, and the platform goes on over it. Both servers run in containers of the image whose programs the commands need.
+ * nothing of the platform, and the platform goes on over it. Then two databases of Temporal's names, and the files of a server. All servers run in containers of the image whose programs the commands need.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -18,7 +18,7 @@ import {
   lostDefinitionVersionsPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
-import { backupGuideCommands } from "../../../../scripts/backup-guide-commands.ts";
+import { backupGuideCommands, guide as text, printedBlocks } from "../../../../scripts/backup-guide-commands.ts";
 import { completeTask, migrate, startTemporal, withPlatform } from "./restore-support.ts";
 import type { Platform, Temporal } from "./restore-support.ts";
 
@@ -32,8 +32,10 @@ const roles = { migration: "bpmn-migration-evaluation", runtime: "bpmn-runtime-e
 /** All that a reader sets; the guide's own block of settings has these names and no other. */
 const settings = {
   PGHOST: "127.0.0.1", PGPORT: "5432", PGUSER: "bpmn_admin", DATABASE: "bpmn_platform", BACKUPS: "/backups",
-  MIGRATION_PASSWORD: roles.migration, RUNTIME_PASSWORD: roles.runtime,
+  MIGRATION_PASSWORD: roles.migration, RUNTIME_PASSWORD: roles.runtime, BEFORE: "before_20261231_102619",
 };
+/** The same for a Temporal in PostgreSQL. */
+const temporalSettings = { TEMPORAL_DATABASE: "temporal", VISIBILITY_DATABASE: "temporal_visibility", TEMPORAL_ROLE: "temporal", TEMPORAL_PASSWORD: "temporal-evaluation" };
 
 type Server = Readonly<{ container: string; port: string }>;
 type Ran = Readonly<{ code: number; output: string }>;
@@ -74,7 +76,7 @@ test("the guide's commands take a used database to a server without the roles, a
     await untilTasksOf(platform, [instance]);
     return instance;
   });
-  await guide(old, ["Taking a backup"]);
+  assert.match(await guide(old, ["Taking a backup"]), /^The backup is complete\.$/mu);
   const [backup, ...others] = (await readdir(directory)).filter((name) => name.endsWith(".dump"));
   assert.ok(backup !== undefined && others.length === 0);
   await withPlatform(url(old, "runtime"), temporal!, async (platform) => {
@@ -89,15 +91,15 @@ test("the guide's commands take a used database to a server without the roles, a
   const refused = await inside(fresh, await backupGuideCommands("Putting the backup back"), restored);
   assert.notEqual(refused.code, 0);
   assert.match(refused.output, /role "bpmn_(?:migration|runtime)" does not exist/u);
-  const again = 'dropdb "$DATABASE"';
-  assert.ok((await readFile(new URL("docs/BACKUP-AND-RESTORE-GUIDE.md", root), "utf8")).includes(`\`${again}\``));
-  assert.equal((await inside(fresh, again)).code, 0);
+  assert.doesNotMatch(refused.output, /The backup is put back/u);
+  assert.match(await guide(fresh, ["Beginning again"]), /^ALTER DATABASE$/mu);
 
   assert.equal((await guide(fresh, ["The two roles"])).match(/^CREATE ROLE$/gmu)?.length, 2);
-  assert.match(await guide(fresh, ["Putting the backup back"], restored), /^ANALYZE$/mu);
+  assert.match(await guide(fresh, ["Putting the backup back"], restored), /^ANALYZE\nThe backup is put back\.$/mu);
   const seen = await guide(fresh, ["Seeing that it is back"]);
   assert.match(seen, new RegExp(`${processId} +\\| +1$`, "mu"));
   const schema = /schema *\n-+\n +(\d+)/u.exec(seen)?.[1];
+  assert.match(await guide(fresh, ["Seeing which versions waited for the engine"]), /^\(0 rows\)$/mu);
   assert.match(await migrate(url(fresh, "migration")), new RegExp(`^${String(schema)} PostgreSQL migrations are applied\\.$`, "mu"), "the number the guide says it ends with");
 
   await withPlatform(url(fresh, "runtime"), temporal!, async (platform) => {
@@ -106,6 +108,7 @@ test("the guide's commands take a used database to a server without the roles, a
     const checksum = createHash("sha256").update(changed).digest("hex");
     assert.ok(JSON.stringify(lost).includes(checksum), "the page names the checksum that the guide asks for");
     assert.match(await guide(old, ["Getting the file of a lost version"], { CHECKSUM: checksum }, "/backups"), new RegExp(`^${checksum} `, "mu"));
+    assert.match(await guide(old, ["The names of the files in the old database"]), new RegExp(`^ *restore\\.bpmn +\\| ${checksum}$`, "mu"));
     assert.deepEqual(await deploy(platform, await readFile(join(directory, checksum), "utf8")), [2, "platform.versionRestored"]);
 
     await untilTasksOf(platform, [known]);
@@ -113,7 +116,90 @@ test("the guide's commands take a used database to a server without the roles, a
     await completeTask(platform, open!.task.id, "complete", [{ key: "approved", value: { kind: "boolean", value: true } }]);
     await untilTasksOf(platform, []);
   });
+
+  assert.match(await query(old, "What the copy tells of the timers", '"${DATABASE}_$BEFORE"'), new RegExp(`^ *${processId} +\\| +2 `, "mu"));
+  assert.match(await query(fresh, "A start that was cancelled since the backup", '"$DATABASE"'), /^ *process +\| version +\| schedule +\| due_at/mu);
+  assert.match(await guide(old, ["Removing what was kept"]), new RegExp(`^ *bpmn_platform_${settings.BEFORE} +\\| \\d+ `, "mu"));
+  assert.match(await guide(fresh, ["Removing what was kept"]), /^ *bpmn_platform_unfinished_\d{8}_\d{6} +\| \d+ /mu);
 });
+
+test("the guide's commands take both databases of a Temporal in PostgreSQL to another server, and keep what stood there", async () => {
+  const [setting, backup, keep, role, putBack, back, again, ...others] = await printedBlocks(text, "Temporal in PostgreSQL");
+  assert.equal(others.length, 0);
+  assert.deepEqual([...setting!.matchAll(/\b([A-Z_]+)=/gu)].map(([, name]) => name!).toSorted(), Object.keys(temporalSettings).toSorted());
+  const on = async (server: Server, block: string, more: Readonly<Record<string, string>> = {}): Promise<Ran> => await inside(server, block, { ...temporalSettings, ...more });
+  const works = async (server: Server, block: string, sign: RegExp, more: Readonly<Record<string, string>> = {}): Promise<void> => {
+    const { code, output } = await on(server, block, more);
+    assert.equal(code, 0, output);
+    assert.match(output, sign);
+  };
+  // What the guide asks of Temporal's own tables; the names are those of its schema, read on 2026-12-31.
+  await works(old, role!, /^CREATE ROLE$/mu);
+  await works(old, `psql -X --dbname=postgres --set=ON_ERROR_STOP=1 <<'SQL'
+CREATE DATABASE temporal OWNER temporal;
+CREATE DATABASE temporal_visibility OWNER temporal;
+\\connect temporal
+SET ROLE temporal;
+CREATE TABLE namespaces (name varchar(255) NOT NULL);
+INSERT INTO namespaces VALUES ('bpmn-kept');
+\\connect temporal_visibility
+SET ROLE temporal;
+CREATE TABLE executions_visibility (run_id char(64) NOT NULL, status integer NOT NULL);
+INSERT INTO executions_visibility VALUES ('a', 1), ('b', 1), ('c', 2);
+SQL`, /^INSERT 0 3$/mu);
+
+  const before = new Set(await readdir(directory));
+  await works(old, backup!, /^The backup of Temporal is complete\.$/mu);
+  const files = (await readdir(directory)).filter((name) => !before.has(name)).toSorted();
+  assert.equal(files.length, 2);
+  const more = { TEMPORAL_BACKUP: `/backups/${files.find((name) => name.startsWith("temporal-"))!}`, VISIBILITY_BACKUP: `/backups/${files.find((name) => name.startsWith("temporal_visibility-"))!}` };
+
+  // Without the role it stops; what is half there gets another name.
+  const refused = await on(fresh, putBack!, more);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.output, /role "temporal" does not exist/u);
+  assert.doesNotMatch(refused.output, /Temporal is put back/u);
+  await works(fresh, again!, /^ALTER DATABASE$/mu);
+  await works(fresh, role!, /^CREATE ROLE$/mu);
+  await works(fresh, putBack!, /^Temporal is put back\.$/mu, more);
+  await works(fresh, back!, /^ *bpmn-kept$[^]*^ *2$/mu);
+  await works(fresh, `PGUSER="$TEMPORAL_ROLE" PGPASSWORD="$TEMPORAL_PASSWORD" psql -X --dbname="$TEMPORAL_DATABASE" --command="INSERT INTO namespaces VALUES ('written')"`, /^INSERT 0 1$/mu);
+
+  await works(old, keep!, /^What Temporal had is kept\.$/mu, more);
+  await works(old, putBack!, /^Temporal is put back\.$/mu, more);
+  const kept = await guide(old, ["Removing what was kept"]);
+  for (const name of ["temporal", "temporal_visibility"]) assert.match(kept, new RegExp(`^ *${name}_${settings.BEFORE} `, "mu"));
+});
+
+test("the guide's commands copy the files of a stopped server, and PostgreSQL goes on on the copy", async () => {
+  const [ask, setting, copy, unpack, ...others] = await printedBlocks(text, "Copying PostgreSQL's files");
+  assert.equal(others.length, 0);
+  const told = await inside(old, ask!);
+  assert.equal(told.code, 0, told.output);
+  const DATA_DIRECTORY = /data_directory *\n-+\n *(\S+)/u.exec(told.output)![1]!;
+  assert.deepEqual([...setting!.matchAll(/\b([A-Z_]+)=/gu)].map(([, name]) => name!), ["DATA_DIRECTORY", "COPY"]);
+
+  // A copy of a server that still runs may differ from it, so the text has it stopped first; here that is its container.
+  assert.equal((await docker(["stop", old.container])).code, 0);
+  const files = ["-e", `DATA_DIRECTORY=${DATA_DIRECTORY}`, "-e", "COPY=/backups/postgresql.tar"];
+  const copied = await docker(["run", "--rm", "--volumes-from", old.container, ...files, "--entrypoint", "bash", image, "-c", copy!]);
+  assert.equal(copied.code, 0, copied.output);
+  assert.match(copied.output, /^The copy is whole\.$/mu);
+
+  const NEW_DIRECTORY = /^export NEW_DIRECTORY=(\S+)$/mu.exec(unpack!)![1]!;
+  const moved = await startPostgresql("copy", [...files, "-e", `PGDATA=${NEW_DIRECTORY}`, "--entrypoint", "bash"], ["-euc", `${unpack!}\nexec docker-entrypoint.sh postgres`]);
+  assert.match((await inside(moved, ask!)).output, new RegExp(`^ *${NEW_DIRECTORY}$`, "mu"));
+  assert.match(await guide(moved, ["Removing what was kept"]), new RegExp(`^ *bpmn_platform_${settings.BEFORE} `, "mu"));
+});
+
+/** Runs the one query that the guide prints below `heading`, on the database that its text names. */
+async function query(server: Server, heading: string, database: string): Promise<string> {
+  const [sql, ...others] = await printedBlocks(text, heading, "sql");
+  assert.equal(others.length, 0);
+  const { code, output } = await inside(server, `psql -X --dbname=${database} --set=ON_ERROR_STOP=1 <<'SQL'\n${sql!}\nSQL`);
+  assert.equal(code, 0, output);
+  return output;
+}
 
 /** Runs the guide's commands below `headings` on the server's computer and returns what they print. */
 async function guide(server: Server, headings: readonly string[], more: Readonly<Record<string, string>> = {}, folder = "/"): Promise<string> {
@@ -137,12 +223,12 @@ async function untilNobodyIsConnected(server: Server): Promise<void> {
   }
 }
 
-async function startPostgresql(name: string, options: readonly string[]): Promise<Server> {
+async function startPostgresql(name: string, options: readonly string[], command: readonly string[] = []): Promise<Server> {
   const container = `bpmn-backup-guide-${name}-${String(process.pid)}`;
   containers.push(container);
   const started = await docker([
     "run", "--detach", "--name", container, "-e", "POSTGRES_USER=bpmn_admin", "-e", "POSTGRES_PASSWORD=postgres",
-    "-p", "127.0.0.1::5432", "-v", `${directory}:/backups`, ...options, image,
+    "-p", "127.0.0.1::5432", "-v", `${directory}:/backups`, ...options, image, ...command,
   ]);
   assert.equal(started.code, 0, started.output);
   // While the image sets the database up, its server listens on no address yet.

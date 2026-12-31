@@ -11,7 +11,8 @@ Two stores belong together. **Temporal** has the engine: every running instance 
 3. **Set the retention period of the Namespace to at least twice the age of the oldest backup you would still put back, and to no less than 30 days.** Temporal deletes an instance that long after its end. What ended after the backup and is deleted before Product 2 has read it again is lost here for good. The [quick start](../README.md) sets 7 days. Change it with `temporal operator namespace update --retention`, and do so before a loss: [the new period holds only for instances that end after the change](https://docs.temporal.io/temporal-service/temporal-server#retention-period).
 4. **Keep the files of every deployed version outside Product 2 as well:** the BPMN file, its source overlay and its DMN files, byte for byte, with the semantic profile it was deployed under. The engine tells their checksums, not the files.
 5. **Give each Product 2 database a Task Queue of its own.** Of two databases at one Task Queue, each takes the instances of the other for its own.
-6. **Try a restore before you need one,** and again after each new release. Put the last backup back on a second PostgreSQL server that has nothing yet, with [the commands](#the-commands) below up to “Seeing that it is back”, and note how long it takes. Do not start Product 2 on it: it would work at the engine of the real one.
+6. **Try a restore before you need one,** and again after each new release, which [begins with an empty database](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces). Put the last backup back on a second PostgreSQL server that has nothing yet, with [the commands](#the-commands) below up to “Seeing that it is back”, and note how long it takes. Do not start Product 2 on it: it would work at the engine of the real one.
+7. **Note where PostgreSQL keeps its files,** with [this block](#copying-postgresqls-files), and keep the note outside the database. It answers only while the server runs, and you need it when the server no longer starts.
 
 ## How much the database grows
 
@@ -65,18 +66,21 @@ A task that somebody claims and completes is two actions. The last row was measu
 
 ## Putting back Product 2's database
 
+The links lead to the commands. With Compose, take [the ones that have “with Compose” in their name](#with-compose). Outside Compose, how to stop and start a server or a Worker stands in the settings of whatever starts them on your computers, such as `systemctl`.
+
 1. **Stop every server and every recovery Worker of Product 2,** and every program that deploys to it or starts instances by itself. Note the time. The engine Workers and Temporal go on. If a copy of the old database still runs somewhere with its servers, stop those too: two of them at one engine do harm that nothing here notices. [Look that nobody is connected any more](#seeing-that-nobody-is-connected).
-2. **Keep the database that is there now, damaged or not:** [rename it](#keeping-the-database-that-is-there). It can hold what no backup has: the operator history, the claims, and the files of the versions deployed since. Never start a server on it. If it cannot be renamed, or you no longer trust the disk, [copy the files of PostgreSQL](#when-a-command-fails) while it is stopped.
-3. **Put the database back** with [these commands](#putting-the-backup-back), after creating [the two roles](#the-two-roles) on a new server. [Look that it is back](#seeing-that-it-is-back) before you go on. Use the release that the backup belongs to. For a later release, [run its migrations](../platform/apps/postgresql-migrate/README.md#before-a-migration) first.
+2. **Keep the database that is there now, damaged or not:** [rename it](#keeping-the-database-that-is-there). It can hold what no backup has: the operator history, the claims, and the files of the versions deployed since. Never start a server on it. If it cannot be renamed, or you no longer trust the disk, [copy the files of PostgreSQL](#copying-postgresqls-files) while it is stopped.
+3. **Put the database back** with [these commands](#putting-the-backup-back), after creating [the two roles](#the-two-roles) on a new server. [Look that it is back](#seeing-that-it-is-back) before you go on. Use the release that the backup belongs to. Going on with a later one is [not supported](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces); whoever does it all the same [runs its migrations](../platform/apps/postgresql-migrate/README.md#before-a-migration) first.
 4. **Check the address, the Namespace and the Task Queue** in the settings of Product 2. They have to be the ones from before. Step 6 shows whether they are. Then [look once more that nobody is connected](#seeing-that-nobody-is-connected): whoever is by now is a server or Worker that was forgotten in step 1.
 5. **Start the recovery Workers and the servers, and let only operators in until step 9 is done.** Product 2 has no setting for that: open its address to the operators alone, in the proxy or firewall before it. If you cannot, tell the others to start and deploy nothing until then. An instance that is still missing looks like one that was never started, and whoever starts it again gets a second one. Leave the programs of step 1 stopped.
-   - **If a version waited for the engine at the time of the backup, start only the servers for now.** `SELECT convert_from(process_id, 'UTF8'), version FROM bpmn_platform.definition_versions EXCEPT SELECT convert_from(process_id, 'UTF8'), version FROM bpmn_platform.definition_engine_registrations;` names such versions. The recovery Workers bring them into use, and one can then replace a process that a lost file has in a newer version. So do step 8 first, choose there the number of every version, also of the one with the highest, and then start the recovery Workers and go on with step 6.
+   - **If a version waited for the engine at the time of the backup, start only the servers for now,** [with Compose like this](#starting-only-the-servers-with-compose). [This query](#seeing-which-versions-waited-for-the-engine) names such versions. The recovery Workers bring them into use, and one can then replace a process that a lost file has in a newer version. So do step 8 first, choose there the number of every version, also of the one with the highest, and then start the recovery Workers and go on with step 6.
 6. **Open Operations, Incidents, and look at “The engine of this environment”.** It has to name no fault. If it does, [its table](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) says what to do, and nothing else comes before that.
 7. **Wait until “Instances without a record” names a time after the one you noted.** [How long that takes](#how-long-the-search-takes) stands below. The versions it names can be brought back meanwhile. If the time still stands still after an hour, the recovery Worker does not do its work: look whether it runs, whether it is `healthy` where a health check is set up, and what its log names as [`recoveryFailure`](../platform/apps/recovery-worker/README.md#what-the-worker-writes). An engine Worker has to run too.
-8. **Bring back the versions that were lost.** That section and “Add BPMN definition” name each with its number and its checksum. If you do not have a file, [get it out of the old database](#getting-the-file-of-a-lost-version). Restore them before you deploy anything new of the same process, for the reason under [Timer starts](#timer-starts). Begin with the one that has the highest number, which comes back by its files alone. Choose “Hold the timer” with a version that must start nothing by itself for now. For each older one choose the version to restore: without that choice its file becomes a new version, and the Timer starts of the current one end for good. [The specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database) has every case, also that of a version the engine had refused.
+8. **Bring back the versions that were lost.** That section and “Add BPMN definition” name each with its number and its checksum. If you do not have a file, [get it out of the old database](#getting-the-file-of-a-lost-version), which also tells [its name](#the-names-of-the-files-in-the-old-database). Restore them before you deploy anything new of the same process, for the reason under [Timer starts](#timer-starts). Begin with the one that has the highest number, which comes back by its files alone. Choose “Hold the timer” with a version that must start nothing by itself for now. For each older one choose the version to restore: without that choice its file becomes a new version, and the Timer starts of the current one end for good. [The specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database) has every case, also that of a version the engine had refused.
 9. **Wait for the next round,** at most ten minutes. It takes the instances of those versions up, and “Instances without a record” names no version any more, except one that it tells as not showable, and one whose files nobody has.
 10. **Look at the timers under Operations, Timers,** in the order given [below](#before-the-users-come-back), and for [planned starts](#single-starts-that-somebody-planned) that nothing here shows any more. Then let everybody in and start the programs of step 1 again.
 11. **Look at “Instances Temporal does not know”.** An instance that ran at the time of the backup, ended since and was deleted by Temporal stands there after a while. An hour after it was first missed an operator can [release it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which cannot be undone. What was released after the backup stands there again and is released again.
+12. **Some days later, when everything is back, [remove what was kept](#removing-what-was-kept).** It takes room until then, but it is the only place that has the files, claims and histories from after the backup.
 
 A list can be unavailable right after the start until it was read once, and the step metrics of a version until the histories of its instances were read.
 
@@ -90,9 +94,9 @@ The search goes on from the time in the backup, in a round every ten minutes. Wi
 
 1. **Stop all of Product 2, every program that deploys to it or starts instances, all engine Workers and all Workers that carry out service tasks,** and then Temporal. Note the time. Never point Product 2 at a copy of Temporal while the original still runs: both have the same identity, so Product 2 cannot tell them apart.
 2. **Find out which services cannot bear to be called again, and leave their Workers stopped until that is settled.** The instances go on from the state in Temporal's backup. Whatever was done after it is undone in the engine and not in the world: a task completed since is open again, a service that was called since can be called again, and a timer that is overdue fires as soon as the engine Workers run. This includes the [timers that start processes](#when-everything-was-put-back), so count the services that such a process calls among them.
-3. **Keep what is there now, damaged or not,** by [another name](#keeping-the-database-that-is-there) or as a copy of its files, Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it. Find out from it, or from whoever operated Product 2, which timers were held or released and which versions were deployed since the backups. [This query](#what-the-copy-tells-of-the-timers) reads both from the copy.
-4. **Put back Temporal and its Workflow list,** then [Product 2's database](#putting-the-backup-back), each with the backups that the order above gives, and look that [it is back](#seeing-that-it-is-back). For a Temporal that keeps its state in PostgreSQL the same commands serve, and [with Compose](#with-compose) there are others. What else Temporal needs stands in [its own guide](https://docs.temporal.io/self-hosted-guide).
-5. **Choose the releases.** The engine Workers get the release that ran when Temporal's backup was made: another one may be unable to [carry on the instances](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). They must [never be older than the server](../platform/apps/server/README.md) of Product 2, which else accepts starts that they refuse for good. Product 2's database gets the release its backup belongs to, or a later one after its migrations.
+3. **Keep what is there now, damaged or not,** by [another name](#keeping-the-database-that-is-there) or as [a copy of its files](#copying-postgresqls-files), Product 2's database above all: it is often whole and newer than its backup, and has the operator history, the claims and the files of the versions deployed since. Never start a server on it. Find out from it, or from whoever operated Product 2, which timers were held or released and which versions were deployed since the backups. [This query](#what-the-copy-tells-of-the-timers) reads both from the copy.
+4. **Put back Temporal and its Workflow list,** then [Product 2's database](#putting-the-backup-back), each with the backups that the order above gives, and look that [it is back](#seeing-that-it-is-back). For a Temporal that keeps its state in PostgreSQL there are [commands of its own](#temporal-in-postgresql), and [with Compose](#putting-back-temporal-with-compose) others. What else Temporal needs stands in [its own guide](https://docs.temporal.io/self-hosted-guide).
+5. **Choose the releases.** The engine Workers get the release that ran when Temporal's backup was made: another one may be unable to [carry on the instances](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). They must [never be older than the server](../platform/apps/server/README.md) of Product 2, which else accepts starts that they refuse for good. Product 2's database gets the release its backup belongs to. Going on with a later one, after its migrations, is [not supported](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces).
 6. **Check the address, the Namespace and the Task Queue** in the settings of Product 2.
 7. **Start Temporal, then the engine Workers, then the Workers of the services that can bear it, then Product 2,** and go on with step 6 of [the list above](#putting-back-product-2s-database), again with operators alone. Start the Workers left out in step 2 as soon as their case is settled: until then every step that needs one of them waits.
 
@@ -132,7 +136,7 @@ A failing disk, or rows deleted by hand, can also take the record of an instance
 
 Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is never told as certainly done: the answer names the lost record as a possible cause. The history of a lost instance is not available. The step metrics of every version say that they may be wrong by as many instances as lost their record for the operations.
 
-1. **Check the disk and copy the database as it is now** before anything else.
+1. **Check the disk and [copy the database](#taking-a-backup) as it is now** before anything else. The two statements below then run in `psql -X --dbname="$DATABASE"`.
 2. **Have the instances recorded again.** Product 2 keeps the confirmed start of each instance in a table of its own and makes both records from it. The first statement below asks for that again wherever one of the two is gone, and names the instances. The recovery Workers then record and read them like new ones, and their open tasks and incidents are in the lists again. An instance that has ended is recorded too, and its history is read as far as Temporal still keeps it. Repeat the statement after some minutes. When it returns nothing, every instance with a confirmed start is recorded again. An instance that it names each time cannot be recorded, and the log of the recovery Worker [says why](../platform/apps/recovery-worker/README.md#items-given-up-for-good).
    - Do not wait for all of them to show in the lists: one without an open task or incident is in no list, and one that has ended leaves them as soon as its end is read.
    - Of an instance that ended and whose history is lost here, and that Temporal has deleted too, nobody can tell the end any more. Both lists stay incomplete until an operator [releases it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) on the Incidents page.
@@ -214,7 +218,7 @@ So nobody can hold a timer here before it has had its chance to start one instan
 
 #### What the copy tells of the timers
 
-This query only reads. Run it with `psql` on the copied database, with PostgreSQL alone running on it and no server or Worker of Product 2. If the copy is one of PostgreSQL's files, start PostgreSQL on a second copy, since it writes to them itself.
+This query only reads. Run it on the database that was kept, with `psql -X --dbname="${DATABASE}_$BEFORE"`, with PostgreSQL alone running on it and no server or Worker of Product 2. If what you kept is a copy of PostgreSQL's files, [start PostgreSQL on it](#copying-postgresqls-files) in a directory of its own; the copy itself stays as it is.
 
 ```sql
 SET default_transaction_read_only = on;
@@ -255,7 +259,7 @@ A single start that a user planned for a time stands in two places: as a Schedul
 
 #### A start that was cancelled since the backup
 
-The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version then cannot list the schedules, so it cannot show the start either. This query only reads; it names every start that waits by the database:
+The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version then cannot list the schedules, so it cannot show the start either. This query only reads; run it on the database that was put back, with `psql -X --dbname="$DATABASE"`. It names every start that waits:
 
 ```sql
 SELECT convert_from(process_id, 'UTF8') AS process, version, convert_from(schedule_id, 'UTF8') AS schedule, due_at
@@ -282,21 +286,28 @@ Where the backup is older than the retention period, send no start again before 
 
 ## The commands
 
-They are for PostgreSQL 18 and need its own programs in that version, and an administrator of the server (a superuser). **A command worked if it prints no line with `error`.** After the first such line stop, and read [what to do then](#when-a-command-fails). With the Compose file of this repository use [those further below](#with-compose) instead.
+They are for PostgreSQL 18 and need its own programs in that version, and an administrator of the server (a superuser). Run them on any computer that has these programs and reaches the server, all in one shell; a query that stands in a sentence of this guide runs in `psql -X --dbname="$DATABASE"`. Only [copying the files](#copying-postgresqls-files) is done on the server's own computer. With the Compose file of this repository use [those further below](#with-compose) instead.
+
+**A block worked if it prints no line with `error` and, where the text names one, the last line.** A block in brackets stops at its first error, and its last line then does not appear. Stop as well, and read [what to do then](#when-a-command-fails). **No command here deletes a database:** whatever is in the way gets another name.
 
 ### What to set first
 
-In the shell in which you run the others:
-
 ```sh
 export PGHOST=localhost PGPORT=5432 PGUSER=postgres
-# Product 2's database, and a folder on another disk than the database's.
 export DATABASE=bpmn_platform BACKUPS=/var/backups/bpmn
-# The passwords of the two roles, as they stand in the settings of Product 2. Needed only on a server without the roles.
 export MIGRATION_PASSWORD='...' RUNTIME_PASSWORD='...'
+export BEFORE="before_$(date -u +%Y%m%d_%H%M%S)" && echo "$BEFORE"
 ```
 
-The folder has to exist. PostgreSQL asks for the administrator's password, unless it stands in a [password file](https://www.postgresql.org/docs/18/libpq-pgpass.html).
+| Name | What it is |
+|---|---|
+| `PGHOST`, `PGPORT`, `PGUSER` | the server and its administrator |
+| `DATABASE` | Product 2's database |
+| `BACKUPS` | a folder that exists, on another disk than the database's |
+| `MIGRATION_PASSWORD`, `RUNTIME_PASSWORD` | the passwords of the two roles, as they stand in the settings of Product 2; needed only on a server without the roles |
+| `BEFORE` | goes into the name of everything that this restore keeps. **Write it down.** In another shell set the same value again and not a new one, or the commands do not find what was kept. |
+
+PostgreSQL asks for the administrator's password, unless it stands in a [password file](https://www.postgresql.org/docs/18/libpq-pgpass.html). **On Debian and Ubuntu the administrator `postgres` mostly has no password** and gets in only on the server's own computer, under the system's user of the same name. Open a shell of that user there with `sudo -u postgres -i` and leave out `PGHOST=localhost`. Whoever runs the commands has to be allowed to write to the folder of the backups: `sudo install -d -o postgres -m 700 /var/backups/bpmn` makes it for that user.
 
 ### Taking a backup
 
@@ -304,12 +315,16 @@ Product 2 goes on meanwhile.
 
 ```sh
 export BACKUP="$BACKUPS/$DATABASE-$(date -u +%Y-%m-%dT%H%M%SZ).dump"
-pg_dump --format=custom --file="$BACKUP" "$DATABASE"
-pg_restore --file=/dev/null "$BACKUP"
-ls -l "$BACKUP"
+(
+  set -e
+  pg_dump --format=custom --file="$BACKUP" "$DATABASE"
+  pg_restore --file=/dev/null "$BACKUP"
+  ls -l "$BACKUP"
+  echo "The backup is complete."
+)
 ```
 
-The third command reads the backup once from end to end and says so if it is cut or damaged. Then take the backup of Temporal. If Temporal keeps its state in PostgreSQL too, the same commands do it, with `DATABASE` set to each of its databases in turn.
+`pg_restore` reads the backup once from end to end here, and says so if it is cut or damaged. Then take the backup of Temporal, [with these commands](#temporal-in-postgresql) if it keeps its state in PostgreSQL too.
 
 ### Seeing that nobody is connected
 
@@ -321,10 +336,10 @@ It has to end with `(0 rows)`, and again a minute later, since a server that has
 
 ### Keeping the database that is there
 
-This gives it another name and copies nothing. It works only while nobody is connected.
+This gives it another name, `bpmn_platform_` and the value of `BEFORE`, and copies nothing. It works only while nobody is connected.
 
 ```sh
-psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE $DATABASE RENAME TO ${DATABASE}_before"
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE\" RENAME TO \"${DATABASE}_${BEFORE:?}\""
 ```
 
 It prints `ALTER DATABASE`. On a new, empty server there is nothing to keep, and it says that the database does not exist.
@@ -349,11 +364,13 @@ It prints `CREATE ROLE` twice. If your installation has other names in its setti
 Set the backup first: `export BACKUP=` with the name of its file. The database gets the name that it had when the backup was taken.
 
 ```sh
-pg_restore --create --exit-on-error --dbname=postgres "$BACKUP"
-psql -X --dbname="$DATABASE" --set=ON_ERROR_STOP=1 --command="ANALYZE"
+(
+  set -e
+  pg_restore --create --exit-on-error --dbname=postgres "$BACKUP"
+  psql -X --dbname="$DATABASE" --set=ON_ERROR_STOP=1 --command="ANALYZE"
+  echo "The backup is put back."
+)
 ```
-
-The first command prints nothing when it worked, and the second one `ANALYZE`.
 
 ### Seeing that it is back
 
@@ -368,59 +385,252 @@ SELECT epoch AS schema FROM bpmn_platform_meta.schema_epoch;
 SQL
 ```
 
-It has to name your processes and about as many instances as there were. Then run the [migration command](../platform/apps/postgresql-migrate/README.md) of the release you are going to start. It ends with the number of migrations that are applied; if it changes nothing, that is the number in `schema`.
+It has to name your processes and about as many instances as there were. Then run the [migration command](../platform/apps/postgresql-migrate/README.md#running-it) of the release you are going to start. It ends with the number of migrations that are applied; if it changes nothing, that is the number in `schema`.
+
+### Seeing which versions waited for the engine
+
+```sh
+psql -X --dbname="$DATABASE" --set=ON_ERROR_STOP=1 <<'SQL'
+SELECT convert_from(process_id, 'UTF8') AS process, version FROM bpmn_platform.definition_versions
+EXCEPT SELECT convert_from(process_id, 'UTF8'), version FROM bpmn_platform.definition_engine_registrations
+ORDER BY 1, 2;
+SQL
+```
+
+`(0 rows)` means none.
 
 ### Getting the file of a lost version
 
 Set the checksum that the page names: `export CHECKSUM=` with its 64 characters. A version can have several files, each with its own.
 
 ```sh
-psql -X --dbname="${DATABASE}_before" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT encode(bytes, 'base64') FROM bpmn_platform.exact_artifacts WHERE sha256 = '$CHECKSUM'" | base64 -d > "$CHECKSUM"
+psql -X --dbname="${DATABASE}_${BEFORE:?}" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT encode(bytes, 'base64') FROM bpmn_platform.exact_artifacts WHERE sha256 = '$CHECKSUM'" | base64 -d > "$CHECKSUM"
 sha256sum "$CHECKSUM"
 ```
 
-The last line repeats the checksum if the file is right; on macOS use `shasum -a 256`. If it is `e3b0c442…`, the file is empty: the old database does not have it. `SELECT convert_from(source_id, 'UTF8'), source_sha256 FROM bpmn_platform.definition_versions;` tells the names of the BPMN files there, and `SELECT name, sha256 FROM bpmn_platform.definition_decision_files;` those of the DMN files. In local mode the copy of the data directory has each file as `artifacts/sha256/` and its checksum.
+The last line repeats the checksum if the file is right; on macOS use `shasum -a 256`. If it is `e3b0c442…`, the file is empty: the old database does not have it. In local mode the copy of the data directory has each file as `artifacts/sha256/` and its checksum.
+
+### The names of the files in the old database
+
+The file that you got has its checksum for a name. This tells the name that each BPMN file, source overlay and DMN file was deployed under:
+
+```sh
+psql -X --dbname="${DATABASE}_${BEFORE:?}" --set=ON_ERROR_STOP=1 <<'SQL'
+SELECT convert_from(source_id, 'UTF8') AS file, source_sha256 AS checksum FROM bpmn_platform.definition_versions
+UNION SELECT convert_from(source_overlay_id, 'UTF8'), source_overlay_sha256 FROM bpmn_platform.definition_versions WHERE source_overlay_id IS NOT NULL
+UNION SELECT name, sha256 FROM bpmn_platform.definition_decision_files
+ORDER BY 1, 2;
+SQL
+```
+
+### Temporal in PostgreSQL
+
+Temporal has [two databases](https://docs.temporal.io/self-hosted-guide/small-deployment): `temporal` with the instances and `temporal_visibility` with the Workflow list. Yours can have other names: they stand as `databaseName` below `persistence` in [the configuration of its server](https://docs.temporal.io/references/configuration#persistence), and the role as `user` and its password as `password`. If the list is in Elasticsearch or OpenSearch, back that up with its own means and leave the second database out here. If the two databases are on another server than Product 2's, set `PGHOST` for it first, and set it back afterwards.
+
+```sh
+export TEMPORAL_DATABASE=temporal VISIBILITY_DATABASE=temporal_visibility
+export TEMPORAL_ROLE=temporal TEMPORAL_PASSWORD='...'
+```
+
+**The backup.** Temporal goes on meanwhile. Take it after that of Product 2:
+
+```sh
+(
+  set -e
+  taken="$(date -u +%Y-%m-%dT%H%M%SZ)"
+  for name in "$TEMPORAL_DATABASE" "$VISIBILITY_DATABASE"; do
+    pg_dump --format=custom --file="$BACKUPS/$name-$taken.dump" "$name"
+    pg_restore --file=/dev/null "$BACKUPS/$name-$taken.dump"
+    ls -l "$BACKUPS/$name-$taken.dump"
+  done
+  echo "The backup of Temporal is complete."
+)
+```
+
+**To put it back,** first stop Temporal and set the two files: `export TEMPORAL_BACKUP=` with that of the instances and `export VISIBILITY_BACKUP=` with that of the list, both with the same time in their names. This looks whether both can be read and then keeps what is there; on a new server leave it out:
+
+```sh
+(
+  set -e
+  pg_restore --file=/dev/null "$TEMPORAL_BACKUP"
+  pg_restore --file=/dev/null "$VISIBILITY_BACKUP"
+  for name in "$TEMPORAL_DATABASE" "$VISIBILITY_DATABASE"; do
+    psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$name\" RENAME TO \"${name}_${BEFORE:?}\""
+  done
+  echo "What Temporal had is kept."
+)
+```
+
+Only on a server without Temporal's role, make it with the password that Temporal uses:
+
+```sh
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 <<'SQL'
+\getenv temporal_role TEMPORAL_ROLE
+\getenv temporal_password TEMPORAL_PASSWORD
+CREATE ROLE :"temporal_role" LOGIN PASSWORD :'temporal_password';
+SQL
+```
+
+Then:
+
+```sh
+(
+  set -e
+  pg_restore --create --exit-on-error --dbname=postgres "$TEMPORAL_BACKUP"
+  pg_restore --create --exit-on-error --dbname=postgres "$VISIBILITY_BACKUP"
+  psql -X --dbname="$TEMPORAL_DATABASE" --set=ON_ERROR_STOP=1 --command="ANALYZE"
+  psql -X --dbname="$VISIBILITY_DATABASE" --set=ON_ERROR_STOP=1 --command="ANALYZE"
+  echo "Temporal is put back."
+)
+```
+
+**It is back** if this names the Namespace of Product 2 and about as many running Workflows as there were. The tables are Temporal's own, so another release of it can have others:
+
+```sh
+psql -X --dbname="$TEMPORAL_DATABASE" --set=ON_ERROR_STOP=1 --command="SELECT name AS namespace FROM namespaces ORDER BY 1"
+psql -X --dbname="$VISIBILITY_DATABASE" --set=ON_ERROR_STOP=1 --command="SELECT count(*) AS running FROM executions_visibility WHERE status = 1"
+```
+
+Once Temporal runs again, `temporal operator namespace describe --namespace` with that name has to answer.
+
+**If it stopped halfway,** this keeps whatever stands under the two names now and changes nothing else. Then repeat the block that puts back:
+
+```sh
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 <<'SQL'
+\getenv temporal TEMPORAL_DATABASE
+\getenv visibility VISIBILITY_DATABASE
+SELECT format('ALTER DATABASE %I RENAME TO %I', datname, datname || to_char(now() AT TIME ZONE 'UTC', '"_unfinished_"YYYYMMDD_HH24MISS'))
+FROM pg_database WHERE datname IN (:'temporal', :'visibility') \gexec
+SQL
+```
+
+**To put back the Workflow list alone,** use the commands for Product 2's database with other values: set `DATABASE` to the list's database and `BACKUP` to its file, keep what is there, put the backup back, and set `DATABASE` to Product 2's again.
+
+### Copying PostgreSQL's files
+
+This is for a server that no longer starts, a database that `pg_dump` cannot read any more, and a move to a larger disk. The copy has every database of the server in it, damage included. [A part of the files is of no use, and neither is a copy made while the server runs.](https://www.postgresql.org/docs/18/backup-file.html)
+
+**Look up where they are while the server still runs,** and keep the answer outside the database:
+
+```sh
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 <<'SQL'
+SHOW server_version;
+SHOW data_directory;
+SHOW config_file;
+SELECT spcname AS tablespace, pg_tablespace_location(oid) AS directory FROM pg_tablespace WHERE pg_tablespace_location(oid) <> '';
+SQL
+```
+
+If it is too late for that, look at the settings of the service that starts PostgreSQL. On Debian and Ubuntu `pg_lsclusters` names the directory also while the server is stopped. If the last table has rows, those directories belong to the database too. Then what follows is not enough: a copy still points to the old directories, and a server started on it would write into them. Follow [PostgreSQL's own text](https://www.postgresql.org/docs/18/backup-file.html) there.
+
+**First, stop everything that uses this server,** also Temporal if its databases are there, and then PostgreSQL itself, with the service manager of the computer: on Debian and Ubuntu `sudo systemctl stop postgresql`. `pg_isready` then says `no response`.
+
+**Second, open a shell as `root` on the server's computer,** with `sudo -i`, since nobody else may read the files. Set the directory that you looked up, and a file for the copy on another disk with as much room:
+
+```sh
+export DATA_DIRECTORY=/var/lib/postgresql/18/main
+export COPY="/var/backups/bpmn/postgresql_$(date -u +%Y%m%d_%H%M%S).tar"
+```
+
+**Third, copy the files and compare the copy with them.** It needs GNU `tar`, which Linux has:
+
+```sh
+(
+  set -e
+  tar -C "$DATA_DIRECTORY" -cf "$COPY" .
+  tar -C "$DATA_DIRECTORY" --compare --file="$COPY"
+  ls -l "$COPY"
+  echo "The copy is whole."
+)
+```
+
+If it names files that differ or changed, PostgreSQL still ran: stop it and copy again. If it names files that cannot be read, the disk is failing. The copy then lacks something that nobody can bring back, so keep the disk as well.
+
+**To start on the copy,** as `root` too, set a directory that does not exist yet, and unpack it there. The files keep their owner and rights:
+
+```sh
+export NEW_DIRECTORY=/srv/postgresql-copy
+(
+  set -e
+  mkdir "$NEW_DIRECTORY"
+  tar -C "$NEW_DIRECTORY" -xpf "$COPY"
+  echo "The copy is unpacked."
+)
+```
+
+Write the new directory as `data_directory` into the file that `SHOW config_file` named, or into the settings of the service if that file lies in the data directory itself. Then start PostgreSQL, in the same main version as before. `SHOW data_directory` has to name the new one. It goes on where the old server stopped.
 
 ### When a command fails
 
 | What it says | What to do |
 |---|---|
 | `is being accessed by other users` | [Look who is still connected](#seeing-that-nobody-is-connected), stop it, and repeat the command. |
-| `role "…" does not exist`, from `pg_restore` | Create [the two roles](#the-two-roles). If it is another name, it is the administrator that owned the database: `CREATE ROLE` with that name. Then begin again as below. |
-| `database "…" already exists` | From `pg_restore`: keep the one that is there [first](#keeping-the-database-that-is-there). From the renaming: an earlier `bpmn_platform_before` is still there, so take another name. |
-| `permission denied for table` or `for schema` | The tables were put back without their owner. Begin again as below, as an administrator and with the roles there first. |
+| `role "…" does not exist`, from `pg_restore` | Create [the two roles](#the-two-roles), or [that of Temporal](#temporal-in-postgresql). If it is another name, it is the administrator that owned the database: `CREATE ROLE` with that name. Then [begin again](#beginning-again). |
+| `database "…" already exists`, from `pg_restore` | It changed nothing. [Keep the one that is there](#keeping-the-database-that-is-there) first, then repeat it. |
+| `database "…" already exists`, from the renaming | `BEFORE` is that of another restore. [Set it anew](#what-to-set-first) and repeat the command. |
+| `BEFORE: parameter null or not set`, or the same in other words | This shell does not have the settings. [Set them](#what-to-set-first), and `BEFORE` to the value you wrote down. |
+| `permission denied for table` or `for schema` | The tables were put back without their owner. [Begin again](#beginning-again), as an administrator and with the roles there first. |
 | `No space left on device` | [The disk is full](#when-the-disk-is-full). |
 | `server version mismatch` | Use the programs of the server's own version. |
-| `pg_dump` or the renaming fails on a damaged database, or PostgreSQL does not start | Stop PostgreSQL and copy its whole data directory. [A part of it is of no use, and neither is a copy made while it runs.](https://www.postgresql.org/docs/18/backup-file.html) Then put the backup back on a new server. |
+| `pg_dump` or the renaming fails on a damaged database, or PostgreSQL does not start | [Copy its files](#copying-postgresqls-files), then put the backup back on a new server. |
 
-**To begin again** after `pg_restore` stopped halfway, first look with `psql -X --list` that the old database stands there as `bpmn_platform_before`. Then remove the half-filled one with `dropdb "$DATABASE"` and repeat `pg_restore`.
+### Beginning again
+
+Only after `pg_restore` stopped halfway. This gives the half-filled database another name, `bpmn_platform_unfinished_` with the time, so nothing is lost even if it was the wrong one:
+
+```sh
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE \"$DATABASE\" RENAME TO \"${DATABASE}_unfinished_$(date -u +%Y%m%d_%H%M%S)\""
+```
+
+It prints `ALTER DATABASE`. Then repeat [the block that puts back](#putting-the-backup-back).
+
+### Removing what was kept
+
+**Not on the day of the restore.** Wait some days, until somebody has seen that everything is back and that nobody needs the old files, claims and histories any more. This names what restores have kept and how large each is:
+
+```sh
+psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"
+```
+
+PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
 
 ### With Compose
 
-Run these in the folder of `compose.yaml`, with the options that you start it with.
-
-#### The folder of the backup
-
-Set a folder outside the repository first; for putting back, set the one that has the backup.
-
-```sh
-export BACKUPS="../bpmn-backups/$(date -u +%Y-%m-%dT%H%M%SZ)"
-```
+Run these in the folder of `compose.yaml`, with the options that you start it with. Each stands for the one above with the same name, and [the table of failures](#when-a-command-fails) holds here too. A query that this guide prints alone runs in `docker compose exec postgresql psql --username=bpmn_admin --dbname=` with the name of the database behind it.
 
 #### Taking a backup of both
 
-Product 2 and the engine stand still from the third command to the fifth, since the file of Temporal can be copied only while nothing writes to it:
+Product 2 and the engine stand still for a moment, since the file of Temporal can be copied only while nothing writes to it. The backup gets a new folder outside the repository:
 
 ```sh
-mkdir -p "$BACKUPS"
-docker compose exec -T postgresql pg_dump --username=bpmn_admin --format=custom bpmn_platform > "$BACKUPS/platform.dump"
-docker compose stop platform-api platform-recovery-worker bpmn-worker temporal
-docker compose run --rm -T --no-deps --entrypoint sh temporal -c 'cd /var/lib/temporal && tar -cf - temporal.db*' > "$BACKUPS/temporal.tar"
-docker compose up --no-build --wait
-ls -l "$BACKUPS"
+export BACKUPS="../bpmn-backups/$(date -u +%Y-%m-%dT%H%M%SZ)"
+(
+  set -e
+  mkdir -p "$BACKUPS"
+  docker compose exec -T postgresql pg_dump --username=bpmn_admin --format=custom bpmn_platform > "$BACKUPS/platform.dump"
+  docker compose exec -T postgresql pg_restore --file=/dev/null < "$BACKUPS/platform.dump"
+  docker compose stop platform-api platform-recovery-worker bpmn-worker temporal
+  docker compose run --rm -T --no-deps --entrypoint sh temporal -c 'cd /var/lib/temporal && tar -cf - temporal.db*' > "$BACKUPS/temporal.tar"
+  tar -tf "$BACKUPS/temporal.tar" temporal.db
+  docker compose up --no-build --wait
+  ls -l "$BACKUPS"
+  echo "The backup is complete."
+)
 ```
 
-Both files have to be there and not empty.
+If the last line does not appear, this is no backup: remove its folder, [start everything again](#starting-with-compose) and repeat it.
+
+#### What to set first with Compose
+
+Only for putting back. This takes the newest backup; for another one set `BACKUPS` to its folder.
+
+```sh
+export BACKUPS="../bpmn-backups/$(ls ../bpmn-backups | tail -n 1)"
+export BEFORE="before_$(date -u +%Y%m%d_%H%M%S)"
+ls -l "$BACKUPS" && echo "$BEFORE"
+```
+
+It has to name `platform.dump` and `temporal.tar`, neither with the size 0. **Write the last line down:** it goes into the name of everything that this restore keeps, and in another shell you set `BEFORE` to it again.
 
 #### On a new computer, or where the volumes are gone
 
@@ -432,35 +642,103 @@ docker compose up --no-build --wait postgresql temporal
 
 After that put back Temporal, then Product 2's database, and start, each with its commands below.
 
-#### Putting back Product 2's database with Compose
-
-What was there stays as `bpmn_platform_before`. The roles are there already:
-
-```sh
-docker compose stop platform-api platform-recovery-worker
-docker compose up --no-build --wait postgresql
-docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE bpmn_platform RENAME TO bpmn_platform_before"
-docker compose exec -T postgresql pg_restore --username=bpmn_admin --create --exit-on-error --dbname=postgres < "$BACKUPS/platform.dump"
-docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform --set=ON_ERROR_STOP=1 --command="ANALYZE"
-```
-
 #### Putting back Temporal with Compose
 
-Only when [everything is put back](#putting-back-everything), and then before Product 2's database. What was there stays in the same volume, in a folder `before-` with the time:
+Only when [everything is put back](#putting-back-everything), and then before Product 2's database. The first block looks for the backup and then keeps what is there, in the same volume in a folder with the name `BEFORE` has:
 
 ```sh
-docker compose stop platform-api platform-recovery-worker bpmn-worker temporal
-docker compose run --rm -T --no-deps --entrypoint sh temporal -c 'cd /var/lib/temporal && kept=before-$(date -u +%Y%m%dT%H%M%S) && mkdir "$kept" && mv temporal.db* "$kept"/'
-docker compose run --rm -T --no-deps --entrypoint tar temporal -C /var/lib/temporal -xf - < "$BACKUPS/temporal.tar"
+(
+  set -e
+  ls -l "$BACKUPS/temporal.tar"
+  test -s "$BACKUPS/temporal.tar"
+  tar -tf "$BACKUPS/temporal.tar" temporal.db
+  docker compose stop platform-api platform-recovery-worker bpmn-worker temporal
+  docker compose run --rm -T --no-deps -e BEFORE="$BEFORE" --entrypoint sh temporal -c 'cd /var/lib/temporal && mkdir "$BEFORE" && mv temporal.db* "$BEFORE"/'
+  echo "What Temporal had is kept."
+)
 ```
+
+The second one puts the backup there. If it stops, repeat it alone, since the first has nothing left to move. **Do not start Temporal before its last line has appeared:** it would begin empty.
+
+```sh
+(
+  set -e
+  docker compose run --rm -T --no-deps --entrypoint tar temporal -C /var/lib/temporal -xf - < "$BACKUPS/temporal.tar"
+  echo "Temporal is put back."
+)
+```
+
+#### Putting back Product 2's database with Compose
+
+The first block looks whether the backup can be read, stops Product 2 and keeps the database as `bpmn_platform_` with the value of `BEFORE`:
+
+```sh
+(
+  set -e
+  ls -l "$BACKUPS/platform.dump"
+  test -s "$BACKUPS/platform.dump"
+  docker compose stop platform-api platform-recovery-worker
+  docker compose up --no-build --wait postgresql
+  docker compose exec -T postgresql pg_restore --file=/dev/null < "$BACKUPS/platform.dump"
+  docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE bpmn_platform RENAME TO bpmn_platform_${BEFORE:?}"
+  echo "The database that was there is kept."
+)
+```
+
+The second one puts the backup back. The roles are there already.
+
+```sh
+(
+  set -e
+  docker compose exec -T postgresql pg_restore --username=bpmn_admin --create --exit-on-error --dbname=postgres < "$BACKUPS/platform.dump"
+  docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform --set=ON_ERROR_STOP=1 --command="ANALYZE"
+  echo "The backup is put back."
+)
+```
+
+#### Seeing that nobody is connected with Compose
+
+```sh
+docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT application_name, client_addr, backend_start FROM pg_stat_activity WHERE datname = 'bpmn_platform'"
+```
+
+It has to end with `(0 rows)`. `docker compose stop platform-api platform-recovery-worker` stops the two that use it.
+
+#### Beginning again with Compose
+
+Only after the second block for Product 2's database stopped halfway. The half-filled database gets another name, then repeat that second block:
+
+```sh
+docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --command="ALTER DATABASE bpmn_platform RENAME TO bpmn_platform_unfinished_$(date -u +%Y%m%d_%H%M%S)"
+```
+
+#### Seeing that it is back with Compose
+
+```sh
+docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform --set=ON_ERROR_STOP=1 <<'SQL'
+SET ROLE bpmn_runtime;
+SELECT convert_from(process_id, 'UTF8') AS process, max(version) AS newest_version FROM bpmn_platform.definition_versions GROUP BY 1 ORDER BY 1;
+SELECT count(*) AS instances FROM bpmn_platform.operate_process_instances;
+SQL
+```
+
+It has to name your processes and about as many instances as there were.
 
 #### Getting the file of a lost version with Compose
 
 Set the checksum that the page names: `export CHECKSUM=` with its 64 characters. The last line has to repeat it, as [above](#getting-the-file-of-a-lost-version).
 
 ```sh
-docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform_before --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT encode(bytes, 'base64') FROM bpmn_platform.exact_artifacts WHERE sha256 = '$CHECKSUM'" | base64 -d > "$CHECKSUM"
+docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname="bpmn_platform_${BEFORE:?}" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command="SELECT encode(bytes, 'base64') FROM bpmn_platform.exact_artifacts WHERE sha256 = '$CHECKSUM'" | base64 -d > "$CHECKSUM"
 sha256sum "$CHECKSUM"
+```
+
+#### Starting only the servers with Compose
+
+For [the case](#putting-back-product-2s-database) in which the recovery Worker has to wait:
+
+```sh
+docker compose up --no-build --wait platform-api
 ```
 
 #### Starting with Compose
@@ -470,24 +748,87 @@ docker compose up --no-build --wait
 docker compose ps
 ```
 
-Every service has to be `healthy`; `docker compose logs` with its name tells why one is not. `docker compose down --volumes` deletes both databases, so never use it here.
+Every service has to be `healthy`; `docker compose logs` with its name tells why one is not. **`docker compose down --volumes` deletes both databases,** so never use it here. [Free no space with Docker's own commands](#when-the-disk-is-full) either.
+
+#### Copying PostgreSQL's files with Compose
+
+For the cases [above](#copying-postgresqls-files). The copy goes to a folder beside the backups, better on another disk:
+
+```sh
+export COPY="../bpmn-copies/postgresql_$(date -u +%Y%m%d_%H%M%S).tar"
+(
+  set -e
+  mkdir -p "$(dirname "$COPY")"
+  docker compose stop platform-api platform-recovery-worker postgresql
+  docker compose run --rm -T --no-deps --user root --entrypoint tar postgresql -C /var/lib/postgresql -cf - 18 > "$COPY"
+  docker compose run --rm -T --no-deps --user root --entrypoint tar postgresql -C /var/lib/postgresql --compare --file=- < "$COPY"
+  ls -l "$COPY"
+  echo "The copy is whole."
+)
+```
+
+To start on the copy, set `BEFORE` as for a backup, and `COPY` to its file if this is another shell. What is there is kept in the volume, in a folder with the name `BEFORE` has:
+
+```sh
+(
+  set -e
+  ls -l "$COPY"
+  test -s "$COPY"
+  docker compose stop platform-api platform-recovery-worker postgresql
+  docker compose run --rm -T --no-deps --user root -e BEFORE="$BEFORE" --entrypoint sh postgresql -c 'cd /var/lib/postgresql && mkdir "$BEFORE" && mv 18 "$BEFORE"/'
+  docker compose run --rm -T --no-deps --user root --entrypoint tar postgresql -C /var/lib/postgresql -xpf - < "$COPY"
+  echo "The copy is put back."
+)
+```
+
+Then [start everything](#starting-with-compose). If the last line did not appear, do not start: PostgreSQL would set up an empty database where none is.
+
+#### Removing what was kept with Compose
+
+Days later, as [above](#removing-what-was-kept). The first command names the databases, the other two the folders with the state of Temporal and with PostgreSQL's files, and say `No such file` where there is none:
+
+```sh
+docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"
+docker compose exec -T temporal sh -c 'du -sh /var/lib/temporal/before_*'
+docker compose exec -T postgresql sh -c 'du -sh /var/lib/postgresql/before_*'
+```
+
+In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder; for the folders of Temporal it is `docker compose exec --user root temporal`. Each has the time in its name; what has none is in use.
 
 ## When the disk is full
 
 The logs say `No space left on device`, or `53100` as the `code`. Actions fail, and PostgreSQL may stop. [A full disk damages none of its data](https://www.postgresql.org/docs/18/diskusage.html), so there is nothing to put back.
 
-1. **Stop everything that writes:** every program that starts instances, the servers and recovery Workers of Product 2, the engine Workers, then Temporal and PostgreSQL.
-2. **Delete nothing in the directories of PostgreSQL and Temporal,** least of all in `pg_wal`, and delete no rows. PostgreSQL then does not start any more, or something is lost for good. What may go are files of other programs, and backups of which you have a copy elsewhere.
-3. **Enlarge the disk,** or copy the whole data directory to a larger one while its server is stopped.
-4. **Start PostgreSQL and wait until `pg_isready` says `accepting connections`.** Then start Temporal, the engine Workers, the recovery Workers and the servers, in this order.
+1. **Stop everything that writes:** every program that starts instances, the servers and recovery Workers of Product 2, the engine Workers, then Temporal and PostgreSQL. With Compose, `docker compose stop` does all but the first.
+2. **Delete nothing in the directories of PostgreSQL and Temporal,** least of all in `pg_wal`, and delete no rows. PostgreSQL then does not start any more, or something is lost for good. What may go are files of other programs, and backups of which you have a copy elsewhere. **With Docker, never use `docker system prune` or `docker volume prune` for this:** the first removes the containers that you have just stopped, and `docker volume prune -a` then takes the volumes of both databases for unused and deletes them.
+3. **Enlarge the disk,** or copy the whole data directory to a larger one while its server is stopped, for PostgreSQL [like this](#copying-postgresqls-files). With Compose it is the disk on which Docker keeps its volumes.
+4. **Start PostgreSQL and wait until `pg_isready` says `accepting connections`.** Then start Temporal, the engine Workers, the recovery Workers and the servers, in this order. With Compose, `docker compose up --no-build --wait` does it.
 5. **Open Operations, Incidents.** “The engine of this environment” has to name no fault, and the lists have to say nothing of their age after some minutes. Then repeat what was refused.
 
-If PostgreSQL does not start although there is room, copy its data directory as it is and put back the backup.
+If PostgreSQL does not start although there is room, [copy its data directory](#copying-postgresqls-files) as it is and put back the backup.
 
-**A restore needs room too:** as much again as the database has, since the old one stays beside it, and the backup itself on another disk. `SELECT pg_size_pretty(pg_database_size(current_database()));` tells the size. Leave a good part more for PostgreSQL's log. Remove the old database only when nobody needs its files and histories any more.
+**A restore needs room too:** as much again as the database has, since the old one stays beside it, and the backup itself on another disk. `SELECT pg_size_pretty(pg_database_size(current_database()));` tells the size. Leave a good part more for PostgreSQL's log. [Remove the old database](#removing-what-was-kept) only when nobody needs its files and histories any more.
 
 ## Local mode
 
-**The local Temporal keeps the running instances only if it was started with a file:** `temporal server start-dev --db-filename .data/temporal.db`, as in the [quick start](../platform/apps/server/README.md#quick-start). Without that option every running instance and every version is lost when Temporal stops, and there is nothing to back up. What it prints at its start tells: `Temporal Persistence:` names the file, or says `in-memory`. Nothing can be saved out of one that is in memory. Let its instances end first, then start anew with a file and an empty data directory.
+**The local Temporal keeps the running instances only if it was started with a file:** `temporal server start-dev --db-filename .data/temporal.db`, as in the [quick start](../platform/apps/server/README.md#quick-start). The path counts from the directory in which you start it, so do that in the root directory of the checkout, and name the same file as before: elsewhere it begins with a new, empty one and names that. Without the option every running instance and every version is lost when Temporal stops, and there is nothing to back up. What it prints at its start tells: `Temporal Persistence:` names the file, or says `in-memory`. Nothing can be saved out of one that is in memory. Let its instances end first, then start anew with a file and an empty data directory.
 
-Local mode keeps everything of Product 2 in its data directory. Copy that directory as a whole while the server is stopped, and the database file of the local Temporal with Temporal stopped as well: a file copied while it is written to can be broken. **Never replace a single file of it:** the files belong together, and with one that is older or missing the server may refuse to start or refuse every claim of a task. Make such a copy before every update too, although an update [replaces everything that is stored](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces): a new version may change the files when it opens them, and the version before then refuses them. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#what-local-mode-does-not-promise) there, with or without a restore.
+Local mode keeps everything of Product 2 in its data directory. With the quick start both that and the file of Temporal are in `.data`. **Stop the server, the Worker and Temporal first,** since a file copied while it is written to can be broken. Then copy the whole directory, in the root directory of the checkout:
+
+```sh
+cp -R .data "../bpmn-local-$(date -u +%Y%m%d_%H%M%S)" && ls -d ../bpmn-local-*
+```
+
+To put it back, stop the three as well, and set the copy: `export COPY=` with one of the names that the command above lists. What is there now is kept beside it:
+
+```sh
+(
+  set -e
+  ls -d "$COPY/temporal.db" "$COPY/platform"
+  if [ -e .data ]; then mv .data "../bpmn-local-before_$(date -u +%Y%m%d_%H%M%S)"; fi
+  cp -R "$COPY" .data
+  echo "The copy is put back."
+)
+```
+
+**Never replace a single file of it:** the files belong together, and with one that is older or missing the server may refuse to start or refuse every claim of a task. Make such a copy before every update too, although an update [replaces everything that is stored](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces): a new version may change the files when it opens them, and the version before then refuses them. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query of the timers](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#what-local-mode-does-not-promise) there, with or without a restore.
