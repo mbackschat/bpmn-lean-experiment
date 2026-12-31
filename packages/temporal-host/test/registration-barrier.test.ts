@@ -101,6 +101,7 @@ function hold(args: RunProcessArgs) {
     ended: () => run.closed === null ? null : "error" in run.closed ? run.closed.error : run.closed.value as ProcessResult,
     /** The argument the next Run started with, `null` before there is one. */
     continued: () => temporal.run(workflowId) === run ? null : temporal.run(workflowId)!.args as RunProcessArgs,
+    signal: (name: string, given: unknown): void => { void temporal.as("the ingress", () => temporal.client().workflow.getHandle(workflowId).signal(name, given)); },
     /** Sends an Update; `answered` holds its answer, or the error it ended with. */
     update: (name: string, ...given: unknown[]): { answered: unknown } => sending(name, given),
     /** Sends a command under the name of its content, as the engine API does. */
@@ -422,7 +423,7 @@ test("callers woken by one job of an activation wait on when its next job opens 
   const { run, answersOnlyOnceRegistered } = await offering();
   // The ingress settles the hand-off before the offer's own answer arrives: nothing is owed until the next job commits.
   const offer = run.activities[0]!;
-  run.update("emitSettled", (offer.request as import("../src/population-contract.ts").EmitRequest).reference.revision);
+  run.signal("emitSettled", (offer.request as import("../src/population-contract.ts").EmitRequest).reference.revision);
   const opening = run.update("command", completing("H1"));
   await run.settle();
   offer.answer({ kind: "accepted" });

@@ -175,7 +175,7 @@ import {
   deliverUpdate,
   earlierEmitOwed,
   effectResultUpdate,
-  emitSettledUpdate,
+  emitSettledSignal,
   emitWakeUpdate,
   hostViewQuery,
   pendingIntentsQuery,
@@ -459,7 +459,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * something (`tryUnblockConditionsAndMicrotasks`), so the one below sees each way to the barrier without naming it
    * where it is made: the start's commit when it owes nothing, the registry's acknowledgement of the addresses due or of
    * their removal, the ingress's answer to the last offer, and the settlement of that emit while its offer is still out
-   * (`emitSettledUpdate`).
+   * (`emitSettledSignal`).
    */
   let startAnswered = args.kind === RunKind.Continue;
   const confirmStart = (): void => { startAnswered = true; };
@@ -513,9 +513,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     updates: accepted,
     retainedPublicationBytes: log.retainedBytes,
   });
-  setHandler(emitSettledUpdate, counted((revision: number) => {
+  setHandler(emitSettledSignal, (revision) => {
+    taken += 1;
     held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
-  }));
+  });
   // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);

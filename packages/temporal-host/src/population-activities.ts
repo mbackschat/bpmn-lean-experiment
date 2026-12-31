@@ -21,7 +21,7 @@ import type { QueryDefinition } from "@temporalio/workflow";
 
 import { invalidRequestType } from "./activity-retry.js";
 import { programAdmission } from "./admission-service.js";
-import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
+import { closedForGood, committedBy, settledUnheard, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
@@ -40,7 +40,6 @@ import {
   registrationUpdateId,
   registryShardWorkflowId,
   settledRecordWorkflowId,
-  settledUpdateId,
   startUpdateId,
   verdictUpdateId,
 } from "./population-address.js";
@@ -103,7 +102,7 @@ import {
   deploymentSummaryQuery,
   earlierEmitOwed,
   earlierEmitsWait,
-  emitSettledUpdate,
+  emitSettledSignal,
   emitWakeUpdate,
   keyShardNewestQuery,
   keyShardReadQuery,
@@ -537,16 +536,12 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
  * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
  * holds them. Without one, as when a refused delivery told the ingress of them first (`earlierEmitOwed`), only a replay tells.
  */
-async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
-  if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
-  if (args.kind === RunKind.Continue) {
-    const emit = args.carry.emits.find((owed) => owed.revision === revision);
-    if (emit !== undefined) return emit.held;
-    if (revision <= args.cursor.revision) return null;
-  }
-  if (!tasked) return null;
-  const offer = await requested<EmitRequest>("offerEmit", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
-  return offer?.told ?? undefined;
+async function intentsRecorded({ args, tasked, handOff }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+  const carried = args.kind === RunKind.Continue ? args.carry.emits.find((owed) => owed.revision === revision) : undefined;
+  if (args.kind === RunKind.Continue && carried === undefined && revision <= args.cursor.revision) return null;
+  const last = await handOff(revision, heartbeats());
+  if (last === "settled") return null;
+  return last ?? carried?.held ?? (tasked ? undefined : null);
 }
 
 /** How long an attempt goes on without a word: a Worker that is lost takes at most the work since with it. */
@@ -610,13 +605,16 @@ function firstRunOf({ workflowId, raw }: WorkflowExecutionDescription): string {
 }
 
 /**
- * Whether the Signals of a commit are settled though their chain does not say so, since it had closed by then: only the
- * record of the settlement tells. Asked after the chain itself, so nothing is missed between the two: a chain still open
- * now was open for every settlement made before it was asked. A chain Temporal removed meanwhile still owes what it told.
+ * Whether the Signals of a commit are settled though their chain does not say so: it had closed by then, and only the record
+ * of the settlement tells, or it closed before its next Workflow Task, and only its history does. Asked after the chain
+ * itself, so nothing is missed between the two: a chain still open now was open for every settlement made before it was
+ * asked. A chain Temporal removed meanwhile still owes what it told.
  */
 async function settledSinceClosed(client: Client, { workflowId, revision }: IntentsRequest): Promise<boolean> {
   const last = await lastRunOf(client, workflowId);
-  return last?.closed === true && await lastRunOf(client, settledRecordWorkflowId(workflowId, last.firstRunId, revision)) !== null;
+  if (last?.closed !== true) return false;
+  return await lastRunOf(client, settledRecordWorkflowId(workflowId, last.firstRunId, revision)) !== null ||
+    await settledUnheard(client, workflowId, last.runId, revision);
 }
 
 /** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
@@ -797,7 +795,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const { workflowId, revision } = request;
       try {
-        await client.workflow.getHandle(workflowId).executeUpdate(emitSettledUpdate, { args: [revision], updateId: settledUpdateId(revision) });
+        await client.workflow.getHandle(workflowId).signal(emitSettledSignal, revision);
         return;
       } catch (error) {
         if (!(error instanceof WorkflowNotFoundError)) throw error;

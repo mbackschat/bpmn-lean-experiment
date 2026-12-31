@@ -10,8 +10,9 @@ import { ScheduleNotFoundError, WorkflowNotFoundError, type Client } from "@temp
 import { closedForGood } from "./closed-chain.js";
 import { isServersNotFound } from "./status-detail.js";
 
-/** The last Run of a chain, as the server describes it: the chain's first Run, and whether it closed for good. */
+/** The last Run of a chain, as the server describes it, the chain's first Run, and whether it closed for good. */
 export interface LastRun {
+  readonly runId: string;
   readonly firstRunId: string;
   readonly closed: boolean;
 }
@@ -25,8 +26,8 @@ export async function lastRunOf(client: Client, workflowId: string): Promise<Las
     if (isServersNotFound(error)) return null;
     throw error;
   }
-  if (info?.status == null || !info.firstRunId) throw new TypeError(`Temporal does not name the status and the first Run of ${workflowId}`);
-  return { firstRunId: info.firstRunId, closed: closedForGood[info.status as keyof typeof closedForGood] };
+  if (info?.status == null || !info.firstRunId || !info.execution?.runId) throw new TypeError(`Temporal does not name the status, the last Run and the first Run of ${workflowId}`);
+  return { runId: info.execution.runId, firstRunId: info.firstRunId, closed: closedForGood[info.status as keyof typeof closedForGood] };
 }
 
 /** Whether `error` of a call to the chain `workflowId` is a not-found, and the server holds no such chain. */

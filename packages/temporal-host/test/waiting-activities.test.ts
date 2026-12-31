@@ -120,6 +120,7 @@ async function asked(name: Name, taskQueue: string, closed = false) {
   const workflow = overQueryService({
     getHandle: (workflowId: string) => ({ query: async () => ({}),
       describe: async () => ({ runId: "last", status: { name: "TERMINATED", code: 5 }, raw: { workflowExecutionInfo: { firstRunId: "first" } } }),
+      signal: async () => { throw refused; },
       executeUpdate: async (update: { readonly name: string }) => send(workflowId, update) }),
     executeUpdateWithStart: async (update: { readonly name: string }, { startWorkflowOperation: { options } }: Start) => {
       started.push(options.taskQueue);

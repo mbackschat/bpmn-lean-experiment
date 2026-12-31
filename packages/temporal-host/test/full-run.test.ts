@@ -78,6 +78,20 @@ for (const [name, fills] of ways) {
   });
 }
 
+test("an instance that threw a Signal and whose Run is full keeps nobody from the Message behind it", async () => {
+  const world = await hosted();
+  const { temporal, deliver, publish, answer, holds } = world;
+  const settling = `emitSettled ${chainOf("R")}`;
+  holds(({ label }) => label === settling);
+  assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
+  assert.ok(await temporal.settle(() => temporal.waits(settling)), "the ingress tells R that its Signal is dealt with");
+  fill(world, "R");
+  holds(() => false);
+  assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
+  const { owed } = JSON.parse((temporal.peek(chainOf("R"), "hostView", 0) as { readonly text: string }).text) as { readonly owed: unknown };
+  assert.equal(owed, null, "and R knows it");
+});
+
 test("a delivery that was taken is answered as it was, though the Run has taken its last Update since", async (context) => {
   const world = await hosted();
   const { temporal, publish, answer, loses } = world;

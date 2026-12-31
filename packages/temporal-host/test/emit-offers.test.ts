@@ -83,7 +83,7 @@ test("a verdict for an emit that settled or was accepted meanwhile changes nothi
   assert.deepEqual(offers.offered([], offers.noOffers, 1, { kind: "accepted" }), { emits: [], offers: offers.noOffers });
 });
 
-test("a chain Run continues as new by its Update count alone, so settlements and wakes never take it to Temporal's limit", () => {
+test("a chain Run continues as new by its Update count alone, so wakes never take it to Temporal's limit", () => {
   const usage = { historyEvents: 10, historyBytes: 0, continueAsNewSuggested: false, updates: chainCapacity.updatesPerRun, retainedPublicationBytes: 0 };
   assert.equal(chainRolloverDue(chainCapacity.updatesPerRun, usage, 1_000), true, "whatever came of the Updates");
   assert.equal(chainRolloverDue(0, { ...usage, updates: 0, historyEvents: 1_000 }, 1_000), false,

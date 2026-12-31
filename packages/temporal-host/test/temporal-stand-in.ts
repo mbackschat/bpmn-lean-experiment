@@ -216,6 +216,8 @@ export interface Run {
   buffered: Update[];
   /** The Signals no handler took yet, by their names. */
   signals: (readonly [name: string, args: readonly unknown[]])[];
+  /** Every Signal the server recorded, in order, and whether a Workflow Task that completed took it. */
+  readonly signaled: { readonly name: string; readonly args: readonly unknown[]; heard: boolean }[];
   /** What the Workflow Task under way sends when it completes. */
   commands: (() => void)[];
   finished: (() => void)[];
@@ -498,8 +500,8 @@ export class TemporalStandIn {
         if (update === undefined) throw new WorkflowNotFoundError(`update "${updateId}" not found`, workflowId, runId);
         return { outcome: update.outcome };
       }) }),
-      signal: (definition: Definition, ...args: unknown[]) => this.exchange(`${definition.name} ${this.name(workflowId)}`, () => {
-        this.signal(this.known(workflowId, runId), definition.name, args);
+      signal: (definition: Named, ...args: unknown[]) => this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
+        this.signal(this.known(workflowId, runId), nameOf(definition), args);
         return { outcome: undefined };
       }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
@@ -548,15 +550,21 @@ export class TemporalStandIn {
     const payloads = (values: readonly unknown[]) => ({ payloads: values.map((value) => defaultPayloadConverter.toPayload(value)) });
     const notFound = (): Error => Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found",
       metadata: { get: () => this.missing } });
-    /** The Events of a Run that a reader of its history looks for, in order. */
+    /**
+     * The Events of a Run that a reader of its history looks for, in order, but that all its Workflow Tasks which completed are two:
+     * the first, and one behind every Signal that one of them took.
+     */
     const eventsOf = ({ workflowId, runId }: HistoryRequest["execution"]): readonly object[] => {
       const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
       if (run === undefined) throw notFound();
       const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]), continuedExecutionRunId: run.continues } };
-      if (!run.tasked) return [started];
+      const signaled = (heard: boolean) => run.signaled.filter((signal) => signal.heard === heard).map(({ name: signalName, args }) =>
+        ({ workflowExecutionSignaledEventAttributes: { signalName, input: payloads(args) } }));
+      if (!run.tasked) return [started, ...signaled(false)];
       const scheduled = run.scheduled.map(([name, args, taskQueue]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, taskQueue: { name: taskQueue }, input: payloads(args) } }));
       const completed = run.closed !== null && "value" in run.closed ? [{ workflowExecutionCompletedEventAttributes: { result: payloads([run.closed.value]) } }] : [];
-      return [started, { workflowTaskCompletedEventAttributes: {} }, ...scheduled, ...completed];
+      const taskCompleted = { workflowTaskCompletedEventAttributes: {} };
+      return [started, taskCompleted, ...scheduled, ...signaled(true), taskCompleted, ...signaled(false), ...completed];
     };
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {
@@ -565,7 +573,7 @@ export class TemporalStandIn {
         if (run === undefined) throw notFound();
         const { info: { firstExecutionRunId: firstRunId, historyLength }, startedMs } = run;
         const long = (value: number) => ({ toNumber: () => value });
-        return { outcome: { workflowExecutionInfo: { status: statusCodes[run.status], firstRunId, historyLength: long(historyLength),
+        return { outcome: { workflowExecutionInfo: { status: statusCodes[run.status], execution: { workflowId, runId: run.info.runId }, firstRunId, historyLength: long(historyLength),
           startTime: { seconds: long(Math.floor(startedMs / 1_000)), nanos: startedMs % 1_000 * 1_000_000 } } } };
       }),
       pollWorkflowExecutionUpdate: ({ updateRef: { workflowExecution: { workflowId, runId }, updateId } }: PollRequest) => this.exchange(`poll of an Update of ${this.name(workflowId)}`, () => {
@@ -625,7 +633,10 @@ export class TemporalStandIn {
     if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, run.info.runId);
     const given = copy(args);
     record(run, 1, sizeOf(given));
+    const recorded = { name, args: given, heard: false };
+    run.signaled.push(recorded);
     this.enqueue(run, { kind: "signal", apply: () => {
+      run.finished.push(() => { recorded.heard = true; });
       const handler = run.handlers.get(name);
       if (handler === undefined) run.signals.push([name, given]);
       else handler.run(...given);
@@ -817,7 +828,7 @@ export class TemporalStandIn {
     const run: Run = {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
-      conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
+      conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], signaled: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
     };
     runs.push(run);

@@ -100,11 +100,6 @@ export function deliveryUpdateId(deliveryId: string): string {
  */
 export const startUpdateId = "population-start";
 
-/** The Update ID by which the ingress tells a chain that the Signals of its commit at `revision` are dealt with. */
-export function settledUpdateId(revision: number): string {
-  return `settled:${String(revision)}`;
-}
-
 /** The Update ID by which the ingress tells a chain that its registration at `revision` was refused, which halts it unless a later one was handed over or stands. */
 export function refusedUpdateId(revision: number): string {
   return `refused:${String(revision)}`;

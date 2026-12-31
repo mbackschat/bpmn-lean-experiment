@@ -129,7 +129,7 @@ async function starting(kind: Kind, first: First, held: "registerPopulation" | "
     /** The ingress tells the instance that the Signals of its start were delivered. */
     settleSignals: async (): Promise<void> => {
       const { revision } = JSON.parse((temporal.peek(workflowId, "hostView", 0) as { text: string }).text) as { revision: number };
-      void temporal.as("the ingress", () => temporal.client().workflow.getHandle(workflowId).executeUpdate("emitSettled", { args: [revision] }));
+      void temporal.as("the ingress", () => temporal.client().workflow.getHandle(workflowId).signal("emitSettled", revision));
       await temporal.settle();
     },
     holdRegistrations: (): void => { holding = "registerPopulation"; },

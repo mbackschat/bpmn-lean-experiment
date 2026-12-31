@@ -303,10 +303,10 @@ test("a Run continues as new in the Workflow Task that answers its waiting Updat
   assert.equal((await chain(target).query(state)).run, 2);
 });
 
-test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
-  const [workflowId, queue] = ["closing", `${taskQueue}-held`];
-  /** Holds the Workflow Task that continues the Run as new: a Worker encodes the next Run's argument before it completes the task. */
-  let hold: { readonly reached: PromiseWithResolvers<void>; readonly opened: PromiseWithResolvers<void> } | null = null;
+type Hold = { readonly reached: PromiseWithResolvers<void>; readonly opened: PromiseWithResolvers<void> };
+/** A Worker of `queue` that from `holds` on holds what it encodes, as the next Run's argument, which it encodes before it completes the task. */
+async function holdingWorker(queue: string): Promise<{ readonly holding: Worker; readonly holds: () => Hold }> {
+  let hold: Hold | null = null;
   const holding = await Worker.create({
     connection: environment.nativeConnection, taskQueue: queue, workflowBundle,
     dataConverter: { payloadCodecs: [{
@@ -318,10 +318,36 @@ test("an Update that comes while its Run continues as new is told each time that
       decode: (payloads) => Promise.resolve(payloads),
     }] },
   });
+  return { holding, holds: () => hold = { reached: Promise.withResolvers(), opened: Promise.withResolvers() } };
+}
+
+test("a Signal that comes while its Run continues as new is handled once, and the next Run holds what it did", bounded, async () => {
+  const [workflowId, queue] = ["signaled", `${taskQueue}-signaled`];
+  const { holding, holds } = await holdingWorker(queue);
+  await holding.runUntil(async () => {
+    const { firstExecutionRunId: first } = await environment.client.workflow.start(ledger, {
+      taskQueue: queue, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }],
+    });
+    assert.equal(await addNamed(workflowId, "early"), "call 1 in run 1");
+    const hold = holds();
+    await chain(workflowId).signal(roll);
+    await hold.reached.promise;
+    await chain(workflowId).signal(note, "late");
+    hold.opened.resolve();
+    await until("the next Run", () => runOf(workflowId), (runId) => runId !== first);
+    const { run, calls } = await chain(workflowId).query(state);
+    assert.equal(run, 2);
+    assert.deepEqual(calls.map(({ name }) => name), ["early", "late"]);
+  });
+});
+
+test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
+  const [workflowId, queue] = ["closing", `${taskQueue}-held`];
+  const { holding, holds } = await holdingWorker(queue);
   await holding.runUntil(async () => {
     const { firstExecutionRunId: first } = await environment.client.workflow.start(commanded, { taskQueue: queue, workflowId, args: [1] });
     assert.equal((await chain(workflowId).executeUpdate(command, { args: ["early"], updateId: "early" })).revision, 1);
-    hold = { reached: Promise.withResolvers(), opened: Promise.withResolvers() };
+    const hold = holds();
     await chain(workflowId).signal(roll);
     await hold.reached.promise;
     const run = direct.workflow.getHandle(workflowId, first);
