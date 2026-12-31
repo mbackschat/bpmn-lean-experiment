@@ -79,7 +79,8 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
     database.function(name, { varargs: true }, (...values) => {
       const known = values.filter((value) => value !== null).map(Number);
-      return known.length === 0 ? null : choose(...known);
+      // Of whole numbers PostgreSQL answers a whole one, and SQLite would take a number of the program for a fraction.
+      return known.length === 0 ? null : asSqlite(choose(...known));
     });
   }
   database.exec(`ATTACH ':memory:' AS bpmn_platform; ${earlier}`);

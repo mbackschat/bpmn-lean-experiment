@@ -151,13 +151,16 @@ const inFirstRow = (expression: string): string => `CASE WHEN row_number() OVER 
  * Registration membership, both projection authorities, the selected suffix, and the database clock
  * belong to one MVCC statement. Splitting them into separate reads would allow a committed population
  * or producer-head advance to be presented as a coherent older result. `around_batch` is the last batch before a cursor
- * that starts none; whether the cursor lies in it takes its payload and records too (`batchAround`).
+ * that starts none; whether the cursor lies in it takes its payload and records too (`batchAround`). A cursor at the head or
+ * past it lies in none, so there it is not read: an open page asks at the head again and again.
  *
  * It answers one row for each record, and a history has many. What is long or takes a subquery stands in one of them alone, so
  * that it is made and sent once: what is said of the instance in the first row, a batch's text in the first row of that batch.
  *
  * A batch's records are found by their key, within its revisions, so that a page reads those of its own batches and no others
  * of the history. No writer stores a record past the head or in a gap; no batch looks such a one up, so `stray_record` does.
+ *
+ * The registrations are counted only where the instance is not found, which is where `decodeRead` asks: each count reads all.
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -188,6 +191,7 @@ const executionReadSql = `
     FROM bpmn_platform.operate_execution_publication_batches AS b
     WHERE b.process_instance_id = $1
       AND b.from_revision < $2
+      AND $2 < (SELECT head_revision FROM bpmn_platform.operate_execution_publications WHERE process_instance_id = $1)
       AND NOT EXISTS (SELECT 1 FROM selected_batches AS s WHERE s.from_revision = $2)
     ORDER BY b.from_revision DESC
     LIMIT 1
@@ -200,8 +204,8 @@ const executionReadSql = `
   SELECT
     clock.now_epoch_ms::text,
     control.population_head::text,
-    (SELECT count(*)::text FROM bpmn_platform.operate_process_instances) AS registration_count,
-    (SELECT operate_records::text FROM bpmn_platform.lost_instance_records) AS lost_records,
+    CASE WHEN p.ordinal IS NULL THEN (SELECT count(*)::text FROM bpmn_platform.operate_process_instances) END AS registration_count,
+    CASE WHEN p.ordinal IS NULL THEN (SELECT operate_records::text FROM bpmn_platform.lost_instance_records) END AS lost_records,
     p.ordinal::text AS registration_ordinal,
     p.population_ordinal::text,
     p.process_instance_id,

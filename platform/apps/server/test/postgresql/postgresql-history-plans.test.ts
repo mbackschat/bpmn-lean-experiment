@@ -19,10 +19,11 @@ const records = "operate_execution_publication_records";
 type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; Plans?: readonly PlanNode[];
 }>;
-/** The scans of the records table in a plan, each with the rows it looked at. */
-const scansOfRecords = (node: PlanNode): readonly (readonly [string, number])[] => [
-  ...node["Relation Name"] === records ? [[node["Node Type"], (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"]] as const] : [],
-  ...(node.Plans ?? []).flatMap(scansOfRecords),
+/** The scans of a plan that ran, each with its table and the rows it looked at. */
+const scansOf = (node: PlanNode): readonly (readonly [string, string, number])[] => [
+  ...node["Relation Name"] === undefined || node["Actual Loops"] === 0 ? []
+    : [[node["Relation Name"], node["Node Type"], (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"]] as const],
+  ...(node.Plans ?? []).flatMap(scansOf),
 ];
 
 if (baseUrl === undefined) {
@@ -90,9 +91,9 @@ if (baseUrl === undefined) {
     }
   });
 
-  /** The rows of each answer, one for each record of the batches read. Of the table one more is looked at, the first record after the gap. */
+  /** The records of the batches each answer reads, none at the head. Of the table one more is looked at, the first record after the gap. */
   const reads: Readonly<Record<string, readonly [number, (reader: PostgresqlExecutionProjectionReader) => Promise<Readonly<{ kind: unknown; cause?: unknown }>>]>> = {
-    "at the head": [perBatch, async (reader) => await reader.page("asked", { afterRevision: head })],
+    "at the head": [0, async (reader) => await reader.page("asked", { afterRevision: head })],
     "in the middle": [50 * perBatch, async (reader) => await reader.page("asked", { afterRevision: head / 4 })],
     "for the export": [head - perBatch, async (reader) => await reader.export("asked")],
   };
@@ -106,10 +107,16 @@ if (baseUrl === undefined) {
       assert.deepEqual([answer.kind, answer.cause, sent.length], ["unavailable", undefined, 1]);
       for (const [known, setting] of Object.entries(statistics)) {
         const plan = await explain(sent[0]!, setting);
-        const seen = scansOfRecords(plan).reduce((sum, [, rows]) => sum + rows, 0);
-        context.diagnostic(`${known}: ${String(scansOfRecords(plan))}`);
-        assert.equal(plan["Actual Rows"], answered, known);
-        assert.ok(seen >= answered && seen <= answered + 1, `${known}: ${String(seen)} records looked at`);
+        const scans = scansOf(plan);
+        const of = (table: string) => scans.filter(([relation]) => relation === table);
+        const lookedAt = (table: string) => of(table).reduce((sum, [, , rows]) => sum + rows, 0);
+        context.diagnostic(`${known}: ${String(scans)}`);
+        // One row says what is said of the instance, also where no record is answered.
+        assert.equal(plan["Actual Rows"], Math.max(answered, 1), known);
+        assert.equal(lookedAt(records), answered + 1, known);
+        // The instance's own registration is looked up, and counting them would scan the table a second time.
+        assert.equal(of("operate_process_instances").length, 1, known);
+        if (answered === 0) assert.equal(lookedAt("operate_execution_publication_batches"), 0, known);
       }
     });
   }

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   DiagnosedFailure, FailureDiagnosis, publicationIdentityForPublicProcessInstance, serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
-import type { CommittedTransitionBatch, CurrentCommittedExecution } from "@bpmn-lean/platform-contracts";
+import type { CommittedTransitionBatch, CurrentCommittedExecution, PublicExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 import { ExecutionPublicationCursorError, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
@@ -82,6 +82,13 @@ async function storeHistory(runtime: PostgresqlRuntime, id: string) {
     await runtime.transaction(async (session) => { await prepared.apply!(session); });
   }
   return { batches, current };
+}
+
+/** A reader of `runtime` that keeps in `sent` every row that its statement answers. */
+function watchedReader(runtime: PostgresqlRuntime) {
+  const sent: PostgresqlRow[] = [];
+  const query = async (asked: PostgresqlQuery) => { const result = await runtime.query(asked); sent.push(...result.rows); return result; };
+  return { sent, reader: new PostgresqlExecutionProjectionReader({ maxAgeMs, runtime: { query } as PostgresqlRuntime }) };
 }
 
 export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
@@ -264,11 +271,7 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
 
   "a page and the export are sent each batch's text, the state and the instance once, however many records a batch has": async (runtime) => {
     const history = await storeHistory(runtime, "once");
-    const sent: PostgresqlRow[] = [];
-    const reader = new PostgresqlExecutionProjectionReader({
-      maxAgeMs,
-      runtime: { query: async (query: PostgresqlQuery) => { const result = await runtime.query(query); sent.push(...result.rows); return result; } } as PostgresqlRuntime,
-    });
+    const { sent, reader } = watchedReader(runtime);
     const text = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
     const timesSent = () => history.batches.map((batch) => sent.flatMap((row) => Object.values(row)).filter((value) => value === text(batch)).length);
     const ofInstance = ["public_identity_json", "identity_json", "current_json", "execution_gaps", "occurrence_identity_json", "occurrence_open_count"];
@@ -311,5 +314,32 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     // A record that stands for an earlier batch leaves its own batch short, which tells it.
     await runtime.query({ text: `UPDATE ${records} SET batch_from_revision = 0 WHERE process_instance_id = $1 AND revision = 5`, values: [id] });
     assert.deepEqual([await answerTo(0), await answerTo(4)], ["available", "damaged"]);
+  },
+
+  "at the head a page reads no batch, and the registrations are counted only where the instance is not found": async (runtime) => {
+    const { current } = await storeHistory(runtime, "cheap");
+    const { sent, reader } = watchedReader(runtime);
+    const atHead = await reader.page("cheap", { afterRevision: 12 });
+    if (atHead.kind !== "available") return assert.fail(JSON.stringify(atHead));
+    const { batches, gaps, pageThroughRevision, current: state } = atHead.read.value as PublicExecutionPublicationPage;
+    assert.deepEqual([batches, gaps, pageThroughRevision, state], [[], [], 12, current]);
+    assert.deepEqual(sent.map((row) => [row.from_revision, row.registration_count, row.lost_records]), [[null, null, null]]);
+    await assert.rejects(reader.page("cheap", { afterRevision: 13 }), ExecutionPublicationCursorError);
+    const absent = async () => {
+      sent.length = 0;
+      const read = await reader.page("absent", { afterRevision: 0 });
+      assert.deepEqual([sent.length, sent[0]!.registration_count === null, sent[0]!.lost_records === null], [1, false, false]);
+      return read.kind === "unavailable" && read.cause !== undefined ? "damaged" : read.kind;
+    };
+    const places = "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = population_head";
+    assert.equal(await absent(), "notFound");
+    await runtime.query({ text: `${places} + 1` });
+    assert.equal(await absent(), "unavailable", "a record is lost, and it may be this one");
+    await runtime.query({ text: `${places} - 2` });
+    assert.equal(await absent(), "damaged", "more registrations than places");
+    await runtime.query({ text: `${places} + 1` });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 12" });
+    const first = await reader.page("cheap", { afterRevision: 0 });
+    assert.ok(first.kind === "unavailable" && first.cause instanceof TypeError, "damage in the last batch is told by the first load");
   },
 };
