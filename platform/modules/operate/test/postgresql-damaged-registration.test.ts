@@ -6,6 +6,8 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { PostgresqlInstanceReleaseRepository, PostgresqlOpenIncidents } from "@bpmn-lean/platform-operate";
 
 import { registration } from "./execution-publication-fixture.ts";
+import { knownEngine } from "./support/engine-population-repository-contract.ts";
+import { hour, write } from "./support/instance-release-repository-contract.ts";
 
 const instance = { ...registration.instance, processInstanceId: "one" };
 const identity = JSON.stringify(instance);
@@ -60,4 +62,37 @@ test("an unknown instance with any damage a release would meet is counted and to
   const mistake = new RangeError("a mistake in a decoder");
   t.mock.method(JSON, "stringify", () => { throw mistake; });
   await assert.rejects(read(rows), mistake);
+});
+
+test("a release needs the stored step counts only of an instance that the sums hold", async () => {
+  const known = { ...knownEngine, sameSinceEpochMs: 0 };
+  const now = 10 * hour;
+  const mistake = new RangeError("a mistake in a decoder");
+  const release = async (counted: boolean, counts: object) => {
+    const written: string[] = [];
+    const query = async ({ text, values = [] }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      if (text.includes("FOR SHARE")) return { rows: [{ revision: 1, first_run_id: known.firstRunId, recorded_at_epoch_ms: 1, same_since_epoch_ms: 0, seen_run_started_at_epoch_ms: 1, seen_history_length: 1, seen_at_epoch_ms: 1, older_since_epoch_ms: null }] };
+      if (text.includes("AS now_epoch_ms")) return { rows: [{ now_epoch_ms: String(now) }] };
+      if (text.includes("AS has_stored_end")) {
+        return { rows: [{ ...sound, head_revision: "0", execution_status: null, has_stored_end: false, unknown_since_epoch_ms: "0", last_read_at_epoch_ms: null, counted, counted_json: counted ? "{}" : null }] };
+      }
+      if (/^\s*SELECT contribution_json/u.test(text)) return { rows: [counts] };
+      if (text.includes("operate_step_population_totals")) written.push(`sums ${JSON.stringify(values.slice(3))}`);
+      if (text.includes("INTO bpmn_platform.operate_step_contributions")) written.push(`counts ${String(values[1])}`);
+      return { rows: [], rowCount: 1 };
+    };
+    const repository = new PostgresqlInstanceReleaseRepository({ query, transaction: async (run: (session: unknown) => unknown) => await run({ query }) } as never);
+    return { answer: await repository.release(write(["one"], { firstRunId: known.firstRunId })), written };
+  };
+  const { answer, written } = await release(false, { contribution_json: "{}" });
+  assert.deepEqual(answer.kind === "released" && answer.damagedCounts?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.StepCountsDamaged, "one"]]);
+  assert.deepEqual(written, ['counts {"headRevision":0,"final":true,"stopped":null,"steps":null,"gap":true,"released":true}', "sums [1,0,0,0,0,1,1]"]);
+  assert.deepEqual(await release(true, { contribution_json: "{}" }),
+    { answer: { kind: "refused", refused: { reason: "unknownInstancesChanged", changed: [{ processInstanceId: "one", why: "unreadable" }] } }, written: [] }, "nobody could take it out of the sums");
+  for (const text of ["null", "[]", "{", "{}", '{"headRevision":-1,"final":false,"stopped":null,"steps":[]}', '{"headRevision":1,"final":false,"stopped":null,"steps":[["a",1]]}']) {
+    assert.equal((await release(false, { contribution_json: text })).answer.kind, "released", text);
+  }
+  const whole = await release(false, { contribution_json: '{"headRevision":1,"final":false,"stopped":null,"steps":[["a",1,0,0]]}' });
+  assert.deepEqual([whole.answer, whole.written.length], [{ kind: "released", recordedAtEpochMs: now }, 2], "counts that can be read are nothing to tell");
+  await assert.rejects(release(false, { get contribution_json() { throw mistake; } }), mistake);
 });

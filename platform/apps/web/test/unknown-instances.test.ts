@@ -98,6 +98,45 @@ test("an instance whose hour ends while the page is open joins no release before
   page.leave();
 });
 
+test("those left out because their date passed are told by their number and taken in with one click, and none that somebody left out", async (t) => {
+  const due = Date.UTC(2031, 0, 1);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: due - 1 });
+  const waiting = (id: string, atMs = due) => entry(id, { releasableFrom: new Date(atMs).toISOString() });
+  let view: PublicUnknownInstances = { ...none, withoutEnd: 5, unknown: 5, instances: [entry("by hand"), waiting("a"), waiting("b"), waiting("c"), waiting("later", due + 60_000)] };
+  const page = pageOf(() => useReleaseChoice(view));
+  const text = () => {
+    pressed.clear();
+    return plain(renderToStaticMarkup(section(view, page.result)).replaceAll("<!-- -->", ""));
+  };
+  const press = (label: string) => {
+    text();
+    pressed.get(label)!();
+    page.draw();
+  };
+  await page.settle();
+  assert.doesNotMatch(text(), /left out/u, "nothing to say before the date");
+  press("Leave out Process instance by hand");
+  assert.doesNotMatch(text(), /left out/u, "somebody who left one out knows it");
+  t.mock.timers.tick(1);
+  await page.settle();
+  assert.match(text(), /3 Process instances are left out: they could not be released yet when this page first showed them, and now they can\.\s*Take in these 3 Process instances/u);
+  press("Take in Process instance b");
+  press("Take in Process instance c");
+  press("Leave out Process instance c");
+  assert.match(text(), /1 Process instance is left out: it could not be released yet when this page first showed it, and now it can\.\s*Take in this Process instance/u);
+  press("Take in this Process instance");
+  assert.match(text(), /Release 2 Process instances/u, "a and b, without the two that somebody left out and without the one whose date is to come");
+  assert.doesNotMatch(text(), /left out/u);
+  view = { ...view, instances: [waiting("by hand", due + 30_000), waiting("a"), waiting("b"), waiting("c"), waiting("later", due + 60_000)] };
+  page.draw();
+  t.mock.timers.tick(60_000);
+  await page.settle();
+  assert.match(text(), /1 Process instance is left out[\s\S]*Release 2 Process instances/u, "only the one whose date passed now");
+  press("Take in this Process instance");
+  assert.match(text(), /Release 3 Process instances/u, "what somebody left out stays so for good");
+  page.leave();
+});
+
 test("an instance nobody read tells no cause, and those beyond the list are counted", () => {
   const text = plain(render({ ...some, unknown: 250, instances: [entry("unread", { cause: "tooEarly", lastReadAt: null })] }));
   assert.match(text, /When it was last read is not known\. It may have ended, somebody may have deleted it, or Temporal was put back from an older backup\. Its work may not be finished\./u);
@@ -162,13 +201,16 @@ test("each answer to a release has its own sentence, and only one that never cam
   const done = await told({ releaseId, recordedAt: past, released: 2 });
   assert.match(done.message, /^2 Process instances released at .+\.$/u);
   assert.deepEqual([done.tone, done.resubmit], ["success", false]);
-  const changed = (...whys: readonly ("known" | "ended" | "released" | "tooRecent" | "unrecorded")[]) => refused({ reason: "unknownInstancesChanged", changed: whys.map((why, index) => ({ processInstanceId: String(index), why })) });
+  const changed = (...whys: readonly ("known" | "ended" | "released" | "tooRecent" | "unrecorded" | "unreadable")[]) => refused({ reason: "unknownInstancesChanged", changed: whys.map((why, index) => ({ processInstanceId: String(index), why })) });
   const again = "The list has been read again: please check it.";
   for (const [notice, message] of [
     [await changed("known", "known"), `Nothing was released. Temporal knows 2 of these instances again. ${again}`],
     [await changed("ended", "released"), `Nothing was released. The end of 1 of these instances is known by now. Somebody released 1 of these instances already. ${again}`],
     [await changed("tooRecent"), `Nothing was released. 1 of these instances is not missing for an hour yet. ${again}`],
     [await changed("unrecorded"), `Nothing was released. The platform has no record of 1 of these instances. ${again}`],
+    [await changed("unreadable"), `Nothing was released. What the platform stored of the Process instance 0 cannot be read, so it cannot be released. ${again}`],
+    [await changed("unreadable", "known", "unreadable"), `Nothing was released. What the platform stored of the Process instances 0 and 2 cannot be read, so they cannot be released. Temporal knows 1 of these instances again. ${again}`],
+    [await changed(...Array.from({ length: 5 }, () => "unreadable" as const)), `Nothing was released. What the platform stored of the Process instances 0, 1, 2, and 2 more cannot be read, so they cannot be released. ${again}`],
     [await refused({ reason: "populationNotConfirmed", population: "other" }), "Nothing was released. Temporal does not show the engine of this environment at the moment. The section about that engine tells what to check."],
     [await told(new IncidentOperationsApiError(503, "engineUnanswered", "")), "Nothing was released. Temporal did not answer for every instance. Try again in a moment."],
     [await told(new IncidentOperationsApiError(403, "forbidden", "")), "Nothing was released. You may not release instances. Ask someone who may operate them."],
@@ -212,7 +254,7 @@ async function loadSection(): Promise<Readonly<{
     import { Button as Real } from ${kit};
     export * from ${kit};
     export function Button(props) {
-      if (props["aria-label"] !== undefined) globalThis.pressedInTest.set(props["aria-label"], props.onPress);
+      globalThis.pressedInTest.set(props["aria-label"] ?? [props.children].flat().join(""), props.onPress);
       return createElement(Real, props);
     }
   `)}`;

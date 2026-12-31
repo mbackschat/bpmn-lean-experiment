@@ -12,7 +12,7 @@ import type { KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
-import { day, exerciseContradictedInstance, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
 import { sqliteInstanceReleaseStore } from "./support/sqlite-instance-release-store.ts";
 
 type Answer = "missing" | "running" | "ended" | "undecided" | "otherInstance";
@@ -63,6 +63,7 @@ const changed = (...entries: readonly (readonly [string, string])[]) =>
 
 test("local mode tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(sqliteInstanceReleaseStore().store); });
 test("local mode offers for release what a release can read", async () => { await exerciseContradictedInstance(sqliteInstanceReleaseStore().store); });
+test("local mode releases no instance that would leave a wrong sum", async () => { await exerciseDamagedCounts(sqliteInstanceReleaseStore().store); });
 test("local mode releases every named instance or none", async () => { await exerciseRefusedReleases(sqliteInstanceReleaseStore().store); });
 test("local mode ends a released instance for good and looks for it again", async () => { await exerciseRelease(sqliteInstanceReleaseStore().store); });
 
@@ -82,6 +83,20 @@ test("an instance whose stored identity is damaged is counted in every list and 
   assert.deepEqual(await listed(), [1, []]);
   await store.unknown("a", at.now - 2 * hour, null);
   assert.deepEqual(await listed(), [2, ["a"]]);
+});
+
+test("a record that is damaged after the list was shown refuses the release by its name, and the others are released then", async () => {
+  for (const isLate of [false, true]) {
+    const { service, store, engine, release } = await platform();
+    assert.equal((await service.list()).reading.instances.length, 2);
+    if (isLate) engine.meanwhile = async () => { await store.contradict("b"); };
+    else await store.contradict("b");
+    assert.deepEqual(await release(["a", "b"]), changed(["b", "unreadable"]), isLate ? "while the engine is asked" : "before the click");
+    assert.deepEqual((await store.stored("a")).slice(0, 2), ["active", undefined]);
+    const { reading, failures } = await service.list();
+    assert.deepEqual([reading.instances.length, failures.map((error) => error instanceof DiagnosedFailure && error.processInstanceId)], [1, ["b"]], "the log names it");
+    assert.equal((await release(["a"], { id: releaseId(2) })).kind, "released");
+  }
 });
 
 test("a release asks the engine for each instance between two looks, and the same request again is answered without asking", async () => {

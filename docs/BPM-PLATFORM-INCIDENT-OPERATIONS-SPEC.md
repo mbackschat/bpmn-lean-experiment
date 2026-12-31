@@ -824,7 +824,7 @@ The cause changes nothing in the release. `expected` says that more time than th
 
 #### Releasing them
 
-The page offers to release every instance that is due when it is first shown, and the operator can leave each of them out. One whose hour ends while the page is open is left out until the operator takes it in, also after the list was read again: a release is final, so nothing joins it by itself.
+The page offers to release every instance that is due when it is first shown, and the operator can leave each of them out. One that was shown before its hour was over is left out until the operator takes it in, also after the list was read again: a release is final, so nothing that waits joins it by itself. The page says how many of these can be released by now, and one button takes them all in; it leaves out what the operator left out. The release remains a step of its own. An instance that is new in a later reading and due by then is offered like those of the first.
 
 `PUT /api/v1/unknown-instances/releases/{releaseId}` with `{ processInstanceIds, temporalPutBack? }` releases 1 to 200 named instances, every one or none. The caller chooses the ID, a UUID in small letters; the same request again gets the stored answer without another question to Temporal, and another request under that ID is 409 `conflict`, or 403 where another operator used it. All of these must hold, and are looked at when the request arrives:
 
@@ -834,14 +834,14 @@ The page offers to release every instance that is due when it is first shown, an
 - Temporal answers now that it does not know the instance. An answer that does not come releases nothing (503 `engineUnanswered`).
 - While Temporal shows an older state of the engine, the request confirms with `temporalPutBack: true` that Temporal was put back on purpose and that no other copy of it runs.
 
-Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent` or `unrecorded`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
+Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent`, `unrecorded` or `unreadable`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. What is stored of an `unreadable` one is damaged, so it cannot be released; the page names it, the next list leaves it out, and the others can be released without it. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
 
 A release is final for the platform and sends nothing to Temporal:
 
 - The platform goes on asking for the instance by its ID, also where its record cannot be read. If it runs again, it is counted in `runningAgain` and told as `unnamed` there.
 - The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays as it is and is sent no more, also when its user asks again.
 - What was read whole of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read, or that was not read to its last known step, there is no history to show.
-- The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps.
+- The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps. Step counts stored of it that cannot be read keep nobody from releasing it, since the sums of the version hold only instances with a stored end; the log names it once. Should the sums hold it all the same, by counts that nobody can read, it is `unreadable`, for the sums would count it twice for good.
 - The list of instances and the page of the instance say that Temporal did not know it, and when it was released. Who released it stands in the section and in the [operator history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) of the instance.
 
 For 30 days the platform asks Temporal once a day for each released instance, and again after an hour where no answer came. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.

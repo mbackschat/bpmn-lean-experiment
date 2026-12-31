@@ -39,7 +39,7 @@ test("a release names 1 to 200 instances, each once, and confirms the older stat
 test("the answer to a release is the release, why nothing was released, or an error", () => {
   for (const answer of [
     { releaseId, recordedAt: at, released: 200 },
-    { refused: { reason: "unknownInstancesChanged", changed: ["known", "ended", "released", "tooRecent", "unrecorded"].map((why) => ({ processInstanceId: why, why })) } },
+    { refused: { reason: "unknownInstancesChanged", changed: ["known", "ended", "released", "tooRecent", "unrecorded", "unreadable"].map((why) => ({ processInstanceId: why, why })) } },
     ...["other", "absent", "ended"].map((population) => ({ refused: { reason: "populationNotConfirmed", population } })),
     { refused: { reason: "temporalStateOlder", olderSince: at } },
     { error: { code: "engineUnanswered", message: "no answer" } }, { error: { code: "conflict", message: "another release" } },

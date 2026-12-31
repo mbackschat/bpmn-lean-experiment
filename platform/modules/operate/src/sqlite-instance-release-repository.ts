@@ -11,13 +11,13 @@ import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityFromRegistration,
 import { readHistoryInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
-import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
-import type { HeldRegistration } from "./instance-release-storage.js";
+import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
+import { heldInstance, heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, unknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import type { HeldInstance, HeldRegistration } from "./instance-release-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
-import { releasedContribution, replaceStepContribution } from "./step-contribution.js";
+import { releasedContribution, replaceStepContribution, requireCountedContribution } from "./step-contribution.js";
 
 const hasStoredEndSql = `(execution.status IN ('endedOutside', 'released') OR (
   execution.status = 'healthy' AND execution.current_json IS NOT NULL AND execution.head_revision = execution.producer_head_revision
@@ -30,8 +30,12 @@ const instances = `
   LEFT JOIN engine_readings AS reading USING (process_instance_id)
 `;
 
-/** What a release takes over of an instance from a row with the columns of `process_instances` and `head_revision`. */
+/** The step counts by which the sums hold the instance `process`: here nothing else has a row. */
+const countedJsonSql = `(SELECT contribution_json FROM ${sqliteStepStatisticsTables.contributions} AS contribution WHERE contribution.process_instance_id = process.process_instance_id)`;
+
+/** What a release takes over of an instance from a row with the columns of `process_instances`, `counted_json` and `head_revision`. */
 function heldRegistration(row: Record<string, SQLOutputValue>): HeldRegistration {
+  if (row.counted_json !== null) requireCountedContribution(row.counted_json);
   return { registration: decodeRegistrationRow(row), headRevision: whole(row.head_revision) };
 }
 
@@ -58,7 +62,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     return this.#transaction("DEFERRED", () => {
       const withoutEnd = this.#count(`SELECT count(*) AS count FROM (SELECT 1 ${instances} WHERE ${hasStoredEndSql} IS NOT TRUE LIMIT ${String(maximumCountedHistories)})`);
       const unknown = this.#database.prepare(`
-        SELECT process.*, COALESCE(execution.head_revision, 0) AS head_revision, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
+        SELECT process.*, ${countedJsonSql} AS counted_json, COALESCE(execution.head_revision, 0) AS head_revision, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
           COALESCE(reading.unknown_since_epoch_ms - reading.read_at_epoch_ms <= ? + ${String(readingNotedWithinMs)}, 1) AS too_early
         ${instances}
         WHERE reading.unknown_since_epoch_ms IS NOT NULL AND ${hasStoredEndSql} IS NOT TRUE
@@ -105,8 +109,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       if (refused !== null) return { kind: "refused", refused };
       this.#database.prepare("INSERT INTO instance_releases VALUES (?, ?, ?, ?, ?, ?)")
         .run(releaseId, actorId, nowEpochMs, firstRunId, Number(request.temporalPutBack === true), request.processInstanceIds.length);
-      for (const { registration, headRevision, reading } of held.values()) {
-        if (reading.kind !== "unknown") throw new Error("a release goes on with an instance that is not unknown");
+      for (const { registration, headRevision, reading } of unknownInstances(held.values())) {
         this.#releaseInstance(registration, headRevision);
         this.#database.prepare("INSERT INTO released_instances VALUES (?, ?, ?, ?, ?, ?, NULL)").run(
           registration.instance.processInstanceId, releaseId, unknownInstanceCause(reading.unknownSinceEpochMs, reading.lastReadAtEpochMs, retentionMs),
@@ -182,21 +185,18 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     };
   }
 
-  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, HeldRegistration & Readonly<{ reading: InstanceEndReading }>> {
+  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, HeldInstance> {
     const read = this.#database.prepare(`
-      SELECT process.*, COALESCE(execution.head_revision, 0) AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end,
+      SELECT process.*, ${countedJsonSql} AS counted_json, COALESCE(execution.head_revision, 0) AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end,
         reading.unknown_since_epoch_ms, reading.read_at_epoch_ms
       ${instances} WHERE process.process_instance_id = ?
     `);
     return new Map(processInstanceIds.flatMap((id) => {
       const row = read.get(id);
-      return row === undefined ? [] : [[id, {
-        ...heldRegistration(row),
-        reading: heldKind({
-          isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
-          unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
-        }),
-      }] as const];
+      return row === undefined ? [] : [[id, heldInstance(() => heldKind({
+        isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
+        unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
+      }), () => heldRegistration(row))] as const];
     }));
   }
 

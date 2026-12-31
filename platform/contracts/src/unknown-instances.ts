@@ -90,6 +90,8 @@ export const UnknownInstanceChange = {
   TooRecent: "tooRecent",
   /** The platform has no record of it. */
   Unrecorded: "unrecorded",
+  /** What the platform stored of it is damaged, so it cannot be released. */
+  Unreadable: "unreadable",
 } as const;
 
 export type UnknownInstanceChange = typeof UnknownInstanceChange[keyof typeof UnknownInstanceChange];

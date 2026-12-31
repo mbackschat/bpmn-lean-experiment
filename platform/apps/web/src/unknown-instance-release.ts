@@ -48,15 +48,19 @@ function refusalText(refused: InstanceReleaseRefusal): string {
     case "temporalStateOlder":
       return `Since ${moment(refused.olderSince)} Temporal shows an older state of the engine. The page has been read again: check the list, and confirm then that Temporal was put back on purpose.`;
     case "unknownInstancesChanged": {
-      const counts = new Map<UnknownInstanceChange, number>();
-      for (const { why } of refused.changed) counts.set(why, (counts.get(why) ?? 0) + 1);
-      const told = [...counts].map(([why, count]) => changeText(why, count)).reduce((all, next) => `${all} ${next}`);
+      const changed = new Map<UnknownInstanceChange, string[]>();
+      for (const { why, processInstanceId } of refused.changed) changed.set(why, [...changed.get(why) ?? [], processInstanceId]);
+      const told = [...changed].map(([why, ids]) => changeText(why, ids)).reduce((all, next) => `${all} ${next}`);
       return `${told} The list has been read again: please check it.`;
     }
   }
 }
 
-function changeText(why: UnknownInstanceChange, count: number): string {
+/** How many instances one sentence names by their IDs. */
+const maximumNamed = 3;
+
+function changeText(why: UnknownInstanceChange, ids: readonly string[]): string {
+  const count = ids.length;
   const [of, is] = [`${count.toLocaleString("en")} of these instances`, count === 1 ? "is" : "are"];
   switch (why) {
     case "known":
@@ -69,6 +73,11 @@ function changeText(why: UnknownInstanceChange, count: number): string {
       return `${of} ${is} not missing for an hour yet.`;
     case "unrecorded":
       return `The platform has no record of ${of}.`;
+    // Named here, since the list no longer shows them.
+    case "unreadable": {
+      const named = new Intl.ListFormat("en").format([...ids.slice(0, maximumNamed), ...count > maximumNamed ? [`${(count - maximumNamed).toLocaleString("en")} more`] : []]);
+      return `What the platform stored of the Process ${count === 1 ? "instance" : "instances"} ${named} cannot be read, so ${count === 1 ? "it" : "they"} cannot be released.`;
+    }
   }
 }
 
