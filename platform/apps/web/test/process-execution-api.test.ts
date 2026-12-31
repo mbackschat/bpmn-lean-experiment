@@ -11,16 +11,21 @@ import {
 import type {
   CommittedTransitionBatch,
   CurrentCommittedExecution,
+  ExecutionHistoryGap,
+  PublicCommittedExecution,
   PublicExecutionPublicationPage,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 import {
   ProcessExecutionApiClient,
+  ProcessExecutionApiError,
   ProcessExecutionProtocolError,
   ProcessExecutionSupersededError,
   ProcessExecutionUnavailableError,
 } from "../src/process-execution-api.ts";
+import { ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind } from "../src/process-execution-detail-load.ts";
+import type { ProcessExecutionDetailSelection } from "../src/process-execution-detail-load.ts";
 
 const definition = {
   processId: "Process_1",
@@ -355,4 +360,157 @@ test("invalidating the selected instance supersedes both publication and export 
   publicationResponse.resolve(jsonResponse(page()));
   downloadResponse.resolve(exportResponse());
   await Promise.all([publicationRejected, downloadRejected]);
+});
+
+/** What a server retains of the instance. */
+type Retained = Readonly<{
+  batches: readonly CommittedTransitionBatch[];
+  gaps: readonly ExecutionHistoryGap[];
+  current: PublicCommittedExecution;
+}>;
+
+const recordAt = (revision: number) => ({ ...completeBatch.transitions[0], revision });
+
+/** One batch for each revision after `from` up to `through`. */
+function steps(from: number, through: number): CommittedTransitionBatch[] {
+  return Array.from({ length: through - from }, (_, index): CommittedTransitionBatch => ({
+    commandId: `command-${String(from + index)}`,
+    fromRevision: from + index,
+    throughRevision: from + index + 1,
+    transitions: [recordAt(from + index + 1)],
+  }));
+}
+
+function historyOf(head: number): Retained {
+  return { batches: steps(0, head), gaps: [], current: currentAt(head) };
+}
+
+/**
+ * Answers as the server does: a cursor is the head or where a batch or a gap begins, any other is refused, and a page holds what
+ * follows its cursor. Where nothing is `retained` the publication is unavailable. `asked` gets the cursor of each request.
+ */
+function historyClient(retained: () => Retained | null, asked: number[]): ProcessExecutionApiClient {
+  return new ProcessExecutionApiClient("https://platform.test", async (input) => {
+    const query = new URL(String(input)).searchParams;
+    const after = Number(query.get("afterRevision"));
+    asked.push(after);
+    const history = retained();
+    if (history === null) return jsonResponse({ error: { code: "executionPublicationUnavailable", message: "not now" } }, 503);
+    const { batches, gaps, current } = history;
+    const head = current.revision;
+    if (after !== head && !batches.some(({ fromRevision }) => fromRevision === after) && !gaps.some(({ afterRevision }) => afterRevision === after)) {
+      return jsonResponse({ error: { code: "invalidRequest", message: "The execution publication request is invalid." } }, 400);
+    }
+    const sent = batches.filter(({ fromRevision }) => fromRevision >= after).slice(0, Number(query.get("limit")));
+    const passed: ExecutionHistoryGap[] = [];
+    let through = after;
+    const pass = (): void => {
+      for (const gap of gaps.filter(({ afterRevision }) => afterRevision === through)) {
+        passed.push(gap);
+        through = gap.throughRevision;
+      }
+    };
+    pass();
+    for (const batch of sent) {
+      through = batch.throughRevision;
+      pass();
+    }
+    return jsonResponse({
+      ...identity, requestedAfterRevision: after, pageThroughRevision: through, headRevision: head, batches: sent, gaps: passed,
+      current: through === head ? current : null,
+    });
+  });
+}
+
+test("reading again asks from the head that the page holds, so that an instance at rest costs one request however long its history", async () => {
+  const asked: number[] = [];
+  const api = historyClient(() => historyOf(250), asked);
+  const first = await api.getComplete(instance);
+  assert.deepEqual(asked.splice(0), [0, 100, 200]);
+  assert.deepEqual(await api.getComplete(instance, first), first);
+  assert.deepEqual(asked, [250]);
+});
+
+test("what is read on is what a full loading answers: the new batches, a gap from the held head on and the new state", async () => {
+  let retained = historyOf(250);
+  const asked: number[] = [];
+  const api = historyClient(() => retained, asked);
+  const first = await api.getComplete(instance);
+  retained = {
+    batches: [...retained.batches, ...steps(260, 420)],
+    gaps: [{ afterRevision: 250, throughRevision: 260, noticedAtEpochMs: 1_000 }],
+    current: { ...currentAt(420), released: true },
+  };
+  asked.length = 0;
+  const again = await api.getComplete(instance, first);
+  assert.deepEqual(asked, [250, 360]);
+  assert.deepEqual(again, await api.getComplete(instance));
+  assert.deepEqual([first.batches.length, first.gaps.length, again.batches.length], [250, 0, 410], "what was held is left as it was");
+});
+
+test("where the server's history does not go on from what the page holds, everything is loaded anew, once", async () => {
+  const split: CommittedTransitionBatch = { ...steps(249, 250)[0]!, throughRevision: 251, transitions: [recordAt(250), recordAt(251)] };
+  for (const [name, later, cursors] of [
+    ["a head that went back", historyOf(120), [250, 0, 100]],
+    ["a gap that begins before the held head", {
+      batches: [...steps(0, 200), ...steps(300, 320)], gaps: [{ afterRevision: 200, throughRevision: 300, noticedAtEpochMs: 1_000 }], current: currentAt(320),
+    }, [250, 0, 100, 300]],
+    ["a batch that holds the held head", { batches: [...steps(0, 249), split], gaps: [], current: currentAt(251) }, [250, 0, 100, 200]],
+  ] as const) {
+    let retained = historyOf(250);
+    const asked: number[] = [];
+    const api = historyClient(() => retained, asked);
+    const first = await api.getComplete(instance);
+    retained = later;
+    asked.length = 0;
+    const again = await api.getComplete(instance, first);
+    assert.deepEqual(asked, cursors, name);
+    assert.deepEqual(again, await api.getComplete(instance), name);
+  }
+});
+
+test("what is held of another instance is not read on", async () => {
+  const asked: number[] = [];
+  const api = historyClient(() => historyOf(2), asked);
+  const first = await api.getComplete(instance);
+  asked.length = 0;
+  await api.getComplete(instance, { ...first, processInstanceId: "Instance_2" });
+  assert.deepEqual(asked, [0]);
+});
+
+test("an answer that is refused from the start too is told, and one that says unavailable is not asked for anew", async () => {
+  const first = await historyClient(() => historyOf(250), []).getComplete(instance);
+  for (const [status, code, failure, cursors] of [
+    [400, "invalidRequest", ProcessExecutionApiError, [250, 0]],
+    [503, "executionPublicationUnavailable", ProcessExecutionUnavailableError, [250]],
+  ] as const) {
+    const asked: number[] = [];
+    const api = new ProcessExecutionApiClient("https://platform.test", async (input) => {
+      asked.push(Number(new URL(String(input)).searchParams.get("afterRevision")));
+      return jsonResponse({ error: { code, message: "not now" } }, status);
+    });
+    await assert.rejects(api.getComplete(instance, first), failure);
+    assert.deepEqual(asked, cursors, code);
+  }
+});
+
+test("the page's reading again asks from the head it shows, and the one after a failed reading from the start", async () => {
+  let retained: Retained | null = historyOf(150);
+  const asked: number[] = [];
+  const api = historyClient(() => retained, asked);
+  const loader = new ProcessExecutionDetailLoader();
+  const states: Exclude<ProcessExecutionDetailSelection, null>[] = [];
+  const publish = (state: ProcessExecutionDetailSelection): void => { if (state !== null) states.push(state); };
+  const readAgain = async (history: Retained | null): Promise<void> => {
+    retained = history;
+    const last = states.at(-1)!;
+    if (last.kind === ProcessExecutionDetailLoadKind.Pending) assert.fail("the first reading did not end");
+    await loader.refresh(last, api, publish);
+  };
+  await loader.load(instance, api, publish);
+  await readAgain(historyOf(150));
+  await readAgain(null);
+  await readAgain(historyOf(150));
+  assert.deepEqual(states.map(({ kind }) => kind), ["pending", "current", "current", "failed", "current"]);
+  assert.deepEqual(asked, [0, 100, 150, 150, 0, 100]);
 });
