@@ -40,7 +40,7 @@ export function keptBackWords({ start, cause }: StartKeptBackError): string {
         ? "If the engine has its population back, the platform sends the start by itself; if the population has ended, it never does. Ask which of the two it is before you start it anew: otherwise there can be a second instance."
         : "The platform sends it by itself once the engine takes it, so do not start it anew: that would give a second instance."}`;
     case KeptBackStart.None:
-      return `Nothing was stored or started. ${why}`;
+      return `This request stored and started nothing, and neither the platform nor the engine knows a start with this ID. Use the same ID for any repeat. ${why}`;
     case KeptBackStart.Unknown:
       return `This request stored and started nothing. An earlier one with the same ID may have, so do not use another ID for it: that can give a second instance. ${why}`;
   }

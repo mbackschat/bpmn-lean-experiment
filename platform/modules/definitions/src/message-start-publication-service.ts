@@ -157,7 +157,14 @@ export class MessageStartPublicationService {
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
       await this.#dependencies.publications.listForReconciliation(options.reportFailure),
-      (publicationId) => this.reconcilePublication(publicationId),
+      async (publicationId) => {
+        try {
+          await this.reconcilePublication(publicationId);
+        } catch (error: unknown) {
+          this.#dependencies.unsent?.add(publicationId);
+          throw error;
+        }
+      },
       options,
     );
   }
@@ -179,6 +186,17 @@ export class MessageStartPublicationService {
       } catch (error: unknown) {
         throw error instanceof StartKeptBackError ? error.cause : error;
       }
+    }
+  }
+
+  /** As `sendReserved` of a direct start: sends the publication if nobody has yet, and leaves a row alone that another request moved. */
+  async sendReserved(publicationId: string): Promise<void> {
+    const held = await this.#dependencies.publications.get(publicationId);
+    if (held?.state !== MessageStartPublicationState.Reserved) return;
+    try {
+      await this.#advance(held, null);
+    } catch (error: unknown) {
+      throw error instanceof StartKeptBackError ? error.cause : error;
     }
   }
 
@@ -328,7 +346,14 @@ export class MessageStartPublicationService {
   ): Promise<MessageStartPublicationRecord> {
     let record = observed;
     for (;;) {
-      const settled = await this.#advance(record, fresh);
+      let settled: MessageStartPublicationRecord | null;
+      try {
+        settled = await this.#advance(record, fresh);
+      } catch (error: unknown) {
+        // Whatever kept it from being sent, as a locked database, whoever looks for unsent ones judges the row anew.
+        if (record.state === MessageStartPublicationState.Reserved) this.#dependencies.unsent?.add(record.publicationId);
+        throw error;
+      }
       if (settled !== null) return settled;
       record = await this.#requireCurrent(record.publicationId);
     }

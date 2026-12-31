@@ -104,7 +104,9 @@ test("a definition announces exactly the User Tasks that a scenario opens, the e
   const opened = new Set<string>();
   const announced = new Set<string>();
   const trials = { nothingNeeded: 0, alwaysRefused: 0, standInMissing: 0, standInPresent: 0, standInCovered: 0, itemOfRepeatedTask: 0, copies: 0 };
-  const notTried = { refused: 0, notAdmitted: 0, failingBehind: 0 };
+  const notTried = { refused: 0, notAdmitted: 0 };
+  /** The tasks whose copies are not known, because a step behind them fails. */
+  const failingBehind: string[] = [];
   /** Compares what `task` announces with the kernel's answer in `state`, and tells which stand-ins are missing there. */
   const tried = (program: Program, state: State, id: Task, { expectedEntries: expected }: Announced, where: string): readonly string[] => {
     const names = expected?.names ?? [];
@@ -134,7 +136,7 @@ test("a definition announces exactly the User Tasks that a scenario opens, the e
     if (expectedEntries === null || expectedEntries.standIns === null) return;
     const { names, standIns } = expectedEntries;
     const made = copied(program, state, id, names);
-    if (made === null) notTried.failingBehind += 1;
+    if (made === null) failingBehind.push(where);
     else {
       trials.copies += 1;
       const announcedCopies = standIns.map(({ from, to }) => copyText(from, to)).sort();
@@ -181,11 +183,12 @@ test("a definition announces exactly the User Tasks that a scenario opens, the e
         }
         opened.add(place(id.element));
         const missing = tried(program, state, id, task, where);
-        if (!task.expectedEntries?.standIns) continue;
+        // Whether a variable can stand in is the profile's to say and not the announcement's, which may lack one that counts.
+        if (task.expectedEntries === null || String(program.options.submission) !== "installsVariables") continue;
         // Scenarios seldom hold a stand-in, so the same task is tried again with each one set in the instance, by whose text a copy is known.
         const supplied = acting(program, state, id, { kind: "setVariables", values: entries(task.expectedEntries.names) });
         if (!supplied.ok || taskValuesJson(program, supplied.value, id, []) === null) {
-          notTried.failingBehind += 1;
+          failingBehind.push(where);
           continue;
         }
         if (missing.length > 0) tried(program, supplied.value, id, task, `${where} with its stand-ins`);
@@ -194,8 +197,10 @@ test("a definition announces exactly the User Tasks that a scenario opens, the e
     }
   }
   assert.deepEqual(differences, []);
-  t.diagnostic(`trials ${JSON.stringify(trials)}, not tried ${JSON.stringify(notTried)}`);
+  t.diagnostic(`trials ${JSON.stringify(trials)}, not tried ${JSON.stringify({ ...notTried, failingBehind: failingBehind.length })}`);
   const never = [...announced].filter((task) => !opened.has(task)).sort();
   t.diagnostic(`${never.length} of ${announced.size} announced User Tasks are opened by no scenario and were not tried, the first: ${never.slice(0, 10).join("; ")}`);
+  // Wrong copies of these tasks go unseen, so they stay the lesser part.
+  assert.ok(failingBehind.length <= trials.copies, `a step fails behind ${failingBehind.length} tasks, and only the copies of ${trials.copies} were compared: ${failingBehind.join("; ")}`);
   for (const [kind, count] of Object.entries(trials)) assert.ok(count > 0 || kind === "standInCovered", `no scenario tries ${kind}`);
 });

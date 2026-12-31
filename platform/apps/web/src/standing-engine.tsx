@@ -84,8 +84,12 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
       <p>
         Completing a task may get no answer: where the Process then waits for other Messages or Signals or sends a Signal, and after that for
         every task of the same instance. The page of the task says after 30 seconds that the delivery is unknown, says so again after each
-        retry, and leads back to the tasks only once an answer came. The list of tasks tells the outcome: the completion counts if the task is
-        gone from the list. If it is still there, it was not taken.
+        retry, and leads back to the tasks only once an answer came. The list of tasks, opened in another window, is only a hint: a task that is
+        still there may be the next one of a loop, and one that is gone may have ended in another way, as by a Timer or a cancellation.
+      </p>
+      <p>
+        The page of the Process instance tells it. Operator history names the action ID of the completion. If a record in History has the same ID as
+        its Command ID, the completion counts. If none has, it did not count up to the last step shown there, and it still may.
       </p>
       {stands.map(({ cause, since }) => (
         <p key={cause}>

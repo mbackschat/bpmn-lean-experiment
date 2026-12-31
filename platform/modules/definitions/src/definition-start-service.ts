@@ -106,7 +106,7 @@ export class DefinitionStartService {
    *
    * Where the engine has no population to ask, another request may have stored or sent the start while this one asked, and a restored
    * database may lack one that runs. So the engine is asked for the address and then the row is read, which is stored before a start is
-   * sent: only when neither holds one was nothing stored or started.
+   * sent: only when neither holds one is it told as unknown to both.
    */
   async start(
     reference: DefinitionStartReference,
@@ -408,6 +408,11 @@ export class DefinitionStartService {
       processInstanceId,
       this.directStartRecoveryHost(),
     );
+  }
+
+  /** Sends one stored start that nobody has sent yet, and leaves any other alone. */
+  async sendReserved(processInstanceId: string): Promise<void> {
+    await this.#confirmedInstances.sendReserved(processInstanceId, this.directStartRecoveryHost());
   }
 
   /**
