@@ -347,11 +347,14 @@ function openFailures(slug: string, cures: ReadonlyMap<number, Cure>, contained:
   });
 }
 
+/** How GitHub starts tests: those of the engine with the deep-assertion budget, all others without it. */
+const testRunner = (ofEngine: boolean): string[] => [...(ofEngine ? ["--import", "./scripts/deep-assert-budget.ts", "--test"] : ["--test"]), "--test-concurrency=1"];
+
 /** Runs the rule tests and names those that ran green in `ranNow`. */
 function runRules(ranNow: Set<string>): string[] {
   return ruleProcesses(RULE_TESTS, present).flatMap((files) => {
     const started = Date.now();
-    const result = spawnSync(process.execPath, ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", ...files], { cwd: projectRoot, encoding: "utf8", maxBuffer: 1 << 29 });
+    const result = spawnSync(process.execPath, [...testRunner(false), ...files], { cwd: projectRoot, encoding: "utf8", maxBuffer: 1 << 29 });
     say(`   exit ${String(result.status)}, ${String(Math.round((Date.now() - started) / 1000))} s: ${files.join(" ")}`);
     if (result.status === 0) {
       for (const file of files) ranNow.add(file);
@@ -470,8 +473,7 @@ function testFiles(files: readonly string[]): boolean {
   for (const [key, group] of groups) {
     const engine = key === "packages";
     const directory = engine ? "." : key;
-    const runner = engine ? ["--import", "./scripts/deep-assert-budget.ts", "--test"] : ["--test"];
-    const result = spawnSync(process.execPath, [...runner, "--test-concurrency=1", ...group.map((file) => path.relative(directory, file))], {
+    const result = spawnSync(process.execPath, [...testRunner(engine), ...group.map((file) => path.relative(directory, file))], {
       cwd: path.join(projectRoot, directory), stdio: "inherit",
     });
     green &&= result.status === 0;
