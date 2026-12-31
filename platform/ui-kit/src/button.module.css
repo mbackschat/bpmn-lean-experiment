@@ -32,7 +32,9 @@
   box-shadow: var(--ui-focus-ring);
 }
 
-.button[data-disabled] {
+/* The second selector is a button that keeps the focus and takes no press, unlike one that is busy, which keeps its look. */
+.button[data-disabled],
+.button[aria-disabled="true"]:not([data-pending]) {
   border-color: var(--ui-color-border);
   background: var(--ui-color-inset);
   color: var(--ui-color-muted);

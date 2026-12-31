@@ -19,6 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
+import { useSpentPress } from "./use-spent-press.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
@@ -48,13 +49,17 @@ export function DefinitionStartPanel({
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
+  const spent = useSpentPress();
+  const startAnother = useId();
+  const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
+  const isSpent = spent.isSpentOn(typed);
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   const alphaStart = resolveMuePreviewAlphaStart(definition);
   const showcase = findProcessShowcase(definition);
   const preset = showcase?.showcase?.start ?? alphaStart?.command ?? null;
 
   async function start(): Promise<void> {
-    if (startPending.current) return;
+    if (startPending.current || spent.refuses(typed)) return;
     startPending.current = true;
     const navigationGeneration = automaticNavigation.current.begin();
     setStarting(true);
@@ -63,6 +68,7 @@ export function DefinitionStartPanel({
     try {
       const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); });
       setResult(started);
+      if (started.status === ProcessInstanceStartStatus.Started) spent.spend(typed);
       // An instance whose start data could not be verified is not opened by itself: its warning stands here.
       if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
@@ -86,7 +92,7 @@ export function DefinitionStartPanel({
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed || isSpent ? { "aria-describedby": `${isTimed ? besideTimer : ""} ${isSpent ? startAnother : ""}`.trim() } : {})} {...(isSpent ? { "aria-disabled": true } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
@@ -162,6 +168,10 @@ export function DefinitionStartPanel({
             <p>{showcase?.showcase?.mode === "guided" ? "The showcase host supplies simulated participants and services. " : ""}Open this instance to see its current state, diagram and History.</p>
           )}
           {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
+          {isSpent ? <>
+            <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits: for another instance with the same business key and values, select “Start another” first.</p>
+            <Button variant={ButtonVariant.Secondary} onPress={spent.again}>Start another</Button>
+          </> : null}
         </div>
       ) : null}
     </section>

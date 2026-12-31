@@ -6,6 +6,7 @@ import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/p
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api.ts";
 import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
 import { DefinitionApiError } from "./definitions-api.ts";
+import { useSpentPress } from "./use-spent-press.ts";
 
 type SchedulesApi = Pick<DefinitionScheduleApiClient, "list" | "occurrences" | "create" | "get" | "cancel">;
 
@@ -22,6 +23,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   const [busy, setBusy] = useState<string | null>("list");
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
+  const planned = useSpentPress();
 
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
   const loadOccurrences = useCallback(async (from: string | null) => {
@@ -76,14 +78,19 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
 
   async function create(): Promise<void> {
     const dueAt = page?.selected ?? null;
-    if (dueAt === null) return;
+    if (dueAt === null || planned.refuses(dueAt)) return;
     setBusy("create");
     setError(null);
     try {
       replace(await api.create(definition, scheduleId, { dueAt }));
+      planned.spend(dueAt);
       setScheduleId(globalThis.crypto.randomUUID());
     } catch (cause: unknown) {
-      if (await tellFailure(cause, scheduleId)) setScheduleId(globalThis.crypto.randomUUID());
+      if (await tellFailure(cause, scheduleId)) {
+        // It is stored, so the date is planned: a further press would only replace what was just told.
+        planned.spend(dueAt);
+        setScheduleId(globalThis.crypto.randomUUID());
+      }
     } finally {
       setBusy(null);
     }
@@ -105,6 +112,8 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     setBusy(schedule.scheduleId);
     setError(null);
     setRemoved(null);
+    // Its date may be planned anew.
+    planned.again();
     try {
       const answer = await api.cancel(definition, schedule.scheduleId);
       if (answer.status === DefinitionScheduleStatus.OutcomeUnknown) {
@@ -125,7 +134,12 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
     isKnownEmpty: listed?.length === 0 && unnamed === undefined && listError === null && error === null && busy !== "list",
     listError, scheduleId, setScheduleId, page, pageFrom,
-    select: (dueAt: string) => { setPage((current) => current === null ? current : { ...current, selected: dueAt }); },
+    /** Whether the chosen date has just been planned, so that its button takes no press. */
+    isPlanned: page !== null && page.selected !== null && planned.isSpentOn(page.selected),
+    select: (dueAt: string) => {
+      if (dueAt !== page?.selected) planned.again();
+      setPage((current) => current === null ? current : { ...current, selected: dueAt });
+    },
     busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   };
 }

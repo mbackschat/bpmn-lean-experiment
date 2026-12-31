@@ -3,12 +3,13 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { DefinitionStartAttempts } from "../src/definition-start-attempt.ts";
+import { pageOf } from "./hook-page.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 const built = await build({
@@ -88,4 +89,68 @@ test("retains the exact Alpha input and does not offer generic edits for that pr
 test("a start that the engine refused is told with the engine's code, what to do and that nothing runs", () => {
   const html = renderToStaticMarkup(createElement(module.StartResult, { result: { status: "refused", definition, refusal: { outcome: "rolledBack", code: "multiInstance.negativeCount" } } }));
   assert.match(html, /Process instance not started.*GenericProcess, version 1.*<code>multiInstance\.negativeCount<\/code>.*Nothing was started, and nothing runs\./u);
+});
+
+type Drawn = Readonly<{
+  "aria-disabled"?: boolean;
+  children?: ReactNode;
+  onChange?: (event: object) => void;
+  onPress?: () => void;
+  type?: string;
+}>;
+
+function elementsOf(node: ReactNode): readonly Drawn[] {
+  if (Array.isArray(node)) return node.flatMap(elementsOf);
+  return isValidElement<Drawn>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+}
+
+/** The panel on a page that draws nothing, with a server that answers every start at once, and the identities that it was sent. */
+function startPage() {
+  const sent: string[] = [];
+  let made = 0;
+  const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`);
+  const api = {
+    start: async (_definition: DeployedDefinitionVersion, startId: string): Promise<ProcessInstanceStartResult> => {
+      sent.push(startId);
+      return { status: "started", contentCompared: true, instance: { processInstanceId: `instance-of-${startId}`, definition } };
+    },
+  };
+  const page = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api, attempts, definition }));
+  const button = (label: string): Drawn | undefined => elementsOf(page.result).find(({ children, onPress }) => onPress !== undefined && children === label);
+  const press = async (label: string): Promise<void> => {
+    button(label)!.onPress!();
+    await page.settle();
+  };
+  return { page, sent, button, press };
+}
+
+test("a press after the answer, as the second click of a double click or a held key gives, starts no second instance", async () => {
+  const { page, sent, button, press } = startPage();
+  // The handler the page had when it was pressed, which a press uses that arrives before the page is drawn anew.
+  const first = button("Start version 1")!.onPress!;
+  await press("Start version 1");
+  first();
+  await page.settle();
+  await press("Start version 1");
+  await press("Start version 1");
+  assert.deepEqual(sent, ["start-1"]);
+  assert.equal(button("Start version 1")!["aria-disabled"], true, "the button shows that it takes no press");
+  page.leave();
+});
+
+test("another instance is started after “Start another”, or with a changed value", async () => {
+  const { page, sent, button, press } = startPage();
+  assert.equal(button("Start another"), undefined);
+  await press("Start version 1");
+  await press("Start another");
+  assert.equal(button("Start version 1")!["aria-disabled"], undefined);
+  assert.equal(button("Start another"), undefined);
+  await press("Start version 1");
+  assert.deepEqual(sent, ["start-1", "start-2"]);
+  elementsOf(page.result).find(({ type, onChange }) => type === "text" && onChange !== undefined)!.onChange!({ currentTarget: { value: "4711" } });
+  await page.settle();
+  await press("Start version 1");
+  await press("Start version 1");
+  assert.deepEqual(sent, ["start-1", "start-2", "start-3"]);
+  page.leave();
 });

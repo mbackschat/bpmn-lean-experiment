@@ -21,7 +21,7 @@ export function DefinitionSchedulePanel({
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
-    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, isPlanned, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
 
   return (
@@ -80,9 +80,10 @@ export function DefinitionSchedulePanel({
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
-          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null}>
+          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned ? { "aria-disabled": true } : {})}>
             {busy === "create" ? "Creating…" : "Create schedule"}
           </Button>
+          {isPlanned ? <p role="status">The schedule for this date is created. Choose another date to create a further one.</p> : null}
         </form>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 

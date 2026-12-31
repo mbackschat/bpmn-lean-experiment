@@ -91,3 +91,33 @@ test("a list that lacks a damaged planned start says how many, and never that th
   assert.deepEqual([page.result.unnamed, page.result.isKnownEmpty], [1, false]);
   page.leave();
 });
+
+test("a press after a planned start was made sends nothing, until another date is chosen or the plan is cancelled", async () => {
+  const [one, two] = ["2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z"];
+  const planned: string[] = [];
+  const page = await opened({
+    occurrences: async () => ({ occurrences: [{ dueAt: one }, { dueAt: two }] }),
+    create: async (_definition: unknown, scheduleId: string, { dueAt }: { dueAt: string }) => { planned.push(dueAt); return entry(scheduleId, DefinitionScheduleStatus.Active); },
+    cancel: async (_definition: unknown, scheduleId: string) => entry(scheduleId, DefinitionScheduleStatus.Cancelled),
+  });
+  // The handler the page had when it was pressed, which a press uses that arrives before the page is drawn anew.
+  const first = page.result.create;
+  await first();
+  await first();
+  await page.settle();
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual([planned, page.result.isPlanned, page.result.error], [[one], true, null]);
+  page.result.select(two);
+  await page.settle();
+  assert.equal(page.result.isPlanned, false);
+  await page.result.create();
+  await page.settle();
+  await page.result.cancel(page.result.schedules.at(-1)!);
+  await page.settle();
+  assert.equal(page.result.isPlanned, false);
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual(planned, [one, two, two]);
+  page.leave();
+});
