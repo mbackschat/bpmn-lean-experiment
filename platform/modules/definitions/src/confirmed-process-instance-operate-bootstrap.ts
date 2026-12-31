@@ -46,7 +46,7 @@ export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
  * instance stays usable. A record that could not be compared because of a mistake in the
  * program is reported as such and refused until a later start compares it. Where the start
  * itself cannot be read, the records are compared with each other, and all are refused if
- * they differ. A store without a readable one refuses the instance then. A failure of a store itself ends the replay with its own cause.
+ * they differ. A store without a readable one refuses the instance then. That any refuses it is reported beside the start. A failure of a store itself ends the replay with its own cause.
  * When a row also waits for a delivery, the recovery of the open rows reports it
  * once more, since the two passes share no state.
  */
