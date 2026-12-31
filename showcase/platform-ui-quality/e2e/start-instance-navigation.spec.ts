@@ -41,9 +41,10 @@ for (const found of [false, true]) test(`${found ? "a start answered from an ins
   const searchRequests: string[] = [];
   const startRequests: string[] = [];
   page.on("request", (request) => {
-    const path = new URL(request.url()).pathname;
+    const { pathname: path, searchParams } = new URL(request.url());
     if (path.endsWith("/execution")) executionRequests.push(path);
-    if (path === "/api/v1/process-instances") searchRequests.push(path);
+    // The page also asks once for one instance, to learn whether the person may see business keys. That is no search.
+    if (path === "/api/v1/process-instances" && searchParams.get("limit") !== "1") searchRequests.push(path);
     if (path.startsWith(startsPath)) startRequests.push(path);
   });
 

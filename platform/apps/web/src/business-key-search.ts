@@ -23,5 +23,5 @@ export function listedBusinessKeyLines(keys: ListedInstanceBusinessKeys | undefi
 export function nothingFoundText({ businessKey, processInstanceId, processId, version, sourceSha256 }: ProcessInstanceSearchRequest): string {
   if (businessKey === undefined) return "No process instances match these filters.";
   const others = [processInstanceId, processId, version, sourceSha256].some((filter) => filter !== undefined);
-  return `No process instance has exactly this business key${others ? " and matches the other filters" : ""}. Capital and small letters count. Process instances started before the update have no business key here.`;
+  return `No process instance has exactly this business key${others ? " and matches the other filters" : ""}. Capital and small letters count. Process instances started before the update have no business key here. That of a called process is found once the platform has read the steps of its instance.`;
 }

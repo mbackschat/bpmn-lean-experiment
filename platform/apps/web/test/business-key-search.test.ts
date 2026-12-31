@@ -18,6 +18,6 @@ test("the list says whose key it shows", () => {
 test("nothing found by a key tells of the instances from before the update, and by the other filters says nothing of keys", () => {
   assert.equal(nothingFoundText({ processId: "Order" }), "No process instances match these filters.");
   assert.equal(nothingFoundText({ businessKey: "4711", limit: 2 }),
-    "No process instance has exactly this business key. Capital and small letters count. Process instances started before the update have no business key here.");
+    "No process instance has exactly this business key. Capital and small letters count. Process instances started before the update have no business key here. That of a called process is found once the platform has read the steps of its instance.");
   assert.match(nothingFoundText({ businessKey: "4711", version: 3 }), /this business key and matches the other filters\. /u);
 });
