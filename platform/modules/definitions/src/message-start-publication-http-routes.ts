@@ -24,6 +24,7 @@ import {
   MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
@@ -116,6 +117,7 @@ export class MessageStartPublicationHttpRoutes {
   }
 
   #errorResponse(request: Request, error: unknown): Response {
+    if (error instanceof MessageStartPublicationUnderWayError) return undecidedPublication();
     if (error instanceof HttpRequestFailure) {
       return errorResponse(error.status, error.code, error.message);
     }
@@ -185,7 +187,6 @@ export class MessageStartPublicationHttpRoutes {
     requireNoQuery(request, url);
     await requireEmptyRequestBody(request, "Message Start publication GET");
     const publication = await this.#publications.get(publicationId);
-    if (publication === "underWay") return undecidedPublication();
     // Another server may have the request under way, which this one cannot know.
     return publication === null
       ? notFound("The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same request again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance.")

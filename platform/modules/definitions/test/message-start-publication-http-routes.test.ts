@@ -21,6 +21,7 @@ import {
   MessageStartPublicationNotFoundError,
   MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationValidationError,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -114,7 +115,7 @@ test("returns every public GET state as 200 and returns missing as route-owned 4
     "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same request again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance." } });
 
   // Nothing failed, so nothing is reported, which the fixture would refuse.
-  const underWay = await createFixture({ getResult: "underWay" }).routes.handle(publicationRequest("GET"));
+  const underWay = await createFixture({ getError: new MessageStartPublicationUnderWayError() }).routes.handle(publicationRequest("GET"));
   assert.deepEqual([underWay?.status, underWay?.headers.get("retry-after"), await responseCode(underWay)], [503, "5", PublicApiErrorCode.StartUndecided]);
 });
 
@@ -368,7 +369,7 @@ type FixtureOptions = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   putResult?: PutMessageStartPublicationResult;
   putError?: unknown;
-  getResult?: MessageStartPublication | "underWay" | null;
+  getResult?: MessageStartPublication | null;
   getError?: unknown;
 }>;
 

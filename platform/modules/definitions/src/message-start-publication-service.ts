@@ -23,6 +23,7 @@ import {
   MessageStartPublicationRefusedError,
   MessageStartPublicationState,
   MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
@@ -150,15 +151,15 @@ export class MessageStartPublicationService {
   }
 
   /**
-   * The publication as far as it can be told now; one whose address another start holds is none. It is `underWay` where nothing is
+   * The publication as far as it can be told now; one whose address another start holds is none. Throws where nothing is
    * stored and a request for it had not ended as the look began, or has not now: it asks the engine before it stores the publication.
    */
-  async get(publicationId: string): Promise<MessageStartPublication | "underWay" | null> {
+  async get(publicationId: string): Promise<MessageStartPublication | null> {
     requirePublicationId(publicationId);
     const wasUnderWay = this.#underWay.has(publicationId);
     const record = await this.#dependencies.publications.get(publicationId);
-    if (record === null) return wasUnderWay || this.#underWay.has(publicationId) ? "underWay" : null;
-    if (record.state === MessageStartPublicationState.AddressTaken) return null;
+    if (record === null && (wasUnderWay || this.#underWay.has(publicationId))) throw new MessageStartPublicationUnderWayError();
+    if (record === null || record.state === MessageStartPublicationState.AddressTaken) return null;
     try {
       return projectMessageStartPublication(await this.#settle(record));
     } catch (error: unknown) {

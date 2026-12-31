@@ -22,6 +22,7 @@ import {
   MessageStartPublicationState,
   MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationValidationError,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
@@ -89,12 +90,11 @@ test("a look at a publication whose request is under way is no answer that there
       host.onReady = async () => { reached.resolve(); await engine.promise; };
       const asked = [sut.put(publicationId, request()), sut.put(publicationId, request())].map(async (put) => await put.then(({ publication }) => publication.status, () => undefined));
       await reached.promise;
-      assert.equal(await sut.get(publicationId), "underWay");
+      await assert.rejects(sut.get(publicationId), MessageStartPublicationUnderWayError);
       assert.equal(await sut.get("another"), null);
       engine.resolve();
       assert.deepEqual(await Promise.all(asked), [afterwards, afterwards]);
-      const told = await sut.get(publicationId);
-      assert.equal(told === null || told === "underWay" ? told : told.status, afterwards ?? null);
+      assert.equal((await sut.get(publicationId))?.status, afterwards);
     }
     repository.close();
   });
@@ -118,11 +118,11 @@ test("a look that finds no publication while its request ends says that it was u
     const put = sut.put("raced", request());
     await reached.promise;
     isLook = true;
-    const look = sut.get("raced");
+    const look = assert.rejects(sut.get("raced"), MessageStartPublicationUnderWayError);
     engine.resolve();
     assert.equal((await put).publication.status, "accepted");
     looked.resolve();
-    assert.equal(await look, "underWay");
+    await look;
     repository.close();
   });
 });
