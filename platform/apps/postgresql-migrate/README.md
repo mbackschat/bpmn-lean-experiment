@@ -282,9 +282,15 @@ If you [go on all the same](#if-you-go-on-all-the-same), look for these instance
 - **Messages:** an instance that refused a Message is not held either, and no list names it. Only the sender was told, by the answer `infrastructureIndeterminate` with the phase `targetDelivery`, which names the instance and gives no reason.
 - Instances whose task was refused to the person who completed it are not affected: that left nothing in their history.
 
+### Messages for an instance without a key
+
+A step after which an instance would wait for a correlated Message is refused while the value of the correlation key is missing, empty or no text ([the rule and its cure](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#a-wait-needs-its-key)). This concerns only versions of a profile that reads modeled correlation keys, as `bpmn-2.0.2` does, also after an update that replaced everything: a model whose key is filled only while the wait is already open can no longer be started without it. Assign the number first, then wait.
+
+If you [go on all the same](#if-you-go-on-all-the-same), use **Cancel Process** before the update for each instance that waits, or ever waited, without its key. The new engine refuses a step that the earlier one carried out, so it cannot continue that instance.
+
 For every update:
 
-- A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
+- A held step can have the new reasons `scriptVarUnnamed`, `tooMuchForScript` and `keyUnusable`. A refused completion, start or Message and a failed Signal can have `tooMuchForScript`, `keyMissing`, `keyEmpty` and `keyNotText`. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
 ## Tests
 

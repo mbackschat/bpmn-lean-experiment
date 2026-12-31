@@ -135,7 +135,15 @@ A start that the engine tells nothing of, after it may have been sent, is answer
 | `indeterminate` | `503` with `Retry-After` | Send the same request again. The Message may have been delivered, and it is not delivered twice |
 | `notAccepted` | `503` | Tell whoever runs the platform; this sending changed nothing and waiting alone does not help |
 
-`rejectedKeyUnreadable` means that an instance of the version waits for this Message with a correlation key that has no text, and that no instance gets it meanwhile. Its `target` names that instance, or one of them where there are several, and the page opens it. It is `null` where the engine does not tell the instance within two seconds, which changes nothing else in the answer.
+`rejectedKeyUnreadable` means that an instance of the version waits for this Message with a correlation key that has no text, and that no instance gets it meanwhile. Its `target` names that instance, or one of them where there are several, and the page opens it. It is `null` where the engine does not tell the instance within two seconds, which changes nothing else in the answer. Since the engine refuses the step that would leave an instance waiting so, this answer is a safeguard.
+
+### A wait needs its key
+
+A step after which an instance would wait for a correlated Message is refused as a whole while the value of the correlation key is missing, empty or no text ([semantics](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). Otherwise that one instance would keep the Message from every other one. This concerns a wait that the step opens, also in a called process, and one whose value the step takes away.
+
+- **A model whose key is filled only while the wait is already open can no longer be started without it.** The cure is in the model: assign the number first, then wait.
+- **Whoever starts, completes or publishes** is told why, with `keyMissing`, `keyEmpty` or `keyNotText`: nothing is started, the task stays open, or the instance waits on. The texts name no variable, since the engine names none and not everybody may read them.
+- **A Timer or a service step** has nobody to tell, so [the step is held](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#held-steps) with `keyUnusable`, which does not say which of the three it is. One more attempt helps only once the instance has the value. Product 2 has no page that sets a variable. So an operator can only let another open task of the instance set the value, where the model has one, and otherwise end the instance with **Cancel Process**. The engine's own interface has the command (`setEngineProcessVariables`).
 
 The engine keeps its `semantic` answer for the `commandId`, so a repeat gets the same status and the same body. A request without an answer within the server's time limit is `503/engineUnanswered` with `Retry-After` and an error body, and the same request again is as safe as after `indeterminate`. An error body also comes with `409/conflict` for a `commandId` used with other details, and with `503/correlationUnavailable` for an installation that delivers no Messages. A program tells the two bodies apart by `resolution` and `error`.
 

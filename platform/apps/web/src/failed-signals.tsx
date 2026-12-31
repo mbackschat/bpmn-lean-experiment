@@ -5,6 +5,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
 import type { FailingInstancesView } from "./failing-instances.tsx";
+import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { NamedInstance, isSignalShown } from "./named-instance.tsx";
 import { tooMuchForScriptText } from "./script-end-texts.ts";
 
@@ -138,6 +139,10 @@ export function signalFailureText(reason: SignalFailureReason): string {
       return "It would have run more steps at once than the engine can take, as in a loop that does not end.";
     case SignalFailureReason.TooManyTimers:
       return "It would have waited for more Timers at once than the engine can keep.";
+    case SignalFailureReason.KeyMissing:
+    case SignalFailureReason.KeyEmpty:
+    case SignalFailureReason.KeyNotText:
+      return `After it, the instance would ${waitWithoutKey(reason)} Tell whoever maintains the process model ${keyBeforeWait}.`;
     case SignalFailureReason.NoIdentity:
       return "The engine could not name the new instance: the name would be too long, or an instance has it already. The name comes from the instance that sent the Signal, so a corrected version of this Process does not help.";
     case SignalFailureReason.VersionLost:

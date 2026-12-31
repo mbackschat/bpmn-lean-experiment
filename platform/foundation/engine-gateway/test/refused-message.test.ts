@@ -21,8 +21,8 @@ const withStepAfter = (after: string) => async () => {
 };
 const unedited = async () => await scenarioBytes("message-key-correlation/process.bpmn");
 
-/** An instance that waits for the Message, its key `ref-1` unless the model gives it none, and how one publishes to it. */
-async function waiting(model: () => Promise<Uint8Array>, hasKey = true) {
+/** An instance that waits for the Message with the key `ref-1`, and how one publishes to it. */
+async function waiting(model: () => Promise<Uint8Array>) {
   const bytes = await model();
   const host = testHost();
   type Command = typeof host.population.command;
@@ -39,7 +39,7 @@ async function waiting(model: () => Promise<Uint8Array>, hasKey = true) {
     ...(correlation === undefined ? { payload: { kind: "string", value: "ref-1" } }
       : { correlation: [{ target: { kind: "processVariable", name: message.correlationKeyId }, expected: { kind: "string", value: correlation } }] }),
   });
-  if (hasKey) assert.equal((await deliver("initialize", "MessageCatch_InitialSettlement")).outcome, "committed");
+  assert.equal((await deliver("initialize", "MessageCatch_InitialSettlement")).outcome, "committed");
   const definition = { processId, version: 1, source: { id: "s", sha256: version.expectedSha256, byteLength: bytes.byteLength },
     semanticProfile: correlationProfile, startCapabilities: compiled.startCapabilities };
   const publish = async (commandId: string, command?: Command) => {
@@ -51,7 +51,7 @@ async function waiting(model: () => Promise<Uint8Array>, hasKey = true) {
   /** The population's answer, as it gives it for a receiver that changed after it was found. */
   const answering = (resolution: object, chain: string | null) =>
     (async () => ({ commandId: "first", ordinal: 4, atMs: 1, resolution, chain })) as unknown as Command;
-  return { publish, deliver, answering, state: async () => await host.processes.state(workflowId) };
+  return { publish, deliver, answering, workflowId, state: async () => await host.processes.state(workflowId) };
 }
 
 const refused = (commandId: string, ingressOrdinal: number, refusal: object, target: object | null = { processInstanceId: "I" }) =>
@@ -77,12 +77,17 @@ test("a Message that leads to more steps at once than the engine publishes is re
   assert.deepEqual(await publish("first"), refused("first", 1, { outcome: "unsupported", code: "host.capacity.publicationBatch", reason: "tooManySteps" }));
 });
 
-test("a waiting instance whose key has no value to compare keeps the Message from everybody and is named", async () => {
-  const { publish, answering } = await waiting(async () => await scenarioBytes("message-key-correlation/tasked-key.bpmn"), false);
-  const told = (ingressOrdinal: number, target: object | null) => ({ kind: "semantic", commandId: "first", ingressOrdinal, outcome: { kind: "rejectedKeyUnreadable", target } });
-  assert.deepEqual(await publish("first"), told(1, { processInstanceId: "I" }));
-  assert.deepEqual(await publish("first"), told(2, { processInstanceId: "I" }), "the engine keeps which one it was");
-  for (const chain of [null, "of nobody"]) assert.deepEqual(await publish("first", answering({ kind: "unsupported", code: "correlation-key-empty" }, chain)), told(4, null));
+test("a key without a value to compare is told with the instance that waits so, or as the reason once the Message leads its own instance to such a wait", async () => {
+  const { publish, answering, workflowId } = await waiting(unedited);
+  for (const [code, reason] of [["correlation-key-unbound", "keyMissing"], ["correlation-key-empty", "keyEmpty"], ["correlation-key-type", "keyNotText"]]) {
+    for (const [chain, target] of [[workflowId, { processInstanceId: "I" }], [null, null], ["of nobody", null]] as const) {
+      assert.deepEqual(await publish("first", answering({ kind: "unsupported", code }, chain)),
+        { kind: "semantic", commandId: "first", ingressOrdinal: 4, outcome: { kind: "rejectedKeyUnreadable", target } });
+    }
+    const target = { processInstanceId: "I", elementId: "MessageCatch_CorrelatedSettlement", activation: 1 };
+    assert.deepEqual(await publish("first", answering({ kind: "failed", target, outcome: "unsupported", code }, workflowId)),
+      refused("first", 4, { outcome: "unsupported", code, reason }));
+  }
 });
 
 test("an instance that went on, ended or changed its key before the Message reached it is told as no longer waiting", async () => {

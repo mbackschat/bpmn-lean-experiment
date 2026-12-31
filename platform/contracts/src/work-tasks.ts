@@ -218,6 +218,12 @@ export enum CompletionRefusalReason {
   TooManySteps = "tooManySteps",
   /** After the completion the instance would wait for more Timers at once than the engine keeps. */
   TooManyTimers = "tooManyTimers",
+  /** After the completion the instance would wait for a Message that is found by a value of the instance, and that value is missing. */
+  KeyMissing = "keyMissing",
+  /** The same, and that value is an empty text. */
+  KeyEmpty = "keyEmpty",
+  /** The same, and that value is no text, as a number is none. */
+  KeyNotText = "keyNotText",
   /** The process model expects a value of this task that the completion did not have. */
   EntriesExpected = "entriesExpected",
 }

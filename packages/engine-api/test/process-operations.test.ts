@@ -204,6 +204,7 @@ test("what the ingress says of itself is told beside the instances, and its sile
   const reasons = [["unknown-variable", EngineSignalFailureReason.DataMissing], ["juel.textCapacity", EngineSignalFailureReason.ResultNotStorable],
     ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["host.capacity.scriptRequest", EngineSignalFailureReason.TooMuchForScript], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
+    ["correlation-key-unbound", EngineSignalFailureReason.KeyMissing], ["correlation-key-empty", EngineSignalFailureReason.KeyEmpty], ["correlation-key-type", EngineSignalFailureReason.KeyNotText],
     ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
     ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,

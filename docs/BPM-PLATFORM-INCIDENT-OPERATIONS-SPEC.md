@@ -342,7 +342,7 @@ type PublicHeldStep = DeepReadonly<{
     id: PublicHeldStepId;
     heldAt: string;
     reason:
-      | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
+      | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "keyUnusable" | "limitReached"
       | "scriptEnded" | "scriptHostObject" | "scriptLanguage" | "scriptLost" | "scriptMemory" | "scriptName"
       | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "scriptVarUnnamed" | "stepFailed" | "tooMuchForScript" | "unknown";
     received: "answer" | "failure" | "none" | "unknown";
@@ -357,7 +357,7 @@ type PublicReleaseHeldStepInteraction = DeepReadonly<{
 }>;
 ```
 
-The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. `tooMuchForScript` is the reason of a step that leads to a Script to which the engine would have to hand more than 64 KiB. The page says what in a Script counts as naming every variable. It does not name the Script, which whoever knows the model looks for: behind the step, in a Process that it calls, or behind an Event that it sets off. Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
+The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. `tooMuchForScript` is the reason of a step that leads to a Script to which the engine would have to hand more than 64 KiB. The page says what in a Script counts as naming every variable. It does not name the Script, which whoever knows the model looks for: behind the step, in a Process that it calls, or behind an Event that it sets off. `keyUnusable` is the reason of a step after which the instance would wait for a Message [without the value it is found by](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#a-wait-needs-its-key). Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
 
 The one operation is to allow the step one more attempt. For a [Script](#why-a-script-stopped) it runs the Script again. For any other step it calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
 
@@ -491,7 +491,7 @@ type PublicFailingInstances = DeepReadonly<{
         elementId: string | null;
         /** The version whose instance waited or whose Process was not started; `null` where nobody can tell it. */
         process: { processId: string; version: number } | null;
-        reason: "dataMissing" | "resultNotStorable" | "tooMuchData" | "tooMuchForScript" | "tooManySteps" | "tooManyTimers" | "noIdentity" | "versionLost" | "endedFromOutside" | "stepFailed";
+        reason: "dataMissing" | "resultNotStorable" | "tooMuchData" | "tooMuchForScript" | "tooManySteps" | "tooManyTimers" | "keyMissing" | "keyEmpty" | "keyNotText" | "noIdentity" | "versionLost" | "endedFromOutside" | "stepFailed";
         count: number;
         first: string;
         last: string;

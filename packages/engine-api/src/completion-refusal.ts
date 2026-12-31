@@ -2,7 +2,7 @@
  * The refusal codes that say something to whoever completes a task or publishes a Message. Every other code names a property of
  * the model or the host, and the outcome beside it says as much as such a person can use.
  */
-import { CapacityBound, capacityCode, chainGoneCode } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, capacityCode, chainGoneCode, keyUnusableCodes } from "@bpmn-lean/temporal-host/host";
 
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
@@ -37,10 +37,12 @@ export const engineTooManyStepsCodes: readonly string[] = [capacityCode(Capacity
 export const engineTooManyTimersCode = capacityCode(CapacityBound.PendingTimers);
 
 /**
- * An instance of the selected version waits for the Message, and its correlation key has no value, an empty one or no text. The
- * engine then judges no other instance either, so the Message reaches nobody while that one waits so.
+ * After the step the instance would wait for a Message by a correlation key that has no value, an empty one or no text. As the
+ * answer to a publication that names no instance, one of the selected version waits so already: the engine then judges no other
+ * instance either, so the Message reaches nobody while that one waits so.
  */
-export const engineKeyUnreadableCodes: readonly string[] = ["correlation-key-unbound", "correlation-key-empty", "correlation-key-type"];
+export const [engineKeyMissingCode, engineKeyEmptyCode, engineKeyNotTextCode] = keyUnusableCodes;
+export const engineKeyUnreadableCodes: readonly string[] = keyUnusableCodes;
 
 /** The one instance found for a Message no longer waited for it when the Message came: it went on, changed its key or ended. */
 export const engineNoLongerWaitingCodes: readonly string[] = ["unknown-message-subscription", "message-correlation-mismatch", chainGoneCode];
