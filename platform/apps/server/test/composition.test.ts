@@ -26,8 +26,6 @@ import {
   workTaskCompletionPath,
   workTaskPath,
   workTasksPath,
-  DiagnosedFailure,
-  FailureDiagnosis,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
