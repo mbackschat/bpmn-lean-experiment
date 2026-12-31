@@ -12,7 +12,7 @@ import type { EffectHandler } from "./handler-contract.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
 import type { WaitingActivity } from "./population-contract.js";
-import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
+import { evaluateScript } from "./script-handler.js";
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
@@ -53,9 +53,11 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
       try {
         return accepted(evaluateScript(request, { timeoutMs: scriptLimit(scriptTimeoutMs) }));
       } catch (error) {
-        // A retry cannot help a language the host does not run; the Workflow holds its step.
-        if (error instanceof UnsupportedScriptFormat) throw ApplicationFailure.nonRetryable(error.message, error.name);
-        throw error;
+        if (error instanceof ApplicationFailure) throw error;
+        // The evaluation depends on its request alone, so an attempt after one that could not evaluate it at all, for its language
+        // or for a fault of the host, would end the same, and nobody would see an endless one. The Workflow holds the step.
+        const { message, name } = error instanceof Error ? error : new Error(String(error));
+        throw ApplicationFailure.nonRetryable(message, name);
       }
     },
   };

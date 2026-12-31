@@ -121,6 +121,18 @@ test("every other failure of an Activity for good says whether an answer, a fail
     [{ reason: "unknown", received: "unknown" }, { reason: "unknown", received: "unknown" }]);
 });
 
+// An evaluation depends on its request alone, so a second attempt would end as the first, and Temporal repeats a Script's Activity without end.
+test("a Script that could not be evaluated at all fails its Activity for good, so its step is held and seen", async () => {
+  const { evaluateScript } = createHostActivities({ effects: async () => assert.fail("no effect"), scriptTimeoutMs: 1_000 });
+  const script = { key: "k", occurrence: request.occurrence, script: { format: "javascript", source: "1", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [{ name: "broken", value: "no value" }] };
+  await assert.rejects(new MockActivityEnvironment().run(evaluateScript, script as never), (error: unknown) => {
+    assert.ok(error instanceof ApplicationFailure && error.nonRetryable === true, String(error));
+    assert.match(error.message, /malformed script argument/u);
+    assert.deepEqual(effectFailureCause(delivered(error)), { reason: "stepFailed", received: "failure" });
+    return true;
+  });
+});
+
 /** An effect Activity whose first handler never returns before `release`, and what became of its attempts. */
 function hanging() {
   let release: () => void = () => undefined;

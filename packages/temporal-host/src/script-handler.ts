@@ -9,7 +9,8 @@
  * `21.3.12`. The arguments are writable globals built from JSON inside the context, so that no host prototype, and
  * through it no host `Function`, is reachable, and an assignment stays in the context, which is discarded. The `vm` is
  * no security boundary: Scripts are trusted model content. What the profile cannot represent (a read of a variable it
- * leaves out, a reference to `execution` or `Java`, a result outside the portable domain) is `unsupported`; a throw or
+ * leaves out, the name of a variable that JavaScript keeps for itself, a reference to `execution` or `Java`, a result
+ * outside the portable domain) is `unsupported`; a throw or
  * the timeout is the effect's technical failure, which the profile turns into an incident or a rollback.
  */
 // guard-exception(13): a Script Task's source is model content run as an effect, never the model compiled to code.
@@ -120,7 +121,9 @@ function resultValue(value: unknown, { textBytes, canonicalBytes }: ScriptSource
  * as a writable global from JSON parsed inside the context, frozen, a map as a null-prototype object, and guards each
  * left-out name and `execution` and `Java` with an accessor that records the access and throws. It returns the probe
  * the host reads after the run: the first unsupported access's code, or `null`. An assignment to a guarded name
- * replaces the accessor with a plain value, since the Script then reads its own value, not the variable.
+ * replaces the accessor with a plain value, since the Script then reads its own value, not the variable. A variable may
+ * have the name of any built-in, so what is used once the first is defined, by the guards too, is taken before. The
+ * global object refuses to redefine `undefined`, `NaN` and `Infinity`: `unbindable` lists the variables so named.
  */
 const prepare = `(function (text) {
   "use strict";
@@ -149,19 +152,23 @@ const prepare = `(function (text) {
     [Symbol, ["dispose", "asyncDispose"]],
   ];
   for (const [owner, names] of removed) for (const name of names) Reflect.deleteProperty(owner, name);
+  const [scope, numberOf, NoValue] = [globalThis, Number, ReferenceError];
+  const { create, freeze } = Object;
+  const { defineProperty } = Reflect;
   const build = (form) => {
     if (form === null || typeof form !== "object") return form;
-    if (form[0] === "n") return Number(form[1]);
-    if (form[0] === "l") return Object.freeze(form[1].map(build));
-    const map = Object.create(null);
+    if (form[0] === "n") return numberOf(form[1]);
+    if (form[0] === "l") return freeze(form[1].map(build));
+    const map = create(null);
     for (const [name, value] of form[1]) map[name] = build(value);
-    return Object.freeze(map);
+    return freeze(map);
   };
-  const plain = (name, value) =>
-    Object.defineProperty(globalThis, name, { value, writable: true, enumerable: true, configurable: true });
+  const unbindable = [];
+  const define = (name, descriptor) => { if (!defineProperty(scope, name, descriptor)) unbindable.push(name); };
+  const plain = (name, value) => define(name, { value, writable: true, enumerable: true, configurable: true });
   let access = null;
-  const guard = (name, code) => Object.defineProperty(globalThis, name, {
-    get() { if (access === null) access = code; throw new ReferenceError(name + " has no value in this context"); },
+  const guard = (name, code) => define(name, {
+    get() { if (access === null) access = code; throw new NoValue(name + " has no value in this context"); },
     set(value) { plain(name, value); },
     enumerable: true, configurable: true,
   });
@@ -170,8 +177,17 @@ const prepare = `(function (text) {
   }
   guard("execution", "script-host-object");
   guard("Java", "script-host-object");
-  return () => access;
+  return { access: () => access, unbindable };
 })`;
+
+/** Whether `source` holds `name` as a word of its own, an escaped character of an identifier read as what it stands for. */
+function holdsName(source: string, name: string): boolean {
+  const read = source.replace(/\\u(?:([0-9A-Fa-f]{4})|\{0*([0-9A-Fa-f]{1,6})\})/gu, (escaped, four: string | undefined, braced: string | undefined) => {
+    const point = Number.parseInt(four ?? braced!, 16);
+    return point > 0x10ffff ? escaped : String.fromCodePoint(point);
+  });
+  return read.split(/[^\p{ID_Continue}$\u200c\u200d]+/u).includes(name);
+}
 
 function unsupported(code: string): EffectResult {
   return { kind: EffectResultKind.Unsupported, code };
@@ -196,7 +212,10 @@ export function evaluateScript(request: ScriptRequest, options: ScriptOptions): 
     }
   }));
   const context = vm.createContext({}, { codeGeneration: { strings: true, wasm: false }, microtaskMode: "afterEvaluate" });
-  const probe = (vm.runInContext(prepare, context) as (text: string) => () => string | null)(argumentsText);
+  const { access: probe, unbindable } = (vm.runInContext(prepare, context) as
+    (text: string) => { readonly access: () => string | null; readonly unbindable: readonly string[] })(argumentsText);
+  // The Script would read JavaScript's own value where the instance holds another one.
+  if (unbindable.some((name) => holdsName(source, name))) return unsupported("script-name-unbindable");
   let completion: unknown;
   let failed = false;
   try {
