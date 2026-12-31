@@ -182,6 +182,40 @@ test("an audit event that cannot be read stays out of the log, which names its p
   }
 }));
 
+// An event in the action history whose delivery nobody noted, as after a crash between the two, is compared with what was delivered. The history must not go on where the two differ.
+test("a stored value that ends the start stays out of what the process writes, and the process exits with 1", async () => {
+  const recordedAt = "2026-12-31T00:00:00.000Z";
+  const cancelled = { eventId: "event-1", actorId: "ada", recordedAt, hostingProcessInstanceId: "order-1", actionId: "action-1", actionKind: "cancelInstance", outcome: "reserved" };
+  const claimed = {
+    eventId: "event-1", actorId: "ada", recordedAt, hostingProcessInstanceId: "order-1", taskId: { processInstanceId: "order-1", elementId: "Check", activation: 1 },
+    action: { kind: "claim", actionId: "action-1", outcome: "claimed" },
+  };
+  const common = { ordinal: 1, event_id: marker, actor_id: marker, hosting_process_instance_id: marker, action_id: marker, event_json: unreadable };
+  const cases = [
+    ["process-instances.sqlite", "incident_action_audit_outbox", cancelled, cancelled.outcome, "incident-audit.sqlite", "incident_audit", { ...common, action_kind: "cancelInstance", outcome: "reserved" }, "sqlite-incident-audit-repository.js"],
+    ["work.sqlite", "work_audit_outbox", claimed, claimed.action.outcome, "audit.sqlite", "work_audit", { ...common, task_process_instance_id: marker, action_kind: "claim", action_outcome: "claimed" }, "sqlite-audit-repository.js"],
+  ] as const;
+  await Promise.all(cases.map(async ([file, outbox, event, outcome, historyFile, history, damaged, thrownIn]) => {
+    await withLocalData((insert) => {
+      insert(file, outbox, { event_id: "event-1", action_id: "action-1", action_outcome: outcome, event_json: JSON.stringify(event), delivered: 0 });
+    }, async (dataDirectory) => {
+      new SqliteAuditRepository(join(dataDirectory, "audit.sqlite")).close();
+      new SqliteIncidentAuditRepository(join(dataDirectory, "incident-audit.sqlite")).close();
+      const database = new DatabaseSync(join(dataDirectory, historyFile));
+      const columns = Object.keys(damaged);
+      database.prepare(`INSERT INTO ${history}_events (${columns.join()}) VALUES (${columns.map(() => "?").join()})`).run(...Object.values(damaged));
+      database.exec(`UPDATE ${history}_sink_head SET head = 1`);
+      database.close();
+      const { status, stdout, stderr } = await serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS: "100" });
+      assert.deepEqual([status, stdout, stderr.includes(marker)], [1, "", false], stderr);
+      // Before it, the process may tell that no engine answers.
+      const { message, error } = toldFailure(stderr.slice(stderr.trimEnd().lastIndexOf("\n") + 1));
+      assert.equal(message, "The platform server could not start");
+      assert.ok((error.cause ?? error).stack!.some((site) => site.includes(thrownIn)), stderr);
+    });
+  }));
+});
+
 test("of a row the start passes over, the log tells the names and no other stored value", () => sendingOnce(async () => {
   const sha256 = "a".repeat(64);
   const definition = {

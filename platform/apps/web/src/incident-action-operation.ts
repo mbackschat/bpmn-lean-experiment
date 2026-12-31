@@ -165,7 +165,7 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
     case "incidentSnapshotUnavailable":
       return ""; // The server's sentence says when to try again.
     case "operatorNeeded":
-      return "Choose the action again once that is done.";
+      return "Choose the action again once the platform can read the event.";
     default:
       return "Reload the page before you choose an action again.";
   }

@@ -34,7 +34,11 @@ const row = {
   }),
   unsupported_incidents_json: JSON.stringify([{ processInstanceId: "one", elementId: "Other", reason: "job" }]),
   held_steps_json: JSON.stringify([1, 2].map((number) => ({ id: { life: "life", number, occurrence }, heldAt: since, reason: "answerRefused", received: "answer" }))),
-  untaken_steps_json: JSON.stringify({ known: true, untaken: [{ handler: null, reason: "nextAttemptNotTaken", steps: 1, since, elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false }] }),
+  // Only a named handler can be `unanswered`, so this step is damaged where its handler is `null`, and the Script is not.
+  untaken_steps_json: JSON.stringify({ known: true, untaken: [
+    { handler: null, reason: "nextAttemptNotTaken", steps: 1, since, elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false },
+    { handler: { protocol: "urn:p", operation: "ship" }, reason: "unanswered", steps: 1, since, elements: [{ elementId: "Ship", calledProcessId: null }], among: false },
+  ] }),
 };
 const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}' };
 

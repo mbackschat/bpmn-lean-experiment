@@ -89,7 +89,7 @@ test("each answer is told for what it proves", async () => {
     [refusal(400, "invalidRequest"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. Reload the page before you cancel again."],
     [async () => { throw standsStill; }, "error", "none",
-      `The cancellation was refused, and this submission sent nothing to the Process. ${AuditDeliveryStandsStillMessage} Cancel again once that is done.`],
+      `The cancellation was refused, and this submission sent nothing to the Process. ${AuditDeliveryStandsStillMessage} Cancel again once the platform can read the event.`],
     [async () => answered({ state: "rejected", engineResult: { kind: "tooManyOpenSteps" } }), "error", "none",
       "Too many steps are open to end the instance at once. Nothing was changed. Complete some of them, then cancel again."],
     [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", "none",
@@ -136,7 +136,7 @@ test("an uncertain cancellation says that the platform sends it by itself and it
   for (const known of [
     "No usable answer arrived. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
     "The server answered without an outcome. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
-    "The cancellation is recorded, and the platform goes on sending it by itself, at the latest after its next start,",
+    "The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start,",
     `${AuditDeliveryStandsStillMessage} If the cancellation was recorded before, the platform goes on sending it only once it can read the event,`,
   ]) {
     assert.deepEqual(await submitCancellation(operation),

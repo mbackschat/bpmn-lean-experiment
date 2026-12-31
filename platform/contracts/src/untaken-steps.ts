@@ -266,7 +266,7 @@ function decodeHandler(value: unknown, label: string): UntakenStepHandler {
 function decodeHandlerAndReason(value: object, label: string): Pick<UntakenSteps, "handler" | "reason"> {
   const handler = decodeHandler(readOwn(value, "handler"), `${label}.handler`);
   const reason = decodeReason(readOwn(value, "reason"), `${label}.reason`);
-  if (handler === null && reason === UntakenStepReason.Unanswered) throw new TypeError(`${label}.handler must name who does not answer`);
+  if (handler === null && reason === UntakenStepReason.Unanswered) throw new UndecodableValueError(`${label}.handler must name who does not answer`);
   return { handler, reason };
 }
 
