@@ -323,9 +323,9 @@ async function settleUnanswered(session: PostgresqlSession, generation: number):
 
 /**
  * Gives the next open instances an item, which begins as pending with the mark its instance has in the last complete
- * generation. An instance known as closed gets none: it is counted as passed over, by a condition of its own, and what was
- * written and passed over must fill the ordinals of the step exactly. So an instance is never left out unnoticed, and a
- * generation costs what is open and not what ever ran.
+ * generation. An ordinal without an open registration gets none and is counted as passed over: its instance is known as
+ * closed, or its registration is gone, which every read of the list counts for itself. So a lost row stops no generation,
+ * and a generation costs what is open and not what ever ran.
  */
 async function materializeNextBatch(
   session: PostgresqlSession,
@@ -385,13 +385,7 @@ async function materializeNextBatch(
       )
       SELECT
         reached.through,
-        (SELECT count(*) FROM inserted) AS inserted_count,
-        (
-          SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
-          WHERE process.observation = 'closed'
-            AND process.population_ordinal > $2::bigint
-            AND process.population_ordinal <= reached.through
-        ) AS closed_count
+        (SELECT count(*) FROM inserted) AS inserted_count
       FROM reached
     `,
     values: [generation, through, Math.min(target, through + maximumPassedOrdinals), limit],
@@ -399,17 +393,15 @@ async function materializeNextBatch(
   const passed = step.rows[0];
   if (passed === undefined) throw new PostgresqlIncidentSnapshotStoredValueError();
   const nextThrough = positive(passed.through);
-  const closedCount = safeCount(passed.closed_count);
-  if (nextThrough <= through || safeCount(passed.inserted_count) + closedCount !== nextThrough - through) {
-    throw new PostgresqlIncidentSnapshotStoredValueError();
-  }
+  const passedOver = nextThrough - through - safeCount(passed.inserted_count);
+  if (nextThrough <= through || passedOver < 0) throw new PostgresqlIncidentSnapshotStoredValueError();
   const changed = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_snapshot_generations
       SET materialized_through = $2, succeeded_count = succeeded_count + $3, closed_count = closed_count + $3
       WHERE generation = $1 AND state = 'building' AND materialized_through = $4
     `,
-    values: [generation, nextThrough, closedCount, through],
+    values: [generation, nextThrough, passedOver, through],
   });
   if (changed.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
 }

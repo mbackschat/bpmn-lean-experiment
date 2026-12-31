@@ -71,7 +71,9 @@ function requireSnapshot(
   }
   const population = readOwn(value, "population");
   requireObject(population, "flow-node metrics snapshot.population");
+  const lostRecords = Object.hasOwn(population, "lostRecords");
   requireExactKeys(population, "flow-node metrics snapshot.population", [
+    ...(lostRecords ? ["lostRecords"] : []),
     "processInstances",
     "label",
     "stopped",
@@ -111,6 +113,7 @@ function requireSnapshot(
   if (released > withGap || released > processInstances - stoppedInstances) {
     throw new TypeError("flow-node metrics snapshot.population.released counts more than the instances with a gap that did not stop");
   }
+  if (lostRecords) requirePositiveSafeInteger(readOwn(population, "lostRecords"), "flow-node metrics snapshot.population.lostRecords");
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must be a dense array");

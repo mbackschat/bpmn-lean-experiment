@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, publicAgedReadings, publicUnreadInstances, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, publicAgedReadings, publicUnreadInstances, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicUnreadInstance } from "@bpmn-lean/platform-contracts";
 
 const definition = {
@@ -27,7 +27,12 @@ test("the note of a list counts each cause from its earliest failed reading and 
     { cause: "notReadYet", processInstances: 1, sinceEpochMs: 5 },
     { cause: "unanswered", processInstances: 2, sinceEpochMs: 3 }, { cause: "unreadable", processInstances: 1, sinceEpochMs: 9 },
   ]);
-  assert.deepEqual(note?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["a", "b", "c", "d"]);
+  assert.deepEqual(note?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["a", "b", "c"], "one not read yet is only counted");
+  assert.deepEqual(publicUnreadInstances([unread("d", UnreadCause.NotReadYet, 5)]), { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 5 }] });
+  const [completed, silent] = [unread("d", UnreadCause.TaskCompleted, 5), unread("a", UnreadCause.Unanswered, 7)];
+  const beside = publicUnreadInstances([completed, silent]);
+  assert.deepEqual([beside?.causes.map(({ cause }) => cause), beside?.instances?.length], [["taskCompleted", "unanswered"], 1], "nor is one with a completed task named");
+  for (const decode of lists) assert.deepEqual(decode({ unread: beside }).unread, beside);
   assert.equal(publicUnreadInstances([]), null);
 });
 
@@ -54,6 +59,38 @@ test("an instance that nobody can name is counted among the unreadable ones", ()
     assert.deepEqual(decode({ unread: alone }).unread, alone);
     for (const unnamed of [0, 1, 3, null]) assert.throws(() => decode({ unread: { ...named, unnamed } }), TypeError);
   }
+});
+
+test("a list names the instances that failed the longest ago and counts the others", () => {
+  const { namedInstances } = currentListSizes;
+  const id = (index: number) => String(index).padStart(4, "0");
+  // The later its identity, the longer ago it failed.
+  const failed = Array.from({ length: namedInstances + 2 }, (_, index) => unread(id(index), index === 1 ? UnreadCause.Unknown : UnreadCause.Unanswered, 1_000 - index));
+  const told = publicUnreadInstances([...failed, unread("new", UnreadCause.NotReadYet, 1)], [7]);
+  assert.deepEqual([told?.instances?.length, told?.omittedInstances, told?.unnamed], [namedInstances, 2, 1]);
+  assert.deepEqual([told?.instances?.[0].hostingInstance.processInstanceId, told?.causes.map(({ processInstances }) => processInstances)], [id(2), [1, namedInstances + 1, 1, 1]]);
+  assert.equal(publicUnreadInstances(failed.slice(2))?.omittedInstances, undefined);
+  const { instances, omittedInstances: _omitted, ...without } = told!;
+  for (const decode of lists) {
+    // Compared as text, because it is long.
+    assert.equal(JSON.stringify(decode({ unread: told }).unread), JSON.stringify(told));
+    for (const invalid of [
+      { ...told, omittedInstances: 1 }, { ...told, omittedInstances: 0 }, { ...without, instances }, { ...without, omittedInstances: 2 }, { ...told, instances: failed.slice(2, 5) },
+      { ...told, causes: told!.causes.filter(({ cause }) => cause !== "unreadable"), omittedInstances: 1 },
+      { ...told, causes: told!.causes.map((each) => each.cause === "unanswered" ? { ...each, sinceEpochMs: each.sinceEpochMs + 1 } : each) },
+    ]) assert.throws(() => decode({ unread: invalid }), TypeError);
+  }
+});
+
+test("both lists say how many records are lost, or nothing of it", () => {
+  for (const decode of lists) {
+    assert.equal((decode({ lostRecords: 2 }) as { lostRecords?: number }).lostRecords, 2);
+    for (const lostRecords of [0, -1, undefined, null, "1"]) assert.throws(() => decode({ lostRecords }), TypeError);
+  }
+  const [tasks, incidents] = lists;
+  assert.deepEqual(incidents!({ lostTaskRecords: 2 }), { incidents: [], lostTaskRecords: 2 }, "the incidents say it of the tasks too");
+  for (const lostTaskRecords of [0, -1, undefined, null, "1"]) assert.throws(() => incidents!({ lostTaskRecords }), TypeError);
+  assert.throws(() => tasks!({ lostTaskRecords: 2 }), TypeError);
 });
 
 test("a list is aged by its readings that are older than permitted, and silent when no newer one of anybody exists", () => {

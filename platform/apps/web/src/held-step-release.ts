@@ -1,4 +1,4 @@
-import { HeldStepReason, HeldStepReceived, isSameHold } from "@bpmn-lean/platform-contracts";
+import { HeldStepReason, HeldStepReceived, isSameHold, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionResult, PublicHeldStep, PublicHeldStepId, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
 
 import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
@@ -115,11 +115,17 @@ function afterOver({ heldStep: { id } }: PublicHeldStep, snapshot: PublicInciden
 function standing({ hostingInstance, heldStep: { id } }: PublicHeldStep, snapshot: PublicIncidentSnapshot | null): string {
   if (snapshot === null) return "The held steps could not be read again, so look at them before you allow another attempt.";
   if (isHeld(id, snapshot)) return "The list still shows this hold and may be older than this action. If it stays there, you can allow one more attempt.";
-  const { unread } = snapshot;
-  const missing = unread !== undefined && (unread.instances?.some((instance) =>
-    instance.hostingInstance.processInstanceId === hostingInstance.processInstanceId) ?? true);
-  return missing
-    ? "Its Process instance could not be read, so whether the step is still held is not known."
+  const { unread, lostRecords } = snapshot;
+  if (unread?.instances?.some((instance) => instance.hostingInstance.processInstanceId === hostingInstance.processInstanceId)) {
+    return "Its Process instance could not be read, so whether the step is still held is not known.";
+  }
+  // A completed task ends no hold, so what was read of such an instance still tells about its holds.
+  const causes = (unread?.causes ?? []).filter(({ cause }) => cause !== UnreadCause.TaskCompleted);
+  const isAllTold = lostRecords === undefined && (causes.length === 0 ||
+    unread?.instances !== undefined && unread.omittedInstances === undefined && unread.unnamed === undefined &&
+    causes.every(({ cause }) => cause !== UnreadCause.NotReadYet));
+  return !isAllTold
+    ? "Its Process instance is perhaps one of those that this list lacks, so whether the step is still held is not known."
     : "The step is not held in that way any more: the attempt was allowed, or the step went on or ended. If it was held again, the list shows it as a new entry.";
 }
 

@@ -24,6 +24,10 @@ export type IncidentListParts = Readonly<{
   unread: readonly PublicUnreadInstance[];
   /** One time for each unreadable instance whose registration is damaged, too, so that nobody can say which it is. */
   unnamedSinceEpochMs?: readonly number[];
+  /** How many instances have no registration any more, so that nothing is known of them. */
+  lostRecords?: number;
+  /** How many instances the list of open tasks has no registration of any more. */
+  lostTaskRecords?: number;
   aged: PublicAgedReadings | null;
 }>;
 
@@ -32,7 +36,7 @@ export type IncidentListParts = Readonly<{
  * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
  * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
  */
-export function currentIncidentList({ read, unread, unnamedSinceEpochMs, aged }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
+export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
   const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
@@ -48,6 +52,8 @@ export function currentIncidentList({ read, unread, unnamedSinceEpochMs, aged }:
     ...(heldSteps.length > shownEntries ? { omittedHeldSteps: heldSteps.length - shownEntries } : {}),
     ...(untakenSteps === null ? {} : { untakenSteps }),
     ...(missing === null ? {} : { unread: missing }),
+    ...(lostRecords === 0 ? {} : { lostRecords }),
+    ...(lostTaskRecords === 0 ? {} : { lostTaskRecords }),
     ...(aged === null ? {} : { aged }),
   };
 }

@@ -1,13 +1,13 @@
-import { UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { PublicAgedReadings, PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
+import { isFailedReading, UnreadCause } from "@bpmn-lean/platform-contracts";
+import type { AwaitedReading, PublicAgedReadings, PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
 import styles from "./unsupported-entries.module.css";
 
-/** Those of a reading that failed; an instance that only came too late for the list is no failure and has its own line. */
-type FailedCause = Exclude<UnreadCause, typeof UnreadCause.NotReadYet>;
+/** Those of a reading that failed; an instance that is new or was just changed is no failure and has its own line. */
+type FailedCause = Exclude<UnreadCause, AwaitedReading>;
 
 const summaries: Readonly<Record<FailedCause, (count: number) => string>> = {
   [UnreadCause.Unanswered]: (count) => count === 1 ? "1 Process instance does not answer" : `${count} Process instances do not answer`,
@@ -38,12 +38,12 @@ const columns: readonly DataTableColumn<Failed<PublicUnreadInstance>>[] = [{
 type Failed<Told extends { cause: UnreadCause }> = Told & Readonly<{ cause: FailedCause }>;
 
 function failed<Told extends { cause: UnreadCause }>(told: Told): told is Failed<Told> {
-  return told.cause !== UnreadCause.NotReadYet;
+  return isFailedReading(told.cause);
 }
 
-/** Whether a list lacks instances that its next reading may bring. */
-export function awaitsNewInstances(unread: PublicUnreadInstances | null | undefined): boolean {
-  return unread?.causes.some(({ cause }) => cause === UnreadCause.NotReadYet) ?? false;
+/** Whether a reading is to come of an instance that is new or was changed, so that the list has more soon. */
+export function awaitsReadings(unread: PublicUnreadInstances | null | undefined): boolean {
+  return unread?.causes.some(({ cause }) => !isFailedReading(cause)) ?? false;
 }
 
 /**
@@ -77,11 +77,19 @@ export function OmittedEntries({ entries, children }: Readonly<{
 }
 
 /**
- * The line about instances that no reading of the list has come to yet, most often because they are new. It stands behind the entries, so that they stay in their place
- * when it comes and goes, and is not announced, because on a busy platform it changes with every reading.
+ * The line about instances that no reading of the list has come to yet, because they are new or an operator just did something with
+ * them. It stands behind the entries, so that they stay in their place when it comes and goes, and is not announced, because on a busy
+ * platform it changes with every reading.
+ *
+ * An instance of which only a task was completed counts where the list `isEmpty`, which would else seem to say that nothing follows.
+ * Beside entries it would make the line come and go with everybody's work, for an instance that lost nothing but that task.
  */
-export function NewInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances | null | undefined; entries: "open tasks" | "incidents, held steps or untaken steps" }>) {
-  const count = unread?.causes.find(({ cause }) => cause === UnreadCause.NotReadYet)?.processInstances ?? 0;
+export function NewInstances({ unread, entries, isEmpty }: Readonly<{
+  unread: PublicUnreadInstances | null | undefined; entries: "open tasks" | "incidents, held steps or untaken steps"; isEmpty: boolean;
+}>) {
+  const count = (unread?.causes ?? [])
+    .filter(({ cause }) => cause === UnreadCause.NotReadYet || (isEmpty && cause === UnreadCause.TaskCompleted))
+    .reduce((sum, { processInstances }) => sum + processInstances, 0);
   if (count === 0) return null;
   return (
     <div className={styles.notices} data-ui="new-instances">
@@ -98,6 +106,23 @@ export function UnrecordedInstances() {
   return (
     <div className={styles.notices} data-ui="unrecorded-instances">
       <p role="status">The platform found Process instances in the engine that it has not taken up. Their tasks may be missing here. Operators find more about them on the Incidents page.</p>
+    </div>
+  );
+}
+
+/**
+ * The line about instances of which the platform has lost its own record. It stands before the entries, because it lasts until
+ * somebody has dealt with the loss. Nothing here tells whether such an instance has ended, or was recorded again meanwhile.
+ */
+export function LostRecords({ count, entries, children }: Readonly<{
+  count: number | null | undefined;
+  entries: "tasks may be missing here" | "tasks may be missing on the Work page" | "incidents, held steps and untaken steps may be missing here";
+  children?: ReactNode;
+}>) {
+  if (count === null || count === undefined) return null;
+  return (
+    <div className={styles.notices} data-ui="lost-records">
+      <p role="status">The platform lost its record of {count === 1 ? "1 Process instance" : `${count} Process instances`} and cannot tell which. {count === 1 ? "Its" : "Their"} {entries}. {children}</p>
     </div>
   );
 }
@@ -122,6 +147,9 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
           <p>{unread.unnamed === 1 ? "The record of 1 of them is damaged, so that it cannot be named here." : `The records of ${unread.unnamed} of them are damaged, so that they cannot be named here.`}</p>
         )}
       </div>
+      {instances === undefined || unread.omittedInstances === undefined ? null : (
+        <p>{instances.length} of {instances.length + unread.omittedInstances} are named: those that could not be read for the longest time.</p>
+      )}
       {instances === undefined ? null : (
         <DataTable
           aria-label="Process instances that could not be read"

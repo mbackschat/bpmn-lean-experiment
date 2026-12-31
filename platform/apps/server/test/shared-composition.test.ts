@@ -190,6 +190,7 @@ test("shared composition contains no local owner, startup scan, or request-time 
   ]) {
     assert.equal(source.includes(required), true, required);
   }
+  assert.equal(source.split("sharedForMs: listReadingSharedForMs").length - 1, 2, "both lists share their reading");
 });
 
 function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime {
@@ -202,7 +203,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 46,
+          schema_epoch: 48,
         } as unknown as Row],
         rowCount: 1,
       };

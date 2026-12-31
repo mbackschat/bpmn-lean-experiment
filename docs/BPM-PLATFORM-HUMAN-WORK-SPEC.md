@@ -49,7 +49,7 @@ The caller names every direct start: `PUT /api/v1/definitions/{processId}/versio
 
 A request reads the row of that identity before it prepares anything, so the platform's row answers a repeat and not the host: a `confirmed` start returns the same instance also after the instance ended, was cancelled or was deleted from the host after its retention time.
 
-- 201: this request sent the start. 200: an earlier request of the same identity sent it, or recovery did. The answer of a started instance has `contentCompared`, which is `true` where the start data of the request was compared with that of the instance. It is `false` only where the platform found an instance under this identity and does not know its start data. The identity is unique for the engine's population for good, so this is the caller's own earlier start; a caller who used the `startId` for other start data as well compares the variables of the instance.
+- 201: this request sent the start. 200: an earlier request of the same identity sent it, or recovery did. The answer of a started instance has `contentCompared`, which is `true` where the start data of the request was compared with that of the instance. It is `false` only where the platform found an instance under this identity and does not know its start data. The identity is unique for the engine's population for good, so this is the caller's own earlier start; a caller who used the `startId` for other start data as well compares the instance ID with its own records, since the variables do not tell the business key.
 - 409 `conflict`: the identity already belongs to another start, and nothing is started. The message says so, and says where it is known that the other start was made when the version number held [another definition](#a-start-repeated-after-the-database-was-restored).
 - 422: the start was rejected and nothing was stored, so the same identity may be sent again.
 - 503 `startUndecided`: the outcome cannot be confirmed yet, and the instance may already exist. Wait, for which `Retry-After` says five seconds, and then repeat the PUT to exactly the same URL with the same body: that cannot create a second instance, and it asks the engine again. Another version or another `startId` can create one. It is a 503 and no 202 with a link, because every 2xx answer of this route carries an instance, and there is no resource to ask for the result but the same PUT. The page repeats the request three times by itself; after that it says that the outcome is unknown, not that the start failed. The answer can stay: [what to do then](#a-start-whose-outcome-stays-open).
@@ -140,6 +140,10 @@ type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
+  businessKeys?: {
+    thisProcess?: { processId: string; businessKey: string };
+    originalProcess?: { processId: string; businessKey: string };
+  };
   catalogPresentation?: { worklistPriority: number };
 }>;
 
@@ -148,14 +152,32 @@ type WorkTaskSnapshot = DeepReadonly<{
   unsupportedTasks?: readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
   unread?: PublicUnreadInstances;
   unrecordedInstances?: true;
+  lostRecords?: number;
+  aged?: PublicAgedReadings;
+  omittedTasks?: number;
 }>;
 ```
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
 
-`unread` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet).
+`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
 
-The snapshot is sorted by exact Unicode scalar order of hosting Process identity, task Process identity, BPMN element identity, then numeric activation. No locale collation, normalization, host order, database row order, or Workflow identity enters ordering.
+`businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. The instances between them are in no list.
+
+### Business keys
+
+A business key is what a business calls an instance, such as an order number. It is CIB's extension, BPMN has none. An instance gets one from [its start](MUE-PREVIEW-ALPHA-SPEC.md#exact-start-data-contract) or, where another instance calls it, from the Call Activity; [it inherits none](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0059--a-call-activitys-camundain-businesskey-is-evaluated-into-the-called-instances-business-key). Several instances may have the same key, so the identity of the instance stays beside it.
+
+- The inbox shows the keys as lines below the instance (decided 2026-12-31 after an external review): "This process · Check credit · K-88", then "Original process · Order · 4711". A called instance without a key shows the second line alone, so that nobody takes 4711 for its own. Equal keys are shown once, as "This process", and a task directly in the started instance has one line at most. The process stands there by its ID, as elsewhere in the list.
+- What is not known is left out without a remark: an instance without a key, and one from before the platform kept them.
+- Whoever sees a task sees its keys, also that of the started instance, whose own tasks may be hidden from them. Nobody else gets them from the list. The start form says so beside the field.
+- The key of a started instance is in the list with its first task. That of a called one comes once its steps are read: in the shared mode the recovery Workers read them, and in local mode somebody has to open the instance in Operations.
+- A Call Activity can compute a key of any length. The list shows its first 255 characters and "…".
+- Where the keys cannot be read, the list goes on without them, and the server's log says so once.
+
+`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
+
+The tasks stand in the order in which they are [to be worked on](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), and `omittedTasks` counts those that are not shown. The tasks of one instance follow the exact Unicode scalar order of task Process identity and BPMN element identity, then the numeric activation. No locale collation, normalization, or Workflow identity enters ordering.
 
 ## Current actor and authorization
 

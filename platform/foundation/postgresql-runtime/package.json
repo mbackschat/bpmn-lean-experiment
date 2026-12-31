@@ -16,6 +16,10 @@
     "./migrations": {
       "types": "./dist/postgresql-migrations.d.ts",
       "import": "./dist/postgresql-migrations.js"
+    },
+    "./shared-reading": {
+      "types": "./dist/shared-reading.d.ts",
+      "import": "./dist/shared-reading.js"
     }
   },
   "files": [

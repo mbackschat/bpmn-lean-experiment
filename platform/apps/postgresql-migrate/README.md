@@ -88,6 +88,16 @@ Migration 0044 marks the Message starts whose instance is confirmed, for the sam
 
 Migration 0045 adds the empty table of the [instances somebody looks at](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-somebody-looks-at) and reads no other. In an installation with many running instances the execution page of one of them is available again after a few seconds where it was not for most of the time. A page that stays unavailable is read again every eight seconds and no longer only once a minute, so that a damaged instance whose page is left open causes more `internalFailure` lines.
 
+### Lists after an action, and lost records
+
+After a Retry, a Cancel, the release of a held step or the completion of a task both lists [tell the instance as not read yet](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) until they have read it again, and the notice about lost records can end. Migration 0047 belongs to this.
+
+- Stop all servers and recovery Workers, as for every migration that raises the epoch. The migration writes two numbers into every stored item of the two lists, which are at most two rounds over the open instances, and reads nothing else of size. It adds one number to the control row of each list and three views.
+- What somebody did before the migration is taken as known to the stored lists. The next round replaces them.
+- The task list and the incident list have a new cause in `unread`, `taskCompleted`, and the cause `notReadYet` now also stands for instances whose entries are partly shown. A program that counts the causes as missing instances counts these too.
+- `GET /api/v1/incidents` has the new optional field `lostTaskRecords`, the number of records that the task list lost.
+- If records were lost before the upgrade, the notice stays until somebody says that [the loss is dealt with](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost).
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.
@@ -128,6 +138,31 @@ Besides:
 - The steps of an instance that takes an input every few seconds are now read as well, up to its stored execution; until now they waited for a moment without an input.
 - A statement that takes too long, or a database that is slow or away for a time, no longer ends a recovery Worker that has started: [only the item or the family is tried again](../recovery-worker/README.md#when-the-worker-ends), over a new connection, and it ends where the database refuses it. A database connection that PostgreSQL cuts in the middle of a transaction no longer ends a server or a recovery Worker either.
 - A family of the recovery Worker that cannot list its items is [named by the Worker's health check](../recovery-worker/README.md#when-the-worker-ends) where `PLATFORM_RECOVERY_WORKER_HEALTH_FILE` is set, as in the evaluation distribution.
+
+### Lists that are always there
+
+Neither the number of open instances nor the age of a reading takes the lists of tasks and incidents away any more, and lost rows do not either. No migration belongs to this. A strict reader of the former answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` refuses the new optional fields:
+
+- `aged` says [how old a list is](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and `omittedTasks`, `omittedIncidents` and `omittedHeldSteps` how many entries [it does not show](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers). A caller that took an answer with 200 for a complete and recent list has to look at them.
+- `lostRecords` counts [instances whose record is gone](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) from the database, whose entries are missing. The population of the step metrics has the same optional field.
+- `unread.instances` names only instances whose reading failed, at most 100 of them, and `unread.omittedInstances` counts the others. Instances with the cause `notReadYet` are only counted in `causes`.
+- The tasks come in the order in which they are to be worked on, and no longer in that of their identities.
+
+**Instances that the version before gave up.** Its recovery Workers gave the reading of an instance up for good where its stored rows were damaged, and the lists tell such an instance as unreadable also after the rows are repaired. This makes the Workers read it again; the diagnosis stays under the other name:
+
+```sql
+UPDATE bpmn_platform.recovery_leases SET family = family || '.earlier'
+WHERE family IN ('work.snapshot', 'operate.incident-snapshot') AND state = 'failed';
+```
+
+### Business keys
+
+A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys), and the list of tasks shows it. Migration 0048 adds an empty table for the keys and changes nothing else. Whoever creates a table that refers to another one locks that one for a moment, so run it with all servers and recovery Workers stopped, as always.
+
+- `PUT /api/v1/definitions/{processId}/versions/{version}/starts/{startId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized.
+- A task in the answer of `GET /api/v1/work-tasks` has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
+- Instances that began before the update show no key, also where a Call Activity had given them one.
+- A recovery Worker stores the keys of called instances with their steps, in one more statement for a page of steps that has such keys.
 
 ## Tests
 

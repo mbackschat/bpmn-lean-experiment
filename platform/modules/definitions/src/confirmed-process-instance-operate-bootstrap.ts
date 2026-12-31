@@ -4,6 +4,7 @@ import type {
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceRepository,
 } from "./confirmed-process-instance-contracts.js";
+import { operatePublication } from "./confirmed-process-instance-values.js";
 
 export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
   repository: ConfirmedProcessInstanceRepository;
@@ -38,10 +39,7 @@ export class ConfirmedProcessInstanceOperateBootstrap {
         reportFailure(error);
         continue;
       }
-      await this.#operate.recordConfirmedProcessInstance({
-        instance: structuredClone(record.instance),
-        locator: record.locator,
-      });
+      await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
     }
   }
 

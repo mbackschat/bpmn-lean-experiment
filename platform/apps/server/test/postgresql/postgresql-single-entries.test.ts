@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { incidentActionPath, incidentDetailPath, incidentsPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionRequest, PublicIncidentSnapshot, PublicWorkTask, WorkClaimResult, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
@@ -81,6 +82,8 @@ if (baseUrl === undefined) {
         UPDATE ${name}s SET observed_after_at = clock_timestamp() - interval '31 seconds' WHERE state = 'completed';
       `).join("") });
       assert.equal(await openInstances(), withEntries.length);
+      // A server shares a reading for two seconds, and the statements above changed the times of what it read.
+      await wait(2_100);
       const [tasksOld, incidentsOld] = await bothLists(ann!, otto!);
       for (const { aged } of [tasksOld, incidentsOld]) {
         assert.deepEqual([aged?.processInstances, aged?.ofProcessInstances], [withEntries.length, withEntries.length]);

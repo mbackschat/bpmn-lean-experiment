@@ -173,6 +173,27 @@ test("retains a started occurrence's parent and a step's process-instance record
   }
 });
 
+test("a called instance has the business key its call gave it, and none of its own where that is empty or missing", async () => {
+  await withRepositories(async ({ instances, executions, occurrences }) => {
+    const registration = await recordRegistration(instances);
+    const hostingProcessInstanceId = registration.instance.processInstanceId;
+    await executions.applyPage(registration, firstPage());
+    const page = nestedOccurrenceFirstPage();
+    const [batch] = page.batches;
+    const [passed, started] = batch!.transitions;
+    const [called] = started!.instances!;
+    const root = { processInstanceId: hostingProcessInstanceId, definition: null, businessKey: "4711", caller: null };
+    await occurrences.applyPage(registration, { ...page, batches: [{ ...batch!, transitions: [{ ...passed!, instances: [root] }, {
+      ...started!, instances: [called!, { ...called!, processInstanceId: "empty", businessKey: "" }, { ...called!, processInstanceId: "none", businessKey: null }],
+    }] }] });
+    const ids = [hostingProcessInstanceId, "called-instance-1", "empty", "none"];
+    assert.deepEqual((await instances.readBusinessKeys(ids.map((processInstanceId) => ({ hostingProcessInstanceId, processInstanceId })))).keys, [
+      { hostingProcessInstanceId, processInstanceId: hostingProcessInstanceId, processId: registration.instance.definition.processId, businessKey: "4711" },
+      { hostingProcessInstanceId, processInstanceId: "called-instance-1", processId: "Called", businessKey: "B-1" },
+    ]);
+  });
+});
+
 test("appends, advances, and marks occurrences without deleting accepted rows", async () => {
   await withRepositories(async ({
     instances,

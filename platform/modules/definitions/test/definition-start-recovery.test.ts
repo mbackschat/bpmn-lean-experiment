@@ -207,7 +207,7 @@ test("restart dispatches the exact command captured before a caller mutation", a
     readyDefinitionVersionStart: async (request) => ({
       status: DefinitionStartReadinessStatus.Ready,
       send: async () => {
-        dispatchedVariables.push(structuredClone(request.initialVariables));
+        dispatchedVariables.push(structuredClone(request.initialVariables), request.businessKey);
         return {
           status: EngineDefinitionStartStatus.Started,
           source: structuredClone(definition.source),
@@ -235,6 +235,7 @@ test("restart dispatches the exact command captured before a caller mutation", a
     publications,
   ] as const;
   const mutableCommand = {
+    businessKey: "4711",
     initialVariables: [{
       name: "DataObject_InputItems",
       value: {
@@ -261,7 +262,7 @@ test("restart dispatches the exact command captured before a caller mutation", a
       kind: "stringList",
       value: ["contract", "invoice", "receipt"],
     },
-  }]]);
+  }], "4711"]);
 });
 
 test("composition obtains the artifact-validating direct recovery host", async () => {

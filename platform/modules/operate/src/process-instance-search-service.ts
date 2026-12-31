@@ -12,7 +12,7 @@ import type {
   ProcessInstanceRepositoryQuery,
 } from "./contracts.js";
 import type {
-  ConfirmedProcessOperationsPublication,
+  ConfirmedProcessStart,
 } from "./incident-contracts.js";
 import { snapshotProcessInstanceIdentity } from "./process-instance-values.js";
 
@@ -26,11 +26,12 @@ export class ProcessInstanceSearchService {
 
   /** Structural publisher port consumed by definitions without a module import. */
   async recordConfirmedProcessInstance(
-    publication: ConfirmedProcessOperationsPublication,
+    publication: ConfirmedProcessStart,
   ): Promise<void> {
     await this.repository.recordConfirmed({
       instance: snapshotProcessInstanceIdentity(publication.instance),
       locator: publication.locator,
+      ...(publication.businessKey === undefined ? {} : { businessKey: publication.businessKey }),
     });
   }
 

@@ -40,8 +40,9 @@ import { LinkedWorkTask } from "./linked-work-task.tsx";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
 import { LaterPart, partFile } from "./later-part.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
+import { businessKeyLines } from "./business-key-lines.ts";
 import styles from "./work-inbox.module.css";
-import { AgedReadings, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -219,6 +220,16 @@ export function WorkInboxPanel({
     responsiveLabel: "Process",
     cell: (row) => row.hostingInstance.definition.processId,
   }, {
+    cardWidth: DataTableCardWidth.Full,
+    id: "instance",
+    header: "Process instance",
+    responsiveLabel: "Process instance",
+    cell: ({ hostingInstance: { processInstanceId }, task, businessKeys }) => <span>
+      <code>{processInstanceId}</code>
+      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code></>}
+      {businessKeyLines(businessKeys).map((line) => <span className={styles.businessKey} key={line}>{line}</span>)}
+    </span>,
+  }, {
     id: "priority",
     header: "Priority",
     responsiveLabel: "Priority",
@@ -364,7 +375,8 @@ export function WorkInboxPanel({
       </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
-      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined
+      <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">Operators find on the Incidents page what can be done.</LostRecords>
+      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
         ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
@@ -378,7 +390,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
-      <NewInstances unread={tasks.data?.unread} entries="open tasks" />
+      <NewInstances unread={tasks.data?.unread} entries="open tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );

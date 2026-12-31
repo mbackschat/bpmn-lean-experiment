@@ -283,14 +283,15 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("an instance that is left out by mistake, so that nobody could name it, makes the list unavailable and never short", async () => {
-    for (const damage of [
-      // The row of an open instance is lost, first plainly and then with the numbers made to fit as if it had been closed.
-      ({ tables }: List) => `DELETE FROM ${tables.contents}; DELETE FROM ${tables.items} WHERE population_ordinal = 1`,
-      ({ tables }: List) => `DELETE FROM ${tables.contents}; DELETE FROM ${tables.items} WHERE population_ordinal = 1; UPDATE ${tables.generations} SET closed_count = closed_count + 1, observed_after_at = (SELECT min(observed_at) FROM ${tables.items})`,
-      ({ tables }: List) => `UPDATE ${tables.generations} SET closed_count = 0`,
-      ({ registrations }: List) => `DELETE FROM ${registrations} WHERE population_ordinal = 3`,
-    ]) {
+  test("a list that lacks rows of its own is unavailable, and one that lacks an instance tells that, never short without a word", async () => {
+    const lostItem = ({ tables }: List) => `DELETE FROM ${tables.contents}; DELETE FROM ${tables.items} WHERE population_ordinal = 1`;
+    for (const [damage, told] of [
+      [lostItem, null],
+      [({ tables }: List) => `UPDATE ${tables.generations} SET closed_count = 0`, null],
+      // The numbers are made to fit, as if the instance had been closed: its registration still says that it is open.
+      [(list: List) => `${lostItem(list)}; UPDATE ${list.tables.generations} SET closed_count = closed_count + 1, observed_after_at = (SELECT min(observed_at) FROM ${list.tables.items})`, [[], ["notReadYet"], 0]],
+      [({ registrations }: List) => `DELETE FROM ${registrations} WHERE population_ordinal = 3`, [["a", "b"], [], 1]],
+    ] as const) {
       await runtime.query({ text: "TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_generations, bpmn_platform.work_processes, bpmn_platform.work_snapshot_generations CASCADE; INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1); INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)" });
       await start("a", "b", "ended");
       for (const list of lists()) {
@@ -298,17 +299,24 @@ if (baseUrl === undefined) {
         await turn(list);
         assert.deepEqual((await list.read()).told, ["a", "b"]);
         await runtime.query({ text: damage(list) });
-        await assert.rejects(list.read(), /unavailable/iu, `${list.name}: ${damage(list)}`);
+        if (told === null) {
+          await assert.rejects(list.read(), /unavailable/iu, `${list.name}: ${damage(list)}`);
+          continue;
+        }
+        const read = await list.read();
+        assert.deepEqual([read.told, read.unread.map(({ cause }) => cause), read.lost], told, `${list.name}: ${damage(list)}`);
       }
     }
   });
 
-  test("a round over registrations of which one is missing fails instead of passing it over", async () => {
+  test("a round goes on without a registration that is lost, and the list counts it", async () => {
     await start("a", "lost", "b");
     for (const list of lists()) {
       await runtime.query({ text: `DELETE FROM ${list.registrations} WHERE population_ordinal = 2` });
-      await assert.rejects(list.list(), /stored .* snapshot .* invalid/u, list.name);
-      assert.deepEqual(await rounds(list), []);
+      await turn(list);
+      assert.deepEqual(await rounds(list), [{ generation: 1, state: "completed", closed: 1, items: 2, contents: 2 }], list.name);
+      const read = await list.read();
+      assert.deepEqual([read.told, read.unread, read.lost], [["a", "b"], [], 1]);
     }
   });
 }

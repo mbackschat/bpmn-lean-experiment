@@ -10,6 +10,7 @@ import {
   PostgresqlWorkSnapshotReader,
   PostgresqlWorkSnapshotRecoveryStep,
   PostgresqlWorkSnapshotStepKind,
+  PostgresqlWorkTaskLookup,
   unansweredTasksGraceMs,
   WorkPostgresqlRecoveryFamily,
 } from "@bpmn-lean/platform-work";
@@ -237,6 +238,68 @@ if (baseUrl === undefined) {
       }
     });
   }
+
+  test("instances whose IDs name no lease are told as unreadable and do not hold up the round", async () => {
+    await reset();
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["first", "good", "second"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
+    await runtime.query({ text: `
+      UPDATE bpmn_platform.work_processes SET process_instance_id = CASE process_instance_id
+        WHEN convert_to('first', 'UTF8') THEN decode('ff', 'hex') ELSE convert_to(repeat('a', 5000), 'UTF8') END
+      WHERE process_instance_id <> convert_to('good', 'UTF8')
+    ` });
+    const loop = worker(() => readNothing, 60_000);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    await letTimePass(runtime, unansweredTasksGraceMs + 1);
+    await loop.runOnce();
+    const { rows } = await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.work_snapshot_control" });
+    assert.notEqual(rows[0]?.generation, null, "the round ends without them");
+    const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60_000, reportUnread: () => undefined }).read();
+    assert.deepEqual([value.unread, value.unnamedSinceEpochMs?.length], [[], 2]);
+  });
+
+  test("lost registrations take the list from nobody, which counts them and calls no entry gone until they are back", async () => {
+    await reset();
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["ended", "good", "lost"]) await repository.recordConfirmedProcessInstance(publicationOf(id));
+    await repository.recordObservation("ended", "closed");
+    const lookup = new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 60_000 });
+    const absent = async () => await lookup.isKnownAbsent({ processInstanceId: "called", elementId: "Review", activation: 1 });
+    const told = async () => {
+      const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 60_000, reportUnread: () => undefined }).read();
+      return [value.lostRecords, value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause])];
+    };
+    const completed = async () => (await runtime.query({ text: "SELECT completed_generation AS generation FROM bpmn_platform.work_snapshot_control" })).rows[0]?.generation;
+
+    // One is lost while the first round has it already, so its item is still pending.
+    await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(family, 10, 60_000);
+    const { rows } = await runtime.query({ text: `
+      WITH gone AS (DELETE FROM bpmn_platform.work_processes WHERE process_instance_id <> convert_to('good', 'UTF8') RETURNING *)
+      SELECT to_jsonb(gone)::text AS row_json FROM gone
+    ` });
+    const loop = worker(() => readNothing, 60_000);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.deepEqual([await completed(), await told()], [null, [2, [["lost", "unreadable"]]]]);
+    await letTimePass(runtime, unansweredTasksGraceMs + 1);
+    await loop.runOnce();
+    const first = await completed();
+    assert.notEqual(first, null, "the round ends without it");
+
+    await letTimePass(runtime, 60_001);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.notEqual(await completed(), first, "a round over the rest ends as well");
+    assert.deepEqual([await told(), await absent()], [[2, []], false]);
+
+    for (const { row_json: row } of rows) {
+      await runtime.query({
+        text: "INSERT INTO bpmn_platform.work_processes SELECT * FROM jsonb_populate_record(NULL::bpmn_platform.work_processes, $1::jsonb)", values: [row],
+      });
+    }
+    assert.deepEqual([await told(), await absent()], [[undefined, [["lost", "notReadYet"]]], false]);
+    await letTimePass(runtime, 60_001);
+    for (let turn = 0; turn < 3; turn += 1) await loop.runOnce();
+    assert.deepEqual([await told(), await absent()], [[undefined, []], true]);
+  });
 
   test("one Worker that ends says nothing of its instance, a second one that it cannot be read, and the engine's silence replaces that", async () => {
     await reset();

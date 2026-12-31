@@ -3,6 +3,8 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
+import { readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
 import {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,
@@ -15,6 +17,7 @@ import type {
 } from "./contracts.js";
 import type {
   ConfirmedProcessOperationsPublication,
+  ConfirmedProcessStart,
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
@@ -24,6 +27,7 @@ import {
   requirePositiveSafeInteger,
   sameJson,
   snapshotConfirmedPublication,
+  startedBusinessKey,
 } from "./incident-values.js";
 import { readReleasedAt } from "./instance-release-storage.js";
 import {
@@ -56,11 +60,13 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 
   /** Serializes same-ID writers so exact publication bytes converge and drift fails. */
   async recordConfirmed(
-    publication: ConfirmedProcessOperationsPublication,
+    { businessKey, ...publication }: ConfirmedProcessStart,
   ): Promise<number> {
     const exact = snapshotConfirmedPublication(publication);
     const encoded = encodeProcessInstanceIdentity(exact.instance);
+    const key = startedBusinessKey(exact.instance, businessKey);
     return this.#transaction(() => {
+      storeSqliteBusinessKeys(this.#database, key);
       const existing = this.#registrationRow(exact.instance.processInstanceId);
       if (existing !== undefined) {
         const stored = decodeRegistrationRow(existing);
@@ -101,6 +107,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       if (lost) this.#database.prepare("INSERT INTO taken_up_instances (process_instance_id) VALUES (?) ON CONFLICT DO NOTHING").run(processInstanceId);
       if (ended) this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?").run(processInstanceId);
     });
+  }
+
+  async readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
+    return readSqliteBusinessKeys(this.#database, instances);
   }
 
   async getRegistration(

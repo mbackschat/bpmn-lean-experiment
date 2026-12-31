@@ -3,19 +3,26 @@ import type { DefinitionVersionStartCommand } from "@bpmn-lean/platform-contract
 
 export type DefinitionStartInput = Readonly<{ name: string; value: string }>;
 
-/** Preserves an exact preset or validates copied explicit String rows as the public Start command. */
+/**
+ * Preserves an exact preset or validates copied explicit String rows as the public Start command. A business key loses the
+ * spaces around it, which nobody would see in a list; an empty field means that the instance has none.
+ */
 export function prepareDefinitionStartCommand(
   inputs: readonly DefinitionStartInput[],
   preset: DefinitionVersionStartCommand | null,
+  typedKey = "",
 ): DefinitionVersionStartCommand {
-  if (preset !== null) return preset;
+  const businessKey = typedKey.trim();
+  if (businessKey === "" && typedKey !== "") throw new TypeError("The business key has only spaces. Leave the field empty for an instance without one.");
+  const key = businessKey === "" ? {} : { businessKey };
+  if (preset !== null) return businessKey === "" ? preset : decodeDefinitionVersionStartCommand({ ...preset, ...key });
   if (new Set(inputs.map(({ name }) => name)).size !== inputs.length) {
     throw new TypeError("Input names must be unique.");
   }
   const initialVariables = inputs.map(({ name, value }) => ({
     name, value: { kind: VariableValueKind.String, value },
   })).toSorted((left, right) => compareScalarNames(left.name, right.name));
-  return decodeDefinitionVersionStartCommand({ initialVariables });
+  return decodeDefinitionVersionStartCommand({ initialVariables, ...key });
 }
 
 function compareScalarNames(left: string, right: string): number {

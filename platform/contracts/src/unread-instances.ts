@@ -6,13 +6,23 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { currentListSizes } from "./list-size.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** Why a list lacks an open instance. */
+/** Why a list lacks an open instance, or may lack a part of what it has. */
 export const UnreadCause = {
-  /** The instance was registered after the list was read, and the next reading, which is under way, asks for it. */
+  /**
+   * The instance was registered after the list was read, or an operator did something with it after it was read: a Retry, a
+   * Cancel or the release of a held step. One of the next readings asks for it. What was read before is in the list, without what
+   * the action ended.
+   */
   NotReadYet: "notReadYet",
+  /**
+   * One of its tasks was completed after it was read, and nothing else was done with it. The list has everything else that was read of
+   * it. This happens all the time where people work, so it has a cause of its own.
+   */
+  TaskCompleted: "taskCompleted",
   /** The engine did not answer. */
   Unanswered: "unanswered",
   /** The engine does not know the instance. */
@@ -23,7 +33,17 @@ export const UnreadCause = {
 
 export type UnreadCause = typeof UnreadCause[keyof typeof UnreadCause];
 
-/** One open instance a list lacks. `sinceEpochMs` is its first failed reading after the last good one, and for one not read yet the time the list is from. */
+/** The causes that only mean that a reading is to come. The others are failures. */
+export type AwaitedReading = typeof UnreadCause.NotReadYet | typeof UnreadCause.TaskCompleted;
+
+export function isFailedReading(cause: UnreadCause): cause is Exclude<UnreadCause, AwaitedReading> {
+  return cause !== UnreadCause.NotReadYet && cause !== UnreadCause.TaskCompleted;
+}
+
+/**
+ * One open instance a list lacks. `sinceEpochMs` is its first failed reading after the last good one, for one that something was
+ * done with the last reading before, and for one that was never read the time the list is from.
+ */
 export type PublicUnreadInstance = Readonly<{
   hostingInstance: PublicProcessInstanceIdentity;
   cause: UnreadCause;
@@ -38,13 +58,16 @@ export type PublicUnreadCause = Readonly<{
 
 /**
  * What a list lacks. A list that carries it is incomplete, so neither its length nor its emptiness is a total. The causes
- * are for every reader of the list; the instances are named only where the reader may see every instance. `unnamed` counts
- * those of the unreadable ones whose own registration is damaged, so that nobody can say which they are; it is present
- * exactly when there are any, and only beside the names or in their place.
+ * are for every reader of the list; the instances are named only where the reader may see every instance, and only those whose
+ * reading failed, at most `currentListSizes.namedInstances` of them. Named are those that failed the longest ago, and
+ * `omittedInstances` counts the others. `unnamed` counts those of the unreadable ones whose own registration is damaged, so
+ * that nobody can say which they are. Both counts are present exactly when there are any, and only for a reader who is told
+ * the names.
  */
 export type PublicUnreadInstances = Readonly<{
   causes: readonly [PublicUnreadCause, ...PublicUnreadCause[]];
   instances?: readonly [PublicUnreadInstance, ...PublicUnreadInstance[]];
+  omittedInstances?: number;
   unnamed?: number;
 }>;
 
@@ -53,12 +76,16 @@ export function publicUnreadInstances(
   unread: readonly PublicUnreadInstance[],
   unnamedSinceEpochMs: readonly number[] = [],
 ): PublicUnreadInstances | null {
-  const instances = unread.toSorted(compareUnread);
-  const causes = causesOf([...instances, ...unnamedSinceEpochMs.map((sinceEpochMs) => ({ cause: UnreadCause.Unreadable, sinceEpochMs }))]);
+  const failed = unread.filter(({ cause }) => isFailedReading(cause));
+  const instances = failed.toSorted((left, right) => left.sinceEpochMs - right.sinceEpochMs || compareUnread(left, right))
+    .slice(0, currentListSizes.namedInstances).toSorted(compareUnread);
+  const omitted = failed.length - instances.length;
+  const causes = causesOf([...unread, ...unnamedSinceEpochMs.map((sinceEpochMs) => ({ cause: UnreadCause.Unreadable, sinceEpochMs }))]);
   if (!isNonempty(causes)) return null;
   return {
     causes,
     ...(isNonempty(instances) ? { instances } : {}),
+    ...(omitted === 0 ? {} : { omittedInstances: omitted }),
     ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamed: unnamedSinceEpochMs.length }),
   };
 }
@@ -66,30 +93,38 @@ export function publicUnreadInstances(
 export function decodePublicUnreadInstances(value: unknown, label: string): PublicUnreadInstances {
   requireObject(value, label);
   const named = Object.hasOwn(value, "instances");
+  const omits = Object.hasOwn(value, "omittedInstances");
   const lacksNames = Object.hasOwn(value, "unnamed");
-  requireExactKeys(value, label, ["causes", ...(named ? ["instances"] : []), ...(lacksNames ? ["unnamed"] : [])]);
+  requireExactKeys(value, label, ["causes", ...(named ? ["instances"] : []), ...(omits ? ["omittedInstances"] : []), ...(lacksNames ? ["unnamed"] : [])]);
   const causes = decodeItems(readOwn(value, "causes"), `${label}.causes`, decodePublicUnreadCause);
   if (!isNonempty(causes) || !isStrictlyAscending(causes, (left, right) => compareStrings(left.cause, right.cause))) {
     throw new TypeError(`${label}.causes must be nonempty, in canonical strict ascending order`);
   }
-  if (!named && !lacksNames) return { causes };
+  if (!named && !omits && !lacksNames) return { causes };
+  const omittedInstances = omits ? requirePositiveSafeInteger(readOwn(value, "omittedInstances"), `${label}.omittedInstances`) : 0;
   const unnamed = lacksNames ? requirePositiveSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`) : 0;
   const instances = named ? decodeItems(readOwn(value, "instances"), `${label}.instances`, decodePublicUnreadInstance) : [];
-  if ((named && !isNonempty(instances)) || !isStrictlyAscending(instances, compareUnread) || !agree(causes, instances, unnamed)) {
+  if (isNonempty(instances) !== named || (omits && !named) || !isStrictlyAscending(instances, compareUnread) || !agree(causes, instances, unnamed, omittedInstances)) {
     throw new TypeError(`${label}.instances must be in canonical strict ascending order and agree with the causes`);
   }
-  return { causes, ...(isNonempty(instances) ? { instances } : {}), ...(lacksNames ? { unnamed } : {}) };
+  return { causes, ...(isNonempty(instances) ? { instances } : {}), ...(omits ? { omittedInstances } : {}), ...(lacksNames ? { unnamed } : {}) };
 }
 
-/** Whether the causes count exactly the named instances and `unnamed` unreadable ones, whose time only the cause itself tells. */
-function agree(causes: readonly PublicUnreadCause[], instances: readonly PublicUnreadInstance[], unnamed: number): boolean {
-  const unreadable = causes.find(({ cause }) => cause === UnreadCause.Unreadable);
-  if (unnamed > 0 && unreadable === undefined) return false;
-  const counted = causesOf([
-    ...instances,
-    ...Array.from({ length: Math.min(unnamed, unreadable?.processInstances ?? 0) }, () => ({ cause: UnreadCause.Unreadable, sinceEpochMs: unreadable!.sinceEpochMs })),
-  ]);
-  return JSON.stringify(counted) === JSON.stringify(causes);
+/**
+ * Whether the causes of failed readings count exactly the named instances, `unnamed` unreadable ones and `omitted` ones, of
+ * which nothing else tells the cause and the time.
+ */
+function agree(causes: readonly PublicUnreadCause[], instances: readonly PublicUnreadInstance[], unnamed: number, omitted: number): boolean {
+  const failed = causes.filter(({ cause }) => isFailedReading(cause));
+  if (failed.reduce((sum, { processInstances }) => sum + processInstances, 0) !== instances.length + unnamed + omitted) return false;
+  if (unnamed > 0 && !failed.some(({ cause }) => cause === UnreadCause.Unreadable)) return false;
+  if (!instances.every((instance) => failed.some(({ cause }) => cause === instance.cause))) return false;
+  return failed.every(({ cause, processInstances, sinceEpochMs }) => {
+    const times = instances.filter((instance) => instance.cause === cause).map((instance) => instance.sinceEpochMs);
+    const known = times.length + (cause === UnreadCause.Unreadable ? unnamed : 0);
+    const first = Math.min(...times);
+    return known <= processInstances && first >= sinceEpochMs && (first === sinceEpochMs || times.length < processInstances);
+  });
 }
 
 export function decodeUnreadCause(value: unknown, label: string): UnreadCause {

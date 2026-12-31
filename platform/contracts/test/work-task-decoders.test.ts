@@ -91,6 +91,19 @@ test("decodes a complete Work snapshot in the order the server gives, with each 
   );
 });
 
+test("a task names the business keys that are known, and that of the original process only where it is another", () => {
+  const key = { processId: "Order", businessKey: "4711" };
+  const named = (businessKeys: unknown, processInstanceId = "called-1") =>
+    ({ tasks: [{ ...workTask, task: { ...workTask.task, id: { ...workTask.task.id, processInstanceId } }, businessKeys }] });
+  const own = workTask.hostingInstance.processInstanceId;
+  for (const input of [named({ thisProcess: key, originalProcess: key }), named({ originalProcess: key }), named({ thisProcess: key }), named({ thisProcess: key }, own)]) {
+    assert.deepEqual(decodeWorkTaskSnapshot(input), input);
+  }
+  for (const wrong of [named({}), named({ originalProcess: key }, own), named({ thisProcess: { ...key, businessKey: "" } }), named({ thisProcess: { businessKey: "4711" } }), named({ caller: key }), named(null)]) {
+    assert.throws(() => decodeWorkTaskSnapshot(wrong), TypeError);
+  }
+});
+
 test("a snapshot tells tasks it cannot present by step and fixed reason alone, in canonical order", () => {
   const notice = (elementId: string, reason: string) => ({
     hostingInstance: workTask.hostingInstance, entry: { processInstanceId: "process-child", elementId, reason },

@@ -110,6 +110,7 @@ import {
   PostgresqlWorkSnapshotReader,
   PostgresqlWorkSnapshotService,
   PostgresqlWorkTaskLookup,
+  TaskBusinessKeys,
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
@@ -180,6 +181,12 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   /** How long a request may wait for its answer (`defaultAnswerLimitMs`). */
   answerLimitMs?: number;
 }>;
+
+/**
+ * How long one reading of the open tasks or incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
+ * tasks takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good.
+ */
+const listReadingSharedForMs = 2_000;
 
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
 export async function createSharedPlatformServer(
@@ -352,6 +359,7 @@ function composeSharedPlatformServer(
     maxAgeMs: projectionMaxAgeMs,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
     shownEntries: currentListSizes.shownEntries,
+    sharedForMs: listReadingSharedForMs,
     reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
@@ -387,6 +395,7 @@ function composeSharedPlatformServer(
     reader: new PostgresqlWorkSnapshotReader({
       runtime: database,
       maxAgeMs: projectionMaxAgeMs,
+      sharedForMs: listReadingSharedForMs,
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     }),
     shownTasks: config.maxWorkTasks,
@@ -456,6 +465,7 @@ function composeSharedPlatformServer(
     messageStartService,
     correlatedMessageService,
     processInstances,
+    processRepository,
     incidentSnapshot,
     incidentAggregation,
     incidentMutations,
@@ -499,6 +509,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   messageStartService: MessageStartPublicationService;
   correlatedMessageService: DefinitionCorrelatedMessageService;
   processInstances: ProcessInstanceSearchService;
+  processRepository: PostgresqlProcessInstanceRepository;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
   incidentAggregation: PostgresqlIncidentMutationAggregation;
   incidentMutations: IncidentMutationService;
@@ -642,9 +653,16 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     outbox: backgroundAuditDelivery,
     audit: new AuditSearchService(workAuditRepository),
   });
+  const taskKeys = new TaskBusinessKeys({
+    reader: dependencies.processRepository,
+    reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
+  });
   const workRoutes = new WorkHttpRoutes({
     tasks: {
-      listTasks: () => dependencies.workSnapshot.listTasks(),
+      listTasks: async () => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks();
+        return { value: await taskKeys.addTo(value), freshness };
+      },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>
         dependencies.workMutations.claimTask(taskId, request),

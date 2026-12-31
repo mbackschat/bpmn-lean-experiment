@@ -1,6 +1,7 @@
 import { decodePublicHeldStepId } from "@bpmn-lean/platform-contracts";
 import type { PublicIncident } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { laterActionsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -12,7 +13,7 @@ import type { SnapshotIncidentRow } from "./postgresql-incident-snapshot-reader.
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
 
-/** `subject` is `null` where the stored incident does not offer the action asked for, and `observedAtEpochMs` where the reading is older than permitted. */
+/** `subject` is `null` where the stored incident does not offer the action asked for, and `observedAtEpochMs` where the reading is older than permitted or than an action on the instance. */
 export type StoredIncidentSubject = Readonly<{
   registration: OperateProcessRegistration;
   subject: PublishedSubject | null;
@@ -62,9 +63,9 @@ export class PostgresqlIncidentLookup {
 
   /**
    * Whether the newest complete generation proves that no open instance has the entry: it is within the permitted age, holds
-   * a reading of every instance that is open now, and none of them has it. One statement, so that no newer generation can
-   * bring the entry between the two questions. It looks at every open instance, so only an absent entry of an unregistered
-   * instance is worth it.
+   * a reading of every instance that is open now, none of them has it, and no registration is lost, except such as
+   * somebody has dealt with. One statement, so that no newer generation can bring the entry between the two questions. It
+   * looks at every open instance, so only an absent entry of an unregistered instance is worth it.
    */
   async isKnownAbsent(interaction: PublishedInteraction): Promise<boolean> {
     const { rows } = await this.#runtime.query({
@@ -148,7 +149,9 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
     process.process_locator,
     process.observation,
     item.observed_at,
-    clock_timestamp() - item.observed_at <= ($1::bigint * interval '1 millisecond') AS fresh,
+    clock_timestamp() - item.observed_at <= ($1::bigint * interval '1 millisecond') AND NOT EXISTS (
+      SELECT 1 FROM (${laterActionsSql(heldStepEntries.table, "matching.generation")}) AS later WHERE later.process_instance_id = matching.hosting_id
+    ) AS fresh,
     matching.incident_process_instance_id,
     matching.incident_element_id,
     matching.incident_activation,
@@ -173,6 +176,8 @@ const knownAbsentSql = ({ table, named }: StoredEntries) => `
       -- A generation that asked for nobody holds ended instances only, which stay ended; one that came since has no item.
       ELSE true
     END
+    -- An instance whose registration is gone may have it.
+    AND (SELECT operate_records FROM bpmn_platform.lost_instance_records) = 0
     AND NOT EXISTS (
       SELECT 1
       FROM bpmn_platform.operate_process_instances AS process

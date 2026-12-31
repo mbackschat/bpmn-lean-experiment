@@ -109,7 +109,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1600, height: 900
       const tasks = page.getByRole("region", { name: "Tasks" });
       const structuredRow = taskRow(tasks, "Review exception");
       await expect(structuredRow).toHaveCount(1);
-      await expect(structuredRow).toContainText("80");
+      await expect(structuredRow.getByRole("cell").filter({ hasText: /^80$/ })).toHaveCount(1);
 
       if (action === "Approve") {
         const rows = await tasks.getByRole("table", { name: "Current tasks" })

@@ -24,6 +24,7 @@ import type {
   WorkReleaseTransitionResult,
   WorkTaskReference,
 } from "./work-contracts.js";
+import { removeFinishedTask } from "./postgresql-finished-tasks.js";
 import {
   applyPostgresqlWorkAuditAcknowledgement,
 } from "./postgresql-work-audit-recovery-storage.js";
@@ -474,6 +475,7 @@ export class PostgresqlWorkRepository {
           await writeClaim(session, binding.task, claim.claimGeneration + 1, null);
         }
       }
+      if (result.state === "committed") await removeFinishedTask(session, binding.task);
       if (result.state === "rejected" && result.engineResult.kind === "processClosed") {
         const changed = await session.query({
           text: `

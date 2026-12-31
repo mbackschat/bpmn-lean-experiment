@@ -101,6 +101,22 @@ test("starts an exact definition version and returns only the public instance id
   assert.deepEqual(fixture.initialVariableCalls, [command.initialVariables]);
 });
 
+test("a start takes a business key of up to 255 characters, and refuses an empty or longer one with a sentence before the engine is asked", async () => {
+  for (const businessKey of ["7", "K".repeat(255)]) {
+    assert.equal((await createFixture(StartBehavior.Started).routes.handle(startRequest({ initialVariables: [], businessKey })))?.status, 201);
+  }
+  for (const businessKey of ["", "K".repeat(256)]) {
+    const fixture = createFixture(StartBehavior.Started);
+    const response = await fixture.routes.handle(startRequest({ initialVariables: [], businessKey }));
+    assert.equal(response?.status, 422);
+    assert.deepEqual(await responseJson(response), { error: {
+      code: PublicApiErrorCode.InvalidRequest,
+      message: "The business key must have 1 to 255 characters. Leave it out for an instance without one.",
+    } });
+    assert.equal(fixture.startCalls, 0);
+  }
+});
+
 test("maps pre-start rejection to 422 with the exact definition and opaque failure", async () => {
   const fixture = createFixture(StartBehavior.Rejected);
 

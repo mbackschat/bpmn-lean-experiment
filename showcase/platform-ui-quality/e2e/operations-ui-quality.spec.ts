@@ -109,6 +109,14 @@ test("a new instance is told in a line that goes by itself once its incident is 
   await expect(page.locator('[data-ui="incident-collection"]')).toContainText(operationsFixtureLabels.element);
 });
 
+test("an incident list with old readings is read again until they are renewed @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.AgedForNow });
+  const line = page.locator('[data-ui="aged-readings"]');
+  await expect(line).toContainText("Nothing has been read from the engine since");
+  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('[data-ui="incident-collection"]').getByRole("button", { name: /^View incident/u })).toHaveCount(2);
+});
+
 test("incident collection and full-width detail remain contained and focus-safe @responsive", async ({ page }) => {
   await openIncidents(page);
   const workspace = page.locator('[data-ui="operations-workspace"]');

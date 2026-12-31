@@ -109,3 +109,10 @@ test("says that every step number is incomplete while instances add no steps", (
   assert.equal(missingStepsText({ ...snapshot, population: { ...snapshot.population, processInstances: 1, withGap: 1 } }),
     "There are no numbers: the platform could not count the steps of the only Process instance in full.");
 });
+
+test("says that the step numbers may be wrong by the instances whose records are lost", () => {
+  const text = (lostRecords: number, withoutSteps = 0) => missingStepsText({ ...snapshot, population: { ...snapshot.population, withoutSteps, lostRecords } });
+  assert.equal(text(2), "The platform lost its records of 2 Process instances of any version. The numbers may leave them out, or count them twice where they are recorded again.");
+  assert.match(text(1)!, /records of 1 Process instance of any version\./u);
+  assert.match(text(2, 1)!, /^Every number below is incomplete: .* before the end\. The platform lost its records of 2/u);
+});

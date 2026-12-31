@@ -1,4 +1,5 @@
 /** The incident and the Work list over one database, as the Workers build them and the servers read them. */
+import { publicUnreadInstances } from "@bpmn-lean/platform-contracts";
 import {
   incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
@@ -24,15 +25,15 @@ const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 /**
  * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
- * ones named `silent…`.
+ * ones named `silent…`, and with a held step for those named `held…`.
  */
-function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository) {
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
   const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
   const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime, maxIncidentsPerProcess: 10,
     gateway: {
       observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-        status: "observed", incidents: [failedEffect(id)], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+        status: "observed", incidents: [failedEffect(id)], heldSteps: id.startsWith("held") ? [heldStep(id)] : [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
       },
     },
   });
@@ -47,8 +48,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       },
     },
   });
-  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => undefined });
-  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined });
+  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => undefined, ...sharing });
+  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined, ...sharing });
   return [{
     name: "incidents", tables: incidentSnapshotTables, registrations: "bpmn_platform.operate_process_instances",
     list: async (refreshAfterMs = maxAgeMs) => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, refreshAfterMs),
@@ -57,7 +58,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.instances ?? [], aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0, held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -67,7 +68,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), unread: value.unread, aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }
@@ -87,7 +88,7 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     }
   };
 
-  const lists = () => listsOver(runtime, operate, work);
+  const lists = (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing);
 
   /** Asks every candidate once, in a new round when the last one is older than `refreshAfterMs`. */
   async function turn({ list, prepare }: SnapshotList, refreshAfterMs = maxAgeMs): Promise<void> {
@@ -112,7 +113,15 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
   return { start, lists, turn, round, rounds };
 }
 
-function failedEffect(processInstanceId: string) {
+export function heldStep(processInstanceId: string) {
+  return {
+    id: { life: "life", number: 1, occurrence: { processInstanceId, elementId: "Ship", activation: 1 } },
+    heldAt: "2026-12-28T00:00:00.000Z", reason: "answerRefused", received: "answer",
+  } as const;
+}
+
+/** The incident that the engine tells of every instance. */
+export function failedEffect(processInstanceId: string) {
   const effectId = { processInstanceId, elementId: "Pay", activation: 1 } as const;
   const incidentId = { effectId, generation: 1 } as const;
   return {

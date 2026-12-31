@@ -76,6 +76,16 @@ test("decodes exact available, empty-population, and unavailable metric results"
   });
 });
 
+test("tells of lost records only where there are some", () => {
+  const decode = (lostRecords: unknown) => {
+    const available = availableMetrics();
+    return decodeFlowNodeMetricsResult({ ...available, snapshot: { ...available.snapshot, population: { ...available.snapshot.population, lostRecords } } }, definition);
+  };
+  const decoded = decode(2);
+  assert.equal(decoded.kind === "available" ? decoded.snapshot.population.lostRecords : null, 2);
+  for (const lostRecords of [0, -1, undefined, null, "1"]) assert.throws(() => decode(lostRecords), TypeError);
+});
+
 test("counts the open steps of stopped instances apart, and never without such an instance", () => {
   const available = availableMetrics();
   const counting = (stopped: object, steps: number, withoutSteps = 0) => {

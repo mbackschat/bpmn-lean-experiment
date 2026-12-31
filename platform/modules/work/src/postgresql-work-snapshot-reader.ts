@@ -4,7 +4,11 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
+import { decodeLaterActions, endsInstance, laterActionsByInstanceSql, laterActionsSql, onlyCompletesTasks } from "@bpmn-lean/platform-recovery-runtime";
+import type { LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
+import { auditHeadSql, finishedSinceSql, finishedTask } from "./postgresql-finished-tasks.js";
 import {
   decodePostgresqlClaim,
   decodePostgresqlRegistration,
@@ -31,6 +35,8 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
   maxAgeMs: number;
   /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on. */
   reportUnread(failure: DiagnosedFailure): void;
+  /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
+  sharedForMs?: number;
 }>;
 
 /**
@@ -40,33 +46,57 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
  * What is open is decided by the registrations as this statement sees them, not as the generation found them: an instance
  * that ended since is not delivered. Every other one is either read or told as missing, never left out unnoticed: one that
  * the generation has not come to as not read yet, and one whose stored rows are damaged as unreadable, whose damage takes
- * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Only where rows
- * themselves are gone, so that nobody could say what is missing, there is no list.
+ * no other from the list. Closed is final, so an open registration whose item says closed is such damage. Registrations that
+ * are gone are counted, since the population head says how many there were. Only where rows of the generation itself are
+ * gone there is no list until the next one is complete.
+ *
+ * An action that the engine committed after an instance was read makes that reading out of date (`laterActionsSql`). What was read
+ * stays in the list, except after a Cancel, which leaves nothing open; and the instance is told as well, since it can have more by now.
+ *
+ * Checking what is stored takes the server's one thread long where much is open, so looks can share a reading. Whoever gets
+ * one that began earlier gets it with the claims of now and without what has ended or was completed since, by a statement of
+ * their own that brings only these: what somebody just claimed, gave up or completed is right at the next look, at whichever server.
+ * What is shared is the same for everybody. Who may see what of it is decided after it, for each look.
  */
 export class PostgresqlWorkSnapshotReader {
   readonly #options: PostgresqlWorkSnapshotReaderOptions;
   /** The instances whose damage has been reported and lasts, by their place in the population. */
   #reported: ReadonlySet<string> = new Set();
+  readonly #shared: SharedReading<DecodedRead> | null;
 
   constructor(options: PostgresqlWorkSnapshotReaderOptions) {
     requireMaximumAge(options.maxAgeMs);
     this.#options = options;
+    this.#shared = options.sharedForMs === undefined ? null : new SharedReading(async () => await this.#readAll(), options.sharedForMs);
   }
 
   async read(): Promise<ProjectionRead<SystemWorkSnapshot>> {
+    if (this.#shared === null) return withLaterActions(await this.#readAll());
+    const { value, isEarlier } = await this.#shared.look();
+    if (!isEarlier) return withLaterActions(value);
+    const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.auditHead] });
+    return withLaterActions(withChanges(value, rows) ?? await this.#shared.renew());
+  }
+
+  async #readAll(): Promise<DecodedRead> {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
     });
     try {
-      const { read, damaged } = decodeRead(result.rows, this.#options.maxAgeMs);
-      for (const [key, failure] of damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
-      this.#reported = new Set(damaged.keys());
-      return read;
+      const decoded = decodeRead(result.rows, this.#options.maxAgeMs);
+      for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
+      this.#reported = new Set(decoded.damaged.keys());
+      return decoded;
     } catch (error: unknown) {
       throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
     }
   }
 }
+
+const itemsTable = "bpmn_platform.work_snapshot_generation_items";
+const servedGenerationSql = `(
+  SELECT COALESCE(completed_generation, building_generation) FROM bpmn_platform.work_snapshot_control WHERE singleton = true
+)`;
 
 const workSnapshotReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -88,16 +118,19 @@ const workSnapshotReadSql = `
   not_read_yet AS MATERIALIZED (
     SELECT process.population_ordinal, process.process_instance_id
     FROM bpmn_platform.work_snapshot_control AS control
-    JOIN bpmn_platform.work_snapshot_generations AS generation
-      ON generation.generation = COALESCE(control.completed_generation, control.building_generation)
     JOIN bpmn_platform.work_processes AS process
-      ON process.population_ordinal > generation.materialized_through
+      ON process.observation IN ('active', 'indeterminate')
     WHERE control.singleton = true
-      AND process.observation <> 'closed'
+      AND NOT EXISTS (
+        SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS covering
+        WHERE covering.generation = COALESCE(control.completed_generation, control.building_generation)
+          AND covering.population_ordinal = process.population_ordinal
+      )
   ),
   context AS MATERIALIZED (
     SELECT
       clock.now_epoch_ms,
+      ${auditHeadSql} AS audit_head,
       control.population_head,
       generation.generation AS served_generation,
       generation.target_population_head,
@@ -105,14 +138,7 @@ const workSnapshotReadSql = `
       (SELECT count(*) FROM open_items) AS open_item_count,
       (SELECT count(*) FROM not_read_yet) AS not_read_yet_count,
       (SELECT count(*) FROM bpmn_platform.work_processes) AS registration_count,
-      (SELECT count(*) FROM bpmn_platform.work_processes AS process
-        WHERE process.observation IN ('active', 'indeterminate')
-          AND process.population_ordinal <= generation.materialized_through AND NOT EXISTS (
-          SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS covering
-          WHERE covering.generation = generation.generation
-            AND covering.population_ordinal = process.population_ordinal
-            AND covering.process_instance_id = process.process_instance_id
-        )) AS uncovered_count,
+      (SELECT work_records FROM bpmn_platform.lost_instance_records) AS lost_records,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
         JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
         WHERE counted.generation = generation.generation) AS task_count,
@@ -161,6 +187,7 @@ const workSnapshotReadSql = `
     item.unsupported_tasks_json,
     item.unread_cause,
     item.unread_since_at,
+    later.later_actions,
     process.process_instance_id,
     process.public_instance_json,
     process.work_locator,
@@ -180,6 +207,8 @@ const workSnapshotReadSql = `
   LEFT JOIN bpmn_platform.work_snapshot_generation_items AS item
     ON item.generation = context.served_generation
       AND item.population_ordinal = told.population_ordinal
+  LEFT JOIN (${laterActionsByInstanceSql(itemsTable, servedGenerationSql)}) AS later
+    ON later.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.work_processes AS process
     ON process.process_instance_id = told.process_instance_id
   LEFT JOIN bpmn_platform.work_snapshot_tasks AS task
@@ -198,18 +227,160 @@ const workSnapshotReadSql = `
     task.activation ASC
 `;
 
-type DecodedRead = Readonly<{ read: ProjectionRead<SystemWorkSnapshot>; damaged: ReadonlyMap<string, DiagnosedFailure> }>;
+/**
+ * What can have changed in a reading without a new generation: which of its instances have ended, who has claimed a
+ * task, which were completed after it began, and what was done with an instance after that was read.
+ * There is a row without an instance where nothing did.
+ */
+const changesSql = `
+  WITH served AS MATERIALIZED (
+    SELECT COALESCE(completed_generation, building_generation) AS generation
+    FROM bpmn_platform.work_snapshot_control
+    WHERE singleton = true
+  )
+  SELECT served.generation AS served_generation, changed.*
+  FROM served
+  LEFT JOIN LATERAL (
+    SELECT item.process_instance_id, NULL::bytea AS task_process_instance_id, NULL::bytea AS element_id, NULL::bigint AS activation,
+      NULL::bigint AS claim_generation, NULL::bytea AS actor_id, NULL::text AS event_json, NULL::text AS action_kind
+    FROM bpmn_platform.work_snapshot_generation_items AS item
+    JOIN bpmn_platform.work_processes AS process
+      ON process.process_instance_id = item.process_instance_id AND process.observation = 'closed'
+    WHERE item.generation = served.generation
+    UNION ALL
+    SELECT task.process_instance_id, task.task_process_instance_id, task.element_id, task.activation,
+      claim.claim_generation, claim.actor_id, NULL, NULL
+    FROM bpmn_platform.work_snapshot_tasks AS task
+    JOIN bpmn_platform.work_claims AS claim
+      ON claim.hosting_process_instance_id = task.process_instance_id
+        AND claim.task_process_instance_id = task.task_process_instance_id
+        AND claim.element_id = task.element_id
+        AND claim.activation = task.activation
+    WHERE task.generation = served.generation
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL, NULL, finished.event_json, NULL
+    FROM (${finishedSinceSql("$1")}) AS finished
+    UNION ALL
+    SELECT later.process_instance_id, NULL, NULL, NULL, NULL, NULL, NULL, later.action_kind
+    FROM (${laterActionsSql(itemsTable, servedGenerationSql)}) AS later
+  ) AS changed ON true
+`;
+
+type ChangeRow = PostgresqlRow & Readonly<{
+  served_generation: unknown;
+  process_instance_id: unknown;
+  task_process_instance_id: unknown;
+  element_id: unknown;
+  activation: unknown;
+  claim_generation: unknown;
+  actor_id: unknown;
+  event_json: unknown;
+  action_kind: unknown;
+}>;
+
+/**
+ * The reading with the claims of `rows` and without what ended or was completed, or `null` where only a new reading can tell: they are of
+ * another generation, or a claim was damaged since, which a reading tells of its instance.
+ */
+function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedRead | null {
+  const { read, generation } = earlier;
+  if (String(rows[0]?.served_generation) !== generation) return null;
+  const { value } = read;
+  const later = new Map<string, LaterAction[]>();
+  const ended = new Set<string>();
+  const finished = new Set<string>();
+  const claims = new Map<string, SystemWorkTask["claim"]>();
+  for (const row of rows) {
+    if (row.event_json !== null) {
+      const task = finishedTask(row.event_json);
+      if (task !== null) finished.add(claimKey(task.hostingProcessInstanceId, task.taskId));
+      continue;
+    }
+    if (row.process_instance_id === null) continue;
+    // A damaged identity is that of no instance read, and must not take the list from anybody.
+    const hosting = Buffer.from(row.process_instance_id as Uint8Array).toString("utf8");
+    if (row.action_kind !== null) {
+      later.set(hosting, [...later.get(hosting) ?? [], { kind: String(row.action_kind), event: null }]);
+      continue;
+    }
+    if (row.claim_generation === null) {
+      ended.add(hosting);
+      continue;
+    }
+    try {
+      claims.set(claimKey(hosting, {
+        processInstanceId: decodePostgresqlWorkText(row.task_process_instance_id, "claimed task process_instance_id"),
+        elementId: decodePostgresqlWorkText(row.element_id, "claimed task element_id"),
+        activation: positive(row.activation, "claimed task activation"),
+      }), decodePostgresqlClaim(row));
+    } catch {
+      // A reading that knows of the damage has no task of the instance. Reading again for each look would help nobody.
+      if (value.tasks.some(({ registration }) => registration.instance.processInstanceId === hosting)) return null;
+    }
+  }
+  const isOpen = (instance: PublicUnreadInstance["hostingInstance"]) => !ended.has(instance.processInstanceId);
+  return {
+    ...earlier,
+    instances: new Map([...earlier.instances].filter(([, { hostingInstance }]) => isOpen(hostingInstance)).map(([id, instance]) => [id, { ...instance, later: later.get(id) ?? [] }])),
+    read: {
+      ...read,
+      value: {
+        ...value,
+        tasks: value.tasks.flatMap((item) => {
+          const key = claimKey(item.registration.instance.processInstanceId, item.task.id);
+          return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, claim: claims.get(key) ?? unclaimed }] : [];
+        }),
+        unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
+        unread: value.unread.filter(({ hostingInstance }) => isOpen(hostingInstance)),
+      },
+    },
+  };
+}
+
+/** The list of the reading: with the instances whose reading is out of date, and without the tasks of those that somebody cancelled. */
+function withLaterActions({ read, instances }: DecodedRead): ProjectionRead<SystemWorkSnapshot> {
+  const changed = [...instances.values()].filter(({ later }) => later.length > 0);
+  if (changed.length === 0) return read;
+  const { value } = read;
+  const over = new Set(changed.filter(({ later }) => endsInstance(later)).map(({ hostingInstance }) => hostingInstance.processInstanceId));
+  const isOpen = ({ processInstanceId }: PublicUnreadInstance["hostingInstance"]) => !over.has(processInstanceId);
+  return {
+    ...read,
+    value: {
+      ...value,
+      tasks: value.tasks.filter(({ registration }) => isOpen(registration.instance)),
+      unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
+      unread: [...value.unread, ...changed.map(({ hostingInstance, readEpochMs, later }) =>
+        ({ hostingInstance, cause: onlyCompletesTasks(later) ? UnreadCause.TaskCompleted : UnreadCause.NotReadYet, sinceEpochMs: readEpochMs }))],
+    },
+  };
+}
+
+function claimKey(hostingProcessInstanceId: string, { processInstanceId, elementId, activation }: SystemWorkTask["task"]["id"]): string {
+  return JSON.stringify([hostingProcessInstanceId, processInstanceId, elementId, activation]);
+}
+
+const unclaimed: SystemWorkTask["claim"] = { claimGeneration: 0, claim: null };
+
+type DecodedRead = Readonly<{
+  generation: string;
+  auditHead: number;
+  read: ProjectionRead<SystemWorkSnapshot>;
+  /** The open instances that were read, by their id. */
+  instances: ReadonlyMap<string, ReadingOfInstance>;
+  damaged: ReadonlyMap<string, DiagnosedFailure>;
+}>;
+
+type ReadingOfInstance = Readonly<{ hostingInstance: PublicUnreadInstance["hostingInstance"]; readEpochMs: number; later: readonly LaterAction[] }>;
 
 function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
   const first = rows[0];
   // Before recovery has begun a first generation there is nothing to tell of any instance. That is no failure to report.
   if (first === undefined || first.served_generation === null) throw new WorkSnapshotUnavailableError();
   const populationHead = safeCount(first.population_head, "population head");
-  if (first.sound !== true ||
-      safeCount(first.registration_count, "registration count") !== populationHead ||
-      safeCount(first.uncovered_count, "uncovered count") !== 0) {
-    throw new TypeError("snapshot generation lacks rows");
-  }
+  if (first.sound !== true) throw new TypeError("snapshot generation lacks rows");
+  if (safeCount(first.registration_count, "registration count") > populationHead) throw new TypeError("more instances are registered than the population head says");
+  const lostRecords = safeCount(first.lost_records, "lost records");
   const nowEpochMs = safeCount(first.now_epoch_ms, "statement clock");
   const observedAfterEpochMs = Math.min(nowEpochMs, first.observed_after_at !== null
     ? epochMs(first.observed_after_at, "observed after")
@@ -236,8 +407,10 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
   const unsupportedTasks: PublicUnsupportedTask[] = [];
   const unread: PublicUnreadInstance[] = [];
   const unnamedSinceEpochMs: number[] = [];
-  const readings: number[] = [];
+  const read = new Map<string, ReadingOfInstance>();
   const damaged = new Map<string, DiagnosedFailure>();
+  // Reported again when more are lost.
+  if (lostRecords > 0) damaged.set(`lost ${String(lostRecords)}`, new DiagnosedFailure(FailureDiagnosis.RecordsLost));
   for (const [ordinal, [row, ...others]] of instances) {
     try {
       const instance = decodeInstance([row!, ...others], ordinal, nowEpochMs, observedAfterEpochMs);
@@ -247,7 +420,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
       }
       tasks.push(...instance.tasks);
       unsupportedTasks.push(...instance.unsupportedTasks);
-      readings.push(instance.readEpochMs);
+      read.set(instance.hostingInstance.processInstanceId, instance);
     } catch (cause: unknown) {
       const hostingInstance = damagedInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
@@ -258,18 +431,22 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
       }));
     }
   }
-  const aged = publicAgedReadings(readings, {
+  const aged = publicAgedReadings([...read.values()].map(({ readEpochMs }) => readEpochMs), {
     openInstances,
     lastReadingEpochMs: first.last_reading_at === null ? observedAfterEpochMs : epochMs(first.last_reading_at, "last reading"),
     nowEpochMs, maxAgeMs,
   });
   return {
+    generation: String(first.served_generation),
+    auditHead: safeCount(first.audit_head, "audit head"),
+    instances: read,
     read: {
-      value: structuredClone({
+      value: {
         tasks, unsupportedTasks, unread,
         ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }),
+        ...(lostRecords === 0 ? {} : { lostRecords }),
         ...(aged === null ? {} : { aged }),
-      }),
+      },
       freshness: { observedAfterEpochMs, maxAgeMs },
     },
     damaged,
@@ -278,7 +455,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
 
 type DecodedInstance =
   | Readonly<{ unread: PublicUnreadInstance }>
-  | Readonly<{ readEpochMs: number; tasks: readonly SystemWorkTask[]; unsupportedTasks: readonly PublicUnsupportedTask[] }>;
+  | ReadingOfInstance & Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: readonly PublicUnsupportedTask[] }>;
 
 /** One open instance from its rows, one for each task or a single one. Throws where they contradict each other. */
 function decodeInstance(
@@ -324,7 +501,9 @@ function decodeInstance(
     throw new TypeError("snapshot task identity is duplicated");
   }
   return {
+    hostingInstance: current.instance,
     readEpochMs,
+    later: decodeLaterActions(row.later_actions),
     tasks,
     unsupportedTasks: decodeStoredUnsupportedTasks(row.unsupported_tasks_json).map((entry) => ({ hostingInstance: current.instance, entry })),
   };
@@ -381,7 +560,7 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
     throw new TypeError("snapshot priority disagrees with structured task");
   }
   const claim = row.claim_generation === null
-    ? { claimGeneration: 0, claim: null }
+    ? unclaimed
     : decodePostgresqlClaim(row);
   return { registration, task, claim, structuredTask };
 }
@@ -429,7 +608,8 @@ type SnapshotReadRow = SnapshotTaskRow & Readonly<{
   open_item_count: unknown;
   not_read_yet_count: unknown;
   registration_count: unknown;
-  uncovered_count: unknown;
+  lost_records: unknown;
+  audit_head: unknown;
   task_count: unknown;
   observed_after_at: unknown;
   last_reading_at: unknown;
@@ -446,6 +626,7 @@ type SnapshotReadRow = SnapshotTaskRow & Readonly<{
   unsupported_tasks_json: unknown;
   unread_cause: unknown;
   unread_since_at: unknown;
+  later_actions: unknown;
   process_instance_id: unknown;
   public_instance_json: unknown;
   work_locator: unknown;

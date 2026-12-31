@@ -18,14 +18,14 @@ const tellOperations = (startId: string): string =>
 
 /** No new start is advised after an open outcome, since Operations lists confirmed starts only. */
 const repeatOpenStart = (startId: string): string =>
-  `Wait a little, then start again here with the same version and values: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance, until it is reloaded; after that, a start is a new one and may give a second instance. If this answer stays, give ${tellOperations(startId)}`;
+  `Wait a little, then start again here with the same version, business key and values: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance, until it is reloaded; after that, a start is a new one and may give a second instance. If this answer stays, give ${tellOperations(startId)}`;
 
 export const repeatStartHere = (startId: string): string =>
   `The instance may exist already or still start, also where Operations does not list it. ${repeatOpenStart(startId)}`;
 
 /** The engine has such a start for certain and keeps trying by itself. */
 export const keepFailingStart = (startId: string): string =>
-  `Do not start it anew, also not after the page was reloaded: once the engine goes on, a second instance would run beside this one. Until the page is reloaded, starting again here with the same version and values repeats this start: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance. Give ${tellOperations(startId)}`;
+  `Do not start it anew, also not after the page was reloaded: once the engine goes on, a second instance would run beside this one. Until the page is reloaded, starting again here with the same version, business key and values repeats this start: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance. Give ${tellOperations(startId)}`;
 
 /** How often the page repeats a start by itself whose outcome the server does not know yet. */
 export const undecidedStartRepeats = 3;
@@ -43,14 +43,14 @@ const adviceAfter = (startId: string) => (cause: unknown): string =>
 const isUndecided = (cause: unknown): boolean => cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.StartUndecided;
 
 /**
- * The starts of one page. A start of one version with one set of values keeps its identity until the server answers with its
+ * The starts of one page. A start of one version with one business key and one set of values keeps its identity until the server answers with its
  * instance, whatever else is started meanwhile, so sending it again repeats it. One that was rejected stored nothing, and
  * its identity serves on.
  */
 export class DefinitionStartAttempts {
   readonly #createStartId: () => string;
   readonly #wait: (seconds: number) => Promise<void>;
-  /** The identity of each start without an instance, by version and values, the one sent last at the end. */
+  /** The identity of each start without an instance, by version and command, the one sent last at the end. */
   readonly #open = new Map<string, string>();
 
   constructor(

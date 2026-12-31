@@ -4,8 +4,10 @@ import type {
   PostgresqlRow,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { actionHeadsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { BoundHumanTaskDefinitionV1 } from "./human-task-catalog-reader.js";
+import { wasFinishedSince } from "./postgresql-finished-tasks.js";
 import {
   completeWorkSnapshotGenerationIfReady,
   PostgresqlWorkSnapshotStoredValueError,
@@ -31,6 +33,8 @@ export type PreparedWorkSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: WorkProcessRegistration;
   currentRegistration: WorkProcessRegistration;
+  /** The numbers of the newest audit events of both modules before the engine was asked. */
+  actionHeads: Readonly<{ work: number; operate: number }>;
 }>;
 
 export type PreparedWorkSnapshotTask = Readonly<{
@@ -56,7 +60,8 @@ export type WorkSnapshotObservationKind =
 
 /**
  * Reads the item of an instance the present generation still asks, and its current registration, without holding a lock.
- * The present generation is the one being built, or else the complete one. `null` when another worker settled the item.
+ * The present generation is the one being built, or else the complete one. `null` when another worker settled the item. One
+ * whose registration is gone is damaged and not settled: the list goes on without it, as without any it cannot read.
  */
 export async function readPreparedWorkSnapshotItem(
   session: PostgresqlSession,
@@ -77,11 +82,12 @@ export async function readPreparedWorkSnapshotItem(
         process.public_instance_json,
         process.work_locator,
         process.observation,
-        process.population_ordinal AS current_population_ordinal
+        process.population_ordinal AS current_population_ordinal,
+        ${actionHeadsSql}
       FROM bpmn_platform.work_snapshot_control AS control
       JOIN bpmn_platform.work_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
-      JOIN bpmn_platform.work_processes AS process
+      LEFT JOIN bpmn_platform.work_processes AS process
         ON process.process_instance_id = item.process_instance_id
       WHERE control.singleton = true
         AND item.process_instance_id = $1
@@ -125,6 +131,10 @@ export async function readPreparedWorkSnapshotItem(
       populationOrdinal,
       expectedRegistration,
       currentRegistration,
+      actionHeads: {
+        work: requireNonnegativeSafeInteger(numeric(row.work_action_head), "work action head"),
+        operate: requireNonnegativeSafeInteger(numeric(row.operate_action_head), "operate action head"),
+      },
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlWorkSnapshotStoredValueError) throw error;
@@ -238,6 +248,9 @@ export async function applyPreparedWorkSnapshot(
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
   const normalized = normalizePreparedTasks(tasks, current);
+  const { processInstanceId: hostingProcessInstanceId } = current.instance;
+  // The answer is from before a commit, so the instance is asked again.
+  if (await wasFinishedSince(session, prepared.actionHeads.work, normalized.map(({ task: { id } }) => ({ hostingProcessInstanceId, taskId: id })))) return;
 
   await session.query({
     text: `
@@ -292,6 +305,8 @@ export async function applyPreparedWorkSnapshot(
       UPDATE bpmn_platform.work_snapshot_generation_items
       SET state = $6,
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
+          work_action_head = CASE WHEN $3 THEN $8::bigint END,
+          operate_action_head = CASE WHEN $3 THEN $9::bigint END,
           expected_observation = $4,
           unsupported_tasks_json = $5,
           unread_cause = $7,
@@ -308,6 +323,8 @@ export async function applyPreparedWorkSnapshot(
       JSON.stringify(unsupportedTasks),
       unreadable ? "unread" : "succeeded",
       unreadable ? UnreadCause.Unreadable : null,
+      prepared.actionHeads.work,
+      prepared.actionHeads.operate,
     ],
   });
   if (settled.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();

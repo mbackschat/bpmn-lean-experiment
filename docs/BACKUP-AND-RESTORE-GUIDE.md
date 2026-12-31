@@ -114,6 +114,42 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 - **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
+## If records of instances are lost
+
+A failing disk, or rows deleted by hand, can also take the record of an instance itself. Each instance has two such records, one for the open tasks and one for the operations. Where records for the tasks are gone, the Work page says that the platform lost its record of so many instances. The Incidents page says it of both, each with its own number. The server's log has a line about it. The lists go on with all other instances. The instances themselves run on in the engine.
+
+Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is told as probably done, never as certainly done. The history of a lost instance is not available. The step metrics of every version say that they may be wrong by as many instances as lost their record for the operations.
+
+1. **Check the disk and copy the database as it is now** before anything else.
+2. **Have the instances recorded again.** Product 2 keeps the confirmed start of each instance in a table of its own and makes both records from it. The first statement below asks for that again wherever one of the two is gone, and names the instances. The recovery Workers then record and read them like new ones, and their tasks and incidents are in the lists again. An instance that has ended is recorded too, and its history is read as far as Temporal still keeps it.
+3. **Decide about the rest.** Where the start is gone as well, only [a backup from before the loss](#putting-back-product-2s-database) brings an instance back. It is for the whole database and loses what the backup lacks.
+4. **Say that the loss is dealt with.** Product 2 only knows how many records were lost and not whose, so it cannot see that they were made again. Run the second statement below when the instances of step 2 are in the lists again and you have decided about the rest. Both pages then stop telling of these records, and the server says of an entry that is not in its lists that it is gone, as before the loss. Records that are lost later are told again. If you run it too early, nobody is told of what is still missing.
+
+The step metrics can count an instance twice that had ended before the loss and is recorded again. A version whose numbers still hold instances without a record goes on saying so after step 4. The other versions stop.
+
+```sql
+UPDATE bpmn_platform.confirmed_process_instances AS started
+SET operate_pending = true, work_pending = true
+WHERE started.state = 'confirmed' AND (
+  NOT EXISTS (SELECT 1 FROM bpmn_platform.operate_process_instances AS known WHERE known.process_instance_id = started.process_instance_id)
+  OR NOT EXISTS (SELECT 1 FROM bpmn_platform.work_processes AS known WHERE known.process_instance_id = started.process_instance_id)
+)
+RETURNING convert_from(started.process_instance_id, 'UTF8');
+```
+
+This is the statement of step 4. It locks both counters first, so that no instance is registered between the count and the change:
+
+```sql
+BEGIN;
+SELECT 1 FROM bpmn_platform.operate_incident_snapshot_control FOR UPDATE;
+SELECT 1 FROM bpmn_platform.work_snapshot_control FOR UPDATE;
+UPDATE bpmn_platform.operate_incident_snapshot_control
+SET settled_losses = population_head - (SELECT count(*) FROM bpmn_platform.operate_process_instances);
+UPDATE bpmn_platform.work_snapshot_control
+SET settled_losses = population_head - (SELECT count(*) FROM bpmn_platform.work_processes);
+COMMIT;
+```
+
 ## Timer starts
 
 A version with a Timer start [begins instances by itself](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) at each date of its timer, unless the timer is held. The engine keeps the dates and makes the starts. Product 2 keeps what is wanted of each timer and shows it under Operations, Timers. So it depends on what was put back whether a timer is right afterwards.

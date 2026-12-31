@@ -12,6 +12,7 @@ export const context = {
   now_epoch_ms: "1000",
   population_head: "1",
   registration_count: "1",
+  lost_records: "0",
   registration_ordinal: "1",
   population_ordinal: "1",
   process_instance_id: Buffer.from(instance.processInstanceId),

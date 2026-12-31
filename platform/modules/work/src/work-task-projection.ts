@@ -15,6 +15,7 @@ import type {
 import type {
   ActorResolver,
   OperationsAuthorizationPolicy,
+  TaskAuthorizationDecision,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -50,15 +51,14 @@ export function projectWorkTaskSnapshot(
   shownTasks: number,
 ): WorkTaskSnapshot {
   const { id: actorId } = actors.resolveActor();
-  const isOwn = ({ claim }: PublicWorkTask) => claim?.actorId === actorId;
+  const isOwn = ({ claim }: SystemWorkTask) => claim.claim?.actorId === actorId;
   const places = new Map<string, number>();
   for (const { registration: { instance } } of system.tasks) {
     if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
   }
-  const placeOf = ({ hostingInstance }: PublicWorkTask) => places.get(hostingInstance.processInstanceId) ?? places.size;
+  const placeOf = ({ registration: { instance } }: SystemWorkTask) => places.get(instance.processInstanceId) ?? places.size;
   const tasks = system.tasks
-    .map((item) => projectVisibleSystemWorkTask(item, actors, authorization)?.publicTask)
-    .filter((task) => task !== undefined)
+    .filter((item) => isTaskVisible(decideTask(item, actors, authorization)))
     .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) ||
       priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right));
   const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
@@ -66,8 +66,9 @@ export function projectWorkTaskSnapshot(
   const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
   return {
-    tasks: tasks.slice(0, shownTasks),
+    tasks: tasks.slice(0, shownTasks).map((item) => publicWorkTask(item, isTaskClaimable(decideTask(item, actors, authorization)))),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
+    ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
     ...(unread === null ? {} : { unread: permitted ? unread : { causes: unread.causes } }),
@@ -80,29 +81,27 @@ export function projectVisibleSystemWorkTask(
   actors: ActorResolver,
   authorization: TaskAuthorizationPolicy,
 ): ActorVisibleSystemWorkTask | null {
-  const actor = actors.resolveActor();
-  const decision = authorization.decideTask(actor, {
-    candidateGroupId: item.task.metadata?.assignment.candidates[0].id ?? null,
-    claimActorId: item.claim.claim?.actorId ?? null,
-  });
-  if (!isTaskVisible(decision)) return null;
+  const decision = decideTask(item, actors, authorization);
+  return isTaskVisible(decision) ? { ...item, publicTask: publicWorkTask(item, isTaskClaimable(decision)) } : null;
+}
+
+/** The task without what is private of its instance, as a copy, since many persons share what `item` is of. */
+function publicWorkTask({ task, registration, claim, structuredTask }: SystemWorkTask, claimableByCurrentActor: boolean): PublicWorkTask {
   return {
-    ...item,
-    publicTask: {
-      task: structuredClone(item.task),
-      hostingInstance: structuredClone(item.registration.instance),
-      claimGeneration: item.claim.claimGeneration,
-      claim: structuredClone(item.claim.claim),
-      claimableByCurrentActor: isTaskClaimable(decision),
-      ...(item.structuredTask === null
-        ? {}
-        : {
-            catalogPresentation: {
-              worklistPriority: item.structuredTask.taskDefinition.worklistPriority,
-            },
-          }),
-    },
+    task: structuredClone(task),
+    hostingInstance: structuredClone(registration.instance),
+    claimGeneration: claim.claimGeneration,
+    claim: structuredClone(claim.claim),
+    claimableByCurrentActor,
+    ...(structuredTask === null ? {} : { catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } }),
   };
+}
+
+function decideTask({ task, claim }: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): TaskAuthorizationDecision {
+  return authorization.decideTask(actors.resolveActor(), {
+    candidateGroupId: task.metadata?.assignment.candidates[0].id ?? null,
+    claimActorId: claim.claim?.actorId ?? null,
+  });
 }
 
 function compareUnicodeScalarStrings(left: string, right: string): number {
@@ -223,12 +222,12 @@ export function decodeStoredStructuredTask(
   };
 }
 
-function priorityOf({ catalogPresentation }: PublicWorkTask): number {
-  return catalogPresentation?.worklistPriority ?? 50;
+function priorityOf({ structuredTask }: SystemWorkTask): number {
+  return structuredTask?.taskDefinition.worklistPriority ?? 50;
 }
 
 /** The later of two tasks of one element comes behind the earlier one. */
-function compareWithinInstance(left: PublicWorkTask, right: PublicWorkTask): number {
+function compareWithinInstance(left: SystemWorkTask, right: SystemWorkTask): number {
   return compareUnicodeScalarStrings(left.task.id.processInstanceId, right.task.id.processInstanceId) ||
     compareUnicodeScalarStrings(left.task.id.elementId, right.task.id.elementId) ||
     left.task.id.activation - right.task.id.activation;

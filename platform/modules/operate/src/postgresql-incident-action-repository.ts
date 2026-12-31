@@ -38,6 +38,7 @@ import {
   snapshotAuditEvent,
   subjectColumns,
 } from "./incident-values.js";
+import { finishedIncidentOf, lockHostOfFinishedIncident, removeFinishedIncident } from "./postgresql-finished-incidents.js";
 import {
   applyPostgresqlIncidentRecoveryOutcome,
   applyPostgresqlIncidentRecoverySubmission,
@@ -111,6 +112,7 @@ export class PostgresqlIncidentActionRepository
     resultValue: IncidentActionResult,
     auditValue: IncidentAuditEvent,
   ): Promise<void> {
+    await lockHostOfFinishedIncident(session, snapshotAuditEvent(auditValue));
     await applyPostgresqlIncidentRecoveryOutcome(
       incidentRecoveryStorage,
       session,
@@ -239,6 +241,7 @@ export class PostgresqlIncidentActionRepository
     requireAuditMatches(audit, binding, result.state);
     const actionId = encodePostgresqlByteText(binding.actionId);
     return await this.#runtime.transaction(async (session) => {
+      await lockHostOfFinishedIncident(session, audit);
       const current = await selectAction(session, actionId, true);
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
@@ -420,11 +423,14 @@ async function requireRegistration(
   }
 }
 
+/** A reading from before a commit finds the ended incident by this event, so the same transaction takes it out of the stored list. */
 async function recordOutbox(
   session: PostgresqlSession,
   event: IncidentAuditEvent,
 ): Promise<void> {
   if (await findRetainedAudit(session, event, false)) return;
+  const finished = finishedIncidentOf(event);
+  if (finished !== null) await removeFinishedIncident(session, finished);
   await session.query({
     text: `
       SELECT head

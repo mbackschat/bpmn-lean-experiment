@@ -291,9 +291,7 @@ if (baseUrl === undefined) {
     const { value, freshness } = await reader(counted.runtime).read();
     assert.equal(counted.queries(), 1);
     assert.deepEqual(value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["generation-H"]);
-    assert.deepEqual(value.unread?.instances, [{
-      hostingInstance: processPublication("generation-H-plus-1").instance, cause: "notReadYet", sinceEpochMs: freshness?.observedAfterEpochMs,
-    }]);
+    assert.deepEqual(value.unread, { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: freshness?.observedAfterEpochMs }] });
 
     await resetOperateDatabase(runtime);
     await repository.recordConfirmed(processPublication("observation-drift"));
@@ -302,7 +300,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await unreadIn(reader(runtime, { reported: [] })), [0, [["observation-drift", "unreadable"]]]);
   });
 
-  test("reader tells canonical, redundant, item, and timestamp corruption as one unreadable instance, and refuses a list that lacks registrations", async () => {
+  test("reader tells canonical, redundant, item, and timestamp corruption as one unreadable instance, counts lost registrations, and refuses a list that lacks rows of its own", async () => {
     const damages = [
       `UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_json = '{}';`,
       `UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_element_id = decode('78', 'hex');`,
@@ -322,6 +320,8 @@ if (baseUrl === undefined) {
       assert.equal(reported.length, 1);
     }
     await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = population_head + 1" });
+    assert.equal((await reader(runtime, { reported: [] }).read()).value.lostRecords, 1);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_generations SET succeeded_count = 0" });
     await assert.rejects(reader(runtime).read(), IncidentSnapshotUnavailableError);
   });
 

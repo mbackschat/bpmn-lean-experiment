@@ -193,7 +193,32 @@ test("renders one global task inbox through TanStack Query and native table sema
   assert.doesNotMatch(html, /workflow|run id|task queue|event history/iu);
 });
 
-test("reflows the five-column task row without horizontal scrolling", () => {
+test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
+  const client = new QueryClient();
+  const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };
+  client.setQueryData(["work", "tasks"], { tasks: [task, own] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }),
+  }));
+  const cells = [...html.matchAll(/data-label="Process instance"[^>]*>(.*?)<\/td>/gu)].map(([, cell]) => cell!.replaceAll(/<[^>]*>/gu, ""));
+  assert.deepEqual(cells, ["host-1 in called instance called-1", "host-2"]);
+});
+
+test("shows the business keys as lines of their own below the instances, which stay named", () => {
+  const client = new QueryClient();
+  const keyed = { ...task, businessKeys: { thisProcess: { processId: "Check credit", businessKey: "K-88" }, originalProcess: { processId: "Order", businessKey: "4711" } } };
+  client.setQueryData(["work", "tasks"], { tasks: [keyed] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }),
+  }));
+  const cell = /data-label="Process instance"[^>]*>(.*?)<\/td>/u.exec(html)?.[1];
+  assert.deepEqual(cell?.split(/<[^>]*>/u).filter((text) => text !== ""),
+    ["host-1", " in called instance ", "called-1", "This process · Check credit · K-88", "Original process · Order · 4711"]);
+});
+
+test("reflows the task row without horizontal scrolling", () => {
   const client = new QueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [task] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -204,7 +229,7 @@ test("reflows the five-column task row without horizontal scrolling", () => {
     }),
   }));
 
-  for (const label of ["Task", "Process", "Priority", "Candidate group", "Claim", "Action"]) {
+  for (const label of ["Task", "Process", "Process instance", "Priority", "Candidate group", "Claim", "Action"]) {
     assert.match(html, new RegExp(`data-label="${label}"`, "u"));
   }
   assert.doesNotMatch(stylesSource, /:global\(/u);
@@ -524,6 +549,9 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
   const operations = render({ tasks: [task], unread: { causes, instances } });
   assert.match(operations, /Process instances that could not be read.*host-1.*It does not answer/su);
   assert.ok(operations.indexOf("This list is incomplete") < operations.indexOf("Current tasks"), "the note stands above the tasks");
+  assert.doesNotMatch(operations, /are named/u);
+  assert.ok(render({ tasks: [], unread: { causes, instances, omittedInstances: 2 } }).replaceAll("<!-- -->", "")
+    .includes("1 of 3 are named: those that could not be read for the longest time."));
 });
 
 test("new instances that were not read yet are told in a line behind the tasks, without alarm, table or time", () => {
@@ -539,15 +567,33 @@ test("new instances that were not read yet are told in a line behind the tasks, 
   const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
   assert.ok(empty.includes(one));
   assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
-  const operations = render({ tasks: [task], unread: { causes: [yet(2)], instances: [{ hostingInstance: task.hostingInstance, cause: "notReadYet", sinceEpochMs }] } });
+  const operations = render({ tasks: [task], unread: { causes: [yet(2)] } });
   assert.ok(operations.indexOf("Current tasks") < operations.indexOf(some), "the tasks stay in their place when the line comes and goes");
   assert.doesNotMatch(operations, /incomplete|could not be read/u);
-  const both = render({ tasks: [task], unread: { causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [
-    { hostingInstance: { ...task.hostingInstance, processInstanceId: "new-1" }, cause: "notReadYet", sinceEpochMs }, { hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs },
-  ] } });
+  const both = render({ tasks: [task], unread: {
+    causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [{ hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs }],
+  } });
   assert.match(both, /This list is incomplete[\s\S]*1 Process instance does not answer/u);
   assert.ok(both.includes(one));
-  assert.doesNotMatch(both, /new-1/u);
+  const completed = { causes: [{ cause: "taskCompleted", processInstances: 1, sinceEpochMs }] };
+  assert.doesNotMatch(render({ tasks: [task], unread: completed }), /not been read yet|incomplete/u, "the line does not come and go with everybody's work");
+  const last = render({ tasks: [], unread: completed });
+  assert.ok(last.includes(one), "whoever completed the last task learns that the next one may follow");
+  assert.doesNotMatch(last, /No current tasks|incomplete/u);
+});
+
+test("an inbox whose platform lost records says how many above its tasks, and does not call itself empty", () => {
+  const render = (snapshot: object) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
+  };
+  const line = "The platform lost its record of 1 Process instance and cannot tell which. Its tasks may be missing here. Operators find on the Incidents page what can be done.";
+  const empty = render({ tasks: [], lostRecords: 1 });
+  assert.ok(empty.includes(line));
+  assert.doesNotMatch(empty, /No current tasks/u);
+  const html = render({ tasks: [task], lostRecords: 1 });
+  assert.ok(html.indexOf(line) < html.indexOf("Current tasks"));
 });
 
 test("an inbox that lacks instances without a record says so above its tasks, sends nobody to a page, and does not call itself empty", () => {

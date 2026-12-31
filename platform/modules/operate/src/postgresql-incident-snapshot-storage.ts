@@ -5,9 +5,11 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { actionHeadsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { sameJson } from "./incident-values.js";
+import { wasIncidentFinishedSince } from "./postgresql-finished-incidents.js";
 import {
   completeIncidentSnapshotGenerationIfReady,
   PostgresqlIncidentSnapshotStoredValueError,
@@ -22,6 +24,8 @@ export type PreparedIncidentSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: OperateProcessRegistration;
   currentRegistration: OperateProcessRegistration;
+  /** The numbers of the newest audit events of both modules before the engine was asked. */
+  actionHeads: Readonly<{ work: number; operate: number }>;
 }>;
 
 /**
@@ -47,7 +51,8 @@ export type IncidentSnapshotObservationKind =
 
 /**
  * Reads the item of an instance the present generation still asks, and its current registration, without a lock. The
- * present generation is the one being built, or else the complete one. `null` when another worker settled the item.
+ * present generation is the one being built, or else the complete one. `null` when another worker settled the item. One
+ * whose registration is gone is damaged and not settled: the list goes on without it, as without any it cannot read.
  */
 export async function readPreparedIncidentSnapshotItem(
   session: PostgresqlSession,
@@ -76,11 +81,12 @@ export async function readPreparedIncidentSnapshotItem(
         process.public_identity_json,
         process.process_locator,
         process.observation,
-        process.population_ordinal AS current_population_ordinal
+        process.population_ordinal AS current_population_ordinal,
+        ${actionHeadsSql}
       FROM bpmn_platform.operate_incident_snapshot_control AS control
       JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
-      JOIN bpmn_platform.operate_process_instances AS process
+      LEFT JOIN bpmn_platform.operate_process_instances AS process
         ON process.process_instance_id = item.process_instance_id
       WHERE control.singleton = true AND item.process_instance_id = $1
     `,
@@ -107,6 +113,7 @@ export async function readPreparedIncidentSnapshotItem(
       populationOrdinal,
       expectedRegistration,
       currentRegistration,
+      actionHeads: { work: safeCount(row.work_action_head), operate: safeCount(row.operate_action_head) },
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlIncidentSnapshotStoredValueError) throw error;
@@ -214,6 +221,9 @@ export async function applyPreparedIncidentSnapshot(
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
   const normalized = normalizeIncidents(incidents, current, maximumIncidents);
+  const { processInstanceId: hostingProcessInstanceId } = current.instance;
+  // The answer is from before a commit, so the instance is asked again.
+  if (await wasIncidentFinishedSince(session, prepared.actionHeads.operate, normalized.map(({ incident: { id } }) => ({ hostingProcessInstanceId, incidentId: id })))) return;
 
   await session.query({
     text: `
@@ -264,6 +274,8 @@ export async function applyPreparedIncidentSnapshot(
       UPDATE bpmn_platform.operate_incident_snapshot_generation_items
       SET state = $6,
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
+          work_action_head = CASE WHEN $3 THEN $10::bigint END,
+          operate_action_head = CASE WHEN $3 THEN $11::bigint END,
           expected_observation = $4,
           unsupported_incidents_json = $5,
           held_steps_json = $8,
@@ -282,6 +294,8 @@ export async function applyPreparedIncidentSnapshot(
       unreadable ? UnreadCause.Unreadable : null,
       JSON.stringify(heldSteps),
       untakenSteps === null ? null : JSON.stringify(untakenSteps),
+      prepared.actionHeads.work,
+      prepared.actionHeads.operate,
     ],
   });
   if (settled.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();

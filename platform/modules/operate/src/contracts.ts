@@ -5,9 +5,11 @@ import type {
 
 import type {
   ConfirmedProcessOperationsPublication,
+  ConfirmedProcessStart,
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
+import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
 
 /** Private keyset row kept inside the Operate module. */
 export type StoredProcessInstance = Readonly<{
@@ -36,7 +38,7 @@ export type ProcessInstanceRepositoryQuery = Readonly<{
 /** Append-only persistence port for confirmed public Process-instance facts. */
 export interface ProcessInstanceRepository {
   /** Returns the original positive ordinal when the exact publication already exists. */
-  recordConfirmed(publication: ConfirmedProcessOperationsPublication): Promise<number>;
+  recordConfirmed(publication: ConfirmedProcessStart): Promise<number>;
   /** Records an instance that was found in the engine, as closed where its chain has `ended`, and with `lost` for good as one whose record was lost. */
   takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void>;
   /** Returns at most `limit` decoded rows newest-first below the optional ordinal. */
@@ -44,6 +46,8 @@ export interface ProcessInstanceRepository {
     query: ProcessInstanceRepositoryQuery,
   ): Promise<ReadonlyArray<FoundProcessInstance>>;
   getRegistration(processInstanceId: string): Promise<OperateProcessRegistration | null>;
+  /** The business keys of those of `instances` that have one. */
+  readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading>;
   /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
   listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
   recordObservation(

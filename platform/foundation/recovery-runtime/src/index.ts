@@ -1,5 +1,6 @@
 export * from "./failed-items.js";
 export * from "./failure-report.js";
+export * from "./later-actions.js";
 export * from "./lease-fenced-database.js";
 export * from "./open-registrations.js";
 export * from "./postgresql-recovery-lease-store.js";
