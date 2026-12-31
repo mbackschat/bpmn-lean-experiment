@@ -504,3 +504,33 @@ function structuredCompletionRequest(fieldsJson: string): Request {
     body: `{"schemaVersion":"bpmn-lean-structured-work-completion/v1","taskId":{"processInstanceId":"process-1","elementId":"Review","activation":1},"expectedClaimGeneration":1,"resolutionActionId":"approve","fields":${fieldsJson}}`,
   });
 }
+
+test("a claim, a release and a completion are taken under an actionId of 1,024 bytes, and refused under a longer one with a sentence before anything is asked", async () => {
+  const send = async (actionId: string) => {
+    let calls = 0;
+    const called = <Result>(result: Result) => async () => { calls += 1; return result; };
+    const routes = createRoutes({
+      claimTask: called({ kind: "claimed", result: { taskId, claim: { actorId: "demo-user", generation: 1 } } }),
+      releaseTask: called({ kind: "released", result: { taskId, claimGeneration: 2, released: true } }),
+      completeTask: called({ kind: "result", result: { state: "indeterminate", actionId, taskId } }),
+    }, async () => { calls += 1; });
+    const put = (url: string, body: unknown) => new Request(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const id = encodeURIComponent(actionId);
+    const answers = await Promise.all([
+      routes.handle(put(`${taskUrl()}/claim`, { actionId, expectedGeneration: 0 })),
+      routes.handle(new Request(`${taskUrl()}/claim?actionId=${id}&generation=1`, { method: "DELETE" })),
+      routes.handle(put(`http://platform.test/api/v1/work-task-completions/${id}`, { taskId, expectedClaimGeneration: 1, submittedValues: [] })),
+    ]);
+    return { answers, calls };
+  };
+  const longest = "ä".repeat(512);
+  assert.deepEqual((await send(longest)).answers.map((answer) => answer?.status), [201, 200, 202]);
+  const { answers, calls } = await send(`${longest}x`);
+  for (const answer of answers) {
+    assert.equal(answer?.status, 400);
+    assert.deepEqual(await answer.json(), { error: { code: "invalidRequest",
+      message: "The actionId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  }
+  // A claim's body is read after the audits still owed are recorded.
+  assert.equal(calls, 1);
+});

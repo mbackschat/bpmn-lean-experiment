@@ -1,4 +1,5 @@
 import { decodeAuditOrder } from "./audit-cursor.js";
+import { withinIdentifierLimit } from "./caller-identifier.js";
 import {
   decodeOpaqueWorkAuditCursor,
   decodePublicWorkTaskId,
@@ -150,7 +151,7 @@ export function matchWorkTaskCompletionPath(pathAndQuery: string): string | null
     return null;
   }
   requireNoQuery(query, "Work task completion");
-  return decodePathIdentifier(segments[4], "completion actionId");
+  return withinIdentifierLimit(decodePathIdentifier(segments[4], "completion actionId"), "actionId");
 }
 
 /** Matches audit search and normalizes its omitted limit to 50. */
@@ -236,7 +237,7 @@ export function decodeWorkReleaseRequest(value: unknown): WorkReleaseRequest {
   requirePlainObject(value, "Work release request");
   requireExactObjectKeys(value, ["actionId", "generation"], "Work release request");
   return {
-    actionId: requireNonemptyString(value.actionId, "Work release request.actionId"),
+    actionId: withinIdentifierLimit(requireNonemptyString(value.actionId, "Work release request.actionId"), "actionId"),
     generation: requirePositiveSafeInteger(value.generation, "Work release request.generation"),
   };
 }

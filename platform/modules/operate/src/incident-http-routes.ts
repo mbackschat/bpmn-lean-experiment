@@ -1,4 +1,5 @@
 import {
+  CallerIdentifierTooLongError,
   IncidentMutationBodyByteLimit,
   IncidentSnapshotUnavailableMessage,
   InvalidAuditCursorError,
@@ -102,7 +103,7 @@ export class IncidentHttpRoutes {
       route = matchRoute(request.url);
     } catch (error: unknown) {
       return error instanceof TypeError
-        ? invalidRequest()
+        ? invalidRequest(error)
         : this.#internalFailure(request, error);
     }
     if (route === null) return null;
@@ -307,11 +308,11 @@ function projectionResponse(
   return response;
 }
 
-function invalidRequest(): Response {
+function invalidRequest(cause?: TypeError): Response {
   return errorResponse(
     400,
     PublicApiErrorCode.InvalidRequest,
-    "The incident request is invalid.",
+    cause instanceof CallerIdentifierTooLongError ? cause.message : "The incident request is invalid.",
   );
 }
 

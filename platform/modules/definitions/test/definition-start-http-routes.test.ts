@@ -589,3 +589,15 @@ async function responseJson(response: Response | null): Promise<unknown> {
   assert.ok(response !== null);
   return await response.json();
 }
+
+test("a start is taken under a startId of 1,024 bytes, and refused under a longer one with a sentence before the engine is asked", async () => {
+  const under = (startId: string) => startRequest({ initialVariables: [] }, startUrl().replace(/[^/]*$/u, startId));
+  const longest = "s".repeat(1_024);
+  assert.equal((await createFixture(StartBehavior.Started).routes.handle(under(longest)))?.status, 201);
+  const fixture = createFixture(StartBehavior.Started);
+  const refused = await fixture.routes.handle(under(`${longest}s`));
+  assert.equal(refused?.status, 400);
+  assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,
+    message: "The startId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  assert.equal(fixture.startCalls, 0);
+});

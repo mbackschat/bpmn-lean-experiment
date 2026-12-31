@@ -1,4 +1,5 @@
 import {
+  CallerIdentifierTooLongError,
   InvalidAuditCursorError,
   PublicApiErrorCode,
   LegacyWorkCompletionRequestBodyByteLimit,
@@ -129,7 +130,7 @@ export class WorkHttpRoutes {
       route = matchRoute(request.url);
     } catch (error: unknown) {
       return error instanceof TypeError
-        ? invalidRequest()
+        ? invalidRequest(error)
         : this.#internalFailure(request, error);
     }
     if (route === null) return null;
@@ -282,7 +283,8 @@ async function readJson<Result>(
   if (bytes.byteLength === 0) throw invalidTransport();
   try {
     return decoder(parseWireJson(bytes));
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof CallerIdentifierTooLongError) throw new WorkHttpRequestError(400, PublicApiErrorCode.InvalidRequest, error.message);
     throw invalidTransport();
   }
 }
@@ -366,8 +368,9 @@ function jsonResponse(status: number, value: unknown): Response {
   });
 }
 
-function invalidRequest(): Response {
-  return errorResponse(400, PublicApiErrorCode.InvalidRequest, "The Work request is invalid.");
+function invalidRequest(cause?: TypeError): Response {
+  return errorResponse(400, PublicApiErrorCode.InvalidRequest,
+    cause instanceof CallerIdentifierTooLongError ? cause.message : "The Work request is invalid.");
 }
 
 /** One text for every reason, since a task that is hidden from this person must not read differently from one that is gone. */

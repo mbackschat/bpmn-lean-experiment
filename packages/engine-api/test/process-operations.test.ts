@@ -409,6 +409,6 @@ test("no code that the host refuses a start or a step with is told as a step tha
   }
   // A handler that no Worker can register is a step that the engine cannot carry out, as the reason says. None of the others
   // reaches a receiver: they refuse a deployment, whoever threw the Signal, an effect's result or a caller's request.
-  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "start", "stimulus", "effectResult", "history", "updates", "updatesInFlight"]
+  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "commandIdentifier", "start", "stimulus", "effectResult", "history", "updates", "updatesInFlight"]
     .map((bound) => `host.capacity.${bound}`).toSorted());
 });

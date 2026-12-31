@@ -18,6 +18,7 @@ import {
   type UntakenReading,
 } from "@bpmn-lean/temporal-host/host";
 
+import { commandIdentifierRefusal } from "./command-identifier.js";
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import { EngineObservationIntegrityError, engineObservation, type EngineObservedWaits } from "./open-waits.js";
@@ -199,6 +200,9 @@ export type EngineCommandResult =
  * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`. From
  * `sendBeforeEpochMs` on nothing is sent any more (`ProcessHost.command`), `Infinity` for a caller nobody takes over from
  * or whose successor reckons with a late arrival; it says at the call which of the two it is.
+ *
+ * Under an identifier over the bound (`command-identifier.ts`) nothing is sent, and the chain is not asked either whether it
+ * took such a command from an earlier version: that refusal too is no proof that none committed.
  */
 export async function submitCommand(
   host: EngineHost,
@@ -210,6 +214,8 @@ export async function submitCommand(
   const workflowId = engineProcessLocatorWorkflowId(locator);
   const unknown = { kind: "processUnknown", commandId: stimulus.commandId, processInstanceId } as const;
   if (workflowId !== engineProcessWorkflowId(host.population.population, processInstanceId)) return unknown;
+  const refusal = commandIdentifierRefusal(stimulus.commandId);
+  if (refusal !== null) return { kind: "semantic", commandId: stimulus.commandId, outcome: "rejected", code: refusal.code };
   let result;
   try {
     result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus), sendBeforeEpochMs);

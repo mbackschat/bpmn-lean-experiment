@@ -1,6 +1,7 @@
 import {
   decodePublicEffectIncidentId,
 } from "./incident-decoders.js";
+import { withinIdentifierLimit } from "./caller-identifier.js";
 import type { PublicEffectIncidentId } from "./incidents.js";
 
 const incidentsBasePath = "/api/v1/incidents";
@@ -80,7 +81,7 @@ export function matchIncidentActionPath(pathAndQuery: string): string | null {
     return null;
   }
   requireNoQuery(query, "incident action");
-  return decodePathIdentifier(segments[4], "incident actionId");
+  return withinIdentifierLimit(decodePathIdentifier(segments[4], "incident actionId"), "actionId");
 }
 
 /** Enforces bodyless reads and the exact decoded JSON action ceiling. */

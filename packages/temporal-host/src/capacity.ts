@@ -49,6 +49,13 @@ export const chainCapacity = {
    * by the kernel's `nameWithinBound` instead.
    */
   elementIdentifierBytes: 255,
+  /**
+   * The UTF-8 bytes of a command's identifier, as many as an instance's identity takes (`Kernel.Bounds.keyBytes`). The names of
+   * the instances a command starts are derived of it, and each is hashed anew, so a long one makes one uninterrupted step of
+   * hundreds of starts last seconds. The engine API refuses a longer one (`command-identifier.ts`); the identifiers that the
+   * engine and the host form themselves are not judged, since one may hold an instance's identity beside other text.
+   */
+  commandIdentifierBytes: 1_024,
   startBytes: 64 * KiB,
   /** A caller's input, a population command, or a delivery or start the population derived. */
   stimulusBytes: 64 * KiB,
@@ -86,6 +93,7 @@ export const instanceTaskTimeout = "30s";
 export enum CapacityBound {
   Program = "program",
   ElementIdentifier = "elementIdentifier",
+  CommandIdentifier = "commandIdentifier",
   Start = "start",
   Stimulus = "stimulus",
   State = "state",
@@ -125,6 +133,7 @@ export enum Refuser {
 export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.Program]: null,
   [CapacityBound.ElementIdentifier]: null,
+  [CapacityBound.CommandIdentifier]: null,
   [CapacityBound.Start]: null,
   [CapacityBound.Stimulus]: null,
   [CapacityBound.State]: null,

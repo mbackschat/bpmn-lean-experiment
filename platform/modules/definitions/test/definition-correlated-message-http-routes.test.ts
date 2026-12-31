@@ -339,3 +339,15 @@ async function responseCode(response: Response | null): Promise<string> {
   const value = await responseJson(response) as { error: { code: string } };
   return value.error.code;
 }
+
+test("a correlated Message is taken under a commandId of 1,024 bytes, and refused under a longer one with a sentence before service entry", async () => {
+  const under = (commandId: string) => putRequest(JSON.stringify(putBody), `${collectionUrl()}/Catch%2FSettlement/publications/${commandId}`);
+  const longest = "c".repeat(1_024);
+  const fixture = createFixture();
+  assert.equal((await fixture.routes.handle(under(longest)))?.status, 200);
+  const refused = await fixture.routes.handle(under(`${longest}c`));
+  assert.equal(refused?.status, 400);
+  assert.deepEqual(await responseJson(refused), { error: { code: PublicApiErrorCode.InvalidRequest,
+    message: "The commandId takes 1,025 bytes in UTF-8, and at most 1,024 are taken. This request did nothing: send it again under a shorter one." } });
+  assert.equal(fixture.publishes.length, 1);
+});
