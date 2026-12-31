@@ -252,9 +252,13 @@ test("of a row the start passes over, the log tells the names and no other store
     await runtime.close();
   });
   assert.deepEqual(lines.map((line) => (JSON.parse(line) as { route: string }).route), [
-    "confirmedInstanceBootstrap", "incidentActionRecovery", "definitionRegistrationRecovery", "directStartRecovery",
+    "confirmedInstanceBootstrap", "confirmedInstanceBootstrap", "incidentActionRecovery", "definitionRegistrationRecovery", "directStartRecovery",
     "definitionScheduleRecovery", "messageStartPublicationRecovery", "workCompletionRecovery",
   ]);
+  const ofInstance = lines.slice(0, 2).map((line) => (JSON.parse(line) as Readonly<{ error: Told & Readonly<{ processInstanceId?: string }> }>).error);
+  assert.deepEqual(ofInstance.map(({ message, processInstanceId }) => [message, processInstanceId]), [
+    [FailureDiagnosis.InstanceStartDamaged, namedInstance], [FailureDiagnosis.InstanceRecordDamaged, namedInstance],
+  ], "one line for its start, and one because no record of it can stand in for that");
   for (const line of lines) assert.equal(line.includes(marker), false, line);
   const entries = lines.filter((line) => line.includes('"entry"'));
   assert.equal(entries.length, 1);
