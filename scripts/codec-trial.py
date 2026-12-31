@@ -17,7 +17,7 @@ def functions(path):
 def command(tree, module):
     """The C compiler's command for a module, as Lake printed it in the tree's verbose build log."""
     source = module.replace(".", "/") + ".c"
-    found = [l.split(".> ", 1)[-1] for l in open(tree + ".log") if "leanc" in l and source in l]
+    found = [l.split(".> ", 1)[-1] for l in open(tree + ".log") if " -c -o " in l and f"/{source} " in l]
     if not found: sys.exit(f"no compiler command for {module} in {tree}.log")
     return [word for word in shlex.split(found[0]) if not re.match(r"^\w+=", word)]
 

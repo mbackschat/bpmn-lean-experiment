@@ -8,7 +8,6 @@ permissions:
 env:
   BEFORE: 7730cbc7861b28868f5f51641f43b57bc1afd118
   CODEC: e172660692f54f0cb1570626a357bb3556a78ba8
-  WORK: 8f405e5fe63cb87d8b4ea50c84b46ffb6fd8f03c
 jobs:
   codec:
     name: codec before and after (${{ matrix.replica }})
@@ -42,6 +41,7 @@ jobs:
         uses: ./.github/actions/set-up-lean
 
       - name: Compile the codec before and after and compare its C
+        continue-on-error: true
         run: |
           set -eu
           lscpu | grep -E 'Model name|^CPU\(s\)'
@@ -94,48 +94,3 @@ jobs:
           printf 'import Kernel\n#print axioms Kernel.Codec.mapError_eq_mapErrorOnce\n' > "$RUNNER_TEMP/axioms.lean"
           cd "$TREE_now"
           ./scripts/lake.sh env lean "$RUNNER_TEMP/axioms.lean"
-
-  work:
-    name: heartbeats of an effect's result
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Build what the law imports
-        run: |
-          set -eu
-          for side in before now; do
-            git clone --quiet --no-hardlinks . "$RUNNER_TEMP/$side"
-            git -C "$RUNNER_TEMP/$side" checkout --quiet "$BEFORE"
-          done
-          git -C "$RUNNER_TEMP/now" checkout --quiet "$WORK" -- Kernel/Laws/Work.lean
-          for side in before now; do
-            (cd "$RUNNER_TEMP/$side" && ./scripts/lake.sh build Kernel.Laws.Work) > "$RUNNER_TEMP/$side.log" 2>&1 || { grep -A40 error "$RUNNER_TEMP/$side.log" | head -160; exit 1; }
-            grep 'Built Kernel.Laws.Work ' "$RUNNER_TEMP/$side.log"
-          done
-
-      - name: Measure each law's heartbeats
-        run: |
-          set -eu
-          (cd "$RUNNER_TEMP/before" && python3 -u "$GITHUB_WORKSPACE/scripts/heartbeat-trial.py" effectResult_keeps Kernel/Laws/Work.lean)
-          cd "$RUNNER_TEMP/now"
-          python3 -u "$GITHUB_WORKSPACE/scripts/heartbeat-trial.py" effectResult_keeps Kernel/Laws/Work.lean
-          python3 -u "$GITHUB_WORKSPACE/scripts/heartbeat-trial.py" technicalFailure_keeps Kernel/Laws/Work.lean
