@@ -15,7 +15,7 @@ const tell = "Tell whoever maintains the process model.";
  */
 export function messageRefusalText({ outcome, code, reason }: EngineRefusal): string {
   if (code === receiverUnansweredCode) {
-    return "An instance of this version did not answer, so nobody can tell who waits for the Message. Tell whoever runs the platform: the Incidents page names the instance and says when that is over.";
+    return "An instance of this version did not answer, so nobody can tell who waits for the Message. Tell whoever runs the platform: shortly after the refusal the Incidents page names the instance. If it no longer does, send the Message once more and look there again.";
   }
   return reason === undefined ? outcomeText(outcome) : reasonText(reason);
 }

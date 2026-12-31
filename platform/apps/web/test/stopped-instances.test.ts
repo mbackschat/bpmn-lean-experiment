@@ -61,19 +61,50 @@ test("a Message refused for an instance that did not answer is told with that in
   const time = (at: string) => `<time dateTime="${at}">${new Date(at).toLocaleString()}</time>`;
   const open = render(UnansweredMessagesSection, told(line), () => undefined);
   for (const text of ["Messages refused because an instance did not answer", "nobody can tell who waits, so the Message is refused and nothing changes.", `The engine counts since ${time(since)}; it forgets the lines when it starts a new count.`,
-    "Open Process instance order-1", `did not answer. Message <code>Message_Paid</code> of <code>Order</code> version 3 was refused 4 times, last at ${time(last)}. Further ones are refused too until it answers.`,
-    "Each refusal names only the first such instance, and others may stand behind it.", "shows here only once the engine asks it",
-    "can be ended in Temporal, and its work is then lost. If the next refusal names another one, more are concerned, as after a change of the release: end none of them, and read the log of the engine Worker."]) assert.ok(open.includes(text), `${text} in ${open}`);
-  assert.doesNotMatch(open, /is past it|broken/u);
+    "Open Process instance order-1", `did not answer. Message <code>Message_Paid</code> of <code>Order</code> version 3 was refused 4 times, last at ${time(last)}. Further ones are refused too until it answers or is ended.`,
+    "Each refusal names only the first such instance, and others may stand behind it."]) assert.ok(open.includes(text), `${text} in ${open}`);
+  assert.doesNotMatch(open, /no longer holds|broken|More than one/u);
   const past = render(UnansweredMessagesSection, told({ ...line, messageId: null, refused: 1, answered }, { ...line, instance: null, process: null, answered }));
-  for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} the engine is past it: whoever sent the Messages can send them again as new ones.`,
+  for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} it no longer holds this Message up: whoever sent the Messages can send them again as new ones.`,
     "An instance that the platform cannot name did not answer. Message <code>Message_Paid</code> was refused 4 times"]) assert.ok(past.includes(text), `${text} in ${past}`);
-  assert.doesNotMatch(past, /ended in Temporal|refused too|broken/u);
+  assert.doesNotMatch(past, /<ol>|refused too|broken|More than one/u);
   assert.doesNotMatch(open, /only the newest/u);
   assert.match(render(UnansweredMessagesSection, told(...Array.from({ length: 16 }, () => line))), /The engine keeps only the newest 16 lines, so there may be more instances\./u);
   const old = { ...line, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:00:00.000Z" };
-  assert.match(render(UnansweredMessagesSection, told(old)), /refused too until it answers/u, "it still holds them up");
+  assert.match(render(UnansweredMessagesSection, told(old)), /refused too until it answers or is ended/u, "it still holds them up");
   for (const quiet of [null, "unknown" as const, saying({}), saying({ unansweredSince: since }), told({ ...old, answered: old.last })]) assert.equal(render(UnansweredMessagesSection, quiet), "");
+});
+
+test("whoever reads of a silent instance waits first, then reads the log, and ends one only where it alone cannot go on", () => {
+  const at = "2026-12-31T10:00:00.000Z";
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 1, first: at, last: at, answered: null };
+  const html = render(UnansweredMessagesSection, saying({ unansweredSince: at, unansweredMessages: [line] }));
+  const steps = [...html.matchAll(/<li>((?:(?!<\/li>).)*)<\/li>/gu)].map(([, step]) => step!).slice(1);
+  assert.deepEqual(steps.map((step) => step.split(/[.:]/u)[0]), ["First wait", "If its page still shows none, read the log of the engine Worker", "If the release was changed, end no instance",
+    "Only if the release was not changed and such a line names this one instance alone, somebody who runs Temporal can end it there"]);
+  assert.match(steps[0]!, /a healthy instance can take an hour or longer to answer\. Once its page shows its status, it answers again/u);
+  assert.match(steps[1]!, /“Nondeterminism error”.*Run ID/u);
+  assert.match(steps[2]!, /Go back to the release before.*[Nn]ever run both at once/u);
+  assert.equal(html.match(/end it there|ended in Temporal/gu)?.length, 1, "nothing before the last step tells how to end one");
+});
+
+test("a Message can be sent again only where no other instance holds it up, and two at one Message are told as more than one", () => {
+  const at = "2026-12-31T10:00:00.000Z";
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 1, first: at, last: at, answered: at };
+  const read = (...unansweredMessages: readonly Ingress["unansweredMessages"][number][]) => render(UnansweredMessagesSection, saying({ unansweredSince: at, unansweredMessages }));
+  const held = read(line, { ...line, answered: null });
+  assert.match(held, /it no longer holds this Message up, but another instance in this list still does not answer\./u);
+  assert.match(held, /More than one instance did not answer for the same Message, as happens after a change of the release\./u);
+  assert.doesNotMatch(held, /send them again/u);
+  for (const other of [{ messageId: "Message_Other" }, { process: { processId: "Order", version: 4 } }]) {
+    const apart = read(line, { ...line, ...other, answered: null });
+    assert.match(apart, /send them again as new ones/u);
+    assert.doesNotMatch(apart, /More than one|another instance in this list/u);
+  }
+  for (const unknown of [{ messageId: null }, { process: null }]) {
+    const unclear = read(line, { ...line, ...unknown, answered: null });
+    assert.doesNotMatch(unclear, /send them again|More than one/u, "nobody knows whether it is the same Message");
+  }
 });
 
 test("those that cannot be named are told of beside the others", () => {

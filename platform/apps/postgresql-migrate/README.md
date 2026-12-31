@@ -404,6 +404,13 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 `GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds, and where it is damaged or says something else than the stored actions. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
 
+### Messages refused because an instance did not answer
+
+The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), and says what to do. No migration belongs to it.
+
+- Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
+- `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
+
 ## Tests
 
 The ordinary package loop is database-free:

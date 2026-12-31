@@ -8,14 +8,18 @@ import { test } from "node:test";
 
 import { PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 
+import type { KeyedRegistration } from "../src/population-registry.ts";
 import type { UnansweredLine } from "../src/unanswered-messages.ts";
 import type { JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { flows } from "./fixtures/service-tasks.ts";
-import { hosted } from "./fixtures/standing-host.ts";
+import { hosted, ingressId } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { soughtMessage, toldOf, unansweredKept, withAnswered, withLookedThrough, withRefused } = await load("unanswered-messages") as typeof import("../src/unanswered-messages.ts");
+const { keyedRegistration, registrationUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { expandStrings } = await load("wire-codec") as typeof import("../src/wire-codec.ts");
+const { populationRegisterUpdate } = await load("protocol") as typeof import("../src/protocol.ts");
 const { silenceKeptMs } = await load("population-silent") as typeof import("../src/population-silent.ts");
 
 const minute = 60_000;
@@ -112,6 +116,22 @@ test("of several silent instances of one version each refusal tells the first al
   temporal.terminate(first!.of);
   assert.deepEqual(await sends(1), refusal);
   assert.deepEqual((await lines()).map(({ of, answered }) => [of === first!.of, answered]), [[true, true], [false, null]]);
+});
+
+test("a broken instance whose Worker repeats an offer to the next Run passes for one that answered, until the next refusal", async () => {
+  const { temporal, sends, lines, settled, calling, run } = await versions();
+  const [, [offered]] = temporal.run("v1")!.scheduled.find(([name]) => name === "registerPopulation")!;
+  const { registration: packed } = offered as { readonly registration: KeyedRegistration };
+  const registration = keyedRegistration({ ...packed, addresses: expandStrings(packed.addresses as never) as never });
+  temporal.breaks("v1");
+  run().info.continueAsNewSuggested = true;
+  assert.equal((await sends(2) as { readonly kind: string }).kind, "committed");
+  assert.ok(await temporal.settle(() => run().ordinal === 2, { limit: 5_000 }));
+  assert.deepEqual(await sends(1), refusal);
+  await settled(calling(() => temporal.client().workflow.getHandle(ingressId).executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) })), true);
+  assert.deepEqual((await lines()).map(({ refused, answered }) => [refused, answered]), [[1, true]], "an Activity repeats it without the instance");
+  assert.deepEqual(await sends(1), refusal);
+  assert.deepEqual((await lines()).map(({ refused, answered }) => [refused, answered]), [[2, null]]);
 });
 
 test("while a Message waits for a silent instance, the engine tells which one it is", async () => {
