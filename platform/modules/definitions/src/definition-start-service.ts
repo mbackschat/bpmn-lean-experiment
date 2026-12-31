@@ -410,6 +410,11 @@ export class DefinitionStartService {
     );
   }
 
+  /** Sends one stored start that nobody has sent yet, and leaves any other alone. */
+  async sendReserved(processInstanceId: string): Promise<void> {
+    await this.#confirmedInstances.sendReserved(processInstanceId, this.directStartRecoveryHost());
+  }
+
   /**
    * Supplies composition with the same artifact-validating, content-bound recovery host. The retained intent travels to
    * the engine unchanged: the engine owns the intent's protocol, makes no start ready whose intent it does not compute and

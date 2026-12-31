@@ -11,8 +11,8 @@ test("a round follows each round, and closing waits for the running one and begi
   let rounds = 0;
   const registrations = startRegistrationRounds({
     service: { reconcileAll: async () => { rounds += 1; await new Promise<void>((resolve) => { answers.push(resolve); }); } },
-    direct: { unsent: new UnsentStarts(), service: { reconcileProcessInstance: async () => undefined } },
-    message: { unsent: new UnsentStarts(), service: { reconcilePublication: async () => undefined } },
+    direct: { unsent: new UnsentStarts(), service: { sendReserved: async () => undefined } },
+    message: { unsent: new UnsentStarts(), service: { sendReserved: async () => undefined } },
     reportFailure: (error) => { throw error; },
     wait: (run) => { due.push(run); return undefined as never; },
   });
@@ -31,30 +31,32 @@ test("a round follows each round, and closing waits for the running one and begi
   assert.deepEqual([rounds, due.length], [2, 2]);
 });
 
-test("a round sends each unsent start once, keeps the one that still cannot be sent without a word, and reports another failure once", async () => {
+test("a round sends each unsent start once, keeps every one that failed, and reports a failure once, but not that one still cannot be sent", async () => {
   const due: (() => void)[] = [];
   const reported: unknown[] = [];
   const asked: string[] = [];
   const unsent = new UnsentStarts();
   for (const id of ["goes", "stays", "fails"]) unsent.add(id);
-  const failure = new Error("its row contradicts itself");
+  const failure = new Error("the database is locked");
+  let isLocked = true;
   const rounds = startRegistrationRounds({
     service: { reconcileAll: async () => { asked.push("versions"); } },
-    direct: { unsent, service: { reconcileProcessInstance: async (id) => {
+    direct: { unsent, service: { sendReserved: async (id) => {
       asked.push(id);
-      if (id === "goes") return;
+      if (id === "goes" || (id === "fails" && !isLocked)) return;
       if (id === "stays") unsent.add(id);
       throw id === "stays" ? new Error("the engine still takes no start") : failure;
     } } },
-    message: { unsent: new UnsentStarts(), service: { reconcilePublication: async () => undefined } },
+    message: { unsent: new UnsentStarts(), service: { sendReserved: async () => undefined } },
     reportFailure: (error) => { reported.push(error); },
     wait: (run) => { due.push(run); return undefined as never; },
   });
-  for (const round of [0, 1]) {
+  for (const round of [0, 1, 2]) {
+    if (round === 2) isLocked = false;
     due[round]!();
     await new Promise((resolve) => { setImmediate(resolve); });
   }
   await rounds.close();
-  assert.deepEqual(asked, ["versions", "goes", "stays", "fails", "versions", "stays"], "a start waits for its version's registration");
+  assert.deepEqual(asked, ["versions", "goes", "stays", "fails", "versions", "stays", "fails", "versions", "stays", "fails"], "a start waits for its version's registration");
   assert.deepEqual(reported, [failure]);
 });

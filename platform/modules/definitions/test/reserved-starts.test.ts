@@ -33,6 +33,7 @@ import {
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
   SqliteMessageStartPublicationRepository,
+  UnsentStarts,
 } from "@bpmn-lean/platform-definitions";
 import type { DefinitionDeploymentService, DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
@@ -59,6 +60,12 @@ type Platform = Readonly<{
   reserve: (processId: string, settings: Settings) => Promise<string>;
   /** The start of a local server, which recovers every row and reports what it could not. */
   serverStart: (settings: Settings) => Promise<unknown[]>;
+  /** What a local server's round does with one start that it kept. */
+  sendReserved: (id: string, settings: Settings) => Promise<void>;
+  /** Whether the database takes no change of a stored start, as while another program locks it. */
+  lock: (isLocked: boolean) => void;
+  /** A local server's round over the starts that its requests kept. */
+  round: (settings: Settings) => Promise<void>;
   /** One pass of the shared worker over one row, ending in the kind of step it answers. */
   workerPass: (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => Promise<void>;
   state: (id: string) => Promise<string | undefined>;
@@ -76,7 +83,8 @@ const catalog = (stored: ReadonlyMap<string, Stored>): DefinitionRepository => (
   get: async ({ processId }) => structuredClone(stored.get(processId)?.definition ?? null),
 });
 
-const confirmed = (repository = new InMemoryConfirmedProcessInstanceRepository()) => new ConfirmedProcessInstancePublicationService({
+const confirmed = (repository = new InMemoryConfirmedProcessInstanceRepository(), unsent = new UnsentStarts()) => new ConfirmedProcessInstancePublicationService({
+  unsent,
   reportFailure: () => undefined,
   repository,
   operate: { recordConfirmedProcessInstance: async () => undefined },
@@ -87,6 +95,8 @@ const gatewayOf = ({ host, maxSourceBytes, relations }: Settings) =>
   new BpmnEngineGateway({ host, maxSourceBytes, parserDeadlineMs, profileRelations: relations });
 
 const crash = "the server died before it sent the start";
+const locked = "the database is locked";
+const noFailure = { reportFailure: (error: unknown) => { throw error; } };
 
 const direct = {
   model: "user-task-preserved-notation",
@@ -98,10 +108,16 @@ const direct = {
         if (this.dies) throw new Error(crash);
         return reserved;
       }
+      isLocked = false;
+      override async compareAndSetState(...change: Parameters<InMemoryConfirmedProcessInstanceRepository["compareAndSetState"]>) {
+        if (this.isLocked) throw new Error(locked);
+        return await super.compareAndSetState(...change);
+      }
     }
     const rows = new Rows();
+    const unsent = new UnsentStarts();
     const service = (settings: Settings, id = "unused") =>
-      new DefinitionStartService(gatewayOf(settings), artifacts(stored), catalog(stored), () => id, confirmed(rows));
+      new DefinitionStartService(gatewayOf(settings), artifacts(stored), catalog(stored), () => id, confirmed(rows, unsent));
     return {
       reserve: async (processId: string, settings: Settings) => {
         const id = `start of ${processId}`;
@@ -115,6 +131,9 @@ const direct = {
         await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
         return reported;
       },
+      sendReserved: async (id: string, settings: Settings) => { await service(settings).sendReserved(id); },
+      lock: (isLocked: boolean) => { rows.isLocked = isLocked; },
+      round: async (settings: Settings) => { await unsent.sendAll((id) => service(settings).sendReserved(id), noFailure); },
       workerPass: async (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => {
         const runtime = recoveryRuntime(rows);
         await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: service(settings).directStartRecoveryHost() }), runtime, id, ends);
@@ -143,8 +162,14 @@ const message = {
         if (this.dies) throw new Error(crash);
         return reserved;
       }
+      isLocked = false;
+      override async compareAndSet(...change: Parameters<SqliteMessageStartPublicationRepository["compareAndSet"]>) {
+        if (this.isLocked) throw new Error(locked);
+        return await super.compareAndSet(...change);
+      }
     }
     const rows = new Rows(":memory:");
+    const unsent = new UnsentStarts();
     const reader = ({ host, maxSourceBytes, relations }: Settings) => ({
       artifacts: artifacts(stored),
       definitions: catalog(stored),
@@ -157,7 +182,7 @@ const message = {
       locators: { canonicalLocator: (id: string) => `locator:${id}` },
     });
     const service = (settings: Settings) =>
-      new MessageStartPublicationService({ reportFailure: () => undefined, ...reader(settings), publications: rows, confirmedInstances: confirmed() });
+      new MessageStartPublicationService({ reportFailure: () => undefined, ...reader(settings), publications: rows, confirmedInstances: confirmed(), unsent });
     return {
       reserve: async (processId: string, settings: Settings) => {
         const id = `publication-to-${processId}`;
@@ -173,6 +198,9 @@ const message = {
         await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
         return reported;
       },
+      sendReserved: async (id: string, settings: Settings) => { await service(settings).sendReserved(id); },
+      lock: (isLocked: boolean) => { rows.isLocked = isLocked; },
+      round: async (settings: Settings) => { await unsent.sendAll((id) => service(settings).sendReserved(id), noFailure); },
       workerPass: async (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => {
         const runtime = rowRuntime(rows, id);
         await workerPass(new PostgresqlMessageStartRecoveryStep({ ...reader(settings), runtime }), runtime, id, ends);
@@ -327,12 +355,12 @@ test("a direct start that was stored and never sent asks for no repeat after a p
 /** Both families as a caller meets them: one request, made as often as wanted, of which each answer tells what became of its start. */
 const callers = [
   ["a direct start", direct.model, (stored: ReadonlyMap<string, Stored>) => {
-    const { asked, reserve } = direct.platform(stored);
-    return { ask: asked, reserve, isStarted: ({ status, body }: Answered) => (status === 200 || status === 201) && (body as Readonly<{ status: string }>).status === "started" };
+    const { asked, ...rest } = direct.platform(stored);
+    return { ...rest, ask: asked, isStarted: ({ status, body }: Answered) => (status === 200 || status === 201) && (body as Readonly<{ status: string }>).status === "started" };
   }],
   ["a Message start", message.model, (stored: ReadonlyMap<string, Stored>) => {
-    const { put, reserve } = message.platform(stored);
-    return { ask: put, reserve, isStarted: ({ status, body }: Answered) => (status === 200 || status === 201) && (body as Readonly<{ status: string }>).status === "accepted" };
+    const { put, ...rest } = message.platform(stored);
+    return { ...rest, ask: put, isStarted: ({ status, body }: Answered) => (status === 200 || status === 201) && (body as Readonly<{ status: string }>).status === "accepted" };
   }],
 ] as const;
 type Answered = Readonly<{ status: number; body: unknown }>;
@@ -342,18 +370,24 @@ const gone = (good: Settings): Settings => ({ ...good, host: { ...good.host, pop
 
 /** The same, where the first question waits until `lose` is called; `asked` ends as soon as it waits. */
 function losing(good: Settings) {
+  const { waiting, asked, release } = held(gone(good).host.population, () => true);
+  return { settings: { ...good, host: { ...good.host, population: waiting } }, asked, lose: release };
+}
+
+/** `target` whose calls named by `isHeld` wait until `release` is called; `asked` ends as soon as one waits. */
+function held<Target extends object>(target: Target, isHeld: (name: string) => boolean) {
   const { promise: asked, resolve: reached } = Promise.withResolvers<void>();
-  const { promise: lost, resolve: lose } = Promise.withResolvers<void>();
-  const absent = gone(good).host.population;
-  const population = new Proxy(absent, { get: (target, name) => {
-    const value: unknown = Reflect.get(target, name);
-    return typeof value !== "function" ? value : async (...given: unknown[]): Promise<unknown> => {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const waiting = new Proxy(target, { get: (of, name) => {
+    const value: unknown = Reflect.get(of, name);
+    if (typeof value !== "function") return value;
+    return !isHeld(String(name)) ? value.bind(of) as unknown : async (...given: unknown[]): Promise<unknown> => {
       reached();
-      await lost;
-      return await Reflect.apply(value, target, given) as unknown;
+      await released;
+      return await Reflect.apply(value, of, given) as unknown;
     };
   } });
-  return { settings: { ...good, host: { ...good.host, population } }, asked, lose };
+  return { waiting, asked, release };
 }
 
 const firstRequestOnly = /"operatorNeeded".*This request stored and started nothing\. An earlier one with the same ID may have/u;
@@ -383,6 +417,37 @@ for (const [family, model, caller] of callers) {
     const answer = await first;
     assert.ok(isStarted(answer), JSON.stringify(answer));
   });
+
+  test(`${family} that a request is sending is left alone by the server's round, which sends one that nobody has sent`, async () => {
+    const { good, stored, needing, free } = await deployed(model);
+    const { ask, reserve, sendReserved, state, isStarted } = caller(stored);
+    const [id, unsent] = [await reserve(needing, good), await reserve(free, good)];
+    const { waiting, asked, release } = held(good.host.processes, (name) => name === "start");
+    const sending = { ...good, host: { ...good.host, processes: waiting } };
+    const answer = ask(needing, sending);
+    await asked;
+    await sendReserved(id, sending);
+    assert.equal(await state(id), "starting");
+    release();
+    assert.ok(isStarted(await answer));
+    await sendReserved(unsent, good);
+    assert.ok(sent.includes(await state(unsent)));
+  });
+
+  for (const asker of ["a request", "a server's start"] as const) {
+    test(`${family} that ${asker} could not mark as being sent goes out with a later round`, async () => {
+      const { good, stored, needing } = await deployed(model);
+      const { ask, reserve, serverStart, state, lock, round, isStarted } = caller(stored);
+      const id = await reserve(needing, good);
+      lock(true);
+      if (asker === "a request") assert.ok(!isStarted(await ask(needing, good)));
+      else assert.equal((await serverStart(good)).length, 1);
+      assert.equal(await state(id), "reserved");
+      lock(false);
+      await round(good);
+      assert.ok(sent.includes(await state(id)));
+    });
+  }
 
   test(`${family} that a restored database lacks is told, without the population, as one an earlier request may have made`, async () => {
     const { good, stored, needing } = await deployed(model);

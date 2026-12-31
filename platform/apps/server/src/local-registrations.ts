@@ -7,8 +7,8 @@ export const engineRoundEveryMs = 10_000;
 
 type RegistrationRoundsOptions = Readonly<{
   service: Pick<DefinitionDeploymentService, "reconcileAll">;
-  direct: Readonly<{ unsent: Pick<UnsentStarts, "sendAll">; service: Pick<DefinitionStartService, "reconcileProcessInstance"> }>;
-  message: Readonly<{ unsent: Pick<UnsentStarts, "sendAll">; service: Pick<MessageStartPublicationService, "reconcilePublication"> }>;
+  direct: Readonly<{ unsent: Pick<UnsentStarts, "sendAll">; service: Pick<DefinitionStartService, "sendReserved"> }>;
+  message: Readonly<{ unsent: Pick<UnsentStarts, "sendAll">; service: Pick<MessageStartPublicationService, "sendReserved"> }>;
   reportFailure: (error: unknown) => void;
   pauseMs?: number;
   wait?: (run: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -25,8 +25,8 @@ export function startRegistrationRounds({ service, direct, message, reportFailur
   let running: Promise<void> = Promise.resolve();
   const round = async (): Promise<void> => {
     await service.reconcileAll({ reportFailure });
-    await direct.unsent.sendAll((processInstanceId) => direct.service.reconcileProcessInstance(processInstanceId), { reportFailure });
-    await message.unsent.sendAll((publicationId) => message.service.reconcilePublication(publicationId), { reportFailure });
+    await direct.unsent.sendAll((processInstanceId) => direct.service.sendReserved(processInstanceId), { reportFailure });
+    await message.unsent.sendAll((publicationId) => message.service.sendReserved(publicationId), { reportFailure });
     next();
   };
   const next = (): void => {

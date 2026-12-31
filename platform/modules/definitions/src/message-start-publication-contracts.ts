@@ -195,7 +195,7 @@ export type MessageStartPublicationServiceDependencies = Readonly<{
   locators: ProcessWorkLocatorFactory;
   /** Told why a sent start had no answer, after which the engine is asked what became of it. */
   reportFailure: FailureReport;
-  /** Told of each publication that stays stored and unsent, where nothing else finds it by its row. */
+  /** Told of each publication that stays stored and unsent, or may, where nothing else finds it by its row. */
   unsent?: Pick<UnsentStarts, "add">;
 }>;
 
