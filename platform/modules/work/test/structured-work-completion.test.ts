@@ -512,6 +512,7 @@ async function createHarness(options: Readonly<{
     reportUnread: (failure) => assert.fail(failure),
     catalogs: {
       readHumanTaskCatalog: async () => structuredClone(options.catalog ?? catalog),
+      readCalledDefinition: async () => null,
     },
   });
   const details = new WorkTaskDetailService({ work, gateway });

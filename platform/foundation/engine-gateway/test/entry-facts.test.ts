@@ -249,3 +249,15 @@ test("one entry Product 2 cannot present leaves the instance's others in its obs
   assert.deepEqual(incidents.unsupportedIncidents, [{ processInstanceId: hosting, elementId: "Job", reason: "job" }]);
   assert.deepEqual(incidents.heldSteps, []);
 });
+
+test("a task tells the called version that another file brought, and nothing of a deployment", () => {
+  const called = { key: "Check", version: 3, versionTag: null, deployment: 7, tenant: null, sourceSha256: "c".repeat(64) };
+  const taskOf = (definition: object | null) => {
+    const { userTasks } = engineObservation({ status: "running", openWaits: [{ ...wait(userTask), definition }] });
+    return processWorkTask(userTasks[0]!);
+  };
+  assert.deepEqual("calledProcess" in taskOf(called) && taskOf(called), {
+    ...taskOf(null), calledProcess: { processId: "Check", version: 3, sourceSha256: "c".repeat(64) },
+  });
+  assert.equal("calledProcess" in taskOf({ ...called, version: null, deployment: null, sourceSha256: null }), false, "one of the caller's own file has no version of its own");
+});

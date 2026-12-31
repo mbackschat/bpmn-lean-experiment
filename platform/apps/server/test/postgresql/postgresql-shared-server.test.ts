@@ -440,6 +440,7 @@ async function completeStructuredWorkSnapshot(
     catalogs: {
       readHumanTaskCatalog: async (identity) =>
         await definitions.getHumanTaskCatalog(identity),
+      readCalledDefinition: async () => null,
     },
     maxTasks: 10,
   }).prepare(keys[0]!, { deadlineEpochMs: Date.now() + 10_000 });

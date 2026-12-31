@@ -23,8 +23,10 @@ export {
   workCompletionRequestSignedPositions,
 } from "./work-completion-decoders.js";
 export {
+  decodeCatalogIdentity,
   decodePublicFormValue,
   decodePublicTaskDetail,
+  isFormOfTask,
   isPublicStringList,
   publicTaskDetailSignedPositions,
 } from "./work-task-form-decoders.js";

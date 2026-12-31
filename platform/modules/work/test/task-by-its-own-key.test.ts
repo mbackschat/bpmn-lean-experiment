@@ -58,7 +58,7 @@ function tasks({ stored, registered, knownAbsent = false, unrecorded = false, en
   const exact = new ExactCurrentWorkTaskReader({
     ...policies,
     gateway,
-    catalogs: { readHumanTaskCatalog: async () => null },
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     candidates: new PostgresqlWorkSnapshotService({
       shownTasks: 10,
       ...policies,

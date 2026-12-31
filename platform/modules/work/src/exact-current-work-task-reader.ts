@@ -13,8 +13,8 @@ import type {
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
 import {
-  catalogIdentityFor,
   readBoundHumanTaskDefinitionByIdentity,
+  readHumanTaskDefinition,
   readListedHumanTaskDefinition,
 } from "./human-task-catalog-reader.js";
 import type {
@@ -81,6 +81,10 @@ export class ExactCurrentWorkTaskReader
     return await formOrFailure(readBoundHumanTaskDefinitionByIdentity(this.options.catalogs, structuredClone(identity), elementId));
   }
 
+  async readFormOf({ registration, task }: Pick<SystemWorkTask, "registration" | "task">): Promise<BoundHumanTaskDefinitionV1 | null> {
+    return await formOrFailure(readHumanTaskDefinition(this.options.catalogs, registration.instance, task));
+  }
+
   async #read(
     taskId: PublicWorkTaskId,
     includeInputVariables: boolean,
@@ -97,7 +101,7 @@ export class ExactCurrentWorkTaskReader
       const task = this.#currentTask(candidate, detail.task);
       item = item !== null ? { ...item, task }
         : includeInputVariables ? await this.#withItsForm({ ...candidate, task, structuredTask: null })
-        : { ...candidate, task, structuredTask: await readListedHumanTaskDefinition(this.options.catalogs, candidate.registration.instance, task.id) };
+        : { ...candidate, task, structuredTask: await readListedHumanTaskDefinition(this.options.catalogs, candidate.registration.instance, task) };
       const needed = namesFor(item);
       if (JSON.stringify(needed) !== JSON.stringify(asked)) {
         detail = await this.#ask(candidate, taskId, needed);
@@ -142,9 +146,7 @@ export class ExactCurrentWorkTaskReader
 
   /** A stored task without a form may be one whose catalog could not be read for the list (`readListedHumanTaskDefinition`). */
   async #withItsForm(item: SystemWorkTask): Promise<SystemWorkTask> {
-    const { registration: { instance }, task: { id }, structuredTask } = item;
-    if (structuredTask !== null || id.processInstanceId !== instance.processInstanceId) return item;
-    return { ...item, structuredTask: await this.readStructuredTask(catalogIdentityFor(instance), id.elementId) };
+    return item.structuredTask !== null ? item : { ...item, structuredTask: await this.readFormOf(item) };
   }
 }
 

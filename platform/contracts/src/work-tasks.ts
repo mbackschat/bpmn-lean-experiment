@@ -77,6 +77,12 @@ export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
 export type PublicInstanceBusinessKey = DeepReadonly<{ processId: string; businessKey: string }>;
 
 /**
+ * The process that a called task belongs to where another file brought it: the engine's number of its version, which can differ from
+ * that of the upload, and the checksum of the file, by which the platform finds the upload.
+ */
+export type PublicCalledProcess = DeepReadonly<{ processId: string; version: number; sourceSha256: string }>;
+
+/**
  * One current actor-visible task with its distinct semantic and hosting identities. The list of tasks names the business keys
  * that are known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one, only
  * where that is another. An instance has no key unless its start or its Call Activity gave it one, and a called one does not inherit any.
@@ -87,6 +93,7 @@ export type PublicWorkTask = DeepReadonly<{
     name: string | null;
     state: "active";
     metadata?: PublicWorkTaskMetadata;
+    calledProcess?: PublicCalledProcess;
   };
   hostingInstance: PublicProcessInstanceIdentity;
   claimGeneration: number;

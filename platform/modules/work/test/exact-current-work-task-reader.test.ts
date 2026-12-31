@@ -142,7 +142,7 @@ function exactReader(
     gateway: { readWorkDetail },
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
-    catalogs: { readHumanTaskCatalog: async () => null },
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
   });
 }
 

@@ -136,6 +136,7 @@ async function meaningOf(expected: Expected | "unreadable", variables: Readonly<
       assert.deepEqual([processId, version, elementId], ["P", 1, "Review"]);
       return expected === "unreadable" ? null : { expectedEntries: expected };
     },
+    catalogs: { readCalledDefinition: async () => assert.fail("no other file has the task") },
     gateway: { readWorkDetail: async ({ inputVariableNames }) => {
       if (variables === "unavailable") return { status: "unavailable" };
       if (typeof variables === "function") return await variables();
@@ -219,7 +220,7 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
     const work = new WorkService({
       ends: { hasKnownEnd: async () => false }, hasUnrecordedInstances: async () => false, repository, gateway, actors,
       authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-      catalogs: { readHumanTaskCatalog: async () => catalog() }, limits: { maxProcesses: 10, maxTasks: 10 },
+      catalogs: { readHumanTaskCatalog: async () => catalog(), readCalledDefinition: async () => null }, limits: { maxProcesses: 10, maxTasks: 10 },
       reportUnread: (failure) => assert.fail(failure),
     });
     const details = new WorkTaskDetailService({ work, gateway, emptyCompletion });

@@ -52,6 +52,7 @@ import {
   SqliteMessageStartPublicationRepository,
   definitionSqliteStore,
   EngineDeploymentVersions,
+  readCalledDefinition,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -634,6 +635,7 @@ async function createLocalPlatformServer(
       catalogs: {
         readHumanTaskCatalog: ({ processId, version }) =>
           repository.getHumanTaskCatalog({ processId, version }),
+        readCalledDefinition: async (hosting, called) => await readCalledDefinition(repository, hosting, called),
       },
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
@@ -648,6 +650,7 @@ async function createLocalPlatformServer(
       emptyCompletion: emptyCompletion({
         userTask: async (definition, elementId) => await definitionTasks.userTask(definition, elementId),
         gateway: engineRuntime.processWork,
+        catalogs: { readCalledDefinition: async (hosting, called) => await readCalledDefinition(repository, hosting, called) },
       }),
     });
     const workMutations = new WorkMutationService({

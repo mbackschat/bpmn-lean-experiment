@@ -118,15 +118,23 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
   const id = occurrenceId(wait.id);
-  if (group === undefined) return { id, name: detail.name, state: "active" };
+  const called = calledProcessOf(wait);
+  if (group === undefined) return { id, name: detail.name, state: "active", ...called };
   const assignment = { candidates: [{ kind: "group", id: group }] } as const;
-  if (field === undefined) return { id, name: detail.name, state: "active", metadata: { assignment } };
+  if (field === undefined) return { id, name: detail.name, state: "active", metadata: { assignment }, ...called };
   return {
     id,
     name: detail.name,
     state: "active",
+    ...called,
     metadata: { assignment, form: { fields: [{ key: field.key, type: field.type as "string" | "boolean" }] } },
   };
+}
+
+/** The called process that another file brought. One of the caller's own file has neither a version nor a file of its own. */
+function calledProcessOf({ definition }: EngineUserTaskWait): Pick<ProcessWorkTask, "calledProcess"> {
+  if (definition === null || definition.version === null || definition.sourceSha256 === null) return {};
+  return { calledProcess: { processId: definition.key, version: definition.version, sourceSha256: definition.sourceSha256 } };
 }
 
 export class BpmnProcessWorkGateway {

@@ -77,7 +77,7 @@ if (baseUrl === undefined) {
       ends: { hasKnownEnd: async () => false },
       runtime,
       maxTasks: 10,
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: { observeOpenWork: async ({ hostingProcessInstanceId }) => await answer(hostingProcessInstanceId) as never },
     });
     return new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
@@ -161,7 +161,7 @@ if (baseUrl === undefined) {
     let answer: unknown = silent;
     const step = new PostgresqlWorkSnapshotRecoveryStep({
       ends: { hasKnownEnd: async () => false },
-      runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null },
+      runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: { observeOpenWork: async ({ hostingProcessInstanceId: id }) => (id === "good" ? readNothing : answer) as never },
     });
     const sources = Array.from({ length: 4 }, () => new PostgresqlWorkRecoveryCandidateSource(runtime));

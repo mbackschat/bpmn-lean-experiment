@@ -190,7 +190,7 @@ function decodeStructuredTaskDetail(
   };
 }
 
-function decodeCatalogIdentity(value: unknown): HumanTaskCatalogBindingIdentityV1 {
+export function decodeCatalogIdentity(value: unknown): HumanTaskCatalogBindingIdentityV1 {
   requireObject(value, "Work task detail.form.catalogIdentity");
   requireExactKeys(value, "Work task detail.form.catalogIdentity", [
     "processId",
@@ -279,19 +279,27 @@ function decodePublicFormField(value: unknown, label: string): PublicFormField {
   }
 }
 
+/**
+ * Whether a form belongs to `task`: to the file of the called process that the engine names with it, and otherwise to the very version
+ * that the hosting instance runs. A called file is known by its checksum alone, since the engine counts its versions otherwise.
+ */
+export function isFormOfTask(
+  task: PublicTaskDetail["workTask"]["task"],
+  hosting: PublicTaskDetail["workTask"]["hostingInstance"]["definition"],
+  { catalogIdentity, elementId }: Readonly<{ catalogIdentity: HumanTaskCatalogBindingIdentityV1; elementId: string }>,
+): boolean {
+  if (elementId !== task.id.elementId) return false;
+  if (task.calledProcess !== undefined) return catalogIdentity.sourceSha256 === task.calledProcess.sourceSha256;
+  return catalogIdentity.processId === hosting.processId && catalogIdentity.version === hosting.version &&
+    catalogIdentity.sourceSha256 === hosting.source.sha256 && catalogIdentity.semanticProfile === hosting.semanticProfile;
+}
+
 function requireExactCatalogBinding(
   workTask: PublicTaskDetail["workTask"],
   identity: HumanTaskCatalogBindingIdentityV1,
   elementId: string,
 ): void {
-  const definition = workTask.hostingInstance.definition;
-  if (
-    identity.processId !== definition.processId ||
-    identity.version !== definition.version ||
-    identity.sourceSha256 !== definition.source.sha256 ||
-    identity.semanticProfile !== definition.semanticProfile ||
-    elementId !== workTask.task.id.elementId
-  ) {
+  if (!isFormOfTask(workTask.task, workTask.hostingInstance.definition, { catalogIdentity: identity, elementId })) {
     throw new TypeError("Structured Work task detail must preserve exact catalog binding");
   }
 }

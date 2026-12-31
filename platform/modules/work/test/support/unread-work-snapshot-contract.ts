@@ -43,7 +43,7 @@ export function registerUnreadWorkSnapshotContract(label: string, create: () => 
       runtime,
       maxTasks: 10,
       ends: { hasKnownEnd: async (id) => ended.has(id) },
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: {
         observeOpenWork: async ({ hostingProcessInstanceId: id }) => {
           asked.push(id);

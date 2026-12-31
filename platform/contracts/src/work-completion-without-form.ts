@@ -33,6 +33,8 @@ export type PublicEmptyCompletion =
   /** The variables of these names would stand in, and are not there: the engine refuses the completion until another step has stored them. */
   | DeepReadonly<{ kind: "missing"; names: [string, ...string[]] }>
   | DeepReadonly<{ kind: "takesOver"; values: [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
+  /** The platform does not have the file of the called process that the task names, which may give the task a form. */
+  | DeepReadonly<{ kind: "calledVersionUnknown" }>
   /** Nobody can tell which of the others holds, or whether the task simply asks for nothing. */
   | DeepReadonly<{ kind: "notKnown" }>;
 
@@ -56,6 +58,7 @@ export function decodePublicEmptyCompletion(value: unknown): PublicEmptyCompleti
   const kind = readOwn(value, "kind");
   switch (kind) {
     case "refused":
+    case "calledVersionUnknown":
     case "notKnown":
       requireExactKeys(value, label, ["kind"]);
       return { kind };

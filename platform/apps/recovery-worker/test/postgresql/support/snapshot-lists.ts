@@ -40,7 +40,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
   });
   const tasks = new PostgresqlWorkRecoveryCandidateSource(runtime);
   const workStep = new PostgresqlWorkSnapshotRecoveryStep({
-    runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+    runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : id.startsWith("past") ? { status: "closed" } : {
         status: "open", unsupportedTasks: [],

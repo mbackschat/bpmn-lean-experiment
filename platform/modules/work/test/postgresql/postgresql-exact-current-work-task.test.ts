@@ -85,7 +85,7 @@ if (baseUrl === undefined) {
             unsupportedTasks: [],
           }),
         },
-        catalogs: { readHumanTaskCatalog: async () => null },
+        catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
         maxTasks: 10,
       }).prepare(candidateKey, { deadlineEpochMs: Date.now() + 10_000 });
       assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
@@ -161,7 +161,7 @@ if (baseUrl === undefined) {
       gateway,
       actors,
       authorization,
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     });
     const ownTask = openTask("own\u0000host");
 
@@ -274,7 +274,7 @@ if (baseUrl === undefined) {
     const repository = new PostgresqlWorkRepository(runtime);
     for (const id of ["caller", "waiting"]) await repository.recordConfirmedProcessInstance(publication(id));
     const step = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: { observeOpenWork: async () => ({ status: "open", unsupportedTasks: [], openUserTasks: [openTask("called")] }) },
     });
     const keys = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 60_000);
@@ -297,7 +297,7 @@ if (baseUrl === undefined) {
       for (const id of ids) await repository.recordConfirmedProcessInstance(publication(id));
       await runtime.query({ text: "SELECT pg_sleep(0.003)" });
       const step = new PostgresqlWorkSnapshotRecoveryStep({
-        runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+        runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
         gateway: {
           observeOpenWork: async ({ hostingProcessInstanceId: id }) => silent.has(id) ? { status: "unavailable" } : {
             status: "open", unsupportedTasks: [], openUserTasks: [openTask(id === "caller" ? "called" : id)],

@@ -207,7 +207,7 @@ test("projects exact catalog-ordered structured current values without applying 
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-    catalogs: { readHumanTaskCatalog: async () => catalog },
+    catalogs: { readHumanTaskCatalog: async () => catalog, readCalledDefinition: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
     reportUnread: (failure) => assert.fail(failure),
   });
@@ -285,7 +285,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
     },
   };
   const service = new WorkTaskDetailService({
-    work: { findVisibleTask: async () => structuredClone(current), readStructuredTask: async () => null },
+    work: { findVisibleTask: async () => structuredClone(current), readStructuredTask: async () => null, readFormOf: async () => null },
     gateway: {
       readWorkDetail: async () => {
         detailCalls += 1;
@@ -336,7 +336,7 @@ function createDetailService(
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
-    catalogs: { readHumanTaskCatalog: async () => null },
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
     reportUnread: (failure) => assert.fail(failure),
   });

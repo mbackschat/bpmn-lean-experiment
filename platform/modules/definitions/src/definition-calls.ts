@@ -1,7 +1,9 @@
 /** The page of a version's calls and callers: `DefinitionCallsResponse`. */
 import type { EngineNumberedProcess } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionEngineState } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallsResponse, PublicCallUpdate, PublicPart, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
+import type {
+  DefinitionCallsResponse, HumanTaskCatalogBindingIdentityV1, PublicCalledProcess, PublicCallUpdate, PublicPart, PublicProcessVersion,
+} from "@bpmn-lean/platform-contracts";
 
 import { versionKey } from "./contracts.js";
 import type { DefinitionCallRepository, DefinitionEngineRegistrationRepository, DefinitionReference, DefinitionRepository } from "./contracts.js";
@@ -57,6 +59,23 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
       more: older.length - shownOlder.length + total - callers.length,
     },
   };
+}
+
+/**
+ * The stored version whose file brought `called`, which the engine names with an open task, into the program of `hosting`; `null` where
+ * the platform does not have that file. The calls stored with `hosting` name each file by its checksum, so two files under one number, as
+ * after a store was put back to an older state, are never taken for each other. The process can be another one of the called file.
+ */
+export async function readCalledDefinition(
+  owners: Pick<DefinitionRepository, "get"> & Pick<DefinitionCallRepository, "registeredProcesses">,
+  hosting: DefinitionReference, called: PublicCalledProcess,
+): Promise<HumanTaskCatalogBindingIdentityV1 | null> {
+  const files = ((await owners.registeredProcesses(hosting))?.calls ?? []).flatMap(({ called: { processId, version, deployedAs } }) =>
+    deployedAs?.sourceSha256 === called.sourceSha256 ? [{ deployedAs, isNamed: processId === called.processId && version === called.version }] : []);
+  const file = (files.find(({ isNamed }) => isNamed) ?? files[0])?.deployedAs;
+  const stored = file === undefined ? null : await owners.get({ processId: file.processId, version: file.version });
+  return stored?.source.sha256 !== called.sourceSha256 ? null
+    : { processId: stored.processId, version: stored.version, sourceSha256: stored.source.sha256, semanticProfile: stored.semanticProfile };
 }
 
 const updateOf = ({ changes, steps }: CallUpdate): PublicCallUpdate => ({ changes: part(changes, listedOfAnUpdate), steps: part(steps, listedOfAnUpdate) });

@@ -5,6 +5,8 @@ import { answerOrSilence } from "@bpmn-lean/platform-recovery-runtime";
 
 import { publicFormValueOf } from "./engine-form-value.js";
 import type { EngineInputVariable } from "./engine-form-value.js";
+import { definitionOfTask } from "./human-task-catalog-reader.js";
+import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { unreadableTasks, WorkTaskNeedsNotKnownError } from "./work-service.js";
 import type { ActorVisibleSystemWorkTask } from "./work-service.js";
 import type { WorkDetailGatewayPort } from "./work-task-detail-service.js";
@@ -21,18 +23,22 @@ export type EmptyCompletionOptions = Readonly<{
     }> | null;
   }> | null>;
   gateway: WorkDetailGatewayPort;
+  catalogs: Pick<HumanTaskCatalogReader, "readCalledDefinition">;
 }>;
 
 /**
- * What completing `task` without entries means beyond its end, `undefined` where nothing. Nobody can tell of a task of a
- * called Process, since nothing here names its definition; the engine then refuses by itself where a value is missing
- * (`CompletionRefusalReason.EntriesExpected`). Throws a `WorkTaskNeedsNotKnownError` while the engine does not answer.
+ * What completing `task` without entries means beyond its end, `undefined` where nothing. A task of a called process is judged
+ * by the file that brought it. Nobody can tell of one whose process stands in the caller's own file, since nothing here names it; the
+ * engine then refuses by itself where a value is missing (`CompletionRefusalReason.EntriesExpected`). Throws a `WorkTaskNeedsNotKnownError` while the engine or the store of
+ * the definitions does not answer.
  */
-export function emptyCompletion({ userTask, gateway }: EmptyCompletionOptions): (task: ActorVisibleSystemWorkTask) => Promise<PublicEmptyCompletion | undefined> {
-  return async ({ task: { id }, registration }) => {
+export function emptyCompletion({ userTask, gateway, catalogs }: EmptyCompletionOptions): (task: ActorVisibleSystemWorkTask) => Promise<PublicEmptyCompletion | undefined> {
+  return async ({ task, registration }) => {
+    const { id, calledProcess } = task;
     const { instance, locator } = registration;
-    if (id.processInstanceId !== instance.processInstanceId) return { kind: "notKnown" };
-    const described = await userTask({ processId: instance.definition.processId, version: instance.definition.version }, id.elementId);
+    const definition = await definitionOfTask(catalogs, instance, task).catch((cause: unknown) => { throw new WorkTaskNeedsNotKnownError(cause); });
+    if (definition === null) return { kind: calledProcess === undefined ? "notKnown" : "calledVersionUnknown" };
+    const described = await userTask({ processId: definition.processId, version: definition.version }, id.elementId);
     if (described === null) return { kind: "notKnown" };
     if (described.expectedEntries === null) return undefined;
     const { names, standIns } = described.expectedEntries;

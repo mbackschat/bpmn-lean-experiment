@@ -41,7 +41,7 @@ test("recovery tries an instance with damaged stored rows again and names the da
   const { kind, cause, ...rest } = await new PostgresqlWorkSnapshotRecoveryStep({
     runtime: { query: async () => ({ rows: [{ public_instance_json: "{" }] }) } as never,
     gateway: { observeOpenWork: async () => assert.fail("damaged rows name nobody to ask") },
-    catalogs: { readHumanTaskCatalog: async () => null }, ends: { hasKnownEnd: async () => false }, maxTasks: 10,
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null }, ends: { hasKnownEnd: async () => false }, maxTasks: 10,
   }).prepare(new TextEncoder().encode("damaged"), { deadlineEpochMs: Date.now() + 200 });
   assert.deepEqual([kind, cause?.error instanceof Error, rest], ["undecided", true, {}]);
 });
@@ -60,7 +60,7 @@ test("recovery asks for the end of an instance the engine does not know, and an 
     const { kind, cause } = await new PostgresqlWorkSnapshotRecoveryStep({
       runtime: { query: async () => ({ rows: [row] }) } as never,
       gateway: { observeOpenWork: async () => ({ status }) },
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       ends: { hasKnownEnd: async () => { asked += 1; return await hasKnownEnd(); } },
       maxTasks: 10,
     }).prepare(new TextEncoder().encode(id), { deadlineEpochMs: Date.now() + 200 });

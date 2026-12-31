@@ -1,4 +1,4 @@
-import { UnreadCause } from "@bpmn-lean/platform-contracts";
+import { UnreadCause, isFormOfTask } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -25,6 +25,7 @@ import {
   sameJson,
 } from "./work-repository-values.js";
 import {
+  encodeStructuredTask,
   snapshotOpenWorkTask,
 } from "./work-task-projection.js";
 
@@ -275,9 +276,7 @@ export async function applyPreparedWorkSnapshot(
         text(task.task.id.elementId, "task elementId"),
         task.task.id.activation,
         JSON.stringify(task.task),
-        task.structuredTask === null
-          ? null
-          : JSON.stringify(task.structuredTask.taskDefinition),
+        encodeStructuredTask(task),
         task.structuredTask?.taskDefinition.worklistPriority ?? null,
       ],
     });
@@ -357,11 +356,8 @@ function normalizePreparedTasks(
     if (seen.has(key)) throw new PostgresqlWorkSnapshotStoredValueError();
     seen.add(key);
     if (item.structuredTask !== null &&
-        (item.structuredTask.taskDefinition.elementId !== task.id.elementId ||
-          item.structuredTask.catalogIdentity.processId !== registration.instance.definition.processId ||
-          item.structuredTask.catalogIdentity.version !== registration.instance.definition.version ||
-          item.structuredTask.catalogIdentity.sourceSha256 !== registration.instance.definition.source.sha256 ||
-          item.structuredTask.catalogIdentity.semanticProfile !== registration.instance.definition.semanticProfile)) {
+        !isFormOfTask(task, registration.instance.definition,
+          { catalogIdentity: item.structuredTask.catalogIdentity, elementId: item.structuredTask.taskDefinition.elementId })) {
       throw new PostgresqlWorkSnapshotStoredValueError();
     }
     return {
