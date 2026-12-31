@@ -40,9 +40,12 @@ export function looping(listens = false): Promise<JsonValue> {
   ].join(""), listens ? "S" : null, { key: "Looping" });
 }
 
-/** `hearing`, whose Timer `Often` has `dates` dates, 10 ms from each other, that throw nothing. */
-export const manyDates = (dates: number): Promise<JsonValue> => admitted("message", [], [hearing, boundary("Often", false, each(`R${String(dates)}/PT0.01S`)), end("Passed"),
-  flows(["Start", "U"], ["U", "End"], ["Often", "Passed"], ...heard)].join(""), "S", { key: "ManyDates" });
+/** `hearing`, beside which each of 40 Timers, `Often0` to `Often39`, has `dates` dates, 10 ms from each other, that throw nothing. */
+export const manyDates = (dates: number): Promise<JsonValue> => {
+  const often = Array.from({ length: 40 }, (_, index) => `Often${String(index)}`);
+  return admitted("message", [], [hearing, ...often.map((id) => boundary(id, false, each(`R${String(dates)}/PT0.01S`))), end("Passed"),
+    flows(["Start", "U"], ["U", "End"], ...often.map((id) => [id, "Passed"] as const), ...heard)].join(""), "S", { key: "ManyDates" });
+};
 
 /**
  * The User Task `U`, of which a Timer reminds `reminders` times, two seconds from each other. Each time throws `S` and opens another
