@@ -330,11 +330,12 @@ async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: re
 
 /**
  * Whether `deploymentId` registered other DMN files than `files`, which the version's identity does not tell. Their names
- * tell nothing. A deployment that Temporal no longer holds tells nothing either; a start compares the program all the same.
+ * tell nothing. `null` for a deployment that Temporal no longer holds, which tells nothing either; a start compares the
+ * program all the same.
  */
-async function otherDecisionFiles(host: EngineHost, deploymentId: number, files: readonly EngineResourceIdentity[]): Promise<boolean> {
+async function otherDecisionFiles(host: EngineHost, deploymentId: number, files: readonly EngineResourceIdentity[]): Promise<boolean | null> {
   const registered = await host.population.registered(deploymentId);
-  if (registered === null) return false;
+  if (registered === null) return null;
   const digests = (member(registered.program, "decisionResources") as readonly JsonValue[]).map((resource) => member(resource, "sourceSha256") as string);
   return !sameJson(digests.sort(), files.map(({ sha256 }) => sha256).sort());
 }
@@ -515,17 +516,22 @@ export function programSha256(compiled: CompiledDefinition): string {
 /**
  * Why a start of `compiled` may not run under a deployment: it registered another program, because other DMN files were sent
  * than the version has, or because the engine compiles the same ones otherwise since. The two digests decide; the registration
- * is read only to tell which it was, so a server that does not answer that read leaves the refusal as definite as it is.
+ * is read only to tell which it was. Where it cannot be read the refusal is as definite and names neither, and a read that
+ * failed is reported.
  */
 export async function programChanged(host: EngineHost, registered: Readonly<{ deploymentId: number; programSha256: string }>,
   compiled: CompiledDefinition, compiledSha256 = programSha256(compiled)): Promise<EngineFailure | null> {
   if (registered.programSha256 === compiledSha256) return null;
-  const otherFiles = await otherDecisionFiles(host, registered.deploymentId, compiled.compilation.resources).catch(() => false);
+  const otherFiles = await otherDecisionFiles(host, registered.deploymentId, compiled.compilation.resources)
+    .catch((error: unknown) => { reportUnanswered(host, error); return null; });
+  const why = otherFiles === null
+    ? "The program of this request is not the one the definition version registered, so the engine refused it. Why cannot be told, " +
+      "because the registered program cannot be read."
+    : "The engine now compiles the definition version to another program than the registered one, so it refused this request.";
   return {
     code: engineProgramChangedCode,
-    evidence: otherFiles ? otherFilesEvidence : "The engine now compiles the definition version to another program than the registered one, so it refused " +
-      "this request. Deploy the document again and start the new version. What the version started or scheduled before " +
-      "keeps running the registered program.",
+    evidence: otherFiles ? otherFilesEvidence : `${why} Deploy the document again and start the new version. ` +
+      "What the version started or scheduled before keeps running the registered program.",
   };
 }
 

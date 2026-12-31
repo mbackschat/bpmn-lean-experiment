@@ -117,19 +117,29 @@ test("a version registered with one table is refused with another, and starts wi
   assert.equal((await start(first, "right", "gold")).status, EngineDefinitionStartStatus.Started);
 });
 
-test("a start with other files is refused although the server does not say which, and a repeated registration is not answered", async () => {
+test("a start with other files is refused although the registration cannot be read: it names no reason, and a repeated registration is not answered", async () => {
   const host = testHost();
   const first = await stored(host, await scenarioBytes(`${directory}/bonus-later.bpmn`), "Process_BonusLater", [await scenarioFile("first-table.dmn")]);
   assert.equal((await registerEngineDeployment(first)).status, EngineDeploymentStatus.Registered);
-  const silent = new Proxy(host.population, { get: (population, name) => {
-    if (name === "registered") return async () => { throw new Error("server unreachable"); };
+  const answering = (registered: () => Promise<null>) => new Proxy(host.population, { get: (population, name) => {
+    if (name === "registered") return registered;
     const member: unknown = Reflect.get(population, name);
     return typeof member === "function" ? member.bind(population) as unknown : member;
   } });
-  const changed = { ...first, host: { ...host, population: silent }, resources: [await scenarioFile("second-table.dmn")] };
-  const refused = await start(changed, "changed", "gold");
-  assert.equal(refused.status === EngineDefinitionStartStatus.Rejected && refused.failure.code, "host.deployment.programChanged");
-  await assert.rejects(registerEngineDeployment(changed), /server unreachable/u);
+  const lost = new Error("server unreachable");
+  const resources = [await scenarioFile("second-table.dmn")];
+  // A server that does not answer is a failure to report; a registration that Temporal holds no more is none.
+  for (const [registered, reported] of [[() => Promise.reject(lost), [lost]], [() => Promise.resolve(null), []]] as const) {
+    const told: unknown[] = [];
+    const reportFailure = (error: unknown) => { told.push(error); };
+    const refused = await start({ ...first, host: { ...host, population: answering(registered), reportFailure }, resources }, "changed", "gold");
+    assert.equal(refused.status === EngineDefinitionStartStatus.Rejected && refused.failure.code, "host.deployment.programChanged");
+    const said = "failure" in refused ? refused.failure.evidence : "";
+    assert.match(said, /Why cannot be told, because the registered program cannot be read\./u);
+    assert.doesNotMatch(said, /now compiles|other DMN files/u);
+    assert.deepEqual(told, reported);
+  }
+  await assert.rejects(registerEngineDeployment({ ...first, host: { ...host, population: answering(() => Promise.reject(lost)) }, resources }), /server unreachable/u);
 });
 
 test("a registered version answers a sending without its files, or with broken or other ones, as an integrity failure", async () => {

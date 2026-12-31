@@ -216,8 +216,9 @@ export async function publishedPage(
         return { status: EnginePublicationStatus.Unavailable, ...(page.paused ? { paused: true } : {}) };
     }
   } catch (error) {
-    if (error instanceof EndedUnreadableError) return { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine };
     reportUnanswered(host, error);
-    return { status: EnginePublicationStatus.Unavailable };
+    return error instanceof EndedUnreadableError
+      ? { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine }
+      : { status: EnginePublicationStatus.Unavailable };
   }
 }
