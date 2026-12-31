@@ -15,7 +15,7 @@ const file = (body: string) => `<bpmn:definitions xmlns:bpmn="http://www.omg.org
 const flow = (from: string, to: string) => `<bpmn:sequenceFlow id="${from}_${to}" sourceRef="${from}" targetRef="${to}"/>`;
 const mail = (id: string, name: string) => `<bpmn:serviceTask id="${id}" name="${name}" camunda:type="external" camunda:topic="mail"/>`;
 const payment = `<bpmn:process id="Payment" isExecutable="true"><bpmn:startEvent id="Begin"/>${mail("Send", "Send the bill")}<bpmn:endEvent id="End"/>${flow("Begin", "Send")}${flow("Send", "End")}</bpmn:process>`;
-/** Both the order itself and the process it calls have a step `Send`. */
+/** A step fails in the order itself too, so an action has to reach the right one of two incidents. */
 const order = `<bpmn:process id="Order" isExecutable="true"><bpmn:startEvent id="Start"/><bpmn:parallelGateway id="Fork"/><bpmn:callActivity id="Pay" calledElement="Payment"/>
   ${mail("Send_Order", "Send the order")}<bpmn:userTask id="Later"/><bpmn:endEvent id="Paid"/><bpmn:endEvent id="Sent"/>
   ${flow("Start", "Fork")}${flow("Fork", "Pay")}${flow("Fork", "Send_Order")}${flow("Pay", "Later")}${flow("Later", "Paid")}${flow("Send_Order", "Sent")}</bpmn:process>`;
