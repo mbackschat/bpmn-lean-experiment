@@ -85,6 +85,19 @@ test("a version the engine now compiles to another program is refused with its c
   if (refused.status === DefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "host.deployment.programChanged");
 });
 
+test("the notices of a version say that the engine holds it with another program, unless it does not or is not heard in time", async () => {
+  const host = testHost();
+  const { bytes, sourceId } = await request();
+  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), await request());
+  const source = { bytes, resources: [], sourceId, semanticProfile: standardProfile, expectedSha256: undefined };
+  const told = async (relations: typeof profileRelations, version?: number, on = host) =>
+    (await new BpmnEngineGateway({ ...limits, host: on, profileRelations: relations }).readDefinitionNotices(source, version))?.isRegisteredOtherwise;
+  assert.deepEqual([await told(changedRelations, 1), await told(profileRelations, 1), await told(changedRelations, 2), await told(changedRelations)], [true, undefined, undefined, undefined]);
+  const population = (deployment: typeof host.population.deployment) => ({ ...host, population: new Proxy(host.population, { get: (target, name) => name === "deployment" ? deployment : Reflect.get(target, name) as unknown }) });
+  assert.equal(await told(changedRelations, 1, population(async () => { throw new Error("away"); })), undefined);
+  assert.equal(await told(changedRelations, 1, population(() => new Promise(() => undefined))), undefined);
+});
+
 test("the started process's Work shows its task, reads its detail and completes it", async () => {
   const host = testHost();
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });

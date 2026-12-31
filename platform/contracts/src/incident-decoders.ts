@@ -21,6 +21,7 @@ import {
   IncidentSnapshotUnavailableMessage,
 } from "./incident-errors.js";
 import { decodeListEntry } from "./later-action-mark.js";
+import { decodeListedStep } from "./listed-step-texts.js";
 import {
   comparePublicIncidents,
 } from "./incidents.js";
@@ -41,7 +42,7 @@ import type {
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
-import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
+import { decodePublicUnsupportedIncidents } from "./unsupported-entries.js";
 import { decodePublicUntakenSteps } from "./untaken-steps.js";
 
 /** Decodes one complete public incident identity. */
@@ -241,6 +242,7 @@ export function decodePublicIncidentSnapshot(
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
   const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
+  const unsearched = (["unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
   requireExactKeys(value, "public incident snapshot", [
     ...(hasAged ? ["aged"] : []),
     ...(hasHeldSteps ? ["heldSteps"] : []),
@@ -250,15 +252,18 @@ export function decodePublicIncidentSnapshot(
     ...(omitsHeldSteps ? ["omittedHeldSteps"] : []),
     ...(omitsIncidents ? ["omittedIncidents"] : []),
     ...(hasUnread ? ["unread"] : []),
+    ...unsearched,
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
     ...(hasUntakenSteps ? ["untakenSteps"] : []),
   ]);
+  for (const mark of unsearched) if (readOwn(value, mark) !== true) throw new TypeError(`public incident snapshot.${mark} must be true where it is present`);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
     throw new TypeError("public incident snapshot.incidents must be an array");
   }
   const incidents = incidentsValue.map((incident, index) =>
-    decodeListEntry(incident, `public incident snapshot.incidents[${index}]`, decodePublicIncident)
+    decodeListedStep(incident, `public incident snapshot.incidents[${index}]`, (entry, label) => decodeListEntry(entry, label, decodePublicIncident),
+      ({ hostingInstance, incident: { id } }) => id.effectId.processInstanceId !== hostingInstance.processInstanceId)
   );
   for (let index = 1; index < incidents.length; index += 1) {
     const previous = incidents[index - 1];
@@ -280,10 +285,9 @@ export function decodePublicIncidentSnapshot(
     ...(lostTaskRecords ? { lostTaskRecords: requirePositiveSafeInteger(readOwn(value, "lostTaskRecords"), "public incident snapshot.lostTaskRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "public incident snapshot.aged") } : {}),
     ...(hasUnsupported
-      ? { unsupportedIncidents: decodePublicUnsupportedEntries(
+      ? { unsupportedIncidents: decodePublicUnsupportedIncidents(
           readOwn(value, "unsupportedIncidents"),
           "public incident snapshot.unsupportedIncidents",
-          decodeUnsupportedIncident,
         ) }
       : {}),
     ...(hasHeldSteps
@@ -295,6 +299,7 @@ export function decodePublicIncidentSnapshot(
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }
       : {}),
+    ...Object.fromEntries(unsearched.map((mark) => [mark, true as const])),
   };
 }
 

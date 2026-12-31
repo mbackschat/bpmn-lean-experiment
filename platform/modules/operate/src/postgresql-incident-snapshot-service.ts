@@ -3,6 +3,7 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
+import type { IncidentSearch } from "./incident-list.js";
 import type {
   PostgresqlIncidentSnapshotReader,
 } from "./postgresql-incident-snapshot-reader.js";
@@ -13,8 +14,8 @@ export class PostgresqlIncidentSnapshotService {
     private readonly reader: Pick<PostgresqlIncidentSnapshotReader, "read">,
   ) {}
 
-  async currentSnapshot(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>> {
-    const read = await this.reader.read(find);
+  async currentSnapshot(search?: IncidentSearch): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+    const read = await this.reader.read(search);
     return {
       value: structuredClone(read.value),
       freshness: read.freshness === null ? null : { ...read.freshness },

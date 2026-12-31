@@ -443,7 +443,7 @@ export class DefinitionHttpRoutes {
     const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
     const told = await this.#deploymentService.getNotices(reference);
     if (told === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
-    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null } satisfies DefinitionNoticesResponse);
+    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) } satisfies DefinitionNoticesResponse);
   }
 
   async #getCalls(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {

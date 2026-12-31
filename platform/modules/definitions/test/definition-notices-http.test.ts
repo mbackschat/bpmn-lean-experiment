@@ -73,6 +73,20 @@ test("a Manual Task with two retry cycles deploys as in CIB, and its version tel
   assert.deepEqual(decodeDefinitionNoticesResponse(await (await ask(definitionNoticesPath("Pack", 1))).json()), { processId: "Pack", version: 1, notices });
 });
 
+test("a version that the engine holds otherwise than it reads the files now says so beside its notices", async (context) => {
+  const platform = server();
+  await deployCollecting(platform);
+  const read = platform.engine.readDefinitionNotices.bind(platform.engine);
+  const asked: unknown[] = [];
+  context.mock.method(platform.engine, "readDefinitionNotices", async (request: Parameters<typeof read>[0], version?: number) => {
+    asked.push(version);
+    return { ...(await read(request, version))!, isRegisteredOtherwise: true };
+  });
+  const answer = decodeDefinitionNoticesResponse(await (await platform.ask(definitionNoticesPath("Collect", 1))).json());
+  assert.deepEqual([answer, asked], [{ processId: "Collect", version: 1, notices: expected, isRegisteredOtherwise: true }, [1]]);
+  assert.throws(() => decodeDefinitionNoticesResponse({ ...answer, isRegisteredOtherwise: false }), TypeError);
+});
+
 test("an engine that gives no verdict on the model, because it is busy or slow, keeps no notice back", async (context) => {
   const platform = server();
   await deployCollecting(platform);

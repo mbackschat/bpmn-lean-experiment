@@ -5,6 +5,8 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeListedStep } from "./listed-step-texts.js";
+import type { ListedStepTexts } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
@@ -56,7 +58,7 @@ export type PublicUnsupportedEntry<Entry extends UnsupportedEntry<string>> = Rea
 }>;
 
 export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTask>;
-export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident>;
+export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident> & ListedStepTexts;
 
 export function decodeUnsupportedTask(value: unknown, label = "unsupported task"): UnsupportedTask {
   return decodeEntry(value, label, UnsupportedTaskReason);
@@ -80,9 +82,9 @@ export function decodeUnsupportedEntries<Entry extends UnsupportedEntry<string>>
 }
 
 /** The notices of a public snapshot in canonical order, `null` where the snapshot carries none. */
-export function publicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
-  entries: readonly PublicUnsupportedEntry<Entry>[],
-): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] | null {
+export function publicUnsupportedEntries<Listed extends PublicUnsupportedEntry<UnsupportedEntry<string>>>(
+  entries: readonly Listed[],
+): readonly [Listed, ...Listed[]] | null {
   const [first, ...rest] = entries.toSorted(comparePublicUnsupportedEntries);
   return first === undefined ? null : [first, ...rest];
 }
@@ -98,22 +100,33 @@ export function comparePublicUnsupportedEntries(
     compareStrings(left.entry.reason, right.entry.reason);
 }
 
-/** Decodes a snapshot's notices, which the snapshot carries only when it has some. */
-export function decodePublicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
+/** Decodes the unsupported tasks of a snapshot, which it carries only when it has some. */
+export function decodePublicUnsupportedTasks(value: unknown, label: string): readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]] {
+  return decodeCanonical(value, label, publicEntry(decodeUnsupportedTask));
+}
+
+/** Decodes the unsupported incidents of a snapshot, which it carries only when it has some. */
+export function decodePublicUnsupportedIncidents(value: unknown, label: string): readonly [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]] {
+  return decodeCanonical(value, label, (item, itemLabel) => decodeListedStep(item, itemLabel, publicEntry(decodeUnsupportedIncident),
+    ({ hostingInstance, entry }) => entry.processInstanceId !== hostingInstance.processInstanceId));
+}
+
+const publicEntry = <Entry extends UnsupportedEntry<string>>(decode: (value: unknown, label: string) => Entry) => (item: unknown, label: string): PublicUnsupportedEntry<Entry> => {
+  requireObject(item, label);
+  requireExactKeys(item, label, ["entry", "hostingInstance"]);
+  return {
+    hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${label}.hostingInstance`),
+    entry: decode(readOwn(item, "entry"), `${label}.entry`),
+  };
+};
+
+function decodeCanonical<Listed extends PublicUnsupportedEntry<UnsupportedEntry<string>>>(
   value: unknown,
   label: string,
-  decode: (value: unknown, label: string) => Entry,
-): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] {
+  decode: (value: unknown, label: string) => Listed,
+): readonly [Listed, ...Listed[]] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
-  const [first, ...rest] = value.map((item, index) => {
-    const itemLabel = `${label}[${index}]`;
-    requireObject(item, itemLabel);
-    requireExactKeys(item, itemLabel, ["entry", "hostingInstance"]);
-    return {
-      hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${itemLabel}.hostingInstance`),
-      entry: decode(readOwn(item, "entry"), `${itemLabel}.entry`),
-    };
-  });
+  const [first, ...rest] = value.map((item: unknown, index) => decode(item, `${label}[${index}]`));
   if (first === undefined) throw new TypeError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {

@@ -14,6 +14,7 @@ import {
   readDefinitionNotices,
   readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
+  registeredOtherwise,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
   type EngineDefinitionCompilationRequest,
@@ -149,10 +150,15 @@ export type DefinitionCompilationResult =
       definition: undefined;
     }>;
 
+/** How long the notices of a version wait for how the engine holds it. */
+const registrationAskedMs = 1_000;
+
 /** The notices of a source and its User Tasks, as an accepted compilation holds them. */
 export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
   /** The processes of the source, its own first. */
   declared: readonly string[];
+  /** There where the engine holds the version with another program than its files give now. */
+  isRegisteredOtherwise?: true;
 }>;
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
@@ -233,7 +239,7 @@ export const definitionMessageNameTakenCode = "deployment.messageStartName";
 /** The code of a registration in whose reading of the called processes another file was deployed each time. */
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
-export { engineCallersWithin as instanceCallersWithin } from "@bpmn-lean/engine-api";
+export { engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
 
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
@@ -281,9 +287,10 @@ export interface DefinitionCompiler {
   compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult>;
   /**
    * What the engine tells the author of a source, without checking whether it accepts it, so no busy or slow check keeps it back.
-   * `null` where it cannot read the source under its profile and limits, which asking again does not change.
+   * `null` where it cannot read the source under its profile and limits, which asking again does not change. Of a stored `version` it
+   * also tells whether the engine holds it otherwise, unless the engine does not say so within a second.
    */
-  readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null>;
+  readDefinitionNotices(request: DefinitionCompilationRequest, version?: number): Promise<DefinitionNoticesReading | null>;
 }
 
 export interface DefinitionVersionStarter {
@@ -329,11 +336,24 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     return platformCompilationResult(await compileDefinitionForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
   }
 
-  async readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null> {
+  async readDefinitionNotices(request: DefinitionCompilationRequest, version?: number): Promise<DefinitionNoticesReading | null> {
     const profile = resolveProfile(this.#context, request.semanticProfile);
     if (profile === null) return null;
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
-    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses } : null;
+    if (!("notices" in read)) return null;
+    const isOtherwise = version !== undefined && await this.#isRegisteredOtherwise(read.compiled, version);
+    return { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
+  }
+
+  /** `false` also where the engine does not say it in time: the notices are not kept back for it. */
+  async #isRegisteredOtherwise(compiled: Parameters<typeof registeredOtherwise>[1], version: number): Promise<boolean> {
+    const { promise: late, resolve } = Promise.withResolvers<null>();
+    const timer = setTimeout(resolve, registrationAskedMs, null);
+    try {
+      return await Promise.race([registeredOtherwise(this.#context.host, compiled, version).catch(() => null), late]) === true;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {

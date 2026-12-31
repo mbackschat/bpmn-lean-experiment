@@ -7,10 +7,11 @@ import { test } from "node:test";
 import {
   IncidentAggregationService,
   IncidentSnapshotUnavailableError,
+  IncidentTexts,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-operate";
-import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis, findTextMatcher } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { keptIncident } from "./support/incident-action-repository-contract.ts";
@@ -311,6 +312,76 @@ test("tells the steps no Worker has taken by handler, outside what the list show
   });
 });
 
+/** `names` has the name of a step by its identifier, and `keys` the one key of an instance. */
+function incidentTexts({ names = {}, keys = {}, hasAllKeys = true }: Readonly<{ names?: Readonly<Record<string, string | null | undefined>>; keys?: Readonly<Record<string, string>>; hasAllKeys?: boolean }> = {}) {
+  const asked = { names: [] as string[], keys: [] as string[] };
+  const texts = new IncidentTexts({
+    names: { stepNames: async (steps) => steps.map(({ elementId, processInstanceId, hostingProcessInstanceId }) => {
+      asked.names.push(`${hostingProcessInstanceId}/${processInstanceId}/${elementId}`);
+      return elementId in names ? names[elementId] : null;
+    }) },
+    keys: {
+      searchFor: (find) => async (entries) => {
+        asked.keys.push(...entries.map(({ processInstanceId }) => processInstanceId));
+        return { hasAllKeys, matches: entries.map(({ texts: own, processInstanceId }) => findTextMatcher(find)([...own, keys[processInstanceId]])) };
+      },
+      reasonsFor: async (find, entries) => entries.map(({ texts: own, processInstanceId }) =>
+        findTextMatcher(find)(own) ? undefined : { thisProcess: { processId: "Called", businessKey: keys[processInstanceId] ?? "none" } }),
+    },
+  });
+  return { texts, asked };
+}
+
+test("a search finds an entry by its step's name and by a key, and its row says which, also where the match stood behind the shown ones", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));
+    const gateway = {
+      observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
+        status: "observed", untakenSteps: { known: true, untaken: [] }, incidents: [operationsIncident(id, id === "third" ? "Task_9" : "Task_1")],
+        unsupportedIncidents: [{ processInstanceId: `${id}-called`, elementId: "Task_2", reason: "calledProcess" }],
+        heldSteps: [{ id: { life: "life-1", number: 1, occurrence: { processInstanceId: `${id}-called`, elementId: "Task_3", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }],
+      }),
+    };
+    const list = aggregation({ repository, gateway, shownEntries: 1 });
+    const names = { Task_1: "Charge the card", Task_9: `Ship ${"x".repeat(300)} late`, Task_2: null, Task_3: "Print the label" };
+    const { texts, asked } = incidentTexts({ names, keys: { "third-called": "K-4711" } });
+    const answer = async (find?: string) => {
+      const snapshot = await texts.addTo(await list.currentSnapshot(find === undefined ? undefined : texts.searchFor(find)), find);
+      assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+      return snapshot;
+    };
+    const byName = await answer("CARD charge");
+    assert.deepEqual([byName.incidents.map(({ stepName, businessKeys }) => [stepName, businessKeys]), byName.omittedIncidents, byName.heldSteps, byName.unsupportedIncidents],
+      [[["Charge the card", undefined]], 1, undefined, undefined]);
+    const { incidents: [late] } = await answer("ship late");
+    assert.equal(late?.stepName, `Ship ${"x".repeat(250)}…`, "found by the part that the row cuts away");
+    const byKey = await answer("4711");
+    const businessKeys = { thisProcess: { processId: "Called", businessKey: "K-4711" } };
+    assert.deepEqual([byKey.incidents, byKey.heldSteps?.map((step) => [step.hostingInstance.processInstanceId, step.stepName, step.businessKeys]), byKey.unsupportedIncidents?.map((entry) => ["stepName" in entry, entry.businessKeys])],
+      [[], [["third", "Print the label", businessKeys]], [[false, businessKeys]]]);
+    const all = await answer();
+    assert.deepEqual([all.incidents[0]?.stepName, all.heldSteps?.[0].stepName, all.unsupportedIncidents?.length], ["Charge the card", "Print the label", 3]);
+    assert.equal([...all.incidents, ...all.heldSteps!, ...all.unsupportedIncidents!].some((entry) => "businessKeys" in entry), false, "keys are only the reason for a match");
+    asked.names.length = asked.keys.length = 0;
+    await list.currentSnapshot(texts.searchFor("task_1"));
+    assert.deepEqual([asked.names.length, asked.keys.length, asked.names.some((step) => step.endsWith("Task_1"))], [7, 7, false], "nothing is asked for what matches already");
+  });
+});
+
+test("a search says which names and keys it could not look at, unless every entry matches without them", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("first"));
+    const gateway = { observeIncidents: async () => ({ status: "observed", untakenSteps: { known: true, untaken: [] }, incidents: [operationsIncident("first", "Charge")], unsupportedIncidents: [], heldSteps: [] }) };
+    const list = aggregation({ repository, gateway });
+    const { texts } = incidentTexts({ names: { Charge: undefined }, hasAllKeys: false });
+    const marks = async (find: string) => {
+      const { incidents, unsearchedStepNames, unsearchedBusinessKeys } = decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(await texts.addTo(await list.currentSnapshot(texts.searchFor(find)), find))));
+      return [incidents.length, incidents[0]?.stepName, unsearchedStepNames, unsearchedBusinessKeys];
+    };
+    assert.deepEqual(await marks("card"), [0, undefined, true, true]);
+  });
+});
+
 test("a search finds incidents and held steps behind the shown ones by step, process and instance, and counts one above the limit", async () => {
   await withRepository(async (repository) => {
     for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));
@@ -323,8 +394,9 @@ test("a search finds incidents and held steps behind the shown ones by step, pro
       }),
     };
     const list = aggregation({ repository, gateway, shownEntries: 2 });
+    const { texts } = incidentTexts();
     const found = async (find: string) => {
-      const snapshot = await list.currentSnapshot(find);
+      const snapshot = await list.currentSnapshot(texts.searchFor(find));
       assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
       assert.equal(snapshot.untakenSteps?.handlers.length, 1, "what is no entry of the search stays");
       const { incidents, omittedIncidents, heldSteps, omittedHeldSteps, unsupportedIncidents } = snapshot;

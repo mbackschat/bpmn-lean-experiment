@@ -114,6 +114,30 @@ test("only an incident of a list says that it may be over, and only that it may"
   assert.throws(() => decodePublicIncident({ ...incident, mayBeOver: true }), TypeError, "neither a stored incident nor one read by itself does");
 });
 
+test("each entry of the list may name its step and the business keys by which a search found it, and no entry read by itself does", () => {
+  const key = { processId: "Order", businessKey: "4711" };
+  const texts = { stepName: "Charge the card", businessKeys: { thisProcess: key } };
+  const step = { processInstanceId: "process-child", elementId: "Step" };
+  const listed = (over: object) => ({
+    incidents: [{ ...incident, ...over }],
+    heldSteps: [{ hostingInstance, heldStep: { id: { life: "life-1", number: 1, occurrence: { ...step, activation: 1 } }, heldAt: "2026-12-28T01:02:03.004Z", reason: "stepFailed", received: "none" }, ...over }],
+    unsupportedIncidents: [{ hostingInstance, entry: { ...step, reason: "calledProcess" }, ...over }],
+  });
+  const marks = { unsearchedBusinessKeys: true, unsearchedStepNames: true };
+  for (const snapshot of [listed(texts), listed({ ...texts, mayBeOver: undefined }), { ...listed({}), ...marks }]) {
+    const own = JSON.parse(JSON.stringify(snapshot)) as typeof snapshot;
+    assert.deepEqual(decodePublicIncidentSnapshot(own), own);
+  }
+  const { incidents: _none, ...called } = listed({ businessKeys: { between: [key], originalProcess: key } });
+  assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [], ...called }), { incidents: [], ...called });
+  for (const wrong of [{ stepName: "" }, { stepName: null }, { businessKeys: {} }, { businessKeys: { thisProcess: "4711" } }, { name: "Charge" }]) {
+    for (const member of ["incidents", "heldSteps", "unsupportedIncidents"] as const) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [member]: listed(wrong)[member] }), TypeError);
+  }
+  assert.throws(() => decodePublicIncidentSnapshot({ incidents: [{ ...incident, businessKeys: { originalProcess: key } }] }), TypeError, "an incident of the started instance has no other process");
+  for (const mark of ["unsearchedBusinessKeys", "unsearchedStepNames"]) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [mark]: false }), TypeError);
+  assert.throws(() => decodePublicIncident({ ...incident, stepName: "Charge the card" }), TypeError);
+});
+
 test("decodes an incident of any positive generation and ties its interactions to that generation", () => {
   const generation = 3;
   const laterId = { effectId: occurrence, generation } as const;

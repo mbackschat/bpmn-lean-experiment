@@ -29,7 +29,8 @@ import {
   OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
-import type { EntrySearch } from "./task-business-keys.js";
+import type { EntrySearch } from "./instance-business-keys.js";
+import { searchedTask } from "./task-business-keys.js";
 import type {
   ActorVisibleSystemWorkTask,
   SystemWorkSnapshot,
@@ -53,10 +54,7 @@ export async function findWorkTasks(system: SystemWorkSnapshot, policies: WorkTa
   const visible = visibleEntries(system, policies);
   if (search === undefined) return listOf(system, visible, policies, shownTasks);
   const { matches, hasAllKeys } = await search([
-    ...visible.tasks.map(({ registration: { instance }, task }) => ({
-      hostingProcessInstanceId: instance.processInstanceId, processInstanceId: task.id.processInstanceId,
-      texts: [task.name, task.id.elementId, instance.definition.processId, instance.processInstanceId, task.id.processInstanceId, task.metadata?.assignment.candidates[0].id],
-    })),
+    ...visible.tasks.map(({ registration: { instance }, task }) => searchedTask(task, instance)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
       texts: [entry.elementId, hostingInstance.definition.processId, hostingInstance.processInstanceId, entry.processInstanceId],

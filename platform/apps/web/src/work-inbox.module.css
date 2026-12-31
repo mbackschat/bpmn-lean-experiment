@@ -35,12 +35,6 @@
   min-width: 0;
 }
 
-.businessKey {
-  display: block;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
 .taskActions {
   display: flex;
   flex-wrap: wrap;

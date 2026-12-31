@@ -6,7 +6,7 @@ import type {
 import type { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
 import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
-import type { EntrySearch } from "./task-business-keys.js";
+import type { EntrySearch } from "./instance-business-keys.js";
 import type { WorkTaskCandidate } from "./work-service.js";
 import { WorkTaskNotFoundError } from "./work-service.js";
 import { findWorkTasks } from "./work-task-projection.js";

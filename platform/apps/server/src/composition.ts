@@ -38,6 +38,7 @@ import {
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleService,
   DefinitionStartService,
+  DefinitionStepNameService,
   DefinitionTimerStartHttpRoutes,
   DefinitionTimerStartService,
   DefinitionUserTaskService,
@@ -85,6 +86,7 @@ import {
   HistoryLossesHttpRoutes,
   StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
+  IncidentTexts,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
   OperatorAuditExportService,
@@ -108,6 +110,7 @@ import {
 import {
   SqliteWorkRepository,
   WorkAuditOutboxService,
+  InstanceBusinessKeys,
   TaskBusinessKeys,
   WorkAuditService,
   WorkCompletionReconciliationService,
@@ -616,12 +619,17 @@ async function createLocalPlatformServer(
       },
       reportInternalFailure,
     });
+    const reportIncidentTexts = (error: unknown): void => { reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }); };
+    const incidentTexts = new IncidentTexts({
+      names: new DefinitionStepNameService({ repository, artifacts, reportFailure: reportIncidentTexts }),
+      keys: new InstanceBusinessKeys({ reader: processInstanceRepository, callersWithin: instanceCallersWithin, reportFailure: reportIncidentTexts }),
+    });
     const incidentRoutes = new IncidentHttpRoutes({
       actors,
       authorization: operationsAuthorization,
       aggregation: {
         currentSnapshot: async (find) => ({
-          value: await incidents.currentSnapshot(find),
+          value: await incidentTexts.addTo(await incidents.currentSnapshot(find === undefined ? undefined : incidentTexts.searchFor(find)), find),
           freshness: null,
         }),
         findIncident: async (incidentId) => {
@@ -729,7 +737,7 @@ async function createLocalPlatformServer(
     const workRoutes = new WorkHttpRoutes({
       tasks: {
         listTasks: async (find) => ({
-          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find))),
+          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find)), find),
           freshness: null,
         }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),

@@ -187,7 +187,10 @@ The incident of a step that was given input values now has [Retry and Cancel](..
 The lists of tasks, incidents and held steps have [a search](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). No migration belongs to it.
 
 - `GET /api/v1/work-tasks` and `GET /api/v1/incidents` take the new optional parameter `find`. An answer without it is what it was.
-- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read.
+- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read, and `businessKeys` has the new optional member `between`.
+- In `GET /api/v1/incidents`, with or without a search, an incident, a held step and a notice have the new optional field `stepName`. In the answer to a search they can have `businessKeys`, and the list `unsearchedBusinessKeys` and `unsearchedStepNames`, always `true`. A strict reader of the former answer refuses the new one.
+- The first look at the incidents after a server started can take up to two seconds longer, because the server reads the names of the steps from the stored BPMN files.
+- The operator log has the new line `StepNamesUnreadable`.
 
 ### Calls to processes of other files
 
@@ -204,8 +207,9 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 
 The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its loop, [as CIB does](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0219--cib-reads-no-retry-cycle-at-a-manual-task). No migration belongs to it.
 
-- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version names the cycle but does not say that it has to be deployed again.
+- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version says so too, as of every version that the engine keeps otherwise than it now reads its file.
 - Its running instances go on with the cycle, as do its Timer starts and Message starts and the callers deployed before.
+- `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `isRegisteredOtherwise`, always `true`, for such a version.
 
 ## Tests
 

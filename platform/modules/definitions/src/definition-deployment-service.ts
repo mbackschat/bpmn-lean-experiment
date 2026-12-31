@@ -393,24 +393,25 @@ export class DefinitionDeploymentService {
   /**
    * The notices about the model of a stored version, from its retained files, so a version tells them however long ago it
    * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
-   * the version is not asked. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
+   * the version is not asked. `isRegisteredOtherwise` says that the engine holds it with another program than the files give now, so
+   * that its instances need not do what the notices say. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
    * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
    */
-  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; isRegisteredOtherwise?: true }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
-    const reading = await this.#readRetained(definition);
+    const reading = await this.#readRetained(definition, definition.version);
     if (reading === null) return { notices: null };
-    return { notices: modelNotices(reading) };
+    return { notices: modelNotices(reading), ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) };
   }
 
   /** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */
-  async #readRetained(definition: DefinitionMetadata): Promise<DefinitionNoticesReading | null> {
+  async #readRetained(definition: DefinitionMetadata, asRegistered?: number): Promise<DefinitionNoticesReading | null> {
     const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
     const { semanticProfile, source } = definition;
     return await this.#compiler.readDefinitionNotices({
       bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
-    });
+    }, asRegistered);
   }
 
   /** The processes of the file of a stored version, from the file itself. */

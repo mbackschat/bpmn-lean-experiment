@@ -197,13 +197,14 @@ test("renders one global task inbox through TanStack Query and native table sema
 test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
   const client = createQueryClient();
   const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };
-  client.setQueryData(["work", "tasks"], { tasks: [task, own] });
+  const ofFile = { ...task, task: { ...task.task, id: { ...task.task.id, elementId: "Other" }, calledProcess: { processId: "Credit", version: 1, sourceSha256: "c".repeat(64) } } };
+  client.setQueryData(["work", "tasks"], { tasks: [task, own, ofFile] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
     client,
     children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }),
   }));
   const cells = [...html.matchAll(/data-label="Process instance"[^>]*>(.*?)<\/td>/gu)].map(([, cell]) => cell!.replaceAll(/<[^>]*>/gu, ""));
-  assert.deepEqual(cells, ["host-1 in called instance called-1", "host-2"]);
+  assert.deepEqual(cells, ["host-1 in called instance called-1", "host-2", "host-1 in called instance called-1 of process Credit"]);
 });
 
 test("shows the business keys as lines of their own below the instances, which stay named", () => {
