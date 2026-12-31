@@ -25,7 +25,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
+import { historyConfirmedAtSql, joinByKeySql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationCursorError,
@@ -155,6 +155,9 @@ const inFirstRow = (expression: string): string => `CASE WHEN row_number() OVER 
  *
  * It answers one row for each record, and a history has many. What is long or takes a subquery stands in one of them alone, so
  * that it is made and sent once: what is said of the instance in the first row, a batch's text in the first row of that batch.
+ *
+ * A batch's records are found by their key, within its revisions, so that a page reads those of its own batches and no others
+ * of the history. No writer stores a record past the head or in a gap; no batch looks such a one up, so `stray_record` does.
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -219,6 +222,15 @@ const executionReadSql = `
     e.current_stopped,
     ${inFirstRow(`${historyConfirmedAtSql("p")}::text`)} AS confirmed_at_epoch_ms,
     ${inFirstRow(executionGapsSql("p.process_instance_id"))} AS execution_gaps,
+    ${inFirstRow(`COALESCE(
+      (SELECT s.revision FROM bpmn_platform.operate_execution_publication_records AS s
+        WHERE s.process_instance_id = p.process_instance_id AND s.revision > e.head_revision ORDER BY s.revision LIMIT 1),
+      (SELECT g.after_revision FROM bpmn_platform.operate_execution_history_gaps AS g
+        WHERE g.process_instance_id = p.process_instance_id AND g.through_revision >= (
+          SELECT s.revision FROM bpmn_platform.operate_execution_publication_records AS s
+          WHERE s.process_instance_id = p.process_instance_id AND s.revision > g.after_revision ORDER BY s.revision LIMIT 1)
+        LIMIT 1)
+    )`)} AS stray_record,
     ${inFirstRow("o.identity_json")} AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -246,9 +258,8 @@ const executionReadSql = `
     ON o.process_instance_id = p.process_instance_id
   LEFT JOIN read_batches AS b
     ON b.process_instance_id = e.process_instance_id
-  LEFT JOIN bpmn_platform.operate_execution_publication_records AS x
-    ON x.process_instance_id = b.process_instance_id
-      AND x.batch_from_revision = b.from_revision
+  ${joinByKeySql("bpmn_platform.operate_execution_publication_records", "x",
+    "x.process_instance_id = b.process_instance_id AND x.revision > b.from_revision AND x.revision <= b.through_revision AND x.batch_from_revision = b.from_revision")}
   WINDOW answer_order AS (ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST)
   ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST
 `;
@@ -363,6 +374,7 @@ function decodeSelection(
 }> {
   const batches = decodeBatches(rows.filter((row) => row.lies_around === false), identity, headRevision);
   const gaps = decodeExecutionGaps(rows[0]!.execution_gaps);
+  if ((rows[0]!.stray_record ?? null) !== null) throw new TypeError("an execution record lies in no batch");
   const refused = { batches: [], gaps: [], throughRevision: afterRevision, refusesCursor: true };
   if (afterRevision > headRevision || gaps.some((gap) => gap.afterRevision < afterRevision && afterRevision < gap.throughRevision)) return refused;
   const around = afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision &&
@@ -569,6 +581,7 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   current_stopped: unknown;
   confirmed_at_epoch_ms: unknown;
   execution_gaps: unknown;
+  stray_record: unknown;
   occurrence_identity_json: unknown;
   occurrence_status: unknown;
   occurrence_head_revision: unknown;

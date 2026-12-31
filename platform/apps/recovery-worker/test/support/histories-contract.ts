@@ -291,4 +291,25 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await assert.rejects(reader.page("once", { afterRevision: 2 }), ExecutionPublicationCursorError);
     assert.deepEqual([timesSent(), sentOfInstance()], [[1, 1, 1], ofInstance.map(() => 1)], "a cursor inside a batch reads that batch too");
   },
+
+  "a record outside its batch's revisions is told as damage, although no batch read looks it up": async (runtime) => {
+    await storeHistory(runtime, "stray");
+    const reader = new PostgresqlExecutionProjectionReader({ maxAgeMs, runtime });
+    const answerTo = async (afterRevision: number) => {
+      const read = await reader.page("stray", { afterRevision, limit: 1 });
+      return read.kind === "unavailable" && read.cause instanceof TypeError ? "damaged" : read.kind;
+    };
+    const records = "bpmn_platform.operate_execution_publication_records";
+    const id = Buffer.from("stray");
+    // Past the head, and in the gap: told by the page of the record's batch and by every other.
+    for (const [revision, batchFrom] of [[13, 9], [9, 4]] as const) {
+      await runtime.query({ text: `INSERT INTO ${records} (process_instance_id, revision, batch_from_revision, record_json) VALUES ($1, $2, $3, '{}')`, values: [id, revision, batchFrom] });
+      assert.deepEqual([await answerTo(batchFrom), await answerTo(0)], ["damaged", "damaged"], String(revision));
+      await runtime.query({ text: `DELETE FROM ${records} WHERE process_instance_id = $1 AND revision = $2`, values: [id, revision] });
+      assert.deepEqual([await answerTo(batchFrom), await answerTo(0)], ["available", "available"], String(revision));
+    }
+    // A record that stands for an earlier batch leaves its own batch short, which tells it.
+    await runtime.query({ text: `UPDATE ${records} SET batch_from_revision = 0 WHERE process_instance_id = $1 AND revision = 5`, values: [id] });
+    assert.deepEqual([await answerTo(0), await answerTo(4)], ["available", "damaged"]);
+  },
 };
