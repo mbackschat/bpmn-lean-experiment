@@ -35,6 +35,7 @@ import {
 import type {
   DefinitionDeployApiErrorCode,
   DefinitionPresentationApiErrorCode,
+  DefinitionScheduleApiErrorCode,
   DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
   DefinitionCallersResponse,
@@ -71,7 +72,7 @@ export type DefinitionDeploymentInput = Readonly<{
   timerStart?: TimerStartWish;
 }>;
 
-type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode | typeof PublicApiErrorCode.Forbidden;
+type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode | DefinitionScheduleApiErrorCode | typeof PublicApiErrorCode.Forbidden;
 
 export class DefinitionApiError extends Error {
   readonly status: number;

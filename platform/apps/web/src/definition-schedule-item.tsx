@@ -17,13 +17,26 @@ export type DefinitionScheduleItemProps = Readonly<{
 /** A date fires with its next whole second, and the engine needs a moment to answer it. */
 const answeredWithinMs = 60_000;
 
+/** What a person reads for the status. */
+function label(schedule: DefinitionSchedule): string {
+  switch (schedule.status) {
+    case DefinitionScheduleStatus.OutcomeUnknown:
+      return "Outcome no longer known";
+    case DefinitionScheduleStatus.IdTaken:
+      return schedule.cancelling ? "Cancelled, but its ID is in use" : "ID already in use";
+    default:
+      return schedule.status;
+  }
+}
+
 /** One schedule with what may be done to it. */
 export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onCancel }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
+  const canCancel = schedule.status === DefinitionScheduleStatus.Scheduled || (schedule.status === DefinitionScheduleStatus.IdTaken && !schedule.cancelling);
   return (
     <li>
       <div className={styles.identity}>
-        <strong>{outcomeUnknown ? "Outcome no longer known" : schedule.status}</strong>
+        <strong>{label(schedule)}</strong>
         <code>{schedule.scheduleId}</code>
       </div>
       <dl className={styles.facts}>
@@ -62,6 +75,17 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
           Its date has passed, and the engine no longer holds anything that tells whether it started an instance.
         </p>
       ) : null}
+      {schedule.status === DefinitionScheduleStatus.IdTaken ? (
+        <p className={styles.hint}>
+          The engine does not have this start, because one with the same ID is already planned there for the same process and version number, by another
+          installation on the same engine or by an earlier one of your own, as from before an update. That one can stay there even after its date, so ask whoever
+          runs the platform to end it.{" "}
+          {schedule.cancelling
+            ? "Its cancellation is stored, so it is not planned later either. It stays in this list at least until the ID is free."
+            : "Until then, do not count on its date: start the process by hand, or plan another date with another ID. Cancel keeps it from being planned once the ID is free, and it stays in this list at least until then."}
+          {" "}Where it was planned in the engine before, the list of Process instances tells whether it began one.
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <Button
           variant={ButtonVariant.Secondary}
@@ -70,7 +94,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
         >
           {working ? "Working…" : "Refresh"}
         </Button>
-        {schedule.status === DefinitionScheduleStatus.Scheduled ? (
+        {canCancel ? (
           <Button
             variant={ButtonVariant.Danger}
             isPending={busy}

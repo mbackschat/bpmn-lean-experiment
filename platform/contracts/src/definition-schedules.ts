@@ -6,8 +6,15 @@ import type {
 import type { EngineRefusalReason } from "./engine-refusals.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** The error codes of the schedule routes: `operatorNeeded` (503) where this request stored nothing, because the engine cannot be asked before an operator acts. */
-export const DefinitionScheduleApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.OperatorNeeded] as const;
+/**
+ * The error codes of the schedule routes: `operatorNeeded` (503) where this request stored nothing, because the engine cannot be asked
+ * before an operator acts; `scheduleIdTaken` (409) where the schedule is stored and the engine has not got it, because another
+ * installation on the same engine, or an earlier one of its own, planned one with the same ID, process and version number. A reading
+ * tells such a schedule as `idTaken` instead.
+ */
+export const DefinitionScheduleApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken] as const;
+
+export type DefinitionScheduleApiErrorCode = typeof DefinitionScheduleApiErrorCodes[number];
 
 /** Public terminal and pending states of one immutable definition schedule. */
 export const DefinitionScheduleStatus = {
@@ -19,6 +26,8 @@ export const DefinitionScheduleStatus = {
   Cancelled: "cancelled",
   /** The due instant has passed, and nothing the engine still holds tells whether an instance was started. */
   OutcomeUnknown: "outcomeUnknown",
+  /** It is stored, and the engine has another installation's schedule under its ID. */
+  IdTaken: "idTaken",
 } as const;
 
 export type DefinitionScheduleStatus =
@@ -68,6 +77,12 @@ export type DefinitionSchedule =
   | (DefinitionScheduleBase & Readonly<{
       status: typeof DefinitionScheduleStatus.OutcomeUnknown;
       instance: null;
+    }>)
+  | (DefinitionScheduleBase & Readonly<{
+      status: typeof DefinitionScheduleStatus.IdTaken;
+      instance: null;
+      /** Whether its cancellation is stored, which ends it once the ID is free. */
+      cancelling: boolean;
     }>);
 
 /** Stable schedule-ID-ordered schedules for one exact definition version. */

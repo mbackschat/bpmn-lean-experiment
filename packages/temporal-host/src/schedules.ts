@@ -64,6 +64,8 @@ export enum SchedulePhase {
    * identifier: this one's counters do not tell whether that one fired.
    */
   Unwitnessed = "unwitnessed",
+  /** Another installation holds the identifier: see {@link isForeignSchedule}. */
+  Foreign = "foreign",
   Drift = "drift",
   InvalidPhase = "invalidPhase",
 }
@@ -72,6 +74,7 @@ export type ScheduleAssessment =
   | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing | SchedulePhase.Lapsed | SchedulePhase.Unwitnessed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Started; readonly paused: boolean; readonly workflowId: string }
   | { readonly phase: SchedulePhase.Missed; readonly paused: boolean }
+  | { readonly phase: SchedulePhase.Foreign }
   | { readonly phase: SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
 
 /** What `assessSchedule` reads of a stored Schedule; `ScheduleClient.describe` projects the SDK description onto it. */
@@ -129,9 +132,6 @@ function sameJson(left: unknown, right: unknown): boolean {
 export const isForeignSchedule = (stored: StoredSchedule, taskQueue: string): boolean => stored.taskQueue !== taskQueue;
 
 function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): string | null {
-  if (isForeignSchedule(stored, expected.taskQueue)) {
-    return "Another installation in this Namespace uses this Schedule ID: its Schedule starts Workflows on another Task Queue.";
-  }
   const actionAt = scheduleActionAtMs(expected.dueAtEpochMs);
   if (stored.scheduleId !== expected.scheduleId) return "Schedule identity drifted.";
   if (stored.startAtEpochMs !== actionAt || stored.endAtEpochMs !== actionAt) {
@@ -157,6 +157,7 @@ function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): str
  * other held it before; both instants compared for that are Temporal's own, so a late reader changes nothing.
  */
 export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedule): ScheduleAssessment {
+  if (isForeignSchedule(stored, expected.taskQueue)) return { phase: SchedulePhase.Foreign };
   const drift = immutableDrift(stored, expected);
   if (drift !== null) return { phase: SchedulePhase.Drift, evidence: drift };
   const quiet = stored.actionsSkipped === 0;

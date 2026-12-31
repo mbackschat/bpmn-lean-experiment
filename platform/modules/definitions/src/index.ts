@@ -156,10 +156,12 @@ export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./dat
 export {
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 export type {

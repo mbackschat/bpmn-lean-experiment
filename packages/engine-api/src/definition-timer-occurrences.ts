@@ -36,6 +36,8 @@ export enum EngineDefinitionScheduleIntegrityCode {
   /** A reservation's instance identity is not the one its registration gives the start event and due instant. */
   OccurrenceDrift = "timerOccurrenceDrift",
   ScheduleDrift = "temporalScheduleDrift",
+  /** Another installation in the same Namespace holds the Schedule ID, which names no installation. */
+  ScheduleIdTaken = "temporalScheduleIdTaken",
   InvalidSchedulePhase = "temporalSchedulePhaseInvalid",
   ScheduleMissing = "temporalScheduleMissing",
   /** A started action's firing Workflow is not retained. */

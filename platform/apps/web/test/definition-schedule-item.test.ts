@@ -46,6 +46,15 @@ test("a schedule whose outcome nobody can tell any more says so, claims nothing 
   assert.doesNotMatch(html, /outcomeUnknown|missed|cancelled|did not start|>Cancel</iu);
 });
 
+test("one whose ID is taken says by whom, what to do instead and what Cancel does, and once cancelled why it still stands here", () => {
+  const planned = render(DefinitionScheduleStatus.IdTaken, { cancelling: false });
+  assert.match(planned, /<strong>ID already in use<\/strong>.*by another installation on the same engine or by an earlier one of your own, as from before an update.*do not count on its date.*Cancel keeps it from being planned once the ID is free.*>Refresh<.*>Cancel</su);
+  const cancelled = render(DefinitionScheduleStatus.IdTaken, { cancelling: true });
+  assert.match(cancelled, /<strong>Cancelled, but its ID is in use<\/strong>.*Its cancellation is stored, so it is not planned later either\. It stays in this list at least until the ID is free/su);
+  assert.doesNotMatch(cancelled, />Cancel</u);
+  for (const html of [planned, cancelled]) assert.doesNotMatch(html, /idTaken|Temporal|Namespace|Task Queue/u);
+});
+
 test("only a scheduled one offers the cancellation, and a finished one neither that nor the removal", () => {
   assert.match(render(DefinitionScheduleStatus.Scheduled), />Cancel</u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled), /Remove from the list/u);

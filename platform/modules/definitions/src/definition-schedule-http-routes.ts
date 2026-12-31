@@ -19,8 +19,10 @@ import { StartKeptBackError } from "./contracts.js";
 import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import {
   DefinitionScheduleConflictError,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 import type {
@@ -78,6 +80,18 @@ type DefinitionReader = Pick<
   "getDefinitionMetadata"
 >;
 
+/** What is so with the planned start of `error`, and who can end it. A schedule that the engine had once may have fired before it was gone. */
+function takenIdWords({ record: { reference: { scheduleId }, state, cancellationOrigin } }: DefinitionScheduleIdTakenError): string {
+  const isCancelled = state === DefinitionScheduleState.Cancelling;
+  const wasSent = (isCancelled ? cancellationOrigin : state) === DefinitionScheduleState.Scheduled;
+  const other = "a start with this ID is already planned there for the same process and version number, by another installation on the same engine " +
+    "or by an earlier one of your own, as from before an update. It can stay there even after its date, so ask whoever runs the platform to end it.";
+  const name = `the planned start "${scheduleId}"`;
+  const found = wasSent ? `The engine does not have it any more: ${other} The list of process instances tells whether it began one.` : `The engine has not taken it, so it starts nothing: ${other}`;
+  if (isCancelled) return `The cancellation of ${name} is stored, so it is not planned later either. It is complete only once the ID is free. ${found}`;
+  return `T${name.slice(1)} is stored here, but does not stand in the engine. ${found} Do not count on its date: start the process by hand then, or plan another date with another ID.`;
+}
+
 /** Fetch-compatible definition scheduling boundary with no Temporal representation. */
 export class DefinitionScheduleHttpRoutes {
   readonly #schedules: ScheduleOperations;
@@ -130,6 +144,7 @@ export class DefinitionScheduleHttpRoutes {
         "The definition schedule conflicts with an existing immutable schedule.",
       );
     }
+    if (error instanceof DefinitionScheduleIdTakenError) return errorResponse(409, PublicApiErrorCode.ScheduleIdTaken, takenIdWords(error));
     if (error instanceof DefinitionScheduleValidationError) {
       return errorResponse(422, PublicApiErrorCode.InvalidRequest, error.message);
     }
@@ -335,6 +350,8 @@ function toPublicSchedule(
     case DefinitionScheduleState.Cancelled:
     case definitionScheduleOutcomeUnknown:
       return { ...base, status: schedule.status, instance: null };
+    case definitionScheduleIdTaken:
+      return { ...base, status: schedule.status, instance: null, cancelling: schedule.cancelling };
     case DefinitionScheduleState.Refused: {
       const refusalReason = engineRefusalReason(schedule.refusal);
       return { ...base, status: schedule.status, instance: null, refusal: schedule.refusal, ...(refusalReason === null ? {} : { refusalReason }) };

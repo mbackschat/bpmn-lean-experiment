@@ -276,7 +276,7 @@ test("a Schedule of another installation is neither stopped nor deleted, and its
     host.schedules.stored = (created) => ({ ...pendingSchedule(created, "another-queue", paused), ...(passed ? { observedAtEpochMs: due + 86_400_000 } : {}) });
     const answer = await pauseBpmnDefinitionSchedule(selected);
     assert.ok(answer.status === EngineDefinitionScheduleStatus.IntegrityFailure &&
-      answer.failure.evidence.startsWith("Another installation in this Namespace uses this Schedule ID"));
+      answer.failure.code === EngineDefinitionScheduleIntegrityCode.ScheduleIdTaken);
     assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId }), true, "nothing of this installation is left there");
   }
   host.schedules.stored = () => { throw new Error("Temporal does not answer"); };

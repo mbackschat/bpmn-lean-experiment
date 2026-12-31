@@ -270,8 +270,8 @@ On the web page, a new start ID is a reload and a new start. The row of the old 
 
 In local mode the server asks the engine every 30 seconds, for the first time 30 seconds after its start, for the [business keys](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) of the instances that the open ones call. It keeps those keys and nothing else of the steps.
 
-- It asks for an open instance whose model has a Call Activity in every round, for any other only until its steps were read once, and for one that ended since the last round once more.
-- Without news that is one Query and one Describe an instance, so 100 of each in half a minute with 100 such instances. A round asks for 100 at most, and more take turns: with 1,000 a key comes within five minutes.
+- It asks for an open instance whose model has a Call Activity in every round, for any other only until its steps were read once, and for one that ended since the last round until its steps were read to the end once.
+- Without news that is one Query and one Describe an instance, so 100 of each in half a minute with 100 such instances. A round asks for 100 at most, and more take turns, the ended ones that were not read yet among them: with 1,000 of both together a key comes within five minutes.
 - No list and no request waits for it. A look at a list asks the engine nothing more than before.
 - A Query costs more where no Worker has the instance in memory any more: one of them then replays its history first, and a long history takes correspondingly long.
 - A round ends early where Temporal gives no answer for ten instances at once, and the next one goes on. A key whose steps Temporal has deleted by then stays unknown.

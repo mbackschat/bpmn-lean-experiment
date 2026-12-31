@@ -334,12 +334,15 @@ test("a stored Schedule that is not the reserved one is drift, and stopping it l
   const schedule = await reserved(host);
   await createBpmnDefinitionSchedule(schedule);
   const asCreated = host.schedules.stored;
-  for (const drift of [{ memo: { intent: "other" } }, { taskQueue: "other" }, { startAtEpochMs: 9_000 }, { workflowId: "other" }]) {
+  for (const [drift, code] of [
+    [{ memo: { intent: "other" } }, EngineDefinitionScheduleIntegrityCode.ScheduleDrift], [{ startAtEpochMs: 9_000 }, EngineDefinitionScheduleIntegrityCode.ScheduleDrift],
+    [{ workflowId: "other" }, EngineDefinitionScheduleIntegrityCode.ScheduleDrift], [{ taskQueue: "other" }, EngineDefinitionScheduleIntegrityCode.ScheduleIdTaken],
+  ] as const) {
     host.schedules.stored = (created) => ({ ...asCreated(created) ?? assert.fail("no Schedule"), ...drift });
     for (const operation of [inspectBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule, pauseBpmnDefinitionSchedule]) {
       const answer = await operation({ ...schedule, profile: changedProfile });
-      assert.equal("failure" in answer && answer.failure.code, EngineDefinitionScheduleIntegrityCode.ScheduleDrift);
-      if (operation === pauseBpmnDefinitionSchedule) assert.match("failure" in answer ? answer.failure.evidence : "", /can still fire/u);
+      assert.equal("failure" in answer && answer.failure.code, code);
+      if (operation === pauseBpmnDefinitionSchedule && code === EngineDefinitionScheduleIntegrityCode.ScheduleDrift) assert.match("failure" in answer ? answer.failure.evidence : "", /can still fire/u);
     }
   }
   assert.equal((await host.schedules.describe("s"))?.paused, false);

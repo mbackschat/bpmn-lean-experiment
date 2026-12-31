@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useState } from "react";
+
+import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+
+import type { DefinitionScheduleApiClient } from "./definition-schedule-api.ts";
+import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
+import { DefinitionApiError } from "./definitions-api.ts";
+
+type SchedulesApi = Pick<DefinitionScheduleApiClient, "list" | "occurrences" | "create" | "get" | "cancel">;
+
+/** The schedules of one version and what may be done to them; the occurrences are read only where a schedule can be created. */
+export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDefinitionVersion, available: boolean) {
+  /** `null` until a list was answered: before that, nobody knows whether there are none. */
+  const [listed, setListed] = useState<ReadonlyArray<DefinitionSchedule> | null>(null);
+  /** Apart from `error`, which every other request replaces, since what the list lacks stays unknown until it is read. */
+  const [listError, setListError] = useState<string | null>(null);
+  const [scheduleId, setScheduleId] = useState<string>(() => globalThis.crypto.randomUUID());
+  const [page, setPage] = useState<OccurrencePage | null>(null);
+  const [pageFrom, setPageFrom] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>("list");
+  const [error, setError] = useState<string | null>(null);
+  const [removed, setRemoved] = useState<string | null>(null);
+
+  /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
+  const loadOccurrences = useCallback(async (from: string | null) => {
+    setBusy("occurrences");
+    setError(null);
+    try {
+      const answer = await api.occurrences(definition, {
+        ...(from === null ? {} : { from }),
+        limit: occurrencePageSize,
+      });
+      setPage((current) => occurrencePage(answer.occurrences, current?.selected ?? null));
+      setPageFrom(from);
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  }, [api, definition]);
+
+  const refreshList = useCallback(async () => {
+    setBusy("list");
+    setError(null);
+    try {
+      const response = await api.list(definition);
+      setListed(response.schedules);
+      setListError(null);
+    } catch (cause: unknown) {
+      setListError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  }, [api, definition]);
+
+  useEffect(() => {
+    void refreshList().then(() => available ? loadOccurrences(null) : undefined);
+  }, [refreshList, loadOccurrences, available]);
+
+  const replace = (schedule: DefinitionSchedule): void => { setListed((current) => replaceSchedule(current ?? [], schedule)); };
+
+  /** Tells why `asked` failed. One refused for its ID is stored all the same, so its entry is read as it stands now; without that it stays as it was. */
+  async function tellFailure(cause: unknown, asked: string): Promise<boolean> {
+    setError(errorMessage(cause));
+    if (!(cause instanceof DefinitionApiError) || cause.code !== PublicApiErrorCode.ScheduleIdTaken) return false;
+    try {
+      replace(await api.get(definition, asked));
+    } catch {
+      // The refusal says more than a reading that failed after it.
+    }
+    return true;
+  }
+
+  async function create(): Promise<void> {
+    const dueAt = page?.selected ?? null;
+    if (dueAt === null) return;
+    setBusy("create");
+    setError(null);
+    try {
+      replace(await api.create(definition, scheduleId, { dueAt }));
+      setScheduleId(globalThis.crypto.randomUUID());
+    } catch (cause: unknown) {
+      if (await tellFailure(cause, scheduleId)) setScheduleId(globalThis.crypto.randomUUID());
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function refresh(schedule: DefinitionSchedule): Promise<void> {
+    setBusy(schedule.scheduleId);
+    setError(null);
+    try {
+      replace(await api.get(definition, schedule.scheduleId));
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancel(schedule: DefinitionSchedule): Promise<void> {
+    setBusy(schedule.scheduleId);
+    setError(null);
+    setRemoved(null);
+    try {
+      const answer = await api.cancel(definition, schedule.scheduleId);
+      if (answer.status === DefinitionScheduleStatus.OutcomeUnknown) {
+        setListed((items) => (items ?? []).filter(({ scheduleId: listedId }) => listedId !== answer.scheduleId));
+        setRemoved(answer.scheduleId);
+      } else {
+        replace(answer);
+      }
+    } catch (cause: unknown) {
+      await tellFailure(cause, schedule.scheduleId);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return {
+    schedules: listed ?? [],
+    /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
+    isKnownEmpty: listed?.length === 0 && listError === null && error === null && busy !== "list",
+    listError, scheduleId, setScheduleId, page, pageFrom,
+    select: (dueAt: string) => { setPage((current) => current === null ? current : { ...current, selected: dueAt }); },
+    busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+  };
+}
+
+function replaceSchedule(
+  schedules: ReadonlyArray<DefinitionSchedule>,
+  replacement: DefinitionSchedule,
+): ReadonlyArray<DefinitionSchedule> {
+  return [
+    ...schedules.filter(({ scheduleId }) => scheduleId !== replacement.scheduleId),
+    replacement,
+  ].sort((left, right) => compareCodePoints(left.scheduleId, right.scheduleId));
+}
+
+function compareCodePoints(left: string, right: string): number {
+  const leftPoints = Array.from(left, (value) => value.codePointAt(0) ?? 0);
+  const rightPoints = Array.from(right, (value) => value.codePointAt(0) ?? 0);
+  const length = Math.min(leftPoints.length, rightPoints.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (leftPoints[index] ?? 0) - (rightPoints[index] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return leftPoints.length - rightPoints.length;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Unknown platform failure";
+}

@@ -14,6 +14,7 @@ import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** What is missing. */
 export const UntakenStepReason = {
@@ -265,9 +266,4 @@ function decodeReason(value: unknown, label: string): UntakenStepReason {
   const reason = Object.values(UntakenStepReason).find((known) => known === value);
   if (reason === undefined) throw new TypeError(`${label} is not public`);
   return reason;
-}
-
-function requireBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") throw new TypeError(`${label} must be a boolean`);
-  return value;
 }

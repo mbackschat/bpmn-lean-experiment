@@ -126,7 +126,6 @@ test("a stopped Schedule holds its identifier until the service passed the insta
 test("a stored action, occurrence or policy other than expected is drift, whatever the phase", () => {
   for (const drifted of [
     { ...pending, memo: { intent: { sha256: "other" } } },
-    { ...pending, taskQueue: "elsewhere" },
     { ...pending, workflowType: "otherWorkflow" },
     { ...pending, workflowType: "runProcess" },
     { ...pending, startAtEpochMs: due + 1_000 },
@@ -134,5 +133,11 @@ test("a stored action, occurrence or policy other than expected is drift, whatev
     { ...started, workflowId: "process-2" },
   ]) {
     assert.equal(assessSchedule(drifted, expected).phase, SchedulePhase.Drift);
+  }
+});
+
+test("a Schedule on another Task Queue is another installation's, whatever else of it differs", () => {
+  for (const other of [{ ...pending, taskQueue: "elsewhere" }, { ...started, taskQueue: "elsewhere", memo: {}, startAtEpochMs: due + 1_000 }]) {
+    assert.deepEqual(assessSchedule(other, expected), { phase: SchedulePhase.Foreign });
   }
 });
