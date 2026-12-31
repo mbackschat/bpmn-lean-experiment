@@ -2,6 +2,7 @@ import {
   definitionStartAddressTakenCode,
   DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
+  populationTrouble,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionStartReadiness,
@@ -25,6 +26,7 @@ import {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionStartUndecidedError,
+  DefinitionStartUnsentError,
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
@@ -336,9 +338,11 @@ export class DefinitionStartService {
     // The publication lifecycle answers a thrown dispatch with a description; when that leaves the start
     // unresolved, the thrown engine failure is the only account of why, so it travels as the error's cause.
     let dispatchFailure: unknown;
+    let unready: unknown;
     let failing = false;
     try {
       record = await this.#confirmedInstances.startDirect(reservation, observedDispatch(host, {
+        unready: (error) => { unready = error; },
         sending: () => { created = true; },
         failed: (error) => { dispatchFailure = error; },
         described: ({ status }) => { failing = status === "failing"; },
@@ -350,6 +354,7 @@ export class DefinitionStartService {
       throw error;
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
+      if (record.state === ConfirmedProcessInstanceState.Reserved && populationTrouble(unready) !== null) throw new DefinitionStartUnsentError(reference, unready);
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
       if (failing) throw new DefinitionStartFailingError(reference, options);
       // Why a start could not be sent, or got no answer, was told where it happened.
@@ -592,10 +597,11 @@ function assertNever(value: never): never {
   throw new TypeError(`Unsupported definition start result: ${String(value)}`);
 }
 
-/** The host telling when it sends the start, and with which failure that ended, which still propagates unchanged. */
+/** The host telling when it sends the start, and with which failure that or the preparation ended, which still propagates unchanged. */
 function observedDispatch(
   host: DirectProcessInstanceHost,
   observe: Readonly<{
+    unready: (error: unknown) => void;
     sending: () => void;
     failed: (error: unknown) => void;
     described: (description: DirectProcessInstanceDescription) => void;
@@ -603,7 +609,10 @@ function observedDispatch(
 ): DirectProcessInstanceHost {
   return {
     ready: async (reservation) => {
-      const readiness = await host.ready(reservation);
+      const readiness = await host.ready(reservation).catch((error: unknown): never => {
+        observe.unready(error);
+        throw error;
+      });
       if (readiness.status !== "ready") return readiness;
       return {
         status: "ready",

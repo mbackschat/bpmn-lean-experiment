@@ -446,6 +446,17 @@ export class DefinitionStartUndecidedError extends Error {
   }
 }
 
+/**
+ * Raised for a start that is stored and was never sent, because of something that only whoever runs the platform ends, which `cause`
+ * tells. Recovery sends it once the engine takes it.
+ */
+export class DefinitionStartUnsentError extends Error {
+  constructor(definition: DefinitionReference, cause: unknown) {
+    super(`a stored start of definition ${definition.processId}/${definition.version} cannot be sent`, { cause });
+    this.name = "DefinitionStartUnsentError";
+  }
+}
+
 /** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
 export class DefinitionStartFailingError extends Error {
   constructor(definition: DefinitionReference, options?: ErrorOptions) {

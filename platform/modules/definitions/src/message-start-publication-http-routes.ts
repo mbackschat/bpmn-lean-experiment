@@ -16,6 +16,7 @@ import type {
 
 import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
 
+import { withPopulationWords } from "./engine-population-words.js";
 import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
@@ -144,7 +145,7 @@ export class MessageStartPublicationHttpRoutes {
         { "retry-after": String(undecidedStartRetrySeconds) },
       );
     }
-    return internalFailure();
+    return internalFailure(error);
   }
 
   async #put(
@@ -240,11 +241,11 @@ function notFound(message: string): Response {
   return errorResponse(404, PublicApiErrorCode.NotFound, message);
 }
 
-function internalFailure(): Response {
+function internalFailure(error: unknown): Response {
   return errorResponse(
     500,
     PublicApiErrorCode.InternalFailure,
-    "The Message Start publication request could not be completed.",
+    withPopulationWords("The Message Start publication request could not be completed.", error),
   );
 }
 

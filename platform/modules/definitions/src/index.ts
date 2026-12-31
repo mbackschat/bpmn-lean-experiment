@@ -13,6 +13,7 @@ export {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionStartUndecidedError,
+  DefinitionStartUnsentError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
 } from "./contracts.js";

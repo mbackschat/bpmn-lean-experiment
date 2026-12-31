@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, definitionVersionStartPath } from "@bpmn-lean/platform-contracts";
 import {
   BpmnDefinitionMessageStartGateway,
   BpmnEngineGateway,
@@ -22,6 +22,7 @@ import type { EngineHostRuntime, ProfileRelations } from "@bpmn-lean/platform-en
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
+  DefinitionHttpRoutes,
   DefinitionStartService,
   InMemoryConfirmedProcessInstanceRepository,
   MessageStartPublicationService,
@@ -30,7 +31,7 @@ import {
   PostgresqlMessageStartRecoveryStep,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
+import type { DefinitionDeploymentService, DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
 import { recoveryRuntime, rowRuntime, workerPass } from "./support/local-recovery-runtime.ts";
 
@@ -86,7 +87,7 @@ const crash = "the server died before it sent the start";
 
 const direct = {
   model: "user-task-preserved-notation",
-  platform: (stored): Platform => {
+  platform: (stored: ReadonlyMap<string, Stored>) => {
     class Rows extends InMemoryConfirmedProcessInstanceRepository {
       dies = false;
       override async reserveDirect(...reservation: Parameters<InMemoryConfirmedProcessInstanceRepository["reserveDirect"]>) {
@@ -99,23 +100,32 @@ const direct = {
     const service = (settings: Settings, id = "unused") =>
       new DefinitionStartService(gatewayOf(settings), artifacts(stored), catalog(stored), () => id, confirmed(rows));
     return {
-      reserve: async (processId, settings) => {
+      reserve: async (processId: string, settings: Settings) => {
         const id = `start of ${processId}`;
         rows.dies = true;
         await assert.rejects(service(settings, id).start({ processId, version: 1, startId: "start" }, { initialVariables: [] }), new RegExp(crash, "u"));
         rows.dies = false;
         return id;
       },
-      serverStart: async (settings) => {
+      serverStart: async (settings: Settings) => {
         const reported: unknown[] = [];
         await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
         return reported;
       },
-      workerPass: async (id, settings, ends) => {
+      workerPass: async (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => {
         const runtime = recoveryRuntime(rows);
         await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: service(settings).directStartRecoveryHost() }), runtime, id, ends);
       },
-      state: async (id) => (await rows.get(id))?.state,
+      state: async (id: string) => (await rows.get(id))?.state,
+      /** What a caller is answered to the same request made again. */
+      asked: async (processId: string, settings: Settings) => {
+        const reported: unknown[] = [];
+        const routes = new DefinitionHttpRoutes({} as DefinitionDeploymentService, service(settings, `start of ${processId}`),
+          { maxSourceBytes: 1_000, reportInternalFailure: ({ error }) => { reported.push(error); } });
+        const answer = await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, 1, "start")}`,
+          { method: "PUT", headers: { "content-type": "application/json" }, body: '{"initialVariables":[]}' })) ?? assert.fail("no route");
+        return { status: answer.status, retryAfter: answer.headers.get("retry-after"), body: await answer.json() as unknown, reported };
+      },
     };
   },
 } satisfies Family;
@@ -269,4 +279,18 @@ test("a request for a publication that stays reserved is told that it is pending
   const id = await reserve(needing, good);
   for (const [, changed] of causes) assert.deepEqual(await asked(id, changed(good)), ["pending", "pending"]);
   assert.deepEqual(await asked(id, good), ["accepted", "accepted"]);
+});
+
+test("a direct start that was stored and never sent asks for no repeat after a pause while the engine has no population, and is sent once it has one", async () => {
+  const { good, stored, needing } = await deployed(direct.model);
+  const { asked, reserve, state } = direct.platform(stored);
+  const id = await reserve(needing, good);
+  const gone = { ...good, host: createMemoryEngineHostRuntime({ taskQueue: "reserved-starts", now: () => 1_000, created: false }).host };
+  const answer = await asked(needing, gone);
+  assert.deepEqual([answer.status, answer.retryAfter, answer.reported], [500, null, []]);
+  assert.match(JSON.stringify(answer.body), /"internalFailure".*stored and was not sent.*no population.*tell whoever runs the platform/u);
+  assert.equal(await state(id), "reserved");
+  const unregistered = await asked(needing, { ...good, host: engine() });
+  assert.deepEqual([unregistered.status, unregistered.retryAfter], [503, "5"]);
+  assert.deepEqual([(await asked(needing, good)).status, await state(id)], [201, "confirmed"]);
 });

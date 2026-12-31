@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NotTakenError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
+import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, type EngineHost } from "@bpmn-lean/engine-api";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { createBpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
+import { EnginePopulationTrouble, createBpmnEngineGatewayRuntime, populationTrouble } from "@bpmn-lean/platform-engine-gateway";
 import { EngineSightingKind, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import { limits, profileRelations, scenarioBytes, sha256, standardProfile } from "./support.ts";
@@ -64,4 +64,18 @@ test("a population that stands is told as such, with a command it took and with 
   const full = new NotTakenError("host.population.queueFull");
   await assert.rejects(failing(full).command("publish", command), (error: unknown) => error === full);
   assert.equal(reported.length, 2, "what ends by itself is no matter for an operator");
+});
+
+test("a failure tells whether only whoever runs the platform ends it, before and after it was diagnosed", () => {
+  const troubles: readonly (readonly [error: unknown, trouble: EnginePopulationTrouble | null])[] = [
+    [new PopulationGoneError("host.population.absent", "p"), EnginePopulationTrouble.Gone],
+    [new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone), EnginePopulationTrouble.Gone],
+    [new PopulationStandsError(enginePopulationStandsCode, "p"), EnginePopulationTrouble.Stands],
+    [new DiagnosedFailure(FailureDiagnosis.EnginePopulationStands), EnginePopulationTrouble.Stands],
+    [new NotTakenError(engineShardLostCode), EnginePopulationTrouble.Stands],
+    [new NotTakenError("host.population.queueFull"), null],
+    [new DiagnosedFailure(FailureDiagnosis.EngineVersionsUntold), null],
+    [new Error("no Worker answers"), null],
+  ];
+  for (const [error, trouble] of troubles) assert.equal(populationTrouble(error), trouble, String(error));
 });

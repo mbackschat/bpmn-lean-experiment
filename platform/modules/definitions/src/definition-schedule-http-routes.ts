@@ -15,6 +15,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 
+import { withPopulationWords } from "./engine-population-words.js";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleState,
@@ -137,7 +138,7 @@ export class DefinitionScheduleHttpRoutes {
       request,
       error,
     );
-    return internalFailure();
+    return internalFailure(error);
   }
 
   async #handleRoute(
@@ -353,11 +354,11 @@ function notFound(message: string): Response {
   return errorResponse(404, PublicApiErrorCode.NotFound, message);
 }
 
-function internalFailure(): Response {
+function internalFailure(error: unknown): Response {
   return errorResponse(
     500,
     PublicApiErrorCode.InternalFailure,
-    "The definition schedule request could not be completed.",
+    withPopulationWords("The definition schedule request could not be completed.", error),
   );
 }
 
