@@ -17,6 +17,7 @@ import {
 import type { ShardCount } from "./population-registration.js";
 import type { PopulationPort, ReceiverView, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
+import type { LineWait } from "./population-silent.js";
 
 /** The code of a registration, deployment, command or Timer start the ingress could no longer carry across Continue-As-New. */
 export const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
@@ -173,6 +174,7 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
     // Counted whether or not the Run has one to tell, so that no silence takes the room of what was admitted.
     silentMs: canonicalBytes(Number.MAX_SAFE_INTEGER),
     silentCount: canonicalBytes(Number.MAX_SAFE_INTEGER),
+    lineWait: canonicalBytes({ ms: Number.MAX_SAFE_INTEGER, atMs: Number.MAX_SAFE_INTEGER } satisfies LineWait),
     carried: carriedBytes,
   });
 }

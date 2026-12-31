@@ -19,6 +19,7 @@ const { createPopulationActivities } = await load("population-activities") as ty
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { silentIn } = await load("silent-places") as typeof import("../src/silent-places.ts");
+const { awaitedLimitMs } = await load("population-silent") as typeof import("../src/population-silent.ts");
 const { RebuildGate } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
@@ -414,8 +415,10 @@ for (const [silentOnes, lately, atLeast, atMost] of [[1, 0, 10, 13], [100, 0, 10
   });
 }
 
-test("an instance that stands in this Worker's line until it is rebuilt is no silent one: nobody passes it over or refuses a command for it, and once its turn came it answers", async () => {
-  for (const [name, request] of [["readSnapshot", everybody], ["askReceivers", requests[0]![1]]] as const) {
+test("an instance that stands in this Worker's line is waited for longer than other silent ones, by a Signal for half an hour and by a command for ten minutes, and heard once its turn came", async () => {
+  /** Each look, how many Queries of the instance are in vain, each of a minute and a half, and the minutes after which the look goes on without it, `null` where it is heard. */
+  for (const [name, request, vain, ends] of [["readSnapshot", everybody, 12, null], ["readSnapshot", everybody, Infinity, [30, 36]],
+    ["askReceivers", requests[0]![1], 4, null], ["askReceivers", requests[0]![1], Infinity, [10, 14]]] as const) {
     const stopping = new AbortController();
     const gate = new RebuildGate(stopping.signal, () => undefined);
     const [first, later] = [chainId(inOrder[0]!), chainId(100)];
@@ -423,12 +426,17 @@ test("an instance that stands in this Worker's line until it is rebuilt is no si
     const leave = await gate.enter({ workflowId: first, runId: "first", taskMs, attempt: async () => null });
     try {
       const turn = gate.enter({ workflowId: later, runId: "later", taskMs, attempt: async () => null });
-      // As many vain Queries as take longer than the ten minutes, for which an instance that stands nowhere would be left out.
       let asked = 0;
-      const { answer, took } = await answered(name, request, { client: world(), takes: quick, hangs: (workflowId) => workflowId === later && (asked += 1) <= 20, pauseMs: 60_000, most: 300, silent: { silent: [], lately: 5 } });
-      assert.ok(took > 10 * 60_000, String(took));
-      if (name === "readSnapshot") assert.deepEqual([snapshotOf(answer).found, snapshotOf(answer).passedOver], [inOrder, undefined]);
-      else assert.ok(!Object.hasOwn(answer as object, "unanswered"));
+      const { answer, took } = await answered(name, request, { client: world(), takes: quick, hangs: (workflowId) => workflowId === later && (asked += 1) <= vain, pauseMs: 60_000, most: 300, silent: { silent: [], lately: 5 } });
+      const minutes = took / 60_000;
+      // One that stands nowhere would be left out after two vain Queries, since others were lately.
+      if (ends === null) assert.ok(minutes > (vain - 1) * 1.5, `${name}: ${String(minutes)} minutes`);
+      else assert.ok(minutes >= ends[0] && minutes <= ends[1], `${name}: ${String(minutes)} minutes`);
+      if (name === "readSnapshot") {
+        assert.deepEqual([snapshotOf(answer).found, snapshotOf(answer).passedOver?.workflowId], ends === null ? [inOrder, undefined] : [inOrder.filter((index) => index !== 100), later]);
+        const { awaitedMs = 0 } = answer as import("../src/population-snapshot.ts").SnapshotPage;
+        assert.ok(ends === null ? awaitedMs > 0 && awaitedMs < awaitedLimitMs : awaitedMs >= awaitedLimitMs, `${String(awaitedMs)} ms, which the next page is told`);
+      } else assert.equal((answer as { readonly unanswered?: string }).unanswered, ends === null ? undefined : later);
       leave(true);
       (await turn)(true);
     } finally {

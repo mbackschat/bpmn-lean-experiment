@@ -176,7 +176,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { carriedSilence, heldAt, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
+import { carriedSilence, heldAt, lineWaitAt, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type LineWait, type PassedOver } from "./population-silent.js";
 import { WaitEnd, waitEnds } from "./population-waits.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
@@ -316,8 +316,8 @@ class ScanUnanswered extends Error {
   }
 }
 
-/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran, `passed` of those passed over, and `pauses` is kept for all deliveries of an item. */
-async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void, passed: (over: PassedOver | undefined) => void,
+/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran, `passed` of those passed over and of how long the look waited for some in its Worker's line, and `pauses` is kept for all deliveries of an item. */
+async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void, passed: (over: PassedOver | undefined, awaitedMs: number | undefined) => void,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>, pauses: { paused?: number }): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
@@ -350,12 +350,12 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
           const silent = run.silent();
           const page = await shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry(), ...silent }));
           for (const place of page.heard ?? []) heard(silent.silent[place]!);
-          passed(page.answer.passedOver);
+          passed(page.answer.passedOver, page.awaitedMs);
           return page;
         },
         closing: async (request) => {
           const answer = await shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() }));
-          passed(answer.passedOver);
+          passed(answer.passedOver, answer.awaitedMs);
           return answer;
         },
       });
@@ -506,8 +506,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let silences: readonly EndedFor[] = silencesOf(args);
   /** Those that have not lapsed. The Run keeps them so, or a time to come would be cut to now again and again and never lapse. */
   const held = (): readonly EndedFor[] => silences = heldAt(silences, Date.now());
+  /** For how long looks waited by now for instances in their Worker's line, which the next page and the next Run are told. */
+  let lineWait = args.lineWait ?? null;
+  const lineWaitStill = (): LineWait | null => lineWait = lineWaitAt(lineWait, Date.now());
   /** That a thrown Signal passed instances over, of which only the last is named. */
-  const passedOver = (over: PassedOver | undefined): void => {
+  const passedOver = (over: PassedOver | undefined, awaitedMs = 0): void => {
+    if (awaitedMs > (lineWaitStill()?.ms ?? 0)) lineWait = { ms: awaitedMs, atMs: Date.now() };
     if (over === undefined) return;
     if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now(), count: over.count - 1 });
     silences = remembered(silences, { workflowId: over.workflowId, atMs: Date.now() });
@@ -867,7 +871,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
   };
   const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), holding: (bytes, events, read) => fence.holding({ bytes, events }, read), mayRoll: () => acted && carriable(),
-    silent: () => stillSilent(held()), ahead: () => thrownAhead(port, state) };
+    silent: () => {
+      const waited = lineWaitStill();
+      return { ...stillSilent(held()), ...waited === null ? {} : { awaitedMs: waited.ms } };
+    }, ahead: () => thrownAhead(port, state) };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
   /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
@@ -915,9 +922,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
         const staysMs = unreadUntil(fitted, settledAt, populationCapacity.answerUnreadMs) - Date.now();
         if (staysMs <= 0) {
-          const { silentMs: _earlier, silentCount: _then, ...same } = args;
+          const { silentMs: _earlier, silentCount: _then, lineWait: _waited, ...same } = args;
           return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
-            ...same, ...carriedSilence(held()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
+            ...same, ...carriedSilence(held(), lineWaitStill()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
             carried: carriedState(port, withoutAnswers(fitted)),
           });
         }

@@ -15,7 +15,7 @@ import {
   scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
 } from "./population-scan.js";
 import { openShardsBytes } from "./population-shards.js";
-import { endedForOf, type Silent } from "./population-silent.js";
+import type { Silent } from "./population-silent.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 const MiB = 1_048_576;
@@ -133,7 +133,7 @@ export async function budgetedScan(population: string, action: ScanAction, run: 
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget" };
-  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), endedForOf(run.silent()),
+  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), run.silent(),
     (request) => run.holding(scanPageCost(request), historyBudget.pageEvents, () => readers.closing(request))) };
 }
 

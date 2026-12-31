@@ -81,8 +81,9 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
       {kinds.has("mayWait") ? (
         <p>
           An instance that did not answer the engine may have missed the Signal, and nobody knows whether it waited for it. The engine asks such an instance for at
-          least ten minutes, longer if there are many. Once it gave some up, it gives up as many after two failed attempts for an hour. An instance with nothing wrong
-          can be among them, if the engine had too much to do or broken instances beside it took the time. A line counts how often an instance was left out, and names
+          least ten minutes, longer if there are many. For an hour after that, it waits for only two attempts, as long as no more instances are silent than it gave
+          up before. An instance with nothing wrong can be among them, if the engine had too much to do, if broken instances beside it took the time, or if it only
+          waited to be rebuilt in another engine Worker, as after a restart. A line counts how often an instance was left out, and names
           the last one alone: these pages cannot tell the others. The log of the engine Worker names them, ten at most each time some are left out, with the number of
           the rest. Open an instance to see whether it goes on: if it still waits for the Signal, it needs the
           Signal once more.

@@ -40,11 +40,11 @@ const widestName = widestString(defaultBounds.instanceIdentityBytes) + widestStr
 export const widestPassedOver = passedOverBytes + widestName;
 
 /**
- * The most a page adds around its entries: the answer's kind, lists and lost deployments, the silent instances heard, and the cursor. The wider cursor is a snapshot's,
+ * The most a page adds around its entries: the answer's kind, lists and lost deployments, the silent instances heard, for how long it waited for instances in the Worker's line, and the cursor. The wider cursor is a snapshot's,
  * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
  * read's (`ScanCursor`) names the Workflow ID alone. A snapshot also names the last instance it passed over.
  */
-export const scanPageEnvelopeBytes = 320 + widestName + widestPassedOver;
+export const scanPageEnvelopeBytes = 360 + widestName + widestPassedOver;
 
 /**
  * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first

@@ -483,7 +483,7 @@ function logPassedOver(chains: readonly IdentityEntry[]): void {
 
 /** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
 function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttempt<SnapshotPlace>): Promise<SnapshotPage> {
-  const { population, action, openShards, silent = [], lately } = request;
+  const { population, action, openShards, silent = [], lately, awaitedMs } = request;
   const keyed = keyedLookup(action.lookup);
   return snapshotPage({
     shards: registryCapacity.shards,
@@ -505,7 +505,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttem
     passesOver: logPassedOver,
     awaits: awaitsRebuild,
   }, action.deployments, request.from, request.want, attempt,
-  { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
+  { silent, ...lately === undefined ? {} : { lately }, ...awaitedMs === undefined ? {} : { awaitedMs }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }
 
 /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
@@ -785,7 +785,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
-      (action, from, lately, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards, ...lately > 0 ? { lately } : {} }, page), attempt))),
+      (action, from, told, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards, ...told }, page), attempt))),
     deliverInOrder: async (request) => {
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
