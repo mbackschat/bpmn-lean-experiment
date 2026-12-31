@@ -400,7 +400,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   let served = host.served;
   const failures: unknown[] = [];
   const observedHost = { ...host, schedules, get served() { return served; } };
-  const options = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host: observedHost, profileRelations: () => [] };
+  const options = { maxSourceBytes: 1_048_576, host: observedHost, profileRelations: () => [] };
   const definitions = new BpmnEngineGateway(options);
   const compiled = await definitions.compileDefinition({ bytes, resources: [], sourceId: "timer.bpmn", expectedSha256: undefined, semanticProfile: profile });
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error("the witness model must compile");
@@ -415,7 +415,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   });
   if (registered.status !== DefinitionRegistrationStatus.Registered) throw new Error("the witness version must register");
   const gateway = new BpmnDefinitionScheduleGateway({
-    limits: { maxBytes: options.maxSourceBytes, parserDeadlineMs: options.parserDeadlineMs },
+    limits: { maxBytes: options.maxSourceBytes },
     host: observedHost, profileRelations: options.profileRelations,
   });
   const service = ({ beforeArtifacts, ...changed }: Overrides = {}) => {

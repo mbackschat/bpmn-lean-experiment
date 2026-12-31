@@ -20,7 +20,6 @@ const defaultHost = "127.0.0.1";
 const defaultPort = 3_000;
 const defaultDataDirectory = ".data/platform";
 const defaultMaxSourceBytes = 1024 * 1024;
-const defaultParserDeadlineMs = 1_000;
 const defaultTemporalAddress = "127.0.0.1:7233";
 const defaultTemporalNamespace = "default";
 const defaultTemporalTaskQueue = "bpmn-semantic";
@@ -47,7 +46,6 @@ export type PlatformServerConfig = Readonly<{
   publicOrigin: string;
   dataDirectory: string;
   maxSourceBytes: number;
-  parserDeadlineMs: number;
   temporalAddress: string;
   /** `null` for a connection in the clear. */
   temporalTls: TemporalTls | null;
@@ -115,11 +113,6 @@ export function readPlatformServerConfig(
       environment,
       "PLATFORM_MAX_SOURCE_BYTES",
       defaultMaxSourceBytes,
-    ),
-    parserDeadlineMs: readPositiveSafeInteger(
-      environment,
-      "PLATFORM_PARSER_DEADLINE_MS",
-      defaultParserDeadlineMs,
     ),
     temporalAddress: readNonemptyString(
       environment,
@@ -189,7 +182,6 @@ export function snapshotPlatformServerConfig(
   const publicOrigin = validatePublicOrigin(config.publicOrigin);
   requireNonempty(config.dataDirectory, "dataDirectory");
   requirePositiveSafeInteger(config.maxSourceBytes, "maxSourceBytes");
-  requirePositiveSafeInteger(config.parserDeadlineMs, "parserDeadlineMs");
   requireNonempty(config.temporalAddress, "temporalAddress");
   requireNonempty(config.temporalNamespace, "temporalNamespace");
   requireNonempty(config.temporalTaskQueue, "temporalTaskQueue");

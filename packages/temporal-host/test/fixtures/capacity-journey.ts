@@ -164,7 +164,7 @@ async function profileOptions(profile: string) {
 /** The kernel program of `bytes` under the CIB Seven profile the multi-instance and cycle scenarios use, in wire form. */
 export async function cibProgram(bytes: Uint8Array): Promise<JsonValue> {
   const read = await readKernelProgram({
-    bytes, overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 4 * 1_048_576, parserDeadlineMs: 5_000 },
+    bytes, overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 4 * 1_048_576 },
   }, await profileOptions("cibseven-2.2.0"));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;

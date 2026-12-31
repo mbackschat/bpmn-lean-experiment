@@ -24,7 +24,7 @@ const calling = (key: string, ...called: readonly string[]): string => `<bpmn:pr
 
 async function read(xml: string, relations: readonly string[] = cibKey): Promise<KernelJson> {
   const result: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([...relations]));
   assert.equal(result.kind, "read", JSON.stringify(result));
   return (result as Extract<KernelRead, { kind: "read" }>).program;

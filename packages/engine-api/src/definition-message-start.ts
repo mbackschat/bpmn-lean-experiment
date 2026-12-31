@@ -215,7 +215,7 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     commandId: requireWireString(request.commandId, "commandId"),
     workflowId: requireWireString(request.workflowId, "workflowId"),
-    limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
+    limits: { maxBytes: request.limits.maxBytes },
   };
 }
 

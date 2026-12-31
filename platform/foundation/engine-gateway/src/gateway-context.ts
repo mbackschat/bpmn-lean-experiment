@@ -28,13 +28,12 @@ export type GatewayContext = Readonly<{
   profileRelations: ProfileRelations;
 }>;
 
-export type GatewayLimits = Readonly<{ maxSourceBytes: number; parserDeadlineMs: number }>;
+export type GatewayLimits = Readonly<{ maxSourceBytes: number }>;
 
 export function gatewayContext(limits: GatewayLimits, host: EngineHost, profileRelations: ProfileRelations): GatewayContext {
   requirePositiveSafeInteger(limits.maxSourceBytes, "maxSourceBytes");
-  requirePositiveSafeInteger(limits.parserDeadlineMs, "parserDeadlineMs");
   return {
-    limits: { maxBytes: limits.maxSourceBytes, parserDeadlineMs: limits.parserDeadlineMs },
+    limits: { maxBytes: limits.maxSourceBytes },
     host,
     profileRelations,
   };

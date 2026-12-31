@@ -96,7 +96,7 @@ async function programOf(body: string, profile: string): Promise<Program> {
   const bytes = new TextEncoder().encode("<?xml version=\"1.0\" encoding=\"UTF-8\"?><bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" " +
     "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" id=\"Definitions_Cost\" targetNamespace=\"urn:bpmn-lean:admission-cost\">" +
     `<bpmn:process id="Process_Cost" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`);
-  const read = await readKernelProgram({ bytes, overlay: null, profile, limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 } },
+  const read = await readKernelProgram({ bytes, overlay: null, profile, limits: { maxBytes: 1024 * 1024 } },
     kernelProfileOptions(relationships));
   assert.ok(read.kind !== "refused", `the reader refused the shape: ${JSON.stringify(read)}`);
   const decoded = decodeProgram(read.program);

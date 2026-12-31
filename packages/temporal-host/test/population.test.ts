@@ -332,7 +332,7 @@ test("a Run continuing as new carries no answer beside its ledger, and stays for
 test("a population start whose instance identity a directly started chain holds is refused, never attached or waited on", async () => {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/timer-start-event/process.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -367,7 +367,7 @@ test("a population start whose instance identity a directly started chain holds 
 test("a chain a population delivery steps keeps the registration that delivery made", async () => {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/message-key-correlation/unbound-key.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -416,7 +416,7 @@ test("a Timer start fan-out whose start raises a Conditional contest answers it 
   </bpmn:process>
 </bpmn:definitions>`;
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -437,7 +437,7 @@ async function echoPopulation(kernel: PopulationPort<Program, State, FanOutMachi
   store: (chains: Map<string, PopulationChain<Program, State>>) => import("../src/population-memory.ts").PopulationChains<Program, State>) {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/open-rows/signal-broadcast-population/echo-relay.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);
@@ -614,7 +614,7 @@ async function relayPopulation(identityBytes: number | null) {
   </process>
 </definitions>`;
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const decoded = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)) as JsonValue);

@@ -36,7 +36,7 @@ const { bpmn: { relationships: relations } } = JSON.parse(await readFile(new URL
 async function noticesOf(xml: string, selected: readonly string[] = ["CIB-LIM-0001"], dmn?: string): Promise<Accepted["notices"]> {
   const file = dmn === undefined ? null : new TextEncoder().encode(dmn);
   const result = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "output-collection", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "output-collection", limits: { maxBytes: 1 << 20 },
     decisions: file === null ? [] : [{ name: "a.dmn", bytes: file, sha256: createHash("sha256").update(file).digest("hex") }],
   }, kernelProfileOptions(selected));
   assert.equal(result.kind, "read", JSON.stringify(result));

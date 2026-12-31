@@ -94,7 +94,7 @@ export async function timerInstallation(context: TestContext, clock: { nowMs: nu
         repository, definitions, host: engine.timers, now: () => clock.nowMs, defaultWish, reportFailure,
       });
       const gateway = new BpmnEngineGateway({
-        maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000, host: engine.host, profileRelations: () => profile.bpmn.relationships,
+        maxSourceBytes: 1_048_576, host: engine.host, profileRelations: () => profile.bpmn.relationships,
       });
       const deployment = new DefinitionDeploymentService(gateway, artifacts, definitions, null, async () => undefined, service, reportFailure);
       const confirmed = new ConfirmedProcessInstancePublicationService({

@@ -157,7 +157,7 @@ async function scheduleFixture(
   };
   let relations: readonly string[] = [];
   const options = {
-    maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000,
+    maxSourceBytes: 1_048_576,
     host: { ...runtime.host, schedules }, profileRelations: () => relations,
   };
   const definitions = new BpmnEngineGateway(options);
@@ -175,7 +175,7 @@ async function scheduleFixture(
   if (registered.status !== DefinitionRegistrationStatus.Registered) throw new Error("the witness version must register");
 
   const gateway = new BpmnDefinitionScheduleGateway({
-    limits: { maxBytes: options.maxSourceBytes, parserDeadlineMs: options.parserDeadlineMs },
+    limits: { maxBytes: options.maxSourceBytes },
     host: options.host, profileRelations: options.profileRelations,
   });
   const service = (host: DefinitionScheduleHost = gateway) => new DefinitionScheduleService({

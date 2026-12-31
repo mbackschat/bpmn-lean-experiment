@@ -16,7 +16,7 @@ import { BpmnModdle } from "bpmn-moddle";
 import { asElement, asElementArray, localNameOf, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { tagsOf } from "../opaque-rendering-retention.js";
-import { readMessage, withDeadline } from "../moddle-adapter.js";
+import { readMessage } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
 import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
@@ -316,8 +316,7 @@ async function readDecisionFile(source: DecisionSource, limits: KernelSource["li
   }
   let imported: unknown;
   try {
-    imported = await withDeadline(() => new BpmnModdle({ dmn: dmnModdle }).fromXML(xml, "dmn:Definitions"),
-      limits.parserDeadlineMs, "DMN import");
+    imported = await new BpmnModdle({ dmn: dmnModdle }).fromXML(xml, "dmn:Definitions");
   } catch (error: unknown) {
     throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, error instanceof Error ? error.message : "DMN import failed");
   }

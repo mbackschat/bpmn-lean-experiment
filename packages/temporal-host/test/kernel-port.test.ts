@@ -103,7 +103,7 @@ async function inlineProgramWire(
   xml: string, profile: string, options: Parameters<typeof readKernelProgram>[1],
 ): Promise<Parameters<typeof kernelPort.decodeProgram>[0]> {
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024 },
   }, options);
   assert.equal(read.kind, "read", JSON.stringify(read));
   if (read.kind !== "read") throw new Error("the inline program is not read");
@@ -122,7 +122,7 @@ async function scenarioProgram(scenarioPath: string) {
     expectedSha256: scenario.bpmn.sha256,
     overlay: null,
     profile: scenario.profile,
-    limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1024 * 1024 },
   }, kernelProfileOptions(profile.bpmn?.relationships ?? []));
   assert.equal(read.kind, "read");
   if (read.kind !== "read") throw new Error(`${scenarioPath} is not read`);

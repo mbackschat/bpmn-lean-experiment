@@ -44,7 +44,6 @@ type Host = EngineHostRuntime["host"];
 type Settings = Readonly<{ host: Host; maxSourceBytes: number; relations: ProfileRelations }>;
 
 const profile = "reserved-starts";
-const parserDeadlineMs = 5_000;
 const allServed = { timers: true, messages: true, effects: true, userTasks: true, calls: true } as const;
 
 const engine = (): Host => createMemoryEngineHostRuntime({ taskQueue: "reserved-starts", now: () => 1_000 }).host;
@@ -92,7 +91,7 @@ const confirmed = (repository = new InMemoryConfirmedProcessInstanceRepository()
 });
 
 const gatewayOf = ({ host, maxSourceBytes, relations }: Settings) =>
-  new BpmnEngineGateway({ host, maxSourceBytes, parserDeadlineMs, profileRelations: relations });
+  new BpmnEngineGateway({ host, maxSourceBytes, profileRelations: relations });
 
 const crash = "the server died before it sent the start";
 const locked = "the database is locked";
@@ -173,7 +172,7 @@ const message = {
     const reader = ({ host, maxSourceBytes, relations }: Settings) => ({
       artifacts: artifacts(stored),
       definitions: catalog(stored),
-      host: new BpmnDefinitionMessageStartGateway(gatewayContext({ maxSourceBytes, parserDeadlineMs }, host, relations)),
+      host: new BpmnDefinitionMessageStartGateway(gatewayContext({ maxSourceBytes }, host, relations)),
       identities: {
         processInstanceId: messageStartPublicationProcessInstanceId,
         commandId: messageStartPublicationCommandId,

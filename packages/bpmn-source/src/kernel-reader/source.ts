@@ -21,7 +21,7 @@ export type KernelSource = Readonly<{
   expectedSha256?: string;
   overlay: Readonly<{ id: string; sha256: string; bytes: Uint8Array }> | null;
   profile: string;
-  limits: Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
+  limits: Readonly<{ maxBytes: number }>;
   /** The DMN resources deployed with the source, which a Business Rule Task's `camunda:decisionRef` names. */
   decisions?: ReadonlyArray<DecisionSource>;
   /** The deployment's other resources by their names in it, which a script names as `deployment://<name>`. */
@@ -262,7 +262,7 @@ export async function parseKernelSource(source: KernelSource, relations: readonl
 
   let imported: Awaited<ReturnType<typeof importBpmnGraph>>;
   try {
-    imported = await importBpmnGraph(xml, source.limits.parserDeadlineMs);
+    imported = await importBpmnGraph(xml);
   } catch (error: unknown) {
     throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, error instanceof Error ? error.message : "bpmn-moddle import failed");
   }

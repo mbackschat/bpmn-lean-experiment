@@ -268,7 +268,7 @@ async function startPlatform(directory: string, source: Uint8Array) {
   const { host } = createMemoryEngineHostRuntime({ taskQueue: "incident-generations", now: () => 1_000 });
   const sha256 = createHash("sha256").update(source).digest("hex");
   const definitions = new BpmnEngineGateway({
-    maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host, profileRelations: (id) => id === semanticProfile ? relations : null,
+    maxSourceBytes: 1_048_576, host, profileRelations: (id) => id === semanticProfile ? relations : null,
   });
   const version = { bytes: source, resources: [], sourceId: "repair", expectedSha256: sha256, semanticProfile, expectedProcessId: processId, version: 1 };
   assert.equal((await definitions.registerDefinitionVersion(version)).status, DefinitionRegistrationStatus.Registered);

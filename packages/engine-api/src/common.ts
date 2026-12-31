@@ -58,7 +58,7 @@ export type EngineSourceIdentity = Readonly<{
   decodedAs: "UTF-8" | null;
 }>;
 
-export type EngineLimits = Readonly<{ maxBytes: number; parserDeadlineMs: number }>;
+export type EngineLimits = Readonly<{ maxBytes: number }>;
 
 /**
  * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the

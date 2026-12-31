@@ -11,7 +11,7 @@ import { shortened } from "@bpmn-lean/bpmn-source";
 
 import { ordinal, type EngineFailure, type EngineResourceSelection } from "./common.js";
 
-/** How many files one deployment may bring: each may take the parser's whole deadline of the time a request has. */
+/** How many files one deployment may bring. A judgement: their bytes count with the source's, which bounds what reading them costs. */
 export const engineResourceLimit = 16;
 
 /** The refusal of a file that is no DMN file by its name: the engine would do nothing with it, so it says so. */

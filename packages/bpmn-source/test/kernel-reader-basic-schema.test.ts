@@ -92,7 +92,7 @@ function xmllintAccepts(path: string): boolean {
 async function refusal(xml: string): Promise<string | null> {
   const result = await readKernelProgram({
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   return result.kind === "read" ? null : result.code;
 }

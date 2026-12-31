@@ -11,7 +11,7 @@ import {
   type ProfileRelations,
 } from "@bpmn-lean/platform-engine-gateway";
 
-export const limits = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000 } as const;
+export const limits = { maxSourceBytes: 1_048_576 } as const;
 
 export const standardProfile = "test-standard";
 export const incidentProfile = "test-incident";

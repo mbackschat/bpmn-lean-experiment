@@ -46,7 +46,7 @@ function read({ xml, source = {}, relations = [] }: Case): Promise<KernelRead> {
     bytes: bytesOf(xml),
     overlay: null,
     profile: "refusal-profile",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
     ...source,
   }, kernelProfileOptions(relations));
 }
@@ -121,7 +121,7 @@ export const rows: readonly Row[] = [
   {
     code: "source.tooLarge",
     description: "a source over the byte limit",
-    refused: { xml: task, source: { limits: { maxBytes: 10, parserDeadlineMs: 2_000 } } },
+    refused: { xml: task, source: { limits: { maxBytes: 10 } } },
     control: { xml: task },
   },
   {

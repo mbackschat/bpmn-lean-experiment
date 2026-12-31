@@ -33,7 +33,7 @@ const hourMs = 3_600_000;
 /** The wire form of the program the reader makes of `xml`. */
 async function programWire(xml: string): Promise<string> {
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.stringify(read.program);

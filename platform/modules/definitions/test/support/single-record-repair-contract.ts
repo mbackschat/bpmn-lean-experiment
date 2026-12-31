@@ -47,7 +47,7 @@ async function statements(heading: string, names: Readonly<Record<string, string
 function platform(store: RepairedStore) {
   const clock = { nowMs: Math.ceil(Date.now() / 1_000) * 1_000 };
   const { host } = createMemoryEngineHostRuntime({ taskQueue: "repairs", now: () => clock.nowMs });
-  const limits = { maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000 } as const;
+  const limits = { maxSourceBytes: 1_048_576 } as const;
   const profileRelations = () => profile.bpmn.relationships;
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
   /** Whether the engine answers about versions, and those it was asked to register. */
@@ -63,7 +63,7 @@ function platform(store: RepairedStore) {
   let told: unknown[] = [];
   const reportFailure = (error: unknown): void => { told.push(error); };
   const now = () => clock.nowMs;
-  const [timerGateway, scheduleHost] = [new BpmnTimerStartGateway(host), new BpmnDefinitionScheduleGateway({ limits: { maxBytes: limits.maxSourceBytes, parserDeadlineMs: limits.parserDeadlineMs }, host, profileRelations })];
+  const [timerGateway, scheduleHost] = [new BpmnTimerStartGateway(host), new BpmnDefinitionScheduleGateway({ limits: { maxBytes: limits.maxSourceBytes }, host, profileRelations })];
   const timerHost: DefinitionTimerHost = {
     order: async (...order) => at.isAwayForTimers || at.takesNoOrders ? await Promise.reject(new Error("engine unavailable")) : await timerGateway.order(...order),
     read: async (...read) => at.isAwayForTimers ? await Promise.reject(new Error("engine unavailable")) : await timerGateway.read(...read),

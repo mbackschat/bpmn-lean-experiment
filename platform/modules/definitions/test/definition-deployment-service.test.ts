@@ -338,7 +338,6 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
   await withRepository(async ({ repository }) => {
     const runtime = createBpmnEngineGatewayRuntime({
       maxSourceBytes: 1_024,
-      parserDeadlineMs: 500,
       temporalAddress: "localhost:7233",
       temporalTls: null,
       temporalNamespace: "default",

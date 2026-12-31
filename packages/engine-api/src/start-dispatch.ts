@@ -178,9 +178,9 @@ export enum EngineStartReadinessStatus {
  * What a stored start came to before anything of it was sent. A caller sends a stored start once only, and cannot tell a
  * failure of that sending from a lost start; so everything that can fail without having sent it is answered here, and
  * `send` does nothing but send. An `undecided` start may be asked for again for as long as its caller likes: other
- * settings of the deployment, a longer deadline or the registration's arrival make it ready, and one that needs a request
- * loop waits for engine support, as no setting serves it. The other refusals no later asking lifts, except one of an engine
- * that compiles the version to its registered program again.
+ * settings of the deployment, a release whose parser reads the source or the registration's arrival make it ready, and one
+ * that needs a request loop waits for engine support, as no setting serves it. The other refusals no later asking lifts,
+ * except one of an engine that compiles the version to its registered program again.
  */
 export type EngineStartReadiness<Answer> =
   | Readonly<{ status: EngineStartReadinessStatus.Ready; send: () => Promise<Answer> }>

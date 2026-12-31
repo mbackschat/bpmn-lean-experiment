@@ -238,7 +238,6 @@ async function createLocalPlatformServer(
 
   const engineRuntime = createBpmnEngineGatewayRuntime({
     maxSourceBytes: snapshot.maxSourceBytes,
-    parserDeadlineMs: snapshot.parserDeadlineMs,
     temporalAddress: snapshot.temporalAddress,
     temporalTls: snapshot.temporalTls,
     temporalNamespace: snapshot.temporalNamespace,

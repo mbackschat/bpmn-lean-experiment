@@ -99,7 +99,7 @@ async function programOf(profileId: string, bpmn: ScenarioDocument["bpmn"]): Pro
     expectedSha256: bpmn.sha256,
     overlay: null,
     profile: profileId,
-    limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1024 * 1024 },
   }, await profileOptions(profileId));
   if (read.kind === "refused") throw new Error(`${bpmn.relativePath}: kernel reader refused ${read.code}`);
   return wire(read.program);
@@ -1162,7 +1162,7 @@ async function callsProgram(body: string): Promise<JsonValue> {
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions
       xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions" targetNamespace="urn:calls">${body}</bpmn:definitions>`),
-    overlay: null, profile: "witness-profile", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "witness-profile", limits: { maxBytes: 1024 * 1024 },
   }, kernelProfileOptions([]));
   if (read.kind === "refused") throw new Error(`kernel reader refused ${read.code}`);
   return wire(read.program);
@@ -1236,7 +1236,7 @@ function shownDraw(snapshot: HostSnapshot): JsonValue {
 test("script recovery: a replacement Worker reuses the committed Script result instead of evaluating it again", async () => {
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(drawXml), overlay: null, profile: "cibseven-2.2.0",
-    limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1024 * 1024 },
   }, await profileOptions("cibseven-2.2.0"));
   if (read.kind === "refused") throw new Error(`kernel reader refused ${read.code}`);
   const id = workflowId("script");

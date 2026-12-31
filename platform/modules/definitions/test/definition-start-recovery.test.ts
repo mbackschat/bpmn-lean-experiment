@@ -679,7 +679,7 @@ async function engineStartFixture(
     import.meta.url,
   )));
   const runtime = createMemoryEngineHostRuntime({ taskQueue: "direct-recovery-engine", now: () => 1_000 });
-  const limits = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000 } as const;
+  const limits = { maxSourceBytes: 1_048_576 } as const;
   const profileRelations = (profile: string) => profile === "direct-recovery-standard" ? [] : null;
   const registrar = new BpmnEngineGateway({ ...limits, host: runtime.host, profileRelations });
   const compiled = await registrar.compileDefinition({

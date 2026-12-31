@@ -21,7 +21,7 @@ const model = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:dataObject id="O2"/><bpmn:dataObjectReference id="R2" dataObjectRef="O2"/></bpmn:process></bpmn:definitions>`;
 
 const read = (body: string, relations: readonly string[] = []): Promise<KernelRead> => readKernelProgram({
-  bytes: new TextEncoder().encode(model(body)), overlay: null, profile: "association-ends", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  bytes: new TextEncoder().encode(model(body)), overlay: null, profile: "association-ends", limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions(relations));
 
 const input = (source: string, target: string, id = "In"): string =>

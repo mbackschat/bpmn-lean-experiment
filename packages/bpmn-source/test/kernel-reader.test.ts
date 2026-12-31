@@ -26,7 +26,7 @@ const read = (xml: string, profile = "any-profile", relations: readonly string[]
   bytes: new TextEncoder().encode(xml),
   overlay: null,
   profile,
-  limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions(relations));
 
 async function program(xml: string, relations: readonly string[] = []): Promise<Json> {
@@ -1043,7 +1043,7 @@ test("a Task's task-definition extension is read as Service work marked as the e
   // Admission, not the reader, refuses the extension where CIB-LIM-0011 selects `configuredTask = refused`.
   for (const relations of [[], ["CIB-LIM-0011"]]) {
     const result = await readKernelProgram({
-      bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+      bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
     }, kernelProfileOptions(relations));
     assert.equal(result.kind, "read", JSON.stringify(result));
     const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;

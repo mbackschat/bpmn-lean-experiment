@@ -158,10 +158,9 @@ export const admissionWaitMs = 21_000;
 
 /**
  * The refusals that say nothing about a stored version, which was compiled under the limits it was deployed with: the byte
- * limit of a source with its DMN files and their number, the end of an admission, and every failure of the parser. The code
- * of the last also stands for the reader's deadline (`parserDeadlineMs`), which no slow moment passes: bpmn-moddle 10.3.1
- * reads a source in one go, so its Timer comes only after the result (6,000 tasks took 39 ms under a deadline of 1 ms,
- * measured 2026-12-31).
+ * limit of a source with its DMN files and their number, the end of an admission, and every failure of the parser. The
+ * parser read the very same bytes when the version was deployed, so it fails on them only in another release: the version is
+ * kept and waits for a release that reads it.
  */
 export const compilationLimitCodes: ReadonlySet<string> =
   new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure, engineAdmissionNoVerdictCode]);
@@ -180,7 +179,7 @@ export async function readDefinition(
   const profile = snapshotProfile(request.profile);
   const overlay = snapshotOverlay(request.sourceOverlay);
   const selected = snapshotResources(request.resources);
-  const limits = { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs };
+  const limits = { maxBytes: request.limits.maxBytes };
   const unread: EngineSourceIdentity = {
     id: sourceId,
     sha256: sha256Hex(bytes),

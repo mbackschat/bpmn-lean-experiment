@@ -260,7 +260,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
       name: requireWireString(binding.name, "initialVariables.name"),
       value: snapshotValue(binding.value, "initialVariables.value"),
     })),
-    limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
+    limits: { maxBytes: request.limits.maxBytes },
   };
 }
 

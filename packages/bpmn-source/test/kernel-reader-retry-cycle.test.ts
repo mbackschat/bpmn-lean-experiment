@@ -12,7 +12,7 @@ const model = (body: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:process id="P" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`;
 
 const read = (xml: string): Promise<KernelRead> => readKernelProgram({
-  bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions([]));
 
 async function program(xml: string): Promise<Json> {

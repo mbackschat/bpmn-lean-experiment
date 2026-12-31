@@ -35,7 +35,6 @@ export default defineConfig({
       command: "./scripts/pnpm.sh --filter @bpmn-lean/showcase-m4-incident-operations exec node src/host.ts",
       cwd: projectRoot,
       env: {
-        PLATFORM_PARSER_DEADLINE_MS: "5000",
         PLATFORM_PORT: String(apiPort),
         PLATFORM_TEMPORAL_TASK_QUEUE: "bpmn-m4-incident-operations",
       },

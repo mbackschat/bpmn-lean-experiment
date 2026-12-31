@@ -32,7 +32,7 @@ function platform(host: EngineHost = createMemoryEngineHostRuntime({ taskQueue: 
     put: async ({ sha256, bytes }) => { content.set(sha256, Uint8Array.from(bytes)); return { status: "stored" }; },
     get: async (digest) => content.get(digest)?.slice() ?? null,
   };
-  const engine = new BpmnEngineGateway({ maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000, host, profileRelations: () => relationships });
+  const engine = new BpmnEngineGateway({ maxSourceBytes: 1_048_576, host, profileRelations: () => relationships });
   const definitions = new SqliteDefinitionRepository(":memory:");
   const service = new DefinitionDeploymentService(engine, artifacts, definitions, { project: refuses ? projectHumanTaskCatalog : () => ({ kind: "absent" }) });
   const deploy = async (source: string) => await service.deploy({

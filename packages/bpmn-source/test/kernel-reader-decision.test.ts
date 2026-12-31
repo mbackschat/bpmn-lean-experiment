@@ -37,7 +37,7 @@ async function read(dmnText: string | readonly string[], tasks = ruleTask, sha25
   const texts = typeof dmnText === "string" ? [dmnText] : dmnText;
   return readKernelProgram({
     bytes: new TextEncoder().encode(bpmn(tasks)), overlay: null, profile: "any-profile",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
     decisions: texts.map((text, index) => {
       const bytes = new TextEncoder().encode(text);
       return { name: `rules-${index + 1}.dmn`, bytes, sha256: sha256 ?? createHash("sha256").update(bytes).digest("hex") };
