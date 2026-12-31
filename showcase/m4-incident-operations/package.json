@@ -9,7 +9,7 @@
     "test:built": "pnpm run type-test && node --test --test-concurrency=1 test/*.test.ts",
     "test": "pnpm run test:built",
     "test:restore:hosted:built": "node --test --test-concurrency=1 --test-timeout=180000 test/restore/restore.test.ts",
-    "test:calls:hosted:built": "node --test --test-concurrency=1 --test-timeout=90000 test/calls/calls-of-other-files.test.ts",
+    "test:calls:hosted:built": "node --test --test-concurrency=1 --test-timeout=90000 test/calls/calls-of-other-files.test.ts test/calls/incident-in-called-process.test.ts",
     "test:e2e:built": "playwright test",
     "test:e2e": "pnpm run type-test && pnpm run test:e2e:built"
   },
