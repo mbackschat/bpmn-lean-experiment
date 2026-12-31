@@ -67,6 +67,7 @@ The owner decided the first six on the root's recommendation, and asked for a do
 - **The local mode says openly** that its history is complete only within one Run.
 - **After a restored backup** Product 2 marks the gap of a living instance by itself, once Temporal says that the Run is gone. An operator releases only the instances Temporal no longer knows, one confirmation for a named set, recorded in the audit. This lies beside the entry above on given-up background work, which no command restarts.
 - **A Workflow Task may take 30 seconds** instead of Temporal's 10, an exception to the direction of 2026-10-10 against changed timeouts ([TD-008](TEMPORAL-DEFECTS-LEDGER.md#td-008-a-timed-out-legacy-query-stops-the-worker)): a Run of 13,000 Events took 11.7 seconds to replay on the slowest machine measured and was accepted at the fifth attempt, a minute later.
+- **An engine Worker that hangs ends itself after 60 seconds** ([what follows](ARCHITECTURE.md#an-engine-worker-that-hangs)). Owner, 2027-01-01: "OK, keep the 60 seconds".
 - **A text an expression computes** has at most 32,768 characters during its evaluation.
 
 ## Length of texts (2026-12-29)
