@@ -25,6 +25,10 @@ const outcomes: ReadonlySet<string> = new Set<ProcessCommandOutcome>(
 
 export function processCommandResult(result: EngineCommandResult): ProcessCommandResult {
   if (result.kind !== "semantic") return result;
-  if (!outcomes.has(result.outcome)) throw new TypeError(`unknown command outcome ${result.outcome}`);
-  return { ...result, outcome: result.outcome as ProcessCommandOutcome };
+  return { ...result, outcome: commandOutcome(result.outcome) };
+}
+
+export function commandOutcome(outcome: string): ProcessCommandOutcome {
+  if (!outcomes.has(outcome)) throw new TypeError(`unknown command outcome ${outcome}`);
+  return outcome as ProcessCommandOutcome;
 }
