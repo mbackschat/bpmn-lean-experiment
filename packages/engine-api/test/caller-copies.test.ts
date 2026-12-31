@@ -7,14 +7,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  EngineDefinitionStartStatus, EngineDeploymentStatus, EngineIncidentObservationStatus, EngineIncidentOperationKind, EngineMessagePublicationMode, EnginePopulationCommandStatus,
-  EnginePopulationResolutionKind, engineProcessLocatorForCanonicalProcess, engineProcessWorkflowId, observeEngineProcessIncidents, publishEngineMessage, registerEngineDeployment,
+  EngineDefinitionCompilationStatus, EngineDefinitionStartStatus, EngineDeploymentStatus, EngineIncidentObservationStatus, EngineIncidentOperationKind, EngineMessagePublicationMode, EnginePopulationCommandStatus,
+  EnginePopulationResolutionKind, compileDefinitionForDeployment, engineProcessLocatorForCanonicalProcess, engineProcessWorkflowId, observeEngineProcessIncidents, publishEngineMessage, registerEngineDeployment,
   startBpmnDefinitionVersion, submitEngineIncidentOperation, type EngineProfile,
 } from "@bpmn-lean/engine-api";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { carried, version } from "./caller-models.ts";
-import { cibProfile, deployed, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
+import { cibProfile, deployed, limits, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
 const profile = await cibProfile();
 const call = (key: string): string => `<callActivity id="Call${key}" calledElement="${key}"/>`;
@@ -128,6 +128,23 @@ test("an identifier that is too long only as a part of the caller is refused wit
       "Shorten it, deploy `Check` again, then `Order`." });
   await deployed(await version(host, "Check", 2, model("Check", [user("Short")]), profile));
   await deployed(await version(host, "Order", 1, model("Order", [call("Check")]), profile));
+});
+
+test("a file whose own identifiers the engine cannot take is refused before it is stored, with the identifier and its length", async () => {
+  const host = testHost();
+  const refusalOf = async (bytes: Uint8Array) => {
+    const compiled = await compileDefinitionForDeployment({ host, bytes, sourceId: "s", profile, limits });
+    assert.equal(compiled.status, EngineDefinitionCompilationStatus.Rejected);
+    return compiled.status === EngineDefinitionCompilationStatus.Rejected ? [compiled.diagnostics[0].code, compiled.diagnostics[0].evidence] : null;
+  };
+  const long = (length: number): string => "L".repeat(length);
+  const told = (kind: string) => `The ${kind} ${long(256)} has 256 characters. The engine takes at most 255.`;
+  assert.deepEqual(await refusalOf(model("Check", [user(long(256))])), ["host.capacity.elementIdentifier", told("identifier")]);
+  assert.deepEqual(await refusalOf(model("Check", [catching.replaceAll("Message_1", long(256))], message("paid").replaceAll("Message_1", long(256)))), ["host.capacity.elementIdentifier", told("identifier")]);
+  assert.deepEqual(await refusalOf(model(long(256), [user("T")])), ["host.population.processKeyBound", told("process identifier")]);
+  const most = await compileDefinitionForDeployment({ host, bytes: model(long(255), [user(`T${long(254)}`)]), sourceId: "s", profile, limits });
+  assert.equal(most.status, EngineDefinitionCompilationStatus.Accepted);
+  await deployed(await version(host, long(255), 1, model(long(255), [user(`T${long(254)}`)]), profile));
 });
 
 test("a Message renamed in the called process is refused with both names, and with the process to deploy again, which cures it", async () => {

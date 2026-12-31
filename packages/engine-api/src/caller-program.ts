@@ -7,7 +7,7 @@
 import {
   CallBindingKind, UnboundCause, boundCalls, callAt, carriedId, openCalls, programWithCalled, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram, type UnboundCall,
 } from "@bpmn-lean/bpmn-source";
-import { elementEnvelope, elementHeader, type Program } from "@bpmn-lean/kernel";
+import { elementEnvelope, elementHeader, publishedReferences, type Program } from "@bpmn-lean/kernel";
 import { CapacityBound, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
 
 import type { EngineFailure, JsonValue } from "./common.js";
@@ -144,14 +144,17 @@ const calledIdentifierLength = chainCapacity.elementIdentifierBytes - carriedId(
  * The refusal of a program one of whose identifiers no population takes (`PopulationPort.publishedWithinBound`), with the process it
  * stands in. An identifier is ASCII, so its bytes are its characters.
  */
-export function identifierRefusal({ deploymentId, versions, program }: RegisteredProgram, { elements, flows }: Program): EngineFailure | null {
+export function identifierRefusal({ deploymentId, versions, program }: RegisteredProgram, decoded: Program): EngineFailure | null {
+  const { elements, flows } = decoded;
   const code = capacityCode(CapacityBound.ElementIdentifier);
-  const long = [...elements.flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map(({ id }) => id)]), ...flows.map(({ id }) => id)]
-    .find((id) => id.length > chainCapacity.elementIdentifierBytes);
+  const long = [
+    ...elements.flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map(({ id }) => id)]), ...flows.map(({ id }) => id),
+    ...publishedReferences(decoded),
+  ].find((id) => id.length > chainCapacity.elementIdentifierBytes);
   if (long === undefined) return null;
   const root = (program as { readonly identity: { readonly processId: string } }).identity.processId;
   const [, author, from] = /^(.*)@(\d+)$/u.exec(long) ?? [];
-  const process = boundCalls({ deploymentId, versions, program }).find(({ called, within }) => !within && called.deploymentId === Number(from))?.called;
+  const process = author === undefined ? undefined : boundCalls({ deploymentId, versions, program }).find(({ called, within }) => !within && called.deploymentId === Number(from))?.called;
   return { code, evidence: author === undefined || process === undefined
     ? `The identifier ${long} has ${String(long.length)} characters. The engine takes at most ${String(chainCapacity.elementIdentifierBytes)}.`
     : `The identifier ${author} in the file of \`${process.key}\` version ${String(process.version)} has ${String(author.length)} characters. In a file that others call it can have at most ` +

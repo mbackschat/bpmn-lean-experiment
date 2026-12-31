@@ -7,7 +7,7 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { openCalls, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { decodeProgram, hostRequirements } from "@bpmn-lean/kernel";
+import { decodeProgram, hostRequirements, type Program } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   NotTakenError,
@@ -19,6 +19,7 @@ import {
   deploymentLostCode,
   deploymentRequestConflictCode,
   populationCapacity,
+  processKeyBoundCode,
   registrationRefusedForGood,
   sendingBefore,
   type AssembledFor,
@@ -28,7 +29,7 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
-  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
+  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
   type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
 } from "./caller-program.js";
 import {
@@ -440,6 +441,9 @@ export async function compileCaller(request: EngineDefinitionCompilationRequest 
   if (!("decoded" in read)) return read;
   const oversized = programCapacityRefusal(read.program);
   if (oversized !== null) return rejected(read.source, oversized.code, null, oversized.evidence);
+  // The population refuses these only at the registration, for good: the version would be stored and its number used up.
+  const unnamed = processKeyRefusal(read.decoded) ?? identifierRefusal({ deploymentId: 0, versions: [], program: read.program as KernelJson }, read.decoded);
+  if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
   const accepted = (unbound: readonly EngineUnboundCall[]): EngineDeployableCompilation => ({ ...compiledDefinition(read).compilation, unbound });
   const own = async (): Promise<EngineRejectedDefinitionCompilation | null> =>
     await admissionRejection(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
@@ -455,6 +459,13 @@ export async function compileCaller(request: EngineDefinitionCompilationRequest 
   }
   return rejection === null || first === undefined ? accepted(caller.unbound)
     : { ...rejection, diagnostics: [first, ...rest, ...caller.unbound.map(({ code, evidence }) => ({ code, element: null, evidence }))] };
+}
+
+/** The refusal of a document one of whose processes has an identifier that no population takes; it is ASCII, so its bytes are its characters. */
+function processKeyRefusal(decoded: Program): EngineFailure | null {
+  const long = declaredProcesses(decoded).find((key) => key.length > populationCapacity.processKeyBytes);
+  return long === undefined ? null : { code: processKeyBoundCode,
+    evidence: `The process identifier ${long} has ${String(long.length)} characters. The engine takes at most ${String(populationCapacity.processKeyBytes)}.` };
 }
 
 /** How long an operation waits for an admission whose answer it can do without: classifying a refusal, and whatever is asked of a stored version. */
