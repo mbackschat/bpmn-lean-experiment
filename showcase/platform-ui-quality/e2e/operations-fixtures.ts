@@ -97,6 +97,10 @@ export async function installOperationsApiFixtures(
     const url = new URL(request.url());
     const path = url.pathname;
     if (request.method() === "GET" && path === "/api/v1/incidents") {
+      const find = new URL(request.url()).searchParams.get("find");
+      if (find !== null) {
+        return json(route, { incidents: [primaryIncident, secondaryIncident].filter(({ incident: { id } }) => id.effectId.elementId.includes(find)) });
+      }
       return fulfillIncidentCollection(
         route,
         options.incidents ?? FixtureIncidentCollectionState.Normal,

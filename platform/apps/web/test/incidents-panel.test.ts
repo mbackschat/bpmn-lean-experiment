@@ -137,13 +137,45 @@ test("the stopped instances are read with each reading of the list, and are not 
   page.leave();
 });
 
+test("a search is asked for at once and kept by every later reading, and what was shown before does not stand under it", async (t) => {
+  const page = await open(t, { incidents: [incident], omittedIncidents: 1 });
+  const seek = (find: string | undefined) => { (page.props().onFind as (find: string | undefined) => void)(find); };
+  const answer = page.answerLater();
+  seek("charge");
+  await page.pass(0);
+  assert.deepEqual([page.props().find, page.props().incidents, page.props().omitted, page.props().result], ["charge", [], {}, null]);
+  answer();
+  await page.pass(0);
+  assert.deepEqual([page.props().incidents, (page.props().result as Readonly<{ sentence: string }>).sentence], [[incident], "Found: 2 incidents."]);
+  await page.pass(30_000);
+  assert.deepEqual(page.state.sought, [undefined, "charge", "charge"]);
+  seek(undefined);
+  await page.pass(0);
+  assert.deepEqual([page.props().find, page.props().result, page.props().incidents], [undefined, null, [incident]]);
+  assert.deepEqual(page.state.sought, [undefined, "charge", "charge", undefined]);
+  page.leave();
+});
+
+test("a release that is refused looks for its hold in the whole list and not among the matches of a search", async (t) => {
+  const page = await open(t, { incidents: [] });
+  (page.props().onFind as (find: string) => void)("ship");
+  await page.pass(0);
+  const occurrence = { processInstanceId: "order-1", elementId: "Ship", activation: 1 };
+  const heldStep = { id: { life: "life", number: 1, occurrence }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerRefused", received: "answer" };
+  (page.props().releases as Readonly<{ release: (held: object) => void }>).release({ hostingInstance: { processInstanceId: "order-1" }, heldStep });
+  await page.pass(0);
+  await page.pass(0);
+  assert.deepEqual(page.state.sought.slice(-2), ["ship", undefined]);
+  page.leave();
+});
+
 /** The page just opened, whose list the server has as `snapshot`. */
 async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway = false) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const browser = visibleBrowser(t);
   const stopped: PublicStoppedInstances = { count: 0, named: [], nextCursor: null, everyInstance: true };
-  const state = { snapshot, isAway, lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
+  const state = { snapshot, isAway, sought: [] as (string | undefined)[], lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
   let pending: Promise<void> | null = null;
   const answered = async <Answer>(answer: () => Answer): Promise<Answer> => {
     await pending;
@@ -151,7 +183,8 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
     return answer();
   };
   const api = {
-    listIncidents: async () => { state.lists += 1; return await answered(() => structuredClone(state.snapshot)); },
+    listIncidents: async (find?: string) => { state.lists += 1; state.sought.push(find); return await answered(() => structuredClone(state.snapshot)); },
+    submitAction: async (actionId: string, interaction: object) => ({ state: "rejected", actionId, interaction, engineResult: { kind: "heldStepOver" } }),
     listFailingInstances: async () => { state.parts += 1; return await answered(() => state.part); },
     listStoppedInstances: async () => { state.stoppedReadings += 1; return await answered(() => state.stopped); },
     readHistoryLosses: async () => await answered(() => ({})),
