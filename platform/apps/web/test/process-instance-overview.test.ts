@@ -80,9 +80,21 @@ test("a download of the history that failed is told at its button, beside all th
   assert.doesNotMatch(failed, /take effect|suppressed/u);
   assert.match(overview(true, "It is too old."), />The execution history was not downloaded\. It is too old\. What this page shows is not affected/u);
   const tooLong = overview(true, LocalExecutionHistoryTooLongMessage);
-  assert.ok(tooLong.includes(`>The execution history was not downloaded. ${LocalExecutionHistoryTooLongMessage} The History tab keeps what this page has read.</p>`), tooLong);
-  assert.doesNotMatch(tooLong, /again|may fail/u);
+  assert.ok(tooLong.includes(`>The execution history was not downloaded. ${LocalExecutionHistoryTooLongMessage} The History tab keeps what this page has read until the page is read again.</p>`), tooLong);
+  assert.doesNotMatch(tooLong, /Try the download again|may fail/u);
   assert.doesNotMatch(overview(false), /role="alert"/u);
+});
+
+test("local mode says from 12,000 revisions on that a history that still grows is not shown above 16,000", () => {
+  const overview = (headRevision: number, inLocalMode: boolean, status = "running") => renderToStaticMarkup(createElement(ExecutionOverview, {
+    download: { hasFailed: false, why: null, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition },
+    publication: { headRevision, inLocalMode, batches: [fired], gaps: [], current: { revision: headRevision, state: { status, logicalTimeMs: 0, variables: [] } } },
+  }));
+  const warning = /Above 16,000 revisions local mode no longer shows this history here; you can download it now\./u;
+  assert.match(overview(12_000, true), warning);
+  assert.doesNotMatch(overview(11_999, true), warning);
+  assert.doesNotMatch(overview(12_000, false), warning, "the shared database has no such limit");
+  assert.doesNotMatch(overview(12_000, true, "completed"), warning, "a history that is over grows no more");
 });
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */
