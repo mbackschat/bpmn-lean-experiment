@@ -19,6 +19,7 @@ import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gatewa
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleConflictError,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
@@ -80,6 +81,27 @@ export function registerScheduleCancellationContract(
     assert.equal((await stale).schedule.status, DefinitionScheduleState.Cancelled);
     assert.equal(fixture.host.schedules.created.length, created);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+  });
+
+  scenario("the engine's ID that another installation holds is told as that, by every request, until it is free", async (fixture) => {
+    const { schedules } = fixture.host;
+    const own = schedules.stored;
+    await fixture.reserveInterrupted("after");
+    schedules.stored = (request) => ({ ...own(request)!, taskQueue: "of-the-other" });
+    const told = async (request: Promise<unknown>, state: DefinitionScheduleState): Promise<void> => {
+      await assert.rejects(request, (error: unknown) => error instanceof DefinitionScheduleIdTakenError && error.record.state === state);
+    };
+    await told(fixture.service().put({ ...fixture.reference, dueAt }), DefinitionScheduleState.CreatingHost);
+    await told(fixture.service().get(fixture.reference), DefinitionScheduleState.CreatingHost);
+    await told(fixture.service().list(fixture.reference), DefinitionScheduleState.CreatingHost);
+    for (const failure of await fixture.recover()) assert.ok(fixture.retries(failure), "the other one can go");
+    await told(fixture.service().delete(fixture.reference), DefinitionScheduleState.Cancelling);
+    for (const failure of await fixture.recover()) assert.ok(fixture.retries(failure));
+    assert.deepEqual([schedules.created.length, schedules.paused, schedules.deleted], [1, [], []], "the other one is left alone");
+
+    await schedules.delete(hostScheduleId);
+    schedules.stored = own;
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
   });
 
   for (const [who, late] of [

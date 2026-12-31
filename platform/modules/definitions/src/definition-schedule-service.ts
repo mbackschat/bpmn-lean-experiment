@@ -35,6 +35,7 @@ import {
 } from "./definition-schedule-values.js";
 import {
   DefinitionScheduleConflictError,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
@@ -537,6 +538,8 @@ export class DefinitionScheduleService {
         throw result.firingFailed
           ? new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartFailed)
           : new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartForgotten);
+      case DefinitionScheduleHostPhase.IdTaken:
+        throw new DefinitionScheduleIdTakenError(record);
       case DefinitionScheduleHostPhase.Unserved:
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);

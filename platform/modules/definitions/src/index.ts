@@ -154,6 +154,7 @@ export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./dat
 export {
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,

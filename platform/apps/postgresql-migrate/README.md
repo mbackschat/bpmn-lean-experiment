@@ -25,7 +25,7 @@ Set the new version up as a second installation and let the first one finish **w
 - Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
 - Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
 - **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
-- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage. Neither stops or deletes the Schedule of the other. A Task Queue that is renamed on purpose makes the installation another one in this sense too: what the engine holds under the old name stays there, and a start that is still planned fires on the old queue and waits without a Worker, so let the planned starts pass or cancel them before you rename it.
+- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation answers `scheduleIdTaken` for its own until the date of the other one has passed. Neither stops or deletes the Schedule of the other. A Task Queue that is renamed on purpose makes the installation another one in this sense too: what the engine holds under the old name stays there, and a start that is still planned fires on the old queue and waits without a Worker, so let the planned starts pass or cancel them before you rename it.
 
 ### If you go on all the same
 
@@ -239,6 +239,10 @@ Starts, Message starts and planned dates have the new error code `operatorNeeded
 
 - Without a population, or while the engine stands still, `PUT` of a start, of a Message start and of a planned date was 500 `internalFailure`, and so was `GET` of a Message start.
 - A stored start that the settings of the server keep back, or whose version the engine has not registered, was 503 `startUndecided` with `Retry-After`. A stored Message start in that state was told as `pending`, by `PUT` with 202 and by `GET` with 200.
+
+### Planned dates whose ID another installation holds
+
+`PUT`, `GET` and `DELETE` of a planned date, and the list of a version's planned dates, have the new error code `scheduleIdTaken` with the status 409, where they answered 500 `internalFailure`. It means that another installation in the same Namespace plans a date with the same `scheduleId` for the same process and version number, so this one is stored and starts nothing. Repeating the request does not help before the date of the other one has passed, and a second `scheduleId` for the same date is refused, since the first one keeps the date. A recovery Worker asks for such a date again, where it gave it up for good before. The log names it by `PlannedStartIdTaken`. No migration belongs to it.
 
 ### Correlated Messages of a version
 

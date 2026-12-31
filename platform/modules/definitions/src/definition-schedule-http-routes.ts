@@ -19,6 +19,7 @@ import { StartKeptBackError } from "./contracts.js";
 import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import {
   DefinitionScheduleConflictError,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
   definitionScheduleOutcomeUnknown,
@@ -77,6 +78,18 @@ type DefinitionReader = Pick<
   DefinitionDeploymentService,
   "getDefinitionMetadata"
 >;
+
+/** What is so with the planned start of `error`, and who can end it. A schedule that the engine had once may have fired before it was gone. */
+function takenIdWords({ record: { reference: { scheduleId }, state, cancellationOrigin } }: DefinitionScheduleIdTakenError): string {
+  const isCancelled = state === DefinitionScheduleState.Cancelling;
+  const wasSent = (isCancelled ? cancellationOrigin : state) === DefinitionScheduleState.Scheduled;
+  const other = "another installation on the same engine has planned a start with this ID for the same process and version number. " +
+    "That lasts at least until the date of the other one, and only whoever runs the two installations can end it earlier.";
+  const name = `the planned start "${scheduleId}"`;
+  const found = wasSent ? `The engine does not have it any more: ${other} The list of process instances tells whether it began one.` : `The engine has not taken it, so it starts nothing: ${other}`;
+  if (isCancelled) return `The cancellation of ${name} is stored, but it is not complete. ${found}`;
+  return `T${name.slice(1)} is stored here, but does not stand in the engine. ${found} Do not count on its date: start the process by hand then, or plan another date with another ID.`;
+}
 
 /** Fetch-compatible definition scheduling boundary with no Temporal representation. */
 export class DefinitionScheduleHttpRoutes {
@@ -139,6 +152,7 @@ export class DefinitionScheduleHttpRoutes {
       request,
       error instanceof StartKeptBackError ? error.cause : error,
     );
+    if (error instanceof DefinitionScheduleIdTakenError) return errorResponse(409, PublicApiErrorCode.ScheduleIdTaken, takenIdWords(error));
     return error instanceof StartKeptBackError
       ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error))
       : internalFailure(error);

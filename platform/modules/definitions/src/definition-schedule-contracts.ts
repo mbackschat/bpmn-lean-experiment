@@ -1,5 +1,6 @@
 import type { DefinitionResourceSelection, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionMetadata,
@@ -49,6 +50,8 @@ export const DefinitionScheduleHostPhase = {
   Unserved: "unserved",
   /** Nothing the engine can still ask tells whether the occurrence fired. */
   OutcomeUnknown: "outcomeUnknown",
+  /** Another installation holds the Schedule's identifier in the engine, so this one's is not there. It can be free again later. */
+  IdTaken: "idTaken",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -205,7 +208,7 @@ export type RefusedDefinitionScheduleHostResult = Readonly<{
 }>;
 
 export type MissedDefinitionScheduleHostResult = Readonly<{
-  phase: typeof DefinitionScheduleHostPhase.Missed;
+  phase: typeof DefinitionScheduleHostPhase.Missed | typeof DefinitionScheduleHostPhase.IdTaken;
 }>;
 
 export type IntegrityDefinitionScheduleHostResult = Readonly<{
@@ -317,6 +320,17 @@ export class DefinitionScheduleConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "DefinitionScheduleConflictError";
+  }
+}
+
+/** Another installation holds the identifier of the row's Schedule in the engine; the row stays as it is and is asked for again. */
+export class DefinitionScheduleIdTakenError extends DiagnosedFailure {
+  readonly record: DefinitionScheduleRecord;
+
+  constructor(record: DefinitionScheduleRecord) {
+    super(FailureDiagnosis.PlannedStartIdTaken, { processInstanceId: record.identity.processInstanceId });
+    this.name = "DefinitionScheduleIdTakenError";
+    this.record = record;
   }
 }
 

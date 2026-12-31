@@ -156,6 +156,7 @@ export const PublicApiErrorCode = {
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
   OperatorNeeded: "operatorNeeded",
+  ScheduleIdTaken: "scheduleIdTaken",
   NoDiagram: "noDiagram",
 } as const;
 

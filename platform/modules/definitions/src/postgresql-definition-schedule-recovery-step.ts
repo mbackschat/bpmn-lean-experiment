@@ -8,6 +8,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
 import {
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
@@ -205,6 +206,8 @@ function applyHostResult(
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
       return retryHostUnavailable(null);
+    case DefinitionScheduleHostPhase.IdTaken:
+      return retryHostUnavailable({ error: new DefinitionScheduleIdTakenError(record) });
     case DefinitionScheduleHostPhase.OutcomeUnknown: {
       const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
       return failRecovery(

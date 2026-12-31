@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  DefinitionScheduleApiErrorCodes,
   DefinitionScheduleStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleHttpRoutes,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleValidationError,
 } from "@bpmn-lean/platform-definitions";
@@ -16,7 +19,9 @@ import type {
   DefinitionMetadata,
   DefinitionReference,
   DefinitionSchedule,
+  DefinitionScheduleRecord,
   DefinitionScheduleReference,
+  DefinitionScheduleState,
   PutDefinitionSchedule,
   PutDefinitionScheduleResult,
 } from "@bpmn-lean/platform-definitions";
@@ -52,6 +57,11 @@ const scheduled = {
   status: DefinitionScheduleStatus.Scheduled,
   instance: null,
 } as const satisfies DefinitionSchedule;
+const takenRecord: DefinitionScheduleRecord = {
+  reference: { processId: definition.processId, version: definition.version, scheduleId: "evening" }, definition,
+  timerStart: definition.startCapabilities.timerStarts[0], dueAt, identity: { processInstanceId: "private-instance", hostScheduleId: "private-host" },
+  state: "creatingHost", cleanupComplete: false, cancellationOrigin: null, processLocator: null, refusalCode: null,
+};
 const cancelled = {
   ...scheduled,
   status: DefinitionScheduleStatus.Cancelled,
@@ -252,6 +262,27 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
       recorded.reports.map((report) => report.error),
       status === 500 ? [error] : [],
     );
+  }
+});
+
+test("an ID of the engine that another installation holds has a code of its own, what is so and who can end it, and the reason in the log alone", async () => {
+  const words = async (state: DefinitionScheduleState, cancellationOrigin: "creatingHost" | "scheduled" | null = null): Promise<string> => {
+    const error = new DefinitionScheduleIdTakenError({ ...takenRecord, state, cancellationOrigin });
+    const recorded = recordingInternalFailures();
+    const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.deepEqual(recorded.reports.map((report) => report.error), [error]);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.ScheduleIdTaken);
+    assert.match(message, /another installation .*whoever runs the two installations/u);
+    assert.doesNotMatch(message, /Temporal|Namespace|Task Queue|Run ID|private/iu);
+    return message;
+  };
+  assert.match(await words("creatingHost"), /^The planned start "evening" is stored here, .*it starts nothing.*by hand/u);
+  assert.match(await words("cancelling", "creatingHost"), /^The cancellation of the planned start "evening" is stored, .*starts nothing/u);
+  for (const sent of [await words("scheduled"), await words("cancelling", "scheduled")]) {
+    assert.match(sent, /list of process instances/u);
+    assert.doesNotMatch(sent, /starts nothing/u, "it may have fired");
   }
 });
 

@@ -196,6 +196,7 @@ async function pause(host: EngineHost, stored: PreparedSchedule): Promise<Engine
   const found = await host.schedules.describe(stored.expected.scheduleId);
   if (found === null) return inspect(host, stored, true);
   const assessment = assessSchedule(found, stored.expected);
+  if (assessment.phase === SchedulePhase.Foreign) return scheduleIdTaken();
   if (assessment.phase === SchedulePhase.Drift) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift,
       `${assessment.evidence} The Schedule was not paused and can still fire.`);
@@ -349,6 +350,8 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
   if (stored === null) return await startedInstance(host, prepared, paused) ?? scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
+    case SchedulePhase.Foreign:
+      return scheduleIdTaken();
     case SchedulePhase.Drift:
       return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift, assessment.evidence);
     case SchedulePhase.InvalidPhase:
@@ -464,6 +467,11 @@ function refused(prepared: TimerStartRefusal): EngineDefinitionScheduleResult {
 
 function scheduleMissing(): EngineDefinitionScheduleResult {
   return outcomeUnknown(EngineDefinitionScheduleIntegrityCode.ScheduleMissing, "No Temporal Schedule holds the identifier.");
+}
+
+function scheduleIdTaken(): EngineDefinitionScheduleResult {
+  return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleIdTaken,
+    "Another installation in this Namespace holds the Schedule ID: its Schedule starts Workflows on another Task Queue.");
 }
 
 function outcomeUnknown(code: EngineDefinitionScheduleIntegrityCode, evidence: string): EngineDefinitionScheduleResult {
