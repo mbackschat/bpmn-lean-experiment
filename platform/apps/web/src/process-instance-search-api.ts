@@ -4,6 +4,7 @@ import {
   decodePublicApiErrorResponse,
   processInstancesPath,
   LegacyPublicApiErrorCodes,
+  PublicApiErrorCode,
   parseWireJson,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -81,7 +82,7 @@ export class ProcessInstanceSearchApiClient implements ProcessInstanceSearchApi 
   async #throwApiError(response: Response): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, [...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden]),
       "Process-instance search API error response",
     );
     throw new DefinitionApiError(

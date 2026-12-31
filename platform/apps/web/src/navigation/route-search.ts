@@ -31,6 +31,7 @@ export type OperationsSearch = Readonly<{
   process?: string;
   version?: number;
   source?: string;
+  key?: string;
 }>;
 
 export type WorkspaceNavigation<Search> = Readonly<{
@@ -63,7 +64,7 @@ export function validateOperationsSearch(input: Record<string, unknown>): Operat
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),
     ...textField(input, "filterInstance"), ...textField(input, "process"),
-    ...versionField(input), ...textField(input, "source"),
+    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"),
   };
 }
 

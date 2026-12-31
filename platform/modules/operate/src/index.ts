@@ -151,6 +151,7 @@ export {
   OperateSchemaResetRequiredError,
   operateSqliteStore,
 } from "./database-schema-epoch.js";
+export type { HostedInstance, StoredBusinessKey } from "./business-keys.js";
 export { ProcessInstanceHttpRoutes } from "./process-instance-http-routes.js";
 export { FailingInstancesHttpRoutes, type FailingInstancesReading } from "./failing-instances-http-routes.js";
 export { EnginePopulationHttpRoutes } from "./engine-population-http-routes.js";

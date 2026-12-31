@@ -6,8 +6,10 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { readPostgresqlBusinessKeys, storePostgresqlBusinessKeys } from "./business-keys.js";
-import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
+import {
+  findCalledWithPostgresqlBusinessKey, postgresqlHostsOfBusinessKey, readPostgresqlBusinessKeys, storePostgresqlBusinessKeys,
+} from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
 import {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,
@@ -90,6 +92,10 @@ export class PostgresqlProcessInstanceRepository
 
   async readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
     return await readPostgresqlBusinessKeys(this.#runtime, instances);
+  }
+
+  async findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]> {
+    return await findCalledWithPostgresqlBusinessKey(this.#runtime, hosts, businessKey);
   }
 
   async #recordConfirmed(
@@ -297,6 +303,7 @@ export class PostgresqlProcessInstanceRepository
           AND ($3::bigint IS NULL OR definition_version = $3)
           AND ($4::text IS NULL OR source_sha256 = $4)
           AND ($5::bigint IS NULL OR ordinal < $5)
+          ${query.businessKey === undefined ? "" : `AND process_instance_id IN (${postgresqlHostsOfBusinessKey("$7")})`}
         ORDER BY ordinal DESC
         LIMIT $6
       `,
@@ -311,6 +318,7 @@ export class PostgresqlProcessInstanceRepository
         query.sourceSha256 ?? null,
         query.beforeOrdinal ?? null,
         query.limit,
+        ...(query.businessKey === undefined ? [] : [encodePostgresqlByteText(query.businessKey)]),
       ],
     });
     return result.rows.map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: readReleasedAt(row.released_at) }));
@@ -416,6 +424,7 @@ function snapshotRepositoryQuery(
             "query.sourceSha256",
           ),
         }),
+    ...(query.businessKey === undefined ? {} : { businessKey: requireNonemptyString(query.businessKey, "query.businessKey") }),
     ...(query.beforeOrdinal === undefined
       ? {}
       : { beforeOrdinal: query.beforeOrdinal }),

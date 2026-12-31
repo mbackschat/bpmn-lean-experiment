@@ -40,6 +40,8 @@ The ordinal-0046 migration adds two indexes over the stored occurrences: one of 
 
 The ordinal-0048 migration adds the table of the business keys, as the local database has one too: the key of a started instance, kept with its registration, and the own key of each instance it calls, kept with the batch of steps that tells of its beginning. There is a row only where there is a key, so recovery makes one statement more for a page with keys and none for any other. `readBusinessKeys` answers the keys of the instances it is asked for, and a row that cannot be read keeps nobody from the others.
 
+The ordinal-0050 migration adds the index for the [search by a business key](../../../docs/BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#searching-by-a-business-key), over the digest of the key. The local table has none.
+
 ## Quick start
 
 ```sh

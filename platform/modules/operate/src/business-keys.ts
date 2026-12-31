@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import type { FlowNodeOccurrenceBatch, PublicationIdentity } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { encodePostgresqlByteText, requirePostgresqlByteText } from "./process-instance-values.js";
 
@@ -61,7 +61,12 @@ export async function readPostgresqlBusinessKeys(runtime: PostgresqlRuntime, ins
       instances.map((instance) => encodePostgresqlByteText(instance.processInstanceId)),
     ],
   });
-  const keys = rows.flatMap((row) => {
+  const keys = readableKeys(rows);
+  return { keys, damaged: rows.length - keys.length };
+}
+
+function readableKeys(rows: readonly PostgresqlRow[]): readonly StoredBusinessKey[] {
+  return rows.flatMap((row) => {
     try {
       return [{
         hostingProcessInstanceId: requirePostgresqlByteText(row, "hosting_process_instance_id"),
@@ -73,7 +78,24 @@ export async function readPostgresqlBusinessKeys(runtime: PostgresqlRuntime, ins
       return [];
     }
   });
-  return { keys, damaged: rows.length - keys.length };
+}
+
+/** The hosting instances of one exact key, which `parameter` names. The digest finds them in the index, and the key itself decides. */
+export function postgresqlHostsOfBusinessKey(parameter: string): string {
+  return `SELECT hosting_process_instance_id FROM ${table} WHERE sha256(business_key) = sha256(${parameter}::bytea) AND business_key = ${parameter}::bytea`;
+}
+
+export async function findCalledWithPostgresqlBusinessKey(runtime: PostgresqlRuntime, hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]> {
+  const { rows } = await runtime.query({
+    text: `
+      SELECT DISTINCT ON (hosting_process_instance_id) hosting_process_instance_id, process_instance_id, process_id, business_key FROM ${table}
+      WHERE sha256(business_key) = sha256($2::bytea) AND business_key = $2::bytea
+        AND hosting_process_instance_id = ANY($1::bytea[]) AND process_instance_id <> hosting_process_instance_id
+      ORDER BY hosting_process_instance_id, process_instance_id
+    `,
+    values: [hosts.map(encodePostgresqlByteText), encodePostgresqlByteText(businessKey)],
+  });
+  return readableKeys(rows);
 }
 
 export const businessKeysTableSql = `
@@ -113,4 +135,18 @@ export function readSqliteBusinessKeys(database: DatabaseSync, instances: readon
     }
   });
   return { keys, damaged };
+}
+
+export function findCalledWithSqliteBusinessKey(database: DatabaseSync, hosts: readonly string[], businessKey: string): readonly StoredBusinessKey[] {
+  const select = database.prepare(`
+    SELECT process_instance_id, process_id FROM business_keys
+    WHERE hosting_process_instance_id = ? AND process_instance_id <> hosting_process_instance_id AND business_key = ?
+    ORDER BY process_instance_id LIMIT 1
+  `);
+  return hosts.flatMap((hostingProcessInstanceId) => {
+    const row = select.get(hostingProcessInstanceId, businessKey);
+    return row === undefined ? [] : [{
+      hostingProcessInstanceId, processInstanceId: String(row.process_instance_id), processId: String(row.process_id), businessKey,
+    }];
+  });
 }

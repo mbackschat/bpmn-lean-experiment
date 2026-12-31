@@ -47,6 +47,11 @@
   color: var(--ui-color-text);
 }
 
+.businessKey {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .loadMore {
   justify-self: start;
 }

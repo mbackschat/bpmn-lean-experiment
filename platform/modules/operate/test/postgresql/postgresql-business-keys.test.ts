@@ -41,6 +41,30 @@ if (baseUrl === undefined) {
     assert.deepEqual(await read(), { keys: [], damaged: 0 });
   });
 
+  test("a search by the exact key finds by its index the instances that have it or call one that has it, with the other filters and page by page", async () => {
+    const longest = "\u{1F680}".repeat(256);
+    await instances.recordConfirmed({ ...publication("first"), businessKey: "B-1" });
+    await instances.recordConfirmed({ ...publication("longest"), businessKey: longest });
+    await instances.recordConfirmed(publication("without"));
+    const exact: OperateProcessRegistration = { ...publication("host"), ordinal: await instances.recordConfirmed({ ...publication("host"), businessKey: "4711" }), observation: "active" };
+    await observeExecution(runtime, exact, pageOf(firstPage(), "host"));
+    await observeOccurrence(runtime, exact, pageOf(nestedOccurrenceFirstPage(), "host"));
+    const search = async (query: object) => (await instances.search({ limit: 10, ...query })).map(({ instance: { processInstanceId } }) => processInstanceId);
+    assert.deepEqual(await search({ businessKey: "B-1" }), ["host", "first"]);
+    assert.deepEqual(await search({ businessKey: "B-1", processInstanceId: "first" }), ["first"]);
+    assert.deepEqual(await search({ businessKey: "B-1", beforeOrdinal: exact.ordinal }), ["first"]);
+    assert.deepEqual(await search({ businessKey: longest }), ["longest"]);
+    for (const businessKey of ["B-", "b-1", "B-1 ", "B-1\u0000"]) assert.deepEqual(await search({ businessKey }), []);
+    assert.deepEqual(await instances.findCalledWithBusinessKey(["first", "host", "without"], "B-1"), [
+      { hostingProcessInstanceId: "host", processInstanceId: "called-instance-1", processId: "Called", businessKey: "B-1" },
+    ]);
+    const plan = await runtime.transaction(async (session) => {
+      await session.query({ text: "SET LOCAL enable_seqscan = off" });
+      return await session.query({ text: "EXPLAIN SELECT hosting_process_instance_id FROM bpmn_platform.operate_business_keys WHERE sha256(business_key) = sha256('B-1'::bytea)" });
+    });
+    assert.match(JSON.stringify(plan.rows), /operate_business_keys_digest_idx/u);
+  });
+
   test("a called instance has the key its call gave it, and a damaged row keeps nobody from the others", async () => {
     const exact: OperateProcessRegistration = { ...publication("host"), ordinal: await instances.recordConfirmed({ ...publication("host"), businessKey: "\u0000 \u{1F680}" }), observation: "active" };
     await observeExecution(runtime, exact, pageOf(firstPage(), "host"));

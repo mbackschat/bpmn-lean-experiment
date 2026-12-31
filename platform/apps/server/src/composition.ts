@@ -551,10 +551,12 @@ async function createLocalPlatformServer(
       correlatedMessageService,
       reportInternalFailure,
     );
-    const processInstanceRoutes = new ProcessInstanceHttpRoutes(
-      processInstances,
+    const processInstanceRoutes = new ProcessInstanceHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      search: processInstances,
       reportInternalFailure,
-    );
+    });
     const executionPublicationRoutes = new ExecutionPublicationHttpRoutes({
       actors,
       authorization: operationsAuthorization,

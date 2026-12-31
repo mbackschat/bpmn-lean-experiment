@@ -165,6 +165,11 @@ A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-
 - Instances that began before the update show no key, also where a Call Activity had given them one.
 - A recovery Worker stores the keys of called instances with their steps, in one more statement for a page of steps that has such keys.
 
+The operations group [searches the process instances by a business key](../../../docs/BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#searching-by-a-business-key). Migration 0050 builds an index over the keys for it, which reads them once and meanwhile holds up every write to them.
+
+- `GET /api/v1/process-instances` takes the new optional parameter `businessKey`, and answers 403 to everybody outside that group who sends it.
+- For the operations group its answer has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
+
 ## Tests
 
 The ordinary package loop is database-free:

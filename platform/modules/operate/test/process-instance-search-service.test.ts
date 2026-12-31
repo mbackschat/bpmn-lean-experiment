@@ -8,6 +8,8 @@ import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   FoundProcessInstance,
+  HostedInstance,
+  StoredBusinessKey,
 } from "@bpmn-lean/platform-operate";
 import type {
   PublicProcessInstanceIdentity,
@@ -91,6 +93,49 @@ test("applies exact filters and validates direct service input", async () => {
   );
 });
 
+test("names business keys only where it is asked to, the instance's own and that of a called one which was searched for", async () => {
+  const repository = new MemoryRepository();
+  const service = new ProcessInstanceSearchService(repository);
+  for (const [id, businessKey] of [["order", "4711"], ["without", undefined], ["other", "4712"]] as const) {
+    await repository.recordConfirmed(publication(instance(id, 1)));
+    if (businessKey !== undefined) repository.keys.push({ hostingProcessInstanceId: id, processInstanceId: id, processId: "Process_Search", businessKey });
+  }
+  for (const [hostingProcessInstanceId, processInstanceId] of [["other", "second"], ["other", "first"], ["order", "third"]] as const) {
+    repository.keys.push({ hostingProcessInstanceId, processInstanceId, processId: "Items", businessKey: "4711" });
+  }
+  const failures: unknown[] = [];
+  const keys = { reportUnread: (failure: unknown) => { failures.push(failure); } };
+
+  assert.equal(Object.hasOwn(await service.searchProcessInstances({}), "businessKeys"), false);
+  await assert.rejects(service.searchProcessInstances({ businessKey: "4711" }), TypeError);
+  assert.deepEqual((await service.searchProcessInstances({}, keys)).businessKeys, [
+    { processInstanceId: "other", businessKey: "4712" }, { processInstanceId: "order", businessKey: "4711" },
+  ]);
+  const found = await service.searchProcessInstances({ businessKey: "4711" }, keys);
+  assert.deepEqual(found.instances.map(({ processInstanceId }) => processInstanceId), ["other", "order"]);
+  assert.deepEqual(found.businessKeys, [
+    { processInstanceId: "other", businessKey: "4712", called: { processId: "Items", businessKey: "4711" } },
+    { processInstanceId: "order", businessKey: "4711" },
+  ]);
+  const none = await service.searchProcessInstances({ businessKey: "471" }, keys);
+  assert.deepEqual([none.instances, none.businessKeys, failures], [[], [], []]);
+});
+
+test("a list of instances goes on without keys that cannot be read, and says so to who reads the failures", async () => {
+  const repository = new MemoryRepository();
+  const service = new ProcessInstanceSearchService(repository);
+  await repository.recordConfirmed(publication(instance("order", 1)));
+  const failures: unknown[] = [];
+  const keys = { reportUnread: (failure: unknown) => { failures.push(failure); } };
+
+  repository.damaged = 1;
+  assert.deepEqual((await service.searchProcessInstances({}, keys)).businessKeys, []);
+  assert.equal(failures.length, 1);
+  repository.keysAway = true;
+  const page = await service.searchProcessInstances({}, keys);
+  assert.deepEqual([page.instances.length, Object.hasOwn(page, "businessKeys"), failures.length], [1, false, 2]);
+});
+
 class MemoryRepository implements ProcessInstanceRepository {
   readonly rows: Array<FoundProcessInstance & {
     locator: string;
@@ -117,8 +162,22 @@ class MemoryRepository implements ProcessInstanceRepository {
     throw new Error("no test takes an instance up through the search");
   }
 
-  async readBusinessKeys(): Promise<never> {
-    throw new Error("no test reads business keys through the search");
+  readonly keys: StoredBusinessKey[] = [];
+  damaged = 0;
+  keysAway = false;
+
+  async readBusinessKeys(instances: readonly HostedInstance[]) {
+    if (this.keysAway) throw new Error("the keys are away");
+    return {
+      keys: this.keys.filter((key) => instances.some((asked) =>
+        asked.hostingProcessInstanceId === key.hostingProcessInstanceId && asked.processInstanceId === key.processInstanceId)),
+      damaged: this.damaged,
+    };
+  }
+
+  async findCalledWithBusinessKey(hosts: readonly string[], businessKey: string) {
+    return hosts.flatMap((host) => this.keys.filter((key) =>
+      key.hostingProcessInstanceId === host && key.processInstanceId !== host && key.businessKey === businessKey).slice(0, 1));
   }
 
   async getRegistration(processInstanceId: string) {
@@ -151,6 +210,8 @@ class MemoryRepository implements ProcessInstanceRepository {
       (query.beforeOrdinal === undefined || ordinal < query.beforeOrdinal) &&
       (query.processInstanceId === undefined ||
         candidate.processInstanceId === query.processInstanceId) &&
+      (query.businessKey === undefined ||
+        this.keys.some((key) => key.hostingProcessInstanceId === candidate.processInstanceId && key.businessKey === query.businessKey)) &&
       (query.processId === undefined ||
         candidate.definition.processId === query.processId) &&
       (query.version === undefined || candidate.definition.version === query.version) &&

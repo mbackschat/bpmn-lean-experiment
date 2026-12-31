@@ -86,6 +86,42 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   );
 });
 
+test("a page names business keys only for whom it has the member, each instance once", () => {
+  const page = { instances: [instance], takenUp: [], released: [], nextCursor: null };
+  const { processInstanceId } = instance;
+  for (const businessKeys of [
+    [],
+    [{ processInstanceId, businessKey: "4711" }],
+    [{ processInstanceId, called: { processId: "Items", businessKey: "4711-2" } }],
+    [{ processInstanceId, businessKey: "4711", called: { processId: "Items", businessKey: "4711-2" } }],
+  ]) {
+    assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, businessKeys }), { ...page, businessKeys });
+  }
+  assert.equal(Object.hasOwn(decodeProcessInstanceSearchPage(page), "businessKeys"), false);
+  for (const businessKeys of [
+    null,
+    [{ processInstanceId }],
+    [{ processInstanceId, businessKey: "" }],
+    [{ processInstanceId: "another", businessKey: "4711" }],
+    [{ processInstanceId, businessKey: "4711" }, { processInstanceId, businessKey: "4711" }],
+    [{ processInstanceId, businessKey: "4711", called: { processId: "Items", businessKey: "4711-2", processInstanceId: "called" } }],
+  ]) {
+    assert.throws(() => decodeProcessInstanceSearchPage({ ...page, businessKeys }), TypeError, JSON.stringify(businessKeys));
+  }
+});
+
+test("a filter for a business key travels exactly, and one longer than any key is refused in words", () => {
+  for (const businessKey of ["4711", " A&B=ü/\u{1F680}? ", "x".repeat(1_024), "\u{1F680}".repeat(256)]) {
+    const path = processInstancesPath({ businessKey });
+    assert.deepEqual(matchProcessInstancesPath(path), { businessKey, limit: 50 });
+  }
+  const refused = { name: "TypeError", message: "A business key has 1 to 1024 bytes in UTF-8, so no process instance has this one." };
+  for (const businessKey of ["", "x".repeat(1_025), `${"\u{1F680}".repeat(256)}x`, "\ud800", 4711]) {
+    assert.throws(() => decodeProcessInstanceSearchRequest({ businessKey }), refused);
+  }
+  assert.throws(() => matchProcessInstancesPath("/api/v1/process-instances?businessKey=A&businessKey=B"), /repeats businessKey/u);
+});
+
 test("rejects private fields recursively instead of stripping them", () => {
   const privatePages = [
     { instances: [{ ...instance, workflowId: "private-workflow" }], takenUp: [], released: [], nextCursor: null },
