@@ -42,7 +42,7 @@ export function ProcessInstanceExecutionHistory({
       <div>
         <p className={styles.eyebrow}>Committed semantic history</p>
         <h3 id="execution-history-heading">History</h3>
-        <p className={styles.summary}>Every record is one committed engine step in revision order: what caused it and the element it acted on. Records of one command share its command ID.</p>
+        <p className={styles.summary}>Every record is one committed engine step in revision order: what caused it and the element it acted on. Records of one command share its command ID. An element of a called Process has the ID of its own model here, which can be the same as one of this Process.</p>
         {inLocalMode ? (
           <p className={styles.summary} data-ui="local-mode-history">
             In local mode a complete history is not guaranteed. This server reads the steps only when somebody opens the instance, downloads its history or

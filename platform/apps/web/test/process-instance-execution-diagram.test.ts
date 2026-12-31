@@ -117,7 +117,7 @@ test("lists a called-instance open wait without drawing it on this diagram", () 
     openWait({ processInstanceId: "Instance_Order", elementId: "BoundaryTimer_Fulfilment" }, "timer"),
     {
       ...openWait({ processInstanceId: "Instance_Called", elementId: "CalledTask" }, "userTask"),
-      definition: { definitionKey: "Fulfilment", version: 1 },
+      definition: { key: "Fulfilment", version: 1 },
     },
   ]);
 
@@ -131,7 +131,7 @@ test("lists a called-instance open wait without drawing it on this diagram", () 
     elementIds: ["BoundaryTimer_Fulfilment"],
     markerKind: "current",
   });
-  assert.match(markup, /CalledTask/u);
+  assert.match(markup, /<code>CalledTask<\/code> in the called Process <code>Fulfilment<\/code>, kind/u);
   assert.match(markup, /called instance/iu);
 });
 
