@@ -174,11 +174,33 @@ test("refuses the record that stands alone, and none where all of them agree aga
   }
 });
 
+test("tells a store that refuses a record which versions the start and the records name", async () => {
+  const of = (version: number, id: string) => {
+    const { instance, locator } = confirmedPublication(id, "locator");
+    return { instance: { ...instance, definition: { ...instance.definition, version } }, locator };
+  };
+  const ids = ["contradicts", "mistaken"];
+  const damage = new TypeError("contradicts");
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  for (const id of ids) await repository.confirm(of(1, id));
+  const operate = new Store({ contradicts: { damage, held: of(2, "contradicts") }, mistaken: { damage, mayBeSound: true } });
+  await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [operate, new Store({ contradicts: { damage, held: of(3, "contradicts") } })] }));
+  assert.deepEqual(operate.versions, [[1, 2, 3], [1]]);
+
+  const [one, other] = [2, 3].map((version) => new Store({}, of(version, "contradicts")));
+  const unreadable: Pick<InMemoryConfirmedProcessInstanceRepository, "listConfirmed" | "get"> = {
+    listConfirmed: async () => ["contradicts"], get: async () => { throw new ConfirmedProcessInstanceStoredValueError(new UndecodableValueError("cut")); },
+  };
+  await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository: unreadable as InMemoryConfirmedProcessInstanceRepository, stores: [one!, other!] }));
+  assert.deepEqual([one!.versions, other!.versions], [[[2, 3]], [[2, 3]]]);
+});
+
 /** A store that finds the named damage. */
 class Store implements ConfirmedProcessInstanceStore {
   readonly asked: ConfirmedProcessInstancePublication[] = [];
 
   readonly refused: string[] = [];
+  readonly versions: (readonly number[])[] = [];
   readonly #held: ConfirmedProcessInstancePublication | null;
   readonly #damaged: Readonly<Record<string, ConfirmedProcessInstanceDamage | null>>;
 
@@ -196,8 +218,9 @@ class Store implements ConfirmedProcessInstanceStore {
     return this.#held;
   }
 
-  refuse(processInstanceId: string): void {
+  refuse(processInstanceId: string, _damage: unknown, versions: readonly Readonly<{ version: number }>[]): void {
     this.refused.push(processInstanceId);
+    this.versions.push(versions.map(({ version }) => version));
   }
 }
 

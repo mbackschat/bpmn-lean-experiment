@@ -8,6 +8,7 @@ import { ProcessInstanceIdentityIntegrityError, SqliteStepStatisticsRepository }
 
 import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
+import { registration } from "./execution-publication-fixture.ts";
 import { day, hour, write } from "./support/instance-release-repository-contract.ts";
 import { sqliteInstanceReleaseStore } from "./support/sqlite-instance-release-store.ts";
 
@@ -51,4 +52,45 @@ test("an instance held back at the start is counted without its name in the list
   }
   const { count, named, damaged } = await statistics.stoppedInstances();
   assert.deepEqual([count, names(named.map(({ instance }) => instance)), told(damaged)], [3, ["sound"], leftOut(FailureDiagnosis.InstanceRecordDamaged)]);
+});
+
+test("the step metrics of each version that a held-back instance may belong to are refused with its reason, and those of the others are not", async (t) => {
+  const { store, databaseFile, instances, ask } = sqliteInstanceReleaseStore();
+  const statistics = new SqliteStepStatisticsRepository(databaseFile, 5_000, instances);
+  t.after(() => { statistics.close(); });
+  const version = (number: number) => ({ ...registration.instance.definition, version: number });
+  const counted = async (number: number) => {
+    const { totals, open } = await statistics.cut(version(number));
+    return [totals.instances, names(open.map(({ instance }) => instance))];
+  };
+  for (const [id, number] of [["first", 1], ["second", 1], ["moved", 2], ["other", 3], ["waiting", 4]] as const) await store.register(id, number);
+  for (const id of ["first", "second"]) await store.observe(id, "finished");
+  const contradicts = new ProcessInstanceIdentityIntegrityError("contradicts");
+  instances.refuse("first", contradicts, [version(1), version(1)]);
+  assert.deepEqual([await counted(1), await counted(2), await counted(3)], [[2, []], [0, ["moved"]], [0, ["other"]]], "all name one version for the first, and it is counted there");
+
+  instances.refuse("moved", contradicts, [version(1), version(2)]);
+  for (const number of [1, 2]) await assert.rejects(statistics.cut(version(number)), ({ cause }: Error) => cause === contradicts);
+  assert.deepEqual(await counted(3), [0, ["other"]]);
+
+  instances.refuse("never recorded", mistake, [version(3)]);
+  await assert.rejects(statistics.cut(version(3)), mistake);
+
+  await store.close("waiting");
+  ask("UPDATE process_instances SET public_identity_json = replace(public_identity_json, '\"version\":4', '\"version\":5')");
+  for (const number of [4, 5]) await assert.rejects(statistics.cut(version(number)), { name: "ProcessInstanceStoredValueError" }, "its record names two versions");
+  assert.deepEqual(await counted(6), [0, []]);
+});
+
+test("a held-back instance that ended is not added to the step metrics of its version", async (t) => {
+  const { store, databaseFile, instances, ask } = sqliteInstanceReleaseStore();
+  const statistics = new SqliteStepStatisticsRepository(databaseFile, 5_000, instances);
+  t.after(() => { statistics.close(); });
+  const { definition } = registration.instance;
+  await store.register("held");
+  await store.observe("held", "finished");
+  await store.close("held");
+  for (const table of ["step_contributions", "step_population_totals", "step_totals"]) ask(`DELETE FROM ${table}`);
+  instances.refuse("held", mistake, [definition]);
+  await assert.rejects(statistics.cut(definition), mistake);
 });

@@ -14,6 +14,8 @@ import { operatePublication, samePublication } from "./confirmed-process-instanc
  */
 export type ConfirmedProcessInstanceDamage = Readonly<{ damage: unknown; held?: ConfirmedProcessInstancePublication; mayBeSound?: boolean }>;
 
+type DefinitionVersion = ConfirmedProcessInstancePublication["instance"]["definition"];
+
 /** A store with a record of its own for each instance. */
 export interface ConfirmedProcessInstanceStore {
   /**
@@ -23,8 +25,11 @@ export interface ConfirmedProcessInstanceStore {
   replayConfirmed(publication: ConfirmedProcessInstanceOperatePublication): Promise<ConfirmedProcessInstanceDamage | null>;
   /** What its record says, or `null` where it has none that can be read. A failure of the store itself rejects. */
   recorded(processInstanceId: string): Promise<ConfirmedProcessInstancePublication | null>;
-  /** Shows nobody the record of this instance as right from now on, though it may be readable. */
-  refuse(processInstanceId: string, damage: unknown): void;
+  /**
+   * Shows nobody the record of this instance as right from now on, though it may be readable. `versions` are those that the start and the
+   * records name: the instance may belong to each of them.
+   */
+  refuse(processInstanceId: string, damage: unknown, versions: readonly DefinitionVersion[]): void;
 }
 
 export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
@@ -71,7 +76,7 @@ export class ConfirmedProcessInstanceOperateBootstrap {
       for (const store of this.#stores) {
         const found = await store.replayConfirmed(publication);
         if (found?.mayBeSound === true) {
-          store.refuse(processInstanceId, found.damage);
+          store.refuse(processInstanceId, found.damage, [publication.instance.definition]);
           reportFailure(new DiagnosedFailure(FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause: found.damage }));
         } else if (found !== null) damaged.push({ ...found, store });
       }
@@ -80,7 +85,8 @@ export class ConfirmedProcessInstanceOperateBootstrap {
       const agreed = first.held;
       const isStartAlone = agreed !== undefined && this.#stores.length > 1 && damaged.length === this.#stores.length
         && damaged.every(({ held }) => held !== undefined && samePublication(held, agreed));
-      if (!isStartAlone) for (const { store, held, damage } of damaged) if (held !== undefined) store.refuse(processInstanceId, damage);
+      const versions = [publication, ...damaged.flatMap(({ held }) => held ?? [])].map(({ instance }) => instance.definition);
+      if (!isStartAlone) for (const { store, held, damage } of damaged) if (held !== undefined) store.refuse(processInstanceId, damage, versions);
       const diagnosis = isStartAlone ? FailureDiagnosis.InstanceStartDamaged : FailureDiagnosis.InstanceRecordDamaged;
       reportFailure(new DiagnosedFailure(diagnosis, { processInstanceId, cause: first.damage }));
     }
@@ -95,7 +101,7 @@ export class ConfirmedProcessInstanceOperateBootstrap {
     const [first] = readable;
     if (first === undefined || readable.every(({ held }) => samePublication(held, first.held))) return;
     const cause = new UndecodableValueError("the records of an instance contradict each other, and its confirmed start cannot be read");
-    for (const { store } of readable) store.refuse(processInstanceId, cause);
+    for (const { store } of readable) store.refuse(processInstanceId, cause, readable.map(({ held }) => held.instance.definition));
     reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
   }
 

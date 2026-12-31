@@ -57,7 +57,7 @@ export type ConfirmedStartFinding = Readonly<{ damage: unknown; held?: Confirmed
 export class SqliteProcessInstanceRepository implements ProcessInstanceRepository, InstancesHeldBack {
   readonly #database: DatabaseSync;
   /** Why the record of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
-  readonly #refused = new Map<string, unknown>();
+  readonly #refused = new Map<string, Readonly<{ cause: unknown; versions: readonly DeployedDefinitionVersion[] }>>();
 
   constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -138,14 +138,18 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 
   /**
    * A record that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from now
-   * on like one that cannot be read, for the reason `damage`.
+   * on like one that cannot be read, for the reason `damage`. `versions` are those it may belong to, as the start and the records name them.
    */
-  refuse(processInstanceId: string, damage: unknown): void {
-    this.#refused.set(processInstanceId, damage instanceof ProcessInstanceIdentityIntegrityError ? new ProcessInstanceStoredValueError(damage) : damage);
+  refuse(processInstanceId: string, damage: unknown, versions: readonly DeployedDefinitionVersion[] = []): void {
+    this.#refused.set(processInstanceId, { cause: damage instanceof ProcessInstanceIdentityIntegrityError ? new ProcessInstanceStoredValueError(damage) : damage, versions });
   }
 
   refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined {
-    return this.#refused.has(processInstanceId) ? { cause: this.#refused.get(processInstanceId) } : undefined;
+    return this.#refused.get(processInstanceId);
+  }
+
+  all(): ReturnType<InstancesHeldBack["all"]> {
+    return Array.from(this.#refused, ([processInstanceId, refusal]) => ({ processInstanceId, ...refusal }));
   }
 
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
