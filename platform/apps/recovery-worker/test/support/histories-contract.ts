@@ -73,6 +73,23 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(p.reported, []);
   },
 
+  "an instance that ended while the engine tells one of its steps as open is given up with a word about it, and not asked for again and again": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("ends");
+    p.engine.histories.set("ends", "openAfterEnd");
+    p.engine.stepsMade("ends", 150);
+    await p.turn();
+    p.engine.states.set("ends", "closed");
+    await p.look();
+    await p.turn();
+    for (let readings = 0; readings < 10 && (await p.readOn()).length > 0; readings += 1);
+    assert.deepEqual([p.givenUp, await faultsOf(runtime)], [["impossibleAuthority"], [["ends", "steps", "impossibleAuthority"]]]);
+    p.engine.asked.length = 0;
+    await p.pass(30 * minute);
+    await p.look();
+    assert.deepEqual([await p.turn(), await p.readOn(), p.engine.asked, p.reported], [[], [], [], []]);
+  },
+
   "a long history comes page by page, while both lists have the instance at once": async (runtime) => {
     const p = openLists(runtime);
     await p.start("long", "short");

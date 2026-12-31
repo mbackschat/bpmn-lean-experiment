@@ -6,9 +6,10 @@ import { processPublication } from "../../../../modules/operate/test/support/pro
 
 /**
  * What the engine tells of a history: `complete`; `late`, of which it has only what follows the step after the first; `paused` while it does not
- * read an earlier part; `broken` for one that contradicts itself, and `brokenSteps` for one whose steps alone do.
+ * read an earlier part; `broken` for one that contradicts itself, and `brokenSteps` for one whose steps alone do; `openAfterEnd` for one that
+ * begins one more step as the instance ends, and never ends it.
  */
-export type EngineHistory = "complete" | "late" | "paused" | "broken" | "brokenSteps";
+export type EngineHistory = "complete" | "late" | "paused" | "broken" | "brokenSteps" | "openAfterEnd";
 
 export type HistoryAnswer = Readonly<{ revision: number | null; execution: ExecutionPublicationResult; occurrences: FlowNodeOccurrencePublicationResult }>;
 
@@ -50,7 +51,7 @@ export function historyAnswer(
         batches: from.map((index) => ({
           ...batch(index),
           transitions: [{
-            revision: index + 1, started: index === steps ? [] : [{ occurrence: timer(index + 1), parent: null, sourceType: "intermediateCatchEvent" }],
+            revision: index + 1, started: index === steps && history !== "openAfterEnd" ? [] : [{ occurrence: timer(index + 1), parent: null, sourceType: "intermediateCatchEvent" }],
             ended: index === 0 ? [] : [{ occurrence: timer(index), terminal: "completed" }],
           }],
         })),

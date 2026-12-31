@@ -66,7 +66,7 @@ const earlier = `
 `;
 
 const booleans: ReadonlySet<string> = new Set([
-  "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole",
+  "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
   "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps"]);

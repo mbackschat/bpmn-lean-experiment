@@ -13,7 +13,7 @@ import { PostgresqlExecutionRecoveryStep } from "./postgresql-execution-recovery
 import { PostgresqlFlowNodeOccurrenceRecoveryStep } from "./postgresql-flow-node-occurrence-recovery-step.js";
 import { historyFaultsTable, readHistoryState } from "./postgresql-instance-history-state.js";
 import type { AnsweredHistory, HistoryPart, StoredHistoryState } from "./postgresql-instance-history-state.js";
-import { PostgresqlOperateRecoveryStepKind } from "./postgresql-operate-recovery-step.js";
+import { PostgresqlOperateRecoveryFailureCode, PostgresqlOperateRecoveryFailureEvidence, PostgresqlOperateRecoveryStepKind } from "./postgresql-operate-recovery-step.js";
 import type { PostgresqlOperateRecoveryStepResult } from "./postgresql-operate-recovery-step.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
 
@@ -109,23 +109,24 @@ export class PostgresqlInstanceHistory {
       givenUp = taken.givenUp;
       if (!taken.isThrough) break;
     }
+    const after = await this.#stateAfter(session, processInstanceId);
+    if (givenUp !== null || !after.steps.isOpenAfterEnd || after.steps.isGivenUp) return { progress: progressOf(before, after, answer), givenUp };
+    // The engine has told all, so nothing that it can still answer ends the step.
+    const { code, evidence } = openAfterEnd;
+    givenUp = await noteFault(session, key, "steps", code, new TextEncoder().encode(JSON.stringify([code, evidence])), null);
+    return { progress: progressOf(before, await this.#stateAfter(session, processInstanceId), answer), givenUp };
+  }
+
+  async #stateAfter(session: PostgresqlSession, processInstanceId: string): Promise<StoredHistoryState> {
     const after = await readHistoryState(session, processInstanceId);
     if (after === null) throw new Error("the registration of a locked instance is gone");
-    return { progress: progressOf(before, after, answer), givenUp };
+    return after;
   }
 
   /** Takes one step under a savepoint. `isThrough` is whether the next part may build on it. */
   async #take(session: PostgresqlSession, key: Uint8Array, part: HistoryPart, step: Step): Promise<Readonly<{ isThrough: boolean; givenUp: RecoveryGivenUp | null }>> {
-    const giveUp = async (reason: string, evidence: Uint8Array, cause: RecoveryGivenUp["cause"]) => {
-      await session.query({
-        text: `
-          INSERT INTO ${historyFaultsTable} (process_instance_id, part, code, evidence, noticed_at_epoch_ms)
-          VALUES ($1, $2, $3, $4, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) ON CONFLICT (process_instance_id, part) DO NOTHING
-        `,
-        values: [key, part, reason, evidence],
-      });
-      return { isThrough: false, givenUp: { reason, cause: cause ?? null } };
-    };
+    const giveUp = async (reason: string, evidence: Uint8Array, cause: RecoveryGivenUp["cause"]) =>
+      ({ isThrough: false, givenUp: await noteFault(session, key, part, reason, evidence, cause) });
     await session.query({ text: "SAVEPOINT instance_history" });
     try {
       const result = await step.prepare(key);
@@ -143,6 +144,24 @@ export class PostgresqlInstanceHistory {
       return { isThrough: false, givenUp: null };
     }
   }
+}
+
+const openAfterEnd = {
+  code: PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority, evidence: PostgresqlOperateRecoveryFailureEvidence.ExecutionAuthority,
+} as const;
+
+/** Notes that a part goes no further, so that nobody asks for it again. */
+async function noteFault(
+  session: PostgresqlSession, key: Uint8Array, part: HistoryPart, reason: string, evidence: Uint8Array, cause: RecoveryGivenUp["cause"],
+): Promise<RecoveryGivenUp> {
+  await session.query({
+    text: `
+      INSERT INTO ${historyFaultsTable} (process_instance_id, part, code, evidence, noticed_at_epoch_ms)
+      VALUES ($1, $2, $3, $4, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) ON CONFLICT (process_instance_id, part) DO NOTHING
+    `,
+    values: [key, part, reason, evidence],
+  });
+  return { reason, cause: cause ?? null };
 }
 
 /** Whether the answer holds only for the revision that was asked after. */

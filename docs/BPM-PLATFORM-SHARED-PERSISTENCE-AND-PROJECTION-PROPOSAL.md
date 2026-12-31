@@ -273,7 +273,6 @@ No number of open instances takes a list away. What grows with it is the time un
 | The first reading of a long history | 100 batches at a time | the lists have the instance at once, its page only when all is read |
 | A step that Temporal's list lacks without a sign | [one turn through all instances](#the-turn-through-all-instances) | a new task or incident is missing for so long, and nothing says so |
 | Open instances of one definition version | 1,000 | the [step metrics](#stored-sums-of-the-step-metrics) of the version are unavailable |
-| An instance that failed while one of its steps was open | its history never counts as read to the end | it is asked for again for good, at least every 5 minutes, so many of them cost readings and leave fewer for the others |
 | Two recovery Workers with one Worker of the engine | [no gain](../platform/apps/recovery-worker/README.md) | the lists are no newer, and the engine has more to answer |
 | The list itself | Temporal's SQLite visibility store | another store is unproven: its delay may be longer, and then the lists grow old and say so |
 

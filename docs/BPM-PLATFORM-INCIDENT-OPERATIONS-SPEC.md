@@ -830,7 +830,7 @@ An instance whose history was [given up](#incomplete-histories) is asked for as 
 
 Two cases have no remedy, and in both the step metrics of the version stay unavailable:
 
-- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
+- An ended instance whose steps contradict what Temporal tells of it, or of which one is open after the end, though the engine ends all open steps with their instance. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
 - An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
 
 ### Cancelling an instance

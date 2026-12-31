@@ -26,15 +26,20 @@ const isExecutionWhole = `COALESCE(
     AND (process.observation <> 'closed' OR execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
   ), false)`;
 
-/** Whether the stored steps are those of the whole execution, also where some of them are known to be lost. A step that is open after the end is a contradiction. */
+const areStepsAtHead = `(
+  occurrence.status = 'healthy' AND occurrence.head_revision = execution.head_revision AND occurrence.producer_head_revision = execution.head_revision
+)`;
+
+/** Whether a step is open after the end: a contradiction, since the engine ends all open steps with the instance. One that was stopped keeps them. */
+const isStepOpenAfterEnd = `(
+  process.observation = 'closed' AND execution.current_stopped IS NULL AND EXISTS (
+    SELECT 1 FROM bpmn_platform.operate_flow_node_occurrences AS step
+    WHERE step.hosting_process_instance_id = process.process_instance_id AND ${isOpenOccurrenceSql("step")}
+  ))`;
+
+/** Whether the stored steps are those of the whole execution, also where some of them are known to be lost. */
 const areStepsWhole = `COALESCE(
-  execution.status = 'released' OR occurrence.status = 'lost' OR (
-    occurrence.status = 'healthy' AND occurrence.head_revision = execution.head_revision AND occurrence.producer_head_revision = execution.head_revision
-    AND (process.observation <> 'closed' OR execution.current_stopped IS NOT NULL OR NOT EXISTS (
-      SELECT 1 FROM bpmn_platform.operate_flow_node_occurrences AS step
-      WHERE step.hosting_process_instance_id = process.process_instance_id AND ${isOpenOccurrenceSql("step")}
-    ))
-  ), false)`;
+  execution.status = 'released' OR occurrence.status = 'lost' OR (${areStepsAtHead} AND NOT ${isStepOpenAfterEnd}), false)`;
 
 /** Whether nothing more is to be read of the history of an instance that is closed. */
 const isSettled = `(${isGivenUp("execution")} OR (${isExecutionWhole} AND (${areStepsWhole} OR ${isGivenUp("steps")})))`;
@@ -73,7 +78,7 @@ export type StoredHistoryState = Readonly<{
   /** Whether the time until which the history was read is due to be noted again (`noteHistoryRead`), or the closing of a registration. */
   isNoteDue: boolean;
   execution: Readonly<{ headRevision: number; isWhole: boolean; isGivenUp: boolean; currentJson: string | null; isOver: boolean; producerHeadRevision: number }>;
-  steps: Readonly<{ headRevision: number; isWhole: boolean; isGivenUp: boolean; isLost: boolean; producerHeadRevision: number }>;
+  steps: Readonly<{ headRevision: number; isWhole: boolean; isGivenUp: boolean; isLost: boolean; isOpenAfterEnd: boolean; producerHeadRevision: number }>;
 }>;
 
 export async function readHistoryState(session: Pick<PostgresqlSession, "query">, processInstanceId: string): Promise<StoredHistoryState | null> {
@@ -86,6 +91,7 @@ export async function readHistoryState(session: Pick<PostgresqlSession, "query">
         COALESCE(occurrence.head_revision, 0) AS steps_head, COALESCE(occurrence.producer_head_revision, 0) AS steps_producer_head,
         COALESCE(occurrence.status = 'lost', false) AS is_lost,
         ${isExecutionWhole} AS is_execution_whole, ${areStepsWhole} AS are_steps_whole,
+        COALESCE(execution.status = 'healthy' AND ${isExecutionWhole} AND ${areStepsAtHead} AND ${isStepOpenAfterEnd}, false) AS is_step_open_after_end,
         ${isGivenUp("execution")} AS is_execution_given_up, ${isGivenUp("steps")} AS are_steps_given_up
       FROM ${histories} WHERE process.process_instance_id = $1
     `,
@@ -102,7 +108,7 @@ export async function readHistoryState(session: Pick<PostgresqlSession, "query">
     },
     steps: {
       headRevision: Number(row.steps_head), producerHeadRevision: Number(row.steps_producer_head), isWhole: row.are_steps_whole === true,
-      isGivenUp: row.are_steps_given_up === true, isLost: row.is_lost === true,
+      isGivenUp: row.are_steps_given_up === true, isLost: row.is_lost === true, isOpenAfterEnd: row.is_step_open_after_end === true,
     },
   };
 }
