@@ -50,11 +50,19 @@ export async function storePostgresqlBusinessKeys(session: PostgresqlSession, ke
   });
 }
 
+/**
+ * The keys of `instances`, each of which is named once. A search in the list of tasks asks for thousands. With `IN` the server chooses
+ * between the primary key and the whole table by its estimates, and the table also holds the keys of every instance that has ended.
+ * The limit keeps the inner query apart, so that each instance is looked up by itself, however large the table is.
+ */
 export async function readPostgresqlBusinessKeys(runtime: PostgresqlRuntime, instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
   const { rows } = await runtime.query({
     text: `
-      SELECT hosting_process_instance_id, process_instance_id, process_id, business_key FROM ${table}
-      WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT * FROM unnest($1::bytea[], $2::bytea[]))
+      SELECT kept.* FROM unnest($1::bytea[], $2::bytea[]) AS asked (hosting, own)
+      CROSS JOIN LATERAL (
+        SELECT hosting_process_instance_id, process_instance_id, process_id, business_key FROM ${table}
+        WHERE hosting_process_instance_id = asked.hosting AND process_instance_id = asked.own LIMIT 1
+      ) AS kept
     `,
     values: [
       instances.map((instance) => encodePostgresqlByteText(instance.hostingProcessInstanceId)),
