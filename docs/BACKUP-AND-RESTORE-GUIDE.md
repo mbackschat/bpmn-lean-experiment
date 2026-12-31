@@ -886,7 +886,7 @@ The second one unpacks the backup into a new folder and then moves it to its pla
     set -e
     cd /var/lib/temporal
     if ls temporal.db* 2> /dev/null; then echo "error: a state of Temporal is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_)"
+    new="$(mktemp -d ./incoming_XXXXXX)"
     tar -C "$new" -xf -
     mv "$new"/temporal.db* .
     rmdir "$new"
@@ -1022,7 +1022,7 @@ To start on the copy, set [a new `BEFORE`](#what-to-set-first-with-compose), and
     set -e
     cd /var/lib/postgresql
     if [ -e "$BEFORE" ]; then echo "error: $BEFORE is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_)"
+    new="$(mktemp -d ./incoming_XXXXXX)"
     tar -C "$new" -xpf -
     mkdir "$BEFORE"
     mv 18 "$BEFORE"/
