@@ -723,6 +723,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     | some report => exact workerFailed_keeps ops writes holds member effect ran
     | none =>
       unfold Feature.Work.effectResult at ran
+      simp only [bind, Except.bind] at ran
       repeat' split at ran
       all_goals first
         | exact technicalFailure_keeps ops holds member effect ran
