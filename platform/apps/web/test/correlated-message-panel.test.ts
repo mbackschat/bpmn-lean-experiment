@@ -113,7 +113,7 @@ test("a Message that several waits would take says that the page cannot choose, 
     { publication: semantic({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous }) }));
   assert.match(html, /More than one step waits for this value, in one instance or in several, and this page cannot choose between them\./u);
   assert.match(html, /Once only one of them still waits, send it again with “New command”/u);
-  assert.match(html, /A program can name the one instance through the engine&#x27;s API, unless two steps of the same instance wait\./u);
+  assert.match(html, /A program can add the business key of the instance through the engine&#x27;s API, where the instances have different ones\./u);
 });
 
 test("renders unique, zero, and ambiguous outcomes as distinct user-visible states", () => {

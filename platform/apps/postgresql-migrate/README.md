@@ -10,11 +10,11 @@ API and recovery-worker processes never import or run migrations. The migration 
 
 **The two go together.** From its first registered version on a database [belongs to its engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment), so a kept database beside a new engine is no working installation. This command sets up the empty database. On a database that is in use it changes the tables and loses no row, but those rows help only somebody who also goes on with the engine they belong to, [without support](#if-you-go-on-all-the-same).
 
-**What you lose:** the running instances with their open tasks, incidents and waits, the deployed versions with their numbers, the histories, the audit, and what was decided for each timer. Keep your BPMN and DMN files, since you deploy them again and their versions begin at 1. Export the histories that you need before.
+**What you lose:** the running instances with their open tasks, incidents and waits, the deployed versions with their numbers, the histories, the audit, what was decided for each timer, and the starts that a program planned for a date. Keep your BPMN and DMN files, since you deploy them again and their versions begin at 1. Export the histories that you need before.
 
 ### Before you update
 
-1. Hold the timers under Operations, Timers, and send no new starts.
+1. Hold the timers under Operations, Timers, and send no new starts. A hold does not stop a start that a program planned for a date: delete it, and plan it again in the new installation.
 2. Let the running instances end, or end them with [**Cancel Process**](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#cancelling-an-instance).
 3. If you cannot wait for them, run both versions side by side until the last one has ended.
 
@@ -23,7 +23,7 @@ API and recovery-worker processes never import or run migrations. The migration 
 Set the new version up as a second installation and let the first one finish **with its own version**:
 
 - Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
-- Hold the timers of the first one, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
+- Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
 - **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
 - A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage.
 

@@ -282,7 +282,7 @@ export function CorrelatedMessagePublicationResult({
           return (
             <ResultFrame publication={publication} tone="rejected" title="Multiple matching subscriptions">
               <p>
-                No Process changed. More than one step waits for this value, in one instance or in several, and this page cannot choose between them. Once only one of them still waits, send it again with “New command”. A program can name the one instance through the engine's API, unless two steps of the same instance wait.
+                No Process changed. More than one step waits for this value, in one instance or in several, and this page cannot choose between them. Once only one of them still waits, send it again with “New command”. A program can add the business key of the instance through the engine's API, where the instances have different ones.
               </p>
             </ResultFrame>
           );
