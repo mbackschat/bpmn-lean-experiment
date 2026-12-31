@@ -19,8 +19,6 @@ import {
   isTestFile,
   measureRefusal,
   parseArguments,
-  parseCommits,
-  privateFindings,
   ruleProcesses,
   startRefusal,
   unansweredRuns,
@@ -28,6 +26,7 @@ import {
   type Run,
   type StartState,
 } from "./hosted-start.ts";
+import { parseCommits, privateFindings } from "./hosted-start-publication.ts";
 
 const read = (file: string): string => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
 const at = (...parts: string[]): string => ["", ...parts].join("/");

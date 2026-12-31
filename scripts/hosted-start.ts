@@ -20,16 +20,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { assertCleanCommittedHead } from "./clean-committed-head.ts";
+import { privateFindings, publishedCommits } from "./hosted-start-publication.ts";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
 export const COMPILE_LANE = "showcase";
 export const COMPILE_JOB = "showcase type compatibility";
 export const COMPILE_STEP = "Compile every TypeScript project and check the lane policy";
-/** The domain of the only address under which this repository's owner is published on GitHub. */
-const AUTHOR_DOMAIN = "mail.de";
-/** GitHub's own addresses for publication, under which its workflows and its merges commit. */
-const GITHUB_ADDRESS = /(?:^noreply@github\.com|@users\.noreply\.github\.com)$/u;
 const RUN_FIELDS = "databaseId,workflowName,headSha,headBranch,status,conclusion,event,createdAt";
 const PASSING = new Set(["success", "skipped", "neutral"]);
 
@@ -67,7 +64,6 @@ export const GITHUB_ONLY: ReadonlyMap<string, string> = new Map([
 ]);
 const NEEDS_A_LANE = /\.(?:temporal|temporal-serial|hosted|integration|invariance|capacity)-test\.ts$|\/postgresql\/|\/e2e\/|^showcase\/|\.spec\.tsx?$/u;
 
-export type Commit = Readonly<{ sha: string; authorEmail: string; committerEmail: string; message: string; addedLines: ReadonlyArray<Readonly<{ file: string; line: string }>> }>;
 export type Run = Readonly<{ databaseId: number; workflowName: string; headSha: string; headBranch: string; status: string; conclusion: string; event: string; createdAt: string }>;
 export type Job = Readonly<{ name: string; conclusion: string; steps?: ReadonlyArray<Readonly<{ name: string; conclusion: string }>> }>;
 export type TestRecord = Readonly<{ commit: string; blob: string; file: string }>;
@@ -86,54 +82,6 @@ export type Command =
   | Readonly<{ command: "check"; cures: ReadonlyMap<number, readonly string[]>; withoutRules: boolean }>
   | Readonly<{ command: "start"; lanes: readonly string[] }>
   | Readonly<{ command: "measure"; lanes: readonly string[]; inputs: readonly string[] }>;
-
-const LOCAL_PATHS = [/\/Users\/[A-Za-z]/u, /\/private\/tmp\//u, /\/var\/folders\//u, /[A-Z]:\\+Users\\/u];
-const KEYS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY/u, /-----BEGIN [A-Z0-9 ]*CERTIFICATE-----/u, /\bgh[pousr]_[A-Za-z0-9]{30,}/u,
-  /\bgithub_pat_\w{30,}/u, /\bsk-ant-[\w-]{20,}/u, /\bAKIA[0-9A-Z]{16}\b/u,
-];
-
-/** What the commits would publish that must not be; a finding names the place and the kind, never the text found. */
-export function privateFindings(commits: readonly Commit[], home: string): string[] {
-  const address = new RegExp(`[\\w.+-]+@${AUTHOR_DOMAIN.replaceAll(".", "\\.")}\\b`, "u");
-  // A home directory of one segment, such as that of root, is part of every container's paths.
-  const own = home.split("/").filter(Boolean).length >= 2 ? home : null;
-  const kind = (text: string, local: readonly RegExp[]): string | null =>
-    KEYS.some((key) => key.test(text)) ? "a key or certificate"
-      : local.some((pattern) => pattern.test(text)) || (own !== null && text.includes(own)) ? "a path of a computer" : null;
-  const findings = new Set<string>();
-  for (const { sha, authorEmail, committerEmail, message, addedLines } of commits) {
-    const place = sha.slice(0, 9);
-    if (![authorEmail, committerEmail].every((email) => email.endsWith(`@${AUTHOR_DOMAIN}`) || GITHUB_ADDRESS.test(email))) {
-      findings.add(`${place}: the author's or committer's address is not on the publishing domain`);
-    }
-    // A message has no business with any home directory; a changed file may name one inside a container.
-    const inMessage = kind(message, [...LOCAL_PATHS, /\/home\/[a-z]/u]);
-    if (inMessage !== null) findings.add(`${place} message: ${inMessage}`);
-    for (const { file, line } of addedLines) {
-      const found = kind(line, LOCAL_PATHS) ?? (address.test(line) ? "an address of the publishing domain" : null);
-      if (found !== null) findings.add(`${place} ${file}: ${found}`);
-    }
-  }
-  return [...findings];
-}
-
-/** Reads `git log -p` written with the format of `publishedCommits`. */
-export function parseCommits(log: string): Commit[] {
-  return log.split(/\u0001(?=[0-9a-f]{40}\u0000)/u).filter((record) => record.length > 0).map((record) => {
-    const [sha = "", authorEmail = "", committerEmail = "", message = "", ...patch] = record.split("\u0000");
-    const addedLines: Array<{ file: string; line: string }> = [];
-    let file = "";
-    let inHunk = false;
-    for (const line of patch.join("\u0000").split("\n")) {
-      if (line.startsWith("diff --git ")) inHunk = false;
-      else if (line.startsWith("@@")) inHunk = true;
-      else if (!inHunk && line.startsWith("+++ ")) file = line.slice(4).replace(/^b\//u, "");
-      else if (inHunk && line.startsWith("+")) addedLines.push({ file, line: line.slice(1) });
-    }
-    return { sha, authorEmail, committerEmail, message, addedLines };
-  });
-}
 
 const isRed = ({ status, conclusion }: Run): boolean => status === "completed" && !PASSING.has(conclusion);
 
@@ -286,7 +234,8 @@ function execute(program: string, args: readonly string[], input?: string): stri
   if (result.status !== 0) throw new Error(`${program} ${args.slice(0, 3).join(" ")} failed: ${result.error?.message ?? result.stderr.trim()}`);
   return result.stdout;
 }
-const git = (...args: string[]): string => execute("git", args).trim();
+const gitText = (...args: string[]): string => execute("git", args);
+const git = (...args: string[]): string => gitText(...args).trim();
 const gh = <Answer>(slug: string, ...args: string[]): Answer => JSON.parse(execute("gh", [...args, "--repo", slug])) as Answer;
 const say = (line: string): void => { process.stdout.write(`${line}\n`); };
 const present = (file: string): boolean => existsSync(path.join(projectRoot, file));
@@ -306,15 +255,6 @@ function kept(name: string): string {
 }
 const jobsOf = (slug: string, run: number): readonly Job[] => gh<{ jobs: Job[] }>(slug, "run", "view", String(run), "--json", "jobs").jobs;
 const isAncestor = (a: string, b: string): boolean => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: projectRoot }).status === 0;
-
-/** The commits that a push would publish for the first time, each with what it adds, a merge with what its author added. */
-function publishedCommits(name: string): Commit[] {
-  if (git("for-each-ref", `refs/remotes/${name}`) === "") throw new Error(`nothing of ${name} is known here; run \`git fetch ${name}\``);
-  return parseCommits(execute("git", [
-    "log", "--patch", "--root", "--diff-merges=remerge", "--no-ext-diff", "--no-textconv", "--no-color",
-    "--format=%x01%H%x00%ae%x00%ce%x00%B%x00", "HEAD", "--not", `--remotes=${name}`,
-  ]));
-}
 
 function openFailures(slug: string, cures: ReadonlyMap<number, readonly string[]>, contained: ReadonlySet<string>): string[] {
   const runs = gh<Run[]>(slug, "run", "list", "--limit", "1000", "--json", RUN_FIELDS);
@@ -389,7 +329,7 @@ function check(cures: ReadonlyMap<number, readonly string[]>, withoutRules: bool
     assertCleanCommittedHead(projectRoot);
     return branch === null ? ["HEAD is not on a named branch"] : [];
   });
-  step("what the push publishes", () => privateFindings(publishedCommits(remote().name), homedir()));
+  step("what the push publishes", () => privateFindings(publishedCommits(gitText, remote().name), homedir()));
   step("known red runs", () => openFailures(remote().slug, cures, contained));
   if (!withoutRules) step("rules", runRules);
   step("changed tests", () => {
@@ -496,7 +436,7 @@ async function measure(targets: readonly string[], inputs: readonly string[]): P
   const branch = currentBranch();
   const { name, slug } = remote();
   const refusal = measureRefusal(branch, targets);
-  const findings = refusal === null ? privateFindings(publishedCommits(name), homedir()) : [];
+  const findings = refusal === null ? privateFindings(publishedCommits(gitText, name), homedir()) : [];
   if (refusal !== null || findings.length > 0 || branch === null) {
     say(`REFUSED: ${refusal ?? findings.join("\n   ")}`);
     return false;
