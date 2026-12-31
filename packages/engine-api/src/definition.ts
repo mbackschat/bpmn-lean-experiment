@@ -255,7 +255,7 @@ export async function admitDefinition(read: ReadDefinition, waitMs: number, repo
 export async function admissionRejection(read: ReadDefinition, waitMs: number, report: AdmissionReporter):
   Promise<EngineRejectedDefinitionCompilation | null> {
   const verdict = await programAdmission.admit(read.program, waitMs, report);
-  if (verdict === "undecodable") throw new TypeError("the admission thread could not read a program this thread decoded");
+  if (verdict === "undecodable") throw new TypeError("the admission could not read a program that was decoded here");
   if ("unfinished" in verdict) return rejected(read.source, engineAdmissionNoVerdictCode, null, verdict.unfinished.evidence);
   const { diagnostics: [first, ...rest], complete } = admissionDiagnostics(read, verdict.refusals);
   if (first === undefined) return null;

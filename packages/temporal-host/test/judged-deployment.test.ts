@@ -209,7 +209,7 @@ test("a check that never ends is told as a deployment that waits, since its own 
   assert.ok(stand!.sinceMs! >= began && stand!.sinceMs! < began + 60_000);
 });
 
-test("the Activity itself asks the admission's thread", async () => {
+test("the Activity itself asks the admission's process", async () => {
   const { judgeProgram } = createPopulationActivities();
   const ask = (program: JsonValue): Promise<unknown> => new MockActivityEnvironment().run(judgeProgram, { program });
   assert.deepEqual([await ask(good), await ask(refused)], [{ refused: null }, { refused: refusal }]);

@@ -12,7 +12,7 @@ import type { AdmissionVerdict } from "../src/admission-service.ts";
 import type { Judges, RunEnd, RunToBuild } from "../src/run-verdict.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionThreadFailed, AdmissionTookTooLong, admissionLimits } =
+const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionTookTooLong, admissionLimits } =
   await load("admission-service") as typeof import("../src/admission-service.ts");
 const { runEnd } = await load("closed-chain") as typeof import("../src/closed-chain.ts");
 const { RunKind } = await load("host-contract") as typeof import("../src/host-contract.ts");
@@ -85,7 +85,7 @@ test("a program whose own check takes too long or too much memory goes on where 
 });
 
 test("a check that nobody got to or that broke fails the Workflow Task, which is repeated", async () => {
-  for (const unfinished of [new AdmissionNotReached(), new AdmissionThreadFailed()]) {
+  for (const unfinished of [new AdmissionNotReached(), new AdmissionProcessFailed()]) {
     await assert.rejects(programVerdict(run(), judging({ unfinished }).judges), (error) => error === unfinished);
   }
 });

@@ -1,7 +1,7 @@
 /**
  * What the Worker tells a Run about the admission of its program. No bound of a program bounds what its admission costs, and
  * the SDK ends whatever a Workflow computes for more than 5 s, on every attempt. So no Workflow admits: the Worker asks the
- * admission's thread (`admission-service.ts`) each time it builds the Workflow, before the Workflow exists, and hands over
+ * admission's process (`admission-service.ts`) each time it builds the Workflow, before the Workflow exists, and hands over
  * the answer as the Run's second argument (`engine-worker.ts`). It counts for this one building only, and no history holds it.
  */
 import { AdmissionOutOfMemory, AdmissionTookTooLong, type AdmissionReporter, type AdmissionVerdict } from "./admission-service.js";

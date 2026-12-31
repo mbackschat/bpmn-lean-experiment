@@ -122,7 +122,7 @@ test("keeps a Workflow off the admission service", async () => {
   await writeSource(root, "src/workflows.ts", 'import "./admission-service.js";\n');
 
   assert.deepEqual(await assessTemporalPackageBoundary(root), [
-    "packages/temporal-host/src/admission-service.ts: workflow-reachable Node built-in node:worker_threads",
+    "packages/temporal-host/src/admission-service.ts: workflow-reachable Node built-in node:child_process",
   ]);
 });
 
@@ -336,7 +336,7 @@ async function createValidHostFixture(): Promise<string> {
   await writeSource(root, "src/host.ts", 'import { createClient } from "./client.js";\n');
   await writeSource(root, "src/worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { fileURLToPath } from "node:url";\n');
   await writeSource(root, "src/process-port.ts", "export interface ProcessHost {}\n");
-  await writeSource(root, "src/admission-service.ts", 'import { Worker } from "node:worker_threads";\n');
+  await writeSource(root, "src/admission-service.ts", 'import { fork } from "node:child_process";\n');
   await writeSource(root, "src/script-process.ts", 'import { decode } from "@bpmn-lean/kernel";\n');
   await writeSource(root, "src/memory-host.ts", 'import type { ProcessHost } from "./process-port.js";\n');
   await writeSource(root, "src/handler-contract.ts", "export const handlerErrorBudget = 5;\n");

@@ -1,15 +1,12 @@
 /**
  * Evaluates Scripts in processes of their own, each of which takes one at a time, so that a mistake in a model ends at
- * most the step it belongs to. A thread would not do: Node ends a thread at its heap limit only where the heap grows
- * bit by bit, and one allocation past the limit, such as a large array's, ends the whole process (Node 26.14.0, 2026-12-31).
+ * most the step it belongs to.
  *
  * As a process has one Script at a time, its end names the Script that caused it. A lost or ended one is replaced when the
  * next Script needs it.
  */
-import { fork, type ChildProcess } from "node:child_process";
-import { fileURLToPath } from "node:url";
-
 import { scriptNotBegunType } from "./activity-retry.js";
+import { HelperEnd, HelperProcess } from "./helper-process.js";
 import type { ScriptRequest } from "./host-machine.js";
 import { ScriptFailure, type ScriptResult } from "./port.js";
 import type { ScriptOrder, ScriptReply } from "./script-process.js";
@@ -55,18 +52,8 @@ export class ScriptBroken extends Error {
   }
 }
 
-/** Every process of this Worker that has not ended yet. They end with it: one that is busy would hear only later that it is gone. */
-const living = new Set<ChildProcess>();
-process.on("exit", () => { for (const child of living) child.kill("SIGKILL"); });
-
-/** The signals by which a process ends itself, V8's own end at the heap limit (`SIGABRT`) among them. */
-const ownEnds: ReadonlySet<string | null> = new Set([null, "SIGABRT", "SIGTRAP", "SIGILL", "SIGSEGV", "SIGBUS", "SIGFPE"]);
-
 /** Far longer than a process takes to begin on a loaded machine. */
 const startMs = 30_000;
-
-/** What a Script reads of the Worker's environment through `Date` and `Intl`: the time zone and the language. */
-const localeVariables = ["TZ", "LC_ALL", "LC_MESSAGES", "LANG"] as const;
 
 export type ScriptTimes = Readonly<{
   /** The limit of the Script's own evaluation. */
@@ -82,17 +69,15 @@ export type ScriptTimes = Readonly<{
 }>;
 
 interface Place {
-  readonly child: ChildProcess;
+  readonly helper: HelperProcess;
   run: { readonly settle: (reply: ScriptReply | Error) => void } | null;
   /** Ends a process that does not begin, and one that has been without a Script for long enough. */
   timer?: ReturnType<typeof setTimeout>;
-  /** The end of what the process wrote to its error output, of which only the words of V8 are read: the rest may quote the Script. */
-  told: string;
 }
 
 export class ScriptProcesses {
   readonly #limits: ScriptProcessLimits;
-  readonly #entry: string;
+  readonly #entry: URL;
   /** Every process that has not ended yet. */
   readonly #places = new Set<Place>();
   readonly #idle: Place[] = [];
@@ -106,7 +91,7 @@ export class ScriptProcesses {
   /** Starts no process before the first Script or `begin`. */
   constructor(limits: ScriptProcessLimits = scriptProcessLimits, entry = new URL("./script-process.js", import.meta.url)) {
     this.#limits = limits;
-    this.#entry = fileURLToPath(entry);
+    this.#entry = entry;
   }
 
   /** The Script's result. Fails with one of the errors above, with the reason of a signal, or as the evaluation itself did. */
@@ -122,7 +107,7 @@ export class ScriptProcesses {
       };
       const end = (reason: Error): void => {
         settle(reason);
-        place.child.kill("SIGKILL");
+        place.helper.kill();
       };
       const stop = (): void => { end(signal.reason as Error); };
       place.run = { settle };
@@ -132,7 +117,7 @@ export class ScriptProcesses {
       over = setTimeout(() => setImmediate(() => {
         if (place.run?.settle === settle) end(new ScriptBroken(ScriptFailure.Time, `the Script did not end at its limit of ${String(timeoutMs)} ms, so its process was ended`));
       }), timeoutMs + overrunMs);
-      place.child.send({ request, timeoutMs } satisfies ScriptOrder, () => undefined);
+      place.helper.child.send({ request, timeoutMs } satisfies ScriptOrder, () => undefined);
     });
     if (reply instanceof Error) throw reply;
     if ("result" in reply) return reply.result;
@@ -182,7 +167,7 @@ export class ScriptProcesses {
     while (this.#line.length > 0 && this.#idle.length > 0) {
       const place = this.#idle.pop()!;
       clearTimeout(place.timer);
-      hold(place, true);
+      place.helper.hold(true);
       this.#line[0]!.take(place);
     }
     // One at a time while the last one failed, since each costs what may be short.
@@ -215,16 +200,12 @@ export class ScriptProcesses {
   }
 
   #fork(): void {
-    const child = fork(this.#entry, [], {
-      // Without the Worker's own: its `--max-old-space-size`, here or in `NODE_OPTIONS`, would take the place of this limit.
-      execArgv: [`--max-old-space-size=${String(this.#limits.heapMb)}`],
-      env: Object.fromEntries(localeVariables.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])),
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
-    });
+    const helper = new HelperProcess(this.#entry, this.#limits.heapMb);
+    const { child } = helper;
     let late = false;
-    const place: Place = { child, run: null, told: "", timer: setTimeout(() => {
+    const place: Place = { helper, run: null, timer: setTimeout(() => {
       late = true;
-      child.kill("SIGKILL");
+      helper.kill();
     }, startMs) };
     let starting = true;
     const started = (): void => {
@@ -234,9 +215,7 @@ export class ScriptProcesses {
       clearTimeout(place.timer);
     };
     this.#places.add(place);
-    living.add(child);
     this.#starting += 1;
-    child.stderr?.on("data", (text: Buffer) => { place.told = (place.told + text.toString()).slice(-65_536); });
     child.on("message", (reply: ScriptReply) => {
       if ("ready" in reply) {
         this.#refused = null;
@@ -246,7 +225,6 @@ export class ScriptProcesses {
     });
     const ended = (reason: Error): void => {
       if (!this.#places.delete(place)) return;
-      living.delete(child);
       clearTimeout(place.timer);
       const at = this.#idle.indexOf(place);
       if (at >= 0) this.#idle.splice(at, 1);
@@ -257,37 +235,29 @@ export class ScriptProcesses {
     };
     // A process that never began has no other end; an error of one that runs, as of a message it can no longer take, comes before its end.
     child.on("error", (error) => { if (child.pid === undefined) ended(error); });
-    // Once its error output is read as well.
     child.on("close", (code, signal) => {
       if (!starting) return ended(this.#endOf(place, code, signal));
       ended(new Error(late ? `it was not ready within ${String(startMs / 1_000)} s` : `it ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`} before it was ready`));
     });
   }
 
-  #endOf({ told }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
-    if (!ownEnds.has(signal)) return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
-    return told.includes("JavaScript heap out of memory")
-      ? new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`)
-      : new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
+  #endOf({ helper }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
+    switch (helper.endBy(signal)) {
+      case HelperEnd.Outside: return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
+      case HelperEnd.Memory: return new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`);
+      case HelperEnd.Itself: return new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
+    }
   }
 
   #free(place: Place): void {
     this.#idle.push(place);
-    hold(place, false);
+    place.helper.hold(false);
     place.timer = setTimeout(() => {
       this.#idle.splice(this.#idle.indexOf(place), 1);
-      place.child.kill("SIGKILL");
+      place.helper.kill();
     }, this.#limits.idleMs).unref();
     this.#goOn();
   }
-}
-
-/** Whether `place` keeps the Worker's process running, which only one with a Script may. */
-function hold({ child }: Place, held: boolean): void {
-  const how = held ? "ref" : "unref";
-  child[how]();
-  child.channel?.[how]();
-  (child.stderr as { ref?: () => void; unref?: () => void } | null)?.[how]?.();
 }
 
 /** The Script processes of this Worker process, whichever of its queues a Script comes from. */

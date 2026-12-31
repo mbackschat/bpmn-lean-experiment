@@ -66,7 +66,7 @@ export const populationCapacity = {
   /**
    * The most deployments whose programs are judged at once, each holding one of the ingress's places for as long as its
    * check takes. A further one is turned away as by a Run that is ending, and its client asks again for over 40 s
-   * (`nextRunAttempts`), then tells its caller. Two run in the admission's thread at once at most (`admission-service.ts`).
+   * (`nextRunAttempts`), then tells its caller. Two are admitted at once at most (`admission-service.ts`).
    */
   deploymentsJudged: 2,
   /**

@@ -2,7 +2,7 @@
  * Guard 4's admission clause (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation). Nothing bounds what the
  * admission of a program costs (28 Parallel Gateways, 69 KiB: 40 s of processor time, 2026-12-28), and the SDK ends a
  * Workflow's code after 5 s on every attempt. So no Workflow reaches the kernel's admission, and whatever else serves
- * callers reaches it only through the thread that can be ended (`admission-service.ts`), which it starts by a URL and
+ * callers reaches it only through the process that can be ended (`admission-service.ts`), which it starts by a URL and
  * never imports.
  *
  * The clause follows declarations, not modules: the kernel's run layer holds the step a Workflow calls and the scenario
