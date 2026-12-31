@@ -770,7 +770,7 @@ test("a retry cycle at a Manual Task or at its loop is dropped with a notice, wh
   const accepted = async (xml: string) => {
     const result = await read(xml);
     assert.equal(result.kind, "read", JSON.stringify(result));
-    const { program: { identity: _, ...rest }, notices } = result as Extract<KernelRead, { kind: "read" }> & { program: Json };
+    const { program: { identity: _, ...rest }, notices } = result as Omit<Extract<KernelRead, { kind: "read" }>, "program"> & { readonly program: Readonly<Record<string, unknown>> };
     return { rest, notices };
   };
   const ignored = (detail: string) => [{ code: "reader.retryCycleIgnored", element: "T", detail }];
