@@ -48,6 +48,7 @@ const fitting: import("../src/capacity.ts").ChainMeasures = {
   stateBytes: chainCapacity.stateBytes,
   batchBytes: chainCapacity.inputPublicationBytes,
   largestPairBytes: chainCapacity.publicationBatchBytes,
+  cancels: false,
   activityRequestBytes: Array.from({ length: chainCapacity.pendingActivities }, () => chainCapacity.effectRequestBytes),
   scriptRequestBytes: [chainCapacity.effectRequestBytes],
   unservableHandlers: 0,
@@ -62,6 +63,9 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1 }), CapacityBound.State);
   assert.equal(over({ batchBytes: chainCapacity.inputPublicationBytes + 1 }), CapacityBound.PublicationBatch);
   assert.equal(over({ largestPairBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
+  const cancelling = { cancels: true, batchBytes: chainCapacity.cancellationPublicationBytes, largestPairBytes: chainCapacity.cancellationPublicationBytes };
+  assert.equal(over(cancelling), null, "a cancellation has a bound of its own");
+  assert.equal(over({ ...cancelling, batchBytes: chainCapacity.cancellationPublicationBytes + 1 }), CapacityBound.PublicationBatch);
   assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), null, "a further effect waits for a slot");
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
   assert.equal(over({ scriptRequestBytes: [1, chainCapacity.effectRequestBytes + 1] }), CapacityBound.ScriptRequest);

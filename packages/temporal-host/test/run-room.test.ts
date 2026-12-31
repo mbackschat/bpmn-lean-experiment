@@ -314,16 +314,16 @@ test("past the cut a cancellation whose publication is too large is refused for 
   const left = () => ({ state: chain.temporal.peek("W", "state", 0), view: chain.temporal.peek("W", "hostView", 0), publication: chain.temporal.peek("W", "publication", 0, 100),
     updates: [...chain.run().updates.keys()], sleeping: chain.temporal.sleeping("W") });
   const before = left();
-  const table = chainCapacity as { inputPublicationBytes: number };
-  const bound = table.inputPublicationBytes;
+  const table = chainCapacity as { cancellationPublicationBytes: number };
+  const bound = table.cancellationPublicationBytes;
   try {
-    table.inputPublicationBytes = 100;
+    table.cancellationPublicationBytes = 100;
     for (const _time of ["first", "again"]) {
       assert.deepEqual(await chain.send(cancelling), { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
       assert.deepEqual(left(), before);
     }
   } finally {
-    table.inputPublicationBytes = bound;
+    table.cancellationPublicationBytes = bound;
   }
   assert.equal(outcome(await chain.send(cancelling)), "committed");
 });

@@ -199,6 +199,16 @@ test("a micro-step stays whole, so one over the batch bound makes a pair of its 
   assert.equal(log.cursor.revision, 7);
 });
 
+test("a cancellation is kept whole past the bounds of other inputs, and a page of its own tells the micro-step that is over them", () => {
+  const huge = { ...views.effectOpen.journal[1]!, element: "x".repeat(4 * chainCapacity.publicationBatchBytes) };
+  const before = publication.appendJournal(publication.openLog(publication.initialCursor), "earlier", steps(3));
+  const log = publication.appendJournal(before, "cancel", [...steps(3), huge, ...steps(3)], true);
+  assert.deepEqual(log.execution.map(({ fromRevision, throughRevision }) => [fromRevision, throughRevision]), [[0, 3], [3, 6], [6, 7], [7, 10]]);
+  const page = publication.readPage(log, 6, 100);
+  assert.ok(page.kind === publication.PageKind.Available);
+  assert.deepEqual(page.execution.map(({ throughRevision }) => throughRevision), [7], "the next batch has to wait for the next page");
+});
+
 test("a reader that stops between two pairs of one input goes on after the one it has, without a gap or a double", () => {
   let log = publication.appendJournal(publication.openLog(publication.initialCursor), "before", steps(3));
   log = publication.appendJournal(log, "long", steps(640));

@@ -91,7 +91,7 @@ interface Pair {
  * of an input far past its bound only to compare it was most of the host's time on such a one
  * (`automatic-loop-tail-at-closure-bound`, 2.6 MB, 2026-11-24).
  */
-function pairsOf(commandId: string, afterRevision: number, execution: readonly ExecutionTransition[], occurrences: readonly OccurrenceTransition[]): readonly Pair[] {
+function pairsOf(commandId: string, afterRevision: number, execution: readonly ExecutionTransition[], occurrences: readonly OccurrenceTransition[], cancels: boolean): readonly Pair[] {
   const pairs: Pair[] = [];
   let [all, factsRead] = [0, 0];
   let [from, steps, facts, content] = [afterRevision, [] as ExecutionTransition[], [] as OccurrenceTransition[], 0];
@@ -114,7 +114,7 @@ function pairsOf(commandId: string, afterRevision: number, execution: readonly E
     const added = alone + (steps.length > 0 ? 1 : 0) + (fact !== undefined && facts.length > 0 ? 1 : 0);
     if (steps.length > 0 && measured(revision) + added > chainCapacity.publicationBatchBytes) {
       close(revision - 1);
-      if (publishesTooMuch(all, pairs.at(-1)!.bytes)) return pairs;
+      if (publishesTooMuch({ batchBytes: all, largestPairBytes: pairs.at(-1)!.bytes, cancels })) return pairs;
       content = alone;
     } else content += added;
     steps.push(step);
@@ -127,8 +127,8 @@ function pairsOf(commandId: string, afterRevision: number, execution: readonly E
   return pairs;
 }
 
-/** The log with the input `commandId`'s pairs of batches appended. */
-export function appendJournal(log: PublicationLog, commandId: string, journal: readonly TransitionView[]): PublicationLog {
+/** The log with the pairs of batches appended of the input `commandId`, which `cancels` its instance or not. */
+export function appendJournal(log: PublicationLog, commandId: string, journal: readonly TransitionView[], cancels = false): PublicationLog {
   if (journal.length === 0) return log;
   const sourceTypes = new Map(log.cursor.sourceTypes);
   const fromRevision = log.cursor.revision;
@@ -156,7 +156,7 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
       });
     }
   });
-  const pairs = pairsOf(commandId, fromRevision, execution, occurrences);
+  const pairs = pairsOf(commandId, fromRevision, execution, occurrences, cancels);
   return {
     base: log.base,
     cursor: { revision: fromRevision + journal.length, sourceTypes: [...sourceTypes] },
@@ -183,8 +183,8 @@ export type PublicationPage =
 
 /**
  * The first `limit` pairs of batches with revisions after `afterRevision`, cut to the largest complete prefix whose page
- * stays within the Query bound; a batch is never split. The batch bound keeps a pair far below the Query bound, so a page
- * always holds at least one.
+ * stays within the Query bound; a batch is never split. The batch bound keeps a pair far below the Query bound; one of a
+ * cancellation may be over it and then goes alone. So a page always holds at least one.
  */
 export function readPage(log: PublicationLog, afterRevision: number, limit: number): PublicationPage {
   if (afterRevision < log.base) return { kind: PageKind.Gap, retainedAfterRevision: log.base };
