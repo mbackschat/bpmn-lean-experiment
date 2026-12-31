@@ -22,7 +22,7 @@ export function describes(statusOf: (workflowId: string) => number | null) {
       describeWorkflowExecution: async ({ execution: { workflowId } }: { readonly execution: { readonly workflowId: string } }) => {
         const status = statusOf(workflowId);
         if (status === null) throw notHeld();
-        return { workflowExecutionInfo: { status, firstRunId: "first" } };
+        return { workflowExecutionInfo: { status, execution: { workflowId, runId: "last" }, firstRunId: "first" } };
       },
     },
   };

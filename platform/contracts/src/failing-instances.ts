@@ -93,6 +93,8 @@ export const SignalFailureReason = {
   KeyMissing: "keyMissing",
   KeyEmpty: "keyEmpty",
   KeyNotText: "keyNotText",
+  /** The receiver had taken as many inputs as an instance may at one stretch, and takes the next once a service it waits for has answered, or a moment later where it waits for none. */
+  InstanceFull: "instanceFull",
   /** The engine could give the new instance no identity. */
   NoIdentity: "noIdentity",
   /** The engine no longer has the version that the Signal starts, or may start. */

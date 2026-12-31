@@ -13,10 +13,11 @@ import {
 } from "@temporalio/client";
 
 import { ResultKind, type KeptStart, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
-import type { PopulationActivities, RegistrationRequest } from "./population-contract.js";
+import type { EmitRequest, HeldIntents, PopulationActivities, RegistrationRequest } from "./population-contract.js";
 import type { ReachOutcome } from "./port.js";
 import { EndedUnreadableError } from "./process-port.js";
-import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
+import { emitSettledSignal } from "./protocol.js";
+import { activityRequest, runHistoryBackwards, runHistoryEvents, signalArgument, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
 import type { RunEnd } from "./run-verdict.js";
 import { isServersNotFound } from "./status-detail.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
@@ -115,10 +116,11 @@ export interface ClosedRun {
    */
   readonly startOutcome: () => Promise<ReachOutcome | undefined>;
   /**
-   * The last request of the Activity `name` it scheduled that is `wanted`, `undefined` for none. What is asked for stands
-   * near the Run's end as a rule, so its history is read from there.
+   * What it records of the Signals thrown by the commit at `revision`: `settled` once the ingress said that it dealt with them,
+   * else those that an offer told, `undefined` for neither. A settlement comes after the offer, so the later of the two decides,
+   * and it stands near the Run's end as a rule: the history is read from there.
    */
-  readonly requested: <T>(name: keyof PopulationActivities, wanted: (request: T) => boolean, places: ReadPlaces) => Promise<T | undefined>;
+  readonly handOff: (revision: number, places: ReadPlaces) => Promise<HeldIntents | "settled" | undefined>;
 }
 
 /**
@@ -162,7 +164,7 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
     args, tasked,
     taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" },
     startOutcome: async () => tasked ? keptStart(client, workflowId, runId) : undefined,
-    requested: async (name, wanted, places) => tasked ? requestedBy(client, workflowId, runId, name, wanted, places) : undefined,
+    handOff: (revision, places) => handOffOf(client, workflowId, runId, revision, places),
   };
 }
 
@@ -190,15 +192,34 @@ async function keptStart(client: Client, workflowId: string, runId: string): Pro
   return undefined;
 }
 
-/** What `ClosedRun.requested` finds in the Run `runId`. */
-async function requestedBy<T>(client: Client, workflowId: string, runId: string, name: keyof PopulationActivities, wanted: (request: T) => boolean,
-  places: ReadPlaces): Promise<T | undefined> {
+/** What `ClosedRun.handOff` finds in the Run `runId`. */
+async function handOffOf(client: Client, workflowId: string, runId: string, revision: number, places: ReadPlaces): Promise<HeldIntents | "settled" | undefined> {
   for await (const event of runHistoryBackwards(client, workflowId, runId, places)) {
-    if (event.activityTaskScheduledEventAttributes?.activityType?.name !== name) continue;
-    const request = await activityRequest<T>(client, workflowId, event);
-    if (request !== undefined && wanted(request)) return request;
+    if (await settles(client, workflowId, event, revision)) return "settled";
+    if (event.activityTaskScheduledEventAttributes?.activityType?.name !== ("offerEmit" satisfies keyof PopulationActivities)) continue;
+    const request = await activityRequest<EmitRequest>(client, workflowId, event);
+    if (request?.reference.revision === revision && request.told !== null) return request.told;
   }
   return undefined;
+}
+
+/** Whether `event` is the arrival of the ingress' word that it dealt with the Signals of the commit at `revision`. */
+async function settles(client: Client, workflowId: string, event: RunHistoryEvent, revision: number): Promise<boolean> {
+  return event.workflowExecutionSignaledEventAttributes?.signalName === emitSettledSignal.name &&
+    await signalArgument<number>(client, workflowId, event) === revision;
+}
+
+/**
+ * Whether the closed Run `runId` got that word after its last completed Workflow Task. The server took it, so whoever sent it
+ * went on, but no handler ever ran for it, and a Query that replays the Run may answer as if it had not come.
+ */
+export async function settledUnheard(client: Client, workflowId: string, runId: string, revision: number): Promise<boolean> {
+  // The few Events behind that Task take one attempt, and a place left here would mislead a longer reading of the same Run.
+  for await (const event of runHistoryBackwards(client, workflowId, runId, { left: null, leave: () => undefined })) {
+    if (event.workflowTaskCompletedEventAttributes != null) return false;
+    if (await settles(client, workflowId, event, revision)) return true;
+  }
+  return false;
 }
 
 /** What a Run that closed has of an Update it did not take when it was sent. */

@@ -91,6 +91,11 @@ export function activityRequest<T>(client: Client, workflowId: string, scheduled
   return firstPayload(client, { type: "activity", namespace: client.options.namespace, workflowId, ...activityId ? { activityId } : {}, isLocal: false }, input?.payloads);
 }
 
+/** The first argument of the Signal whose arrival `signaled` records. */
+export function signalArgument<T>(client: Client, workflowId: string, signaled: RunHistoryEvent): Promise<T | undefined> {
+  return firstPayload(client, { type: "workflow", namespace: client.options.namespace, workflowId }, signaled.workflowExecutionSignaledEventAttributes?.input?.payloads);
+}
+
 /** The result of the Workflow whose completion `completed` records. */
 export function workflowResult<T>(client: Client, workflowId: string, completed: RunHistoryEvent): Promise<T | undefined> {
   return firstPayload(client, { type: "workflow", namespace: client.options.namespace, workflowId }, completed.workflowExecutionCompletedEventAttributes?.result?.payloads);

@@ -61,6 +61,8 @@ export const DefinitionCorrelatedMessageSemanticOutcomeKind = {
   RejectedKeyUnreadable: "rejectedKeyUnreadable",
   /** The one matching instance went on or ended before the Message reached it. */
   RejectedNoLongerWaiting: "rejectedNoLongerWaiting",
+  /** The one matching instance still waits for the Message, but had taken as many inputs as it may at one stretch. It takes the next once a service it waits for too has answered, or a moment later where it waits for none. */
+  RejectedInstanceFull: "rejectedInstanceFull",
   /** The engine refused what the Message would have led to, so that `target` still waits, or refused the command before it chose an instance. */
   Refused: "refused",
 } as const;
@@ -71,7 +73,7 @@ type OutcomeKind = typeof DefinitionCorrelatedMessageSemanticOutcomeKind;
 
 /** What the engine decided on a Message. In every outcome but `committed` no Process instance changed. */
 export type DefinitionCorrelatedMessageOutcome =
-  | Readonly<{ kind: OutcomeKind["Committed" | "RejectedNoLongerWaiting"]; target: MessageTarget }>
+  | Readonly<{ kind: OutcomeKind["Committed" | "RejectedNoLongerWaiting" | "RejectedInstanceFull"]; target: MessageTarget }>
   | Readonly<{ kind: OutcomeKind["RejectedNoMatch" | "RejectedAmbiguous"] }>
   | Readonly<{ kind: OutcomeKind["RejectedKeyUnreadable"]; target: MessageTarget | null }>
   | Readonly<{ kind: OutcomeKind["Refused"]; target: MessageTarget | null; refusal: EngineRefusal }>;
@@ -108,6 +110,7 @@ export function correlatedMessagePublicationAnswer(resolution: DefinitionCorrela
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull:
       return { status: 409 };
     case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused:
       return { status: 422 };

@@ -88,6 +88,13 @@ test("a caller's Update is fenced at the Run's accepted count and at the in-flig
   assert.equal(capacity.updateFence(0, chainCapacity.updatesInFlight), CapacityBound.UpdatesInFlight);
 });
 
+test("a delivery and a wake are fenced a hundred Updates before the server takes none", () => {
+  assert.equal(capacity.populationFence(chainCapacity.populationUpdatesPerRun - 1), null);
+  assert.equal(capacity.populationFence(chainCapacity.populationUpdatesPerRun), CapacityBound.Updates);
+  assert.equal(chainCapacity.populationUpdatesPerRun, 2_000 - 100, "history.maxTotalUpdates");
+  assert.ok(chainCapacity.updatesPerRun < chainCapacity.populationUpdatesPerRun, "callers are turned away first");
+});
+
 test("a caller's input is fenced by the Run's history once the Run took something, and such a Run is due to continue as new", () => {
   const { callerHistoryBytes: bytes, callerHistoryEvents: events } = chainCapacity;
   const below = { ...quiet, historyBytes: bytes - 1, historyEvents: events - 1 };

@@ -39,6 +39,7 @@ function findingNothing(at: (workflowId: string) => Stands, answers: Readonly<Re
     getHandle: (workflowId: string) => ({
       query: ({ name }: { readonly name: string }) => name in answers ? Promise.resolve(answers[name]) : none(workflowId),
       executeUpdate: () => none(workflowId),
+      signal: () => none(workflowId),
       getUpdateHandle: () => ({ result: () => none(workflowId) }),
       describe: () => {
         const stands = at(workflowId);
@@ -52,7 +53,7 @@ function findingNothing(at: (workflowId: string) => Stands, answers: Readonly<Re
     ...service, workflow,
     workflowService: { ...service.workflowService, getWorkflowExecutionHistory: async ({ execution }: { readonly execution: { readonly workflowId: string } }) => {
       throw at(execution.workflowId) === "unsaid" ? bareNotFound() : notHeld();
-    } },
+    }, getWorkflowExecutionHistoryReverse: async () => ({ history: { events: [{ workflowTaskCompletedEventAttributes: {} }] }, nextPageToken: null }) },
     withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(),
     withDeadline: <R>(_until: number, call: () => Promise<R>): Promise<R> => call(),
   } as unknown as Client;

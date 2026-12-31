@@ -1,13 +1,14 @@
 /**
  * The Signals of one commit act once, also when the ingress that performed them has forgotten it and their chain is closed.
- * An open chain remembers that they are settled; for a closed one a record of its own does (`runSettledRecord`). The
+ * An open chain remembers that they are settled; for a closed one a record of its own does (`runSettledRecord`), or its
+ * history, when the word reached it and it closed before a Workflow Task took it. The
  * ingress forgets once its ledger is full, which has room for one entry here, and the offer comes again as a request that
  * was long on its way.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, defaultPayloadConverter, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { EmitRequest, HeldIntents } from "../src/population-contract.ts";
@@ -61,6 +62,34 @@ for (const broken of [false, true]) {
   });
 }
 
+for (const broken of [false, true]) {
+  test(`the Signals of a chain that closed before it heard that they were settled ${broken ? "and that no Worker can replay " : ""}reach nobody a second time`, async (context) => {
+    const { ledger } = populationCapacity;
+    context.after(() => { populationCapacity.ledger = ledger; });
+    populationCapacity.ledger = 1;
+    const world = await hosted();
+    const { temporal, start, deliver, publish, answer, holds } = world;
+    const settling = `emitSettled ${chainOf("R")}`;
+    holds(({ label }) => label === settling);
+    assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
+    assert.ok(await temporal.settle(() => temporal.waits(settling)));
+    const task = `task ${chainOf("R")}`;
+    holds(({ actor }) => actor === task);
+    assert.ok(await temporal.settle(() => temporal.run(chainOf("R"))!.signaled.length > 0), "the server took the word");
+    if (broken) temporal.breaks(chainOf("R"));
+    temporal.terminate(chainOf("R"));
+    holds(() => false);
+    assert.deepEqual(temporal.run(chainOf("R"))!.signaled.map(({ name, heard }) => [name, heard]), [["emitSettled", false]]);
+    assert.deepEqual(reached(await answer(publish("performed", "nobody"))), ["noMatch", undefined, undefined]);
+    await start("L2", "L");
+    void temporal.as("a late request", () => temporal.client().workflow.getHandle(ingressId)
+      .executeUpdate(populationEmitUpdate, { args: [{ reference: offered(world), behind: null }], updateId: "late" }));
+    await temporal.settle();
+    assert.ok(waitsAt(temporal, "L2", "Heard"), "no Signal arrived");
+    assert.deepEqual(reached(await answer(publish("later", "Z"))), ["committed", "L", undefined], "the ingress goes on");
+  });
+}
+
 test("the record of a settlement says nothing of the next life of the same identity, whose revisions start anew", async () => {
   const world = await hosted();
   const { temporal, start, publish, deliver, answer } = world;
@@ -94,7 +123,7 @@ async function settled(chain: "TERMINATED" | "RUNNING" | "removed", startsRecord
   const records: unknown[] = [];
   const gone = new WorkflowNotFoundError("workflow execution already completed", "chain", undefined);
   const client = { ...describes(() => statusCodes[chain]), withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
-    getHandle: () => ({ executeUpdate: () => Promise.reject(gone) }),
+    getHandle: () => ({ signal: () => Promise.reject(gone) }),
     start: (type: string, { taskQueue, workflowIdReusePolicy, args }: Readonly<Record<string, unknown>>) => {
       records.push([type, taskQueue, workflowIdReusePolicy, args]);
       return startsRecord();
@@ -114,8 +143,12 @@ test("a settlement leaves one record for a closed chain, none for one Temporal r
   await assert.rejects(settled("TERMINATED", () => Promise.reject(lost)), lost);
 });
 
-/** What `readPopulationIntents` answers and asks, by what Temporal tells of the chain once its Query is answered. */
-async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record: boolean) {
+const task = { workflowTaskCompletedEventAttributes: {} };
+/** The word that the commit at `revision` is dealt with, as the server records it. */
+const word = (revision: number) => ({ workflowExecutionSignaledEventAttributes: { signalName: "emitSettled", input: { payloads: [defaultPayloadConverter.toPayload(revision)] } } });
+
+/** What `readPopulationIntents` answers and asks, by what Temporal tells of the chain, whose last Run ends with `events`, once its Query is answered. */
+async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record: boolean, events: readonly object[] = [task]) {
   const asked: string[] = [];
   const held = { instanceId: "R", intents: [{}] };
   const service = describes((workflowId) => {
@@ -123,7 +156,14 @@ async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record:
     asked.push(chain ? "chain" : "record");
     return chain ? statusCodes[described] : record ? statusCodes.RUNNING : statusCodes.removed;
   });
-  const client = { ...service, withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
+  const getWorkflowExecutionHistoryReverse = async ({ execution }: { readonly execution: object }) => {
+    asked.push("history");
+    assert.deepEqual(execution, { workflowId: "chain", runId: "last" });
+    return { history: { events: events.toReversed() }, nextPageToken: null };
+  };
+  const client = { ...service, workflowService: { ...service.workflowService, getWorkflowExecutionHistoryReverse },
+    options: { ...service.options, loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
+    withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow: {
     getHandle: () => ({ query: async () => { asked.push("Signals"); return { text: JSON.stringify(held), next: null }; } }),
   } } as unknown as Client;
   const answer = await new MockActivityEnvironment({ taskQueue: "q" }, { client }).run(createPopulationActivities().readPopulationIntents, { workflowId: "chain", revision: 3 });
@@ -133,7 +173,14 @@ async function readOwed(described: "TERMINATED" | "RUNNING" | "removed", record:
 // Asked before, a chain that closed and was settled between the two questions would still tell its Signals.
 test("whether a chain closed is asked after its Signals, and one Temporal removed since still owes those it told", async () => {
   assert.deepEqual(await readOwed("RUNNING", false), [1, ["Signals", "chain"]]);
-  assert.deepEqual(await readOwed("TERMINATED", false), [1, ["Signals", "chain", "record"]]);
+  assert.deepEqual(await readOwed("TERMINATED", false), [1, ["Signals", "chain", "record", "history"]]);
   assert.deepEqual(await readOwed("TERMINATED", true), ["nothing", ["Signals", "chain", "record"]]);
   assert.deepEqual(await readOwed("removed", false), [1, ["Signals", "chain"]]);
+});
+
+test("a word that came after a closed chain's last Workflow Task settles its own commit alone, and one before it the Query has told of", async () => {
+  assert.equal((await readOwed("TERMINATED", false, [task, word(3)]))[0], "nothing");
+  assert.equal((await readOwed("TERMINATED", false, [task, word(3), { workflowTaskScheduledEventAttributes: {} }, { workflowExecutionTerminatedEventAttributes: {} }]))[0], "nothing");
+  assert.equal((await readOwed("TERMINATED", false, [task, word(2), word(4)]))[0], 1);
+  assert.equal((await readOwed("TERMINATED", false, [word(3), task]))[0], 1);
 });

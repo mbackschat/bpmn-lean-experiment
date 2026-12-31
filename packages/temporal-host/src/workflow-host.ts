@@ -25,7 +25,7 @@
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
  * transport fails is in flight for as long as Temporal retries it; meanwhile the Run fills, and past a mark it turns
- * callers' new inputs away (`fullRun`), but for one that ends the instance and so withdraws that Activity. A chain has as
+ * callers' new inputs away (`fullRun`), but for one that ends the instance or withdraws such an Activity. A chain has as
  * many Runs as it needs; each continues as new only once it took something (`chainRolloverDue`), and everything it must
  * carry was judged beforehand.
  *
@@ -130,6 +130,7 @@ import {
   fullRun,
   historyFence,
   placeFence,
+  populationFence,
   textPage,
   updateFence,
   type RunUsage,
@@ -160,6 +161,8 @@ import {
   type JsonValue,
   type KernelPort,
   type PopulationPort,
+  type PopulationStartStep,
+  type PopulationStep,
   type ReachOutcome,
   type ScriptSource,
   type WaitView,
@@ -174,7 +177,7 @@ import {
   deliverUpdate,
   earlierEmitOwed,
   effectResultUpdate,
-  emitSettledUpdate,
+  emitSettledSignal,
   emitWakeUpdate,
   hostViewQuery,
   pendingIntentsQuery,
@@ -197,6 +200,7 @@ import {
   timerFireUpdate,
   malformedEffectResult,
   owedSignals,
+  runGoesOn,
   unsupportedScriptFormat,
   workflowClosed,
   type CommandResult,
@@ -205,6 +209,7 @@ import {
   type HostActivities,
   type HostConfig,
   type HostSnapshot,
+  type PopulationUpdate,
   type ProcessResult,
   type ReleaseReceipt,
   type ProgramVerdict,
@@ -458,7 +463,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * something (`tryUnblockConditionsAndMicrotasks`), so the one below sees each way to the barrier without naming it
    * where it is made: the start's commit when it owes nothing, the registry's acknowledgement of the addresses due or of
    * their removal, the ingress's answer to the last offer, and the settlement of that emit while its offer is still out
-   * (`emitSettledUpdate`).
+   * (`emitSettledSignal`).
    */
   let startAnswered = args.kind === RunKind.Continue;
   const confirmStart = (): void => { startAnswered = true; };
@@ -501,6 +506,17 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       inFlight -= 1;
     }
   });
+  /**
+   * What a Run past `populationUpdatesPerRun` does with a new Update of its population, by its name, each its validator.
+   * It takes a start's question, asked once by an identifier of its own, and the refusal of a registration, one for each
+   * delivery it took at most, in the places left.
+   */
+  const populationValidators = {
+    emitWake: (_wake: EmitWake): void => { refuseBeyond(populationFence(accepted)); },
+    populationDeliver: (sent: PopulationDelivery): void => { judgeDelivery(sent); },
+    populationStart: (_reach: string): void => undefined,
+    registrationRefused: (_refusal: RefusedRegistration): void => undefined,
+  } satisfies Record<PopulationUpdate, (given: never) => void>;
   const refuseBeyond = (bound: CapacityBound | null): void => {
     if (bound !== null) throw rejection(capacityCode(bound));
   };
@@ -512,12 +528,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     updates: accepted,
     retainedPublicationBytes: log.retainedBytes,
   });
-  setHandler(emitSettledUpdate, counted((revision: number) => {
+  setHandler(emitSettledSignal, (revision) => {
+    taken += 1;
     held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
-  }));
+  });
+  // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);
-  }));
+  }), { validator: populationValidators.emitWake });
   setHandler(publicationQuery, (afterRevision, limit) => readPage(log, afterRevision, limit));
   /** Whether the Run's start committed nothing, so a `settle` waiting for it answers that it did not. */
   let notStarted = false;
@@ -556,16 +574,62 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (judged.committed) commitJudged(judged);
     return judged;
   };
+  /** A population step's committed state, judged against the chain's bounds; nothing is committed. */
+  const judgeStep = (commandId: string, { state }: Extract<PopulationStep<S>, { readonly kind: "committed" }>, origin: PopulationOrigin): Judged<S> =>
+    judgeCommitted(frame, log, held, origin, commandId, state, port.hostView(program, state));
   /**
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
    * bound's code and commits nothing.
    */
-  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, origin: PopulationOrigin): ReachOutcome => {
+  const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin): ReachOutcome => {
     if (step.kind !== "committed") return step;
-    const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
+    const judged = judgeStep(commandId, step, origin);
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return judged.answer;
+  };
+  /** `outcome` with the deployment whose step failed. */
+  const named = <O extends { readonly kind: string }>(outcome: O): O => outcome.kind === "failed" && scope !== null ? { ...outcome, deploymentId: scope.deploymentId } : outcome;
+  /**
+   * Whether `view`, once committed, brings a full Run nearer to its end: the instance has ended, or an Activity under way
+   * that it still waits for now is wanted no more. One Activity is enough, since several services may hang side by side, each
+   * with a way out of its own. A full Run begins no further one (`reconcile`), but for the steps a person released before, so
+   * it takes at most as many such steps as Activities are under way, 32 (`pendingActivities`), also where a step leads back to its service.
+   */
+  const freesRun = (view: HostView): boolean => {
+    const underWay = ({ openWaits }: HostView): ReadonlySet<string> => new Set(openWaits.flatMap((wait) => {
+      const work = hostWork(wait);
+      return work !== null && effects.has(work.key) ? [work.key] : [];
+    }));
+    const wanted = underWay(view);
+    return hasEnded(view) || instance !== null && [...underWay(instance.view)].some((key) => !wanted.has(key));
+  };
+  /**
+   * What a full Run refuses the delivery with that comes to `step`, `null` for one it takes, which frees it (`freesRun`). Else
+   * the way out that a model gives, a Message that cancels a service, would be shut for as long as the service does not answer.
+   */
+  const refusedByFull = (bound: CapacityBound, deliveryId: string, step: PopulationStep<S> | { readonly kind: "skipped" }, origin: PopulationOrigin): ReachOutcome | null => {
+    if (step.kind !== "committed") return step;
+    const judged = judgeStep(deliveryId, step, origin);
+    if (judged.committed && freesRun(judged.view)) return null;
+    return { kind: "failed", failure: populationPort.capacityFailure(judged.committed ? capacityCode(bound) : judged.code) };
+  };
+  /**
+   * Refuses a delivery that a full Run does not take (`refusedByFull`), and one whose step throws while the chain owes an
+   * earlier hand-off. The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands
+   * in its queue or is still on its way there, so such a step waits for those: the ingress performs them and delivers again.
+   */
+  const judgeDelivery = ({ deliveryId, delivery, performing }: PopulationDelivery): void => {
+    const full = populationFence(accepted);
+    const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
+    if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
+    const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
+    const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
+    // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
+    const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
+    if (full !== null && refused !== null) throw rejection(step.kind === "committed" && effects.size === 0 ? runGoesOn : capacityCode(full), named(refused));
+    if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+    throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
   };
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
@@ -578,26 +642,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
-    const outcome = judged.kind === "failed" && scope !== null ? { ...judged, deploymentId: scope.deploymentId } : judged;
+    const outcome = named(judged);
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
-  }), {
-    // The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands in its queue
-    // or is still on its way there. So a step that throws waits for those: the ingress performs them and delivers again.
-    validator: ({ deliveryId, delivery, performing }: PopulationDelivery) => {
-      const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
-      if (owed === undefined || instance === null || over() || delivered(deliveryId) !== undefined) return;
-      if (derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) !== null) return;
-      const step = populationPort.populationReach(program, instance.state, delivery, instant());
-      if (step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
-      throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
-    },
-  });
+  }), { validator: populationValidators.populationDeliver });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
   // revision or a later one stands. The main loop's own registration then decides.
   setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {
     if (handedOver?.revision === revision && standing < revision) haltUnregistered(code);
-  }));
+  }), { validator: populationValidators.registrationRefused });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
     startAsked = true;
@@ -607,7 +660,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     await condition(() => startOutcome !== null);
     if (startOutcome === null) throw new TypeError("population start without an outcome");
     return told(startOutcome, reach);
-  }));
+  }), { validator: populationValidators.populationStart });
 
   /** What the population start did when nobody asked for it, until a registration keeps it. */
   let untold: ReachOutcome | null = null;
@@ -666,18 +719,19 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   /**
    * Refuses a caller's new input as its handler would, which judges it by the same `judgeCallers`, and changes nothing. A
-   * full Run takes only an input that ends its instance, whatever its kind, since that withdraws the Activity the Run
-   * waits for. The state cannot change between this and the handler: the SDK runs the handler up to its first `await` in
-   * the job that ran the validator (1.27.0, `internals.ts`, `doUpdate`). So a chain takes one input past the marks. It
-   * adds one Update to a Run in which callers otherwise use 1,500 of the 2,000 Temporal takes (`history.maxTotalUpdates`),
-   * and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more to one past 16,000, which
-   * Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
+   * full Run takes only an input that frees it, whatever its kind (`freesRun`). The state cannot change between this and the
+   * handler: the SDK runs the handler up to its first `await` in the job that ran the validator (1.27.0, `internals.ts`,
+   * `doUpdate`). So a Run takes at most 33 inputs past the marks, whoever sends them, beside those that withdraw a step a
+   * person released before: one sent again under another name frees nothing any more. They add 33 Updates to a Run in which
+   * callers otherwise use 1,500, and the population 1,900 (`refusedByFull`), of the 2,000 Temporal takes
+   * (`history.maxTotalUpdates`), at most 64 KiB each, and one Event for each Activity and Timer they withdraw and a few more
+   * to a history past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
    */
   const takes = (route: Route, stimulus: JsonValue): void => {
     const full = fullRun(taken, usage());
     const verdict = judgeCallers(admitted(route, stimulus));
     if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
-    if (!verdict.committed || !hasEnded(verdict.view)) refuseBeyond(full);
+    if (!verdict.committed || !freesRun(verdict.view)) refuseBeyond(full);
   };
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgeCallers(admitted(route, stimulus));

@@ -11,8 +11,8 @@ import { tooMuchForScriptText } from "./script-end-texts.ts";
 
 type OpenInstance = (processInstanceId: string) => void;
 
-/** Why a Process was not started although nothing in its model is wrong. */
-const outsideTheModel: ReadonlySet<SignalFailureReason> = new Set([SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside]);
+/** Why a receiver failed although nothing in its model is wrong. */
+const outsideTheModel: ReadonlySet<SignalFailureReason> = new Set([SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside]);
 
 /** Whether the view shows a Signal that did not do what it was sent for, so that the page is not empty. */
 export function tellsSignal(view: FailingInstancesView): boolean {
@@ -28,20 +28,32 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
   if (shown.length === 0) return null;
   const heading = "Signals that failed at their receiver";
   const kinds = new Set(shown.map(({ receiver }) => receiver.kind));
+  const failedToGoOn = shown.some(({ reason, receiver }) => receiver.kind === "waits" && !outsideTheModel.has(reason));
   const failedToBegin = shown.some(({ reason, receiver }) => receiver.kind === "start" && !outsideTheModel.has(reason));
   return (
     <section className={styles.failing} data-ui="failed-signals" aria-label={heading}>
       <h3>{heading}</h3>
       <p>
-        An instance sent a Signal, and whoever it was for failed at what comes next. The instance that sent it was told nothing and went on. Each line
+        An instance sent a Signal, and whoever it was for did not take it or failed at what comes next. The instance that sent it was told nothing and went on. Each line
         stands for all failures of one cause and names the last of them, not the others. Only the newest causes are kept, eight at most.
       </p>
       {kinds.has("waits") ? (
         <p>
-          An instance that was left waiting stood where it was, as if no Signal had come. Open it to see whether it still waits there. These pages cannot change
-          its data. If one of its open tasks enters what the next steps need, complete that task first. Otherwise only a corrected version of the Process helps: deploy it, end the
-          waiting instance with Cancel Process on its page, and start the work again where all its steps may happen twice. Where a line counts
+          An instance that was left waiting stood where it was, as if no Signal had come. Open it to see whether it still waits there. Where a line counts
           several times, every instance of the same version that waits at the same step may be one of the others.
+          {failedToGoOn ? (
+            <>
+              {" "}These pages cannot change its data. If one of its open tasks enters what the next steps need, complete that task first. Otherwise only a corrected
+              version of the Process helps: deploy it, end the waiting instance with Cancel Process on its page, and start the work again where all its steps may
+              happen twice.
+            </>
+          ) : null}
+          {shown.some(({ reason }) => reason === SignalFailureReason.InstanceFull) ? (
+            <>
+              {" "}One that had taken as much as it may has nothing wrong in its Process. If it waits for a service, see that the service answers: the instance then takes later
+              Signals again, and it can be ended with Cancel Process on its page. If it waits for none, it takes later Signals again by itself.
+            </>
+          ) : null}
         </p>
       ) : null}
       {kinds.has("start") ? (
@@ -51,7 +63,7 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
           If its work is needed now, start it yourself, provided that it has a start of its own beside the Signal.
         </p>
       ) : null}
-      {kinds.has("waits") || failedToBegin ? (
+      {failedToGoOn || failedToBegin ? (
         <p>
           The version named here is that of the Process that was started. The step can stand in the file of a Process that it calls. If several of these files
           have a step with this ID, the line counts them together if they failed for the same reason, so look at each of them. Then correct the file with the fault,
@@ -144,6 +156,8 @@ export function signalFailureText(reason: SignalFailureReason): string {
     case SignalFailureReason.KeyEmpty:
     case SignalFailureReason.KeyNotText:
       return `After it, the instance would ${waitWithoutKey(reason)} Tell whoever maintains the process model ${keyBeforeWait}.`;
+    case SignalFailureReason.InstanceFull:
+      return "The instance had taken as much as the engine lets it take at one stretch. It takes more once a service that it waits for has answered, or a moment later if it waits for none.";
     case SignalFailureReason.NoIdentity:
       return "The engine could not name the new instance: the name would be too long, or an instance has it already. The name comes from the instance that sent the Signal, so a corrected version of this Process does not help.";
     case SignalFailureReason.VersionLost:

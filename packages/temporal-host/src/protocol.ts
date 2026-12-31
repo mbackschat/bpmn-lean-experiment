@@ -179,7 +179,12 @@ export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from
 export const populationDeliverUpdate = defineUpdate<Told<ReachOutcome>, [PopulationDelivery]>("populationDeliver");
 /** That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does, unless a later one was handed over or stands. */
 export const registrationRefusedUpdate = defineUpdate<void, [RefusedRegistration]>("registrationRefused");
-export const emitSettledUpdate = defineUpdate<void, [revision: number]>("emitSettled");
+/**
+ * The ingress dealt with every Signal of the chain's commit at `revision`. A Signal, since the server records one without a Worker
+ * and outside the count of a Run's Updates: a chain that takes no Update any more, or that no Worker can run, keeps nobody waiting
+ * that threw a Signal before.
+ */
+export const emitSettledSignal = defineSignal<[revision: number]>("emitSettled");
 /** The ingress Run's hand-back of a chain's deferred emits as it continues as new. */
 export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 /**
@@ -187,6 +192,29 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
  * made answers `identityInUse` at once.
  */
 export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>, [reach: string]>("populationStart");
+/** The refusal of a delivery by a full Run which no Activity holds, so that it goes on in the next one by itself, with what the delivery is answered if it does not. */
+export const runGoesOn = "run-goes-on";
+/** What whoever sent a chain an Update goes by once the chain's Run had taken the last one the server lets a Run take (`updatesSpent`). */
+export enum OnceSpent {
+  /** What the chain recorded: an earlier Run of it may have taken an earlier sending. */
+  Recorded = "recorded",
+  /** Nothing: the chain gets there by itself. */
+  LeftOut = "leftOut",
+}
+/**
+ * The Updates a chain's population sends it, by name, one receiver after another, so that one which is repeated until the
+ * chain's Run ends keeps the whole population waiting. What a full Run does with each stands in `populationValidators`
+ * (`workflow-host.ts`). Neither table has a default, so that a new Update has to say both.
+ */
+export const populationUpdates = {
+  populationDeliver: OnceSpent.Recorded,
+  populationStart: OnceSpent.Recorded,
+  /** The chain's own Timer has its hand-offs offered again. */
+  emitWake: OnceSpent.LeftOut,
+  /** The chain's own registration of the same waits is told the same refusal. */
+  registrationRefused: OnceSpent.LeftOut,
+} as const;
+export type PopulationUpdate = keyof typeof populationUpdates;
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
 export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
 /**

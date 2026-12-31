@@ -214,6 +214,7 @@ test("decodes each way in which a Message was not delivered, without host identi
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: null }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull, target }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target, refusal }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: { outcome: "rejected", code: "some-code" } }),
     { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId: "command/42", code: "host.population.queueFull" } },
@@ -227,13 +228,13 @@ test("decodes each way in which a Message was not delivered, without host identi
 
 test("only a delivered Message has a status of success, and a status that asks for a repeat has a pause where waiting helps", () => {
   const { Semantic, NotTaken, NotAccepted, Held, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
-  const { Committed, RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable, RejectedNoLongerWaiting, Refused } = DefinitionCorrelatedMessageSemanticOutcomeKind;
+  const { Committed, RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable, RejectedNoLongerWaiting, RejectedInstanceFull, Refused } = DefinitionCorrelatedMessageSemanticOutcomeKind;
   const target = { processInstanceId: "process-instance-42" };
   const semantic = (outcome: DefinitionCorrelatedMessageOutcome) =>
     correlatedMessagePublicationAnswer({ kind: Semantic, commandId: "command", ingressOrdinal: 1, outcome });
   assert.deepEqual(semantic({ kind: Committed, target }), { status: 200 });
   for (const kind of [RejectedNoMatch, RejectedAmbiguous] as const) assert.deepEqual(semantic({ kind }), { status: 409 }, kind);
-  assert.deepEqual(semantic({ kind: RejectedNoLongerWaiting, target }), { status: 409 });
+  for (const kind of [RejectedNoLongerWaiting, RejectedInstanceFull] as const) assert.deepEqual(semantic({ kind, target }), { status: 409 }, kind);
   assert.deepEqual(semantic({ kind: RejectedKeyUnreadable, target: null }), { status: 409 });
   assert.deepEqual(semantic({ kind: Refused, target, refusal: { outcome: "rejected", code: null } }), { status: 422 });
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotTaken, commandId: "command", code: "full" }), { status: 503, retryAfterSeconds: 5 });

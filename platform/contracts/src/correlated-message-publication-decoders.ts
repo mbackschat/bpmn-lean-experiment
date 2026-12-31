@@ -180,6 +180,7 @@ function decodeOutcome(value: unknown): DefinitionCorrelatedMessageOutcome {
       return { kind, target: decodeTargetOrNone(readOwn(value, "target"), `${kind} target`) };
     case DefinitionCorrelatedMessageSemanticOutcomeKind.Committed:
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull:
       requireExactKeys(value, `${kind} outcome`, ["kind", "target"]);
       return { kind, target: decodeTarget(readOwn(value, "target"), `${kind} target`) };
     case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused: {

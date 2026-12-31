@@ -12,13 +12,13 @@ import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Context } from "@temporalio/activity";
-import { Client, Connection, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
+import { Client, Connection, WithStartWorkflowOperation, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundle } from "@temporalio/worker";
 
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
+import { runIsClosing, updatesSpent } from "@bpmn-lean/temporal-host/transmissions";
 
 import {
   add, addAndRoll, command, commanded, held, ledger, lender, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Lending,
@@ -196,6 +196,29 @@ test("an Update beyond the limit of a Run is refused without a trace, and the ne
   assert.deepEqual(accepted(await eventsOf(target, await runOf(target))), ["late"]);
 });
 
+// The population's Activities send over their Worker's connection, whose errors hold the server's text elsewhere (`updatesSpent`).
+test("an Update beyond the limit of a Run, one sent with a start included, is known for that over a client's and a Worker's connection", bounded, async (t: TestContext) => {
+  const target = "full-run-by-both";
+  await startLedger(target);
+  await fill(target, 1);
+  const workers = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
+  for (const [connection, client] of [["a client's", direct], ["a Worker's", workers]] as const) {
+    const startWorkflowOperation = new WithStartWorkflowOperation(ledger, {
+      taskQueue, workflowId: target, workflowIdConflictPolicy: "USE_EXISTING", args: [{ run: 1, applied: [], calls: [], holdsActivity: false }],
+    });
+    for (const [sending, call] of [
+      ["alone", () => client.workflow.getHandle(target).executeUpdate(add, { args: ["late"], updateId: "late" })],
+      ["with a start", () => client.workflow.executeUpdateWithStart(add, { args: ["late"], updateId: "late", startWorkflowOperation })],
+    ] as const) {
+      const error = await call().then(() => assert.fail("the server took an Update it was to refuse"), (refused: unknown) => refused);
+      const cause = error instanceof Error && !isGrpcServiceError(error) ? error.cause : error;
+      if (isGrpcServiceError(cause)) t.diagnostic(`${sending} over ${connection} connection: ${JSON.stringify({ code: cause.code, details: cause.details, message: cause.message })}`);
+      assert.ok(updatesSpent(error), `${sending} over ${connection} connection: ${String(error)}`);
+    }
+  }
+  assert.equal((await chain(target).query(state)).calls.length, totalLimit);
+});
+
 test("an Update beyond those in flight is refused without a trace, and the next Run takes its repeat", bounded, async (t: TestContext) => {
   const [target, from] = ["crowded-run", "crowded-run-sender"];
   const { firstExecutionRunId: runId } = await startLedger(target);
@@ -303,10 +326,10 @@ test("a Run continues as new in the Workflow Task that answers its waiting Updat
   assert.equal((await chain(target).query(state)).run, 2);
 });
 
-test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
-  const [workflowId, queue] = ["closing", `${taskQueue}-held`];
-  /** Holds the Workflow Task that continues the Run as new: a Worker encodes the next Run's argument before it completes the task. */
-  let hold: { readonly reached: PromiseWithResolvers<void>; readonly opened: PromiseWithResolvers<void> } | null = null;
+type Hold = { readonly reached: PromiseWithResolvers<void>; readonly opened: PromiseWithResolvers<void> };
+/** A Worker of `queue` that from `holds` on holds what it encodes, as the next Run's argument, which it encodes before it completes the task. */
+async function holdingWorker(queue: string): Promise<{ readonly holding: Worker; readonly holds: () => Hold }> {
+  let hold: Hold | null = null;
   const holding = await Worker.create({
     connection: environment.nativeConnection, taskQueue: queue, workflowBundle,
     dataConverter: { payloadCodecs: [{
@@ -318,10 +341,36 @@ test("an Update that comes while its Run continues as new is told each time that
       decode: (payloads) => Promise.resolve(payloads),
     }] },
   });
+  return { holding, holds: () => hold = { reached: Promise.withResolvers(), opened: Promise.withResolvers() } };
+}
+
+test("a Signal that comes while its Run continues as new is handled once, and the next Run holds what it did", bounded, async () => {
+  const [workflowId, queue] = ["signaled", `${taskQueue}-signaled`];
+  const { holding, holds } = await holdingWorker(queue);
+  await holding.runUntil(async () => {
+    const { firstExecutionRunId: first } = await environment.client.workflow.start(ledger, {
+      taskQueue: queue, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }],
+    });
+    assert.equal(await addNamed(workflowId, "early"), "call 1 in run 1");
+    const hold = holds();
+    await chain(workflowId).signal(roll);
+    await hold.reached.promise;
+    await chain(workflowId).signal(note, "late");
+    hold.opened.resolve();
+    await until("the next Run", () => runOf(workflowId), (runId) => runId !== first);
+    const { run, calls } = await chain(workflowId).query(state);
+    assert.equal(run, 2);
+    assert.deepEqual(calls.map(({ name }) => name), ["early", "late"]);
+  });
+});
+
+test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
+  const [workflowId, queue] = ["closing", `${taskQueue}-held`];
+  const { holding, holds } = await holdingWorker(queue);
   await holding.runUntil(async () => {
     const { firstExecutionRunId: first } = await environment.client.workflow.start(commanded, { taskQueue: queue, workflowId, args: [1] });
     assert.equal((await chain(workflowId).executeUpdate(command, { args: ["early"], updateId: "early" })).revision, 1);
-    hold = { reached: Promise.withResolvers(), opened: Promise.withResolvers() };
+    const hold = holds();
     await chain(workflowId).signal(roll);
     await hold.reached.promise;
     const run = direct.workflow.getHandle(workflowId, first);

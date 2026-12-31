@@ -120,6 +120,19 @@ test("no refusal is a verdict once a transmission before it went unanswered, or 
 });
 
 const answered = { outcome: "committed", code: null, revision: 7 };
+/** The server's own refusal of the 2,001st Update of a Run, which its Workflow hears nothing of. */
+const spent = (transmitted: (call: Transmissions) => void) => () => {
+  transmitted(currentTransmissions()!);
+  const details = "The limit on the total number of distinct updates in this workflow has been reached (2000).";
+  return Promise.reject(new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(details), { code: 9, details, metadata: { get: () => [] } }) }));
+};
+
+test("a Run that has taken every Update the server lets it take is told as one that took this one not, unless an earlier transmission may still be taken", async () => {
+  const taken = (transmitted: (call: Transmissions) => void) => chainOf({ status: "RUNNING", sent: spent(transmitted) }).command("a name");
+  await assert.rejects(taken((call) => { call.seen(); }), (error: unknown) => error instanceof NotTakenError && error.code === "host.capacity.updates");
+  await assert.rejects(taken((call) => { call.seen(); call.unanswered(); }), (error: Error) => !(error instanceof NotTakenError) && /may still be taken/u.test(error.message));
+});
+
 const notFound = (): WorkflowNotFoundError => new WorkflowNotFoundError("workflow execution already completed", "W", undefined);
 const statusCodes = { RUNNING: 1, COMPLETED: 2, TERMINATED: 5, CONTINUED_AS_NEW: 6 } as const;
 /** One Run of a chain: `sent` is what the call that sends the Update meets, `asked` what a later read of its outcome does. */

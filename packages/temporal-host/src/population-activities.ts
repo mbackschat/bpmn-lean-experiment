@@ -21,7 +21,7 @@ import type { QueryDefinition } from "@temporalio/workflow";
 
 import { invalidRequestType } from "./activity-retry.js";
 import { programAdmission } from "./admission-service.js";
-import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
+import { closedForGood, committedBy, settledUnheard, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
@@ -40,7 +40,6 @@ import {
   registrationUpdateId,
   registryShardWorkflowId,
   settledRecordWorkflowId,
-  settledUpdateId,
   startUpdateId,
   verdictUpdateId,
 } from "./population-address.js";
@@ -86,7 +85,7 @@ import { registryCapacity, type RegistryLookup, type WaitAddress } from "./popul
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
-import { instanceTaskTimeout, readPages } from "./capacity.js";
+import { CapacityBound, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
 import { populationPort } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
@@ -94,6 +93,7 @@ import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
+import { updatesSpent } from "./transmissions.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -102,7 +102,7 @@ import {
   deploymentSummaryQuery,
   earlierEmitOwed,
   earlierEmitsWait,
-  emitSettledUpdate,
+  emitSettledSignal,
   emitWakeUpdate,
   keyShardNewestQuery,
   keyShardReadQuery,
@@ -125,7 +125,11 @@ import {
   registryIdentityLookupQuery,
   registryLookupQuery,
   registryRegisterUpdate,
+  runGoesOn,
   shardOpenedQuery,
+  OnceSpent,
+  populationUpdates,
+  type PopulationUpdate,
 } from "./protocol.js";
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
@@ -140,6 +144,28 @@ async function unlessGone<T>(client: Client, workflowId: string, call: () => Pro
     return await call();
   } catch (error) {
     if (isRejection(error) || await takesNothing(client, workflowId, error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * The pauses, in milliseconds, before a delivery is sent again to a Run that is about to go on in the next one (`runGoesOn`),
+ * which takes it. The whole population waits meanwhile, since what the Run still waits for, a registration or a hand-off, may
+ * not be answered either: 1.75 s at most for one delivery beside the calls, and `goingOnPausedMs` for all of one command. The
+ * Runs of its other receivers go on during the same pauses, so a command for many needs few of them.
+ */
+const goingOnPausesMs: readonly number[] = [250, 500, 1_000];
+const goingOnPausedMs = 10_000;
+
+/**
+ * What `send`, which sends a chain the Update `update`, answers, or what its sender goes by where the chain's Run had taken
+ * its last Update (`populationUpdates`): the server refuses every repeat too, for as long as that Run lasts.
+ */
+async function unlessSpent<T, U extends PopulationUpdate>(update: U, send: () => Promise<T>): Promise<T | (typeof populationUpdates)[U]> {
+  try {
+    return await send();
+  } catch (error) {
+    if (updatesSpent(error)) return populationUpdates[update];
     throw error;
   }
 }
@@ -536,16 +562,12 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
  * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
  * holds them. Without one, as when a refused delivery told the ingress of them first (`earlierEmitOwed`), only a replay tells.
  */
-async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
-  if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
-  if (args.kind === RunKind.Continue) {
-    const emit = args.carry.emits.find((owed) => owed.revision === revision);
-    if (emit !== undefined) return emit.held;
-    if (revision <= args.cursor.revision) return null;
-  }
-  if (!tasked) return null;
-  const offer = await requested<EmitRequest>("offerEmit", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
-  return offer?.told ?? undefined;
+async function intentsRecorded({ args, tasked, handOff }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+  const carried = args.kind === RunKind.Continue ? args.carry.emits.find((owed) => owed.revision === revision) : undefined;
+  if (args.kind === RunKind.Continue && carried === undefined && revision <= args.cursor.revision) return null;
+  const last = await handOff(revision, heartbeats());
+  if (last === "settled") return null;
+  return last ?? carried?.held ?? (tasked ? undefined : null);
 }
 
 /** How long an attempt goes on without a word: a Worker that is lost takes at most the work since with it. */
@@ -609,17 +631,20 @@ function firstRunOf({ workflowId, raw }: WorkflowExecutionDescription): string {
 }
 
 /**
- * Whether the Signals of a commit are settled though their chain does not say so, since it had closed by then: only the
- * record of the settlement tells. Asked after the chain itself, so nothing is missed between the two: a chain still open
- * now was open for every settlement made before it was asked. A chain Temporal removed meanwhile still owes what it told.
+ * Whether the Signals of a commit are settled though their chain does not say so: it had closed by then, and only the record
+ * of the settlement tells, or it closed before its next Workflow Task, and only its history does. Asked after the chain
+ * itself, so nothing is missed between the two: a chain still open now was open for every settlement made before it was
+ * asked. A chain Temporal removed meanwhile still owes what it told.
  */
 async function settledSinceClosed(client: Client, { workflowId, revision }: IntentsRequest): Promise<boolean> {
   const last = await lastRunOf(client, workflowId);
-  return last?.closed === true && await lastRunOf(client, settledRecordWorkflowId(workflowId, last.firstRunId, revision)) !== null;
+  if (last?.closed !== true) return false;
+  return await lastRunOf(client, settledRecordWorkflowId(workflowId, last.firstRunId, revision)) !== null ||
+    await settledUnheard(client, workflowId, last.runId, revision);
 }
 
-/** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
-function closedStart(client: Client, workflowId: string): Promise<ReachOutcome | null> {
+/** What the chain `workflowId`, closed or not, tells of its population start, `null` when none made it. */
+function recordedStart(client: Client, workflowId: string): Promise<ReachOutcome | null> {
   const handle = client.workflow.getHandle(workflowId);
   return committedBy(client, workflowId,
     async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded, queryReplaced(workflowId));
@@ -632,11 +657,12 @@ function closedStart(client: Client, workflowId: string): Promise<ReachOutcome |
 async function startedBefore(client: Client, workflowId: string, reach: string): Promise<Handed<PopulationStartAnswer>> {
   const handle = client.workflow.getHandle(workflowId);
   try {
-    return handed(await handle.executeUpdate(populationStartedUpdate, { args: [reach], updateId: startUpdateId }), reach);
+    const told = await unlessSpent("populationStart", () => handle.executeUpdate(populationStartedUpdate, { args: [reach], updateId: startUpdateId }));
+    if (told !== OnceSpent.Recorded) return handed(told, reach);
   } catch (error) {
     if (!await takesNothing(client, workflowId, error) && !await closedUnfinished(handle, error)) throw error;
-    return ofClosed(await unlessAbsent(client, workflowId, () => closedStart(client, workflowId)) ?? { kind: "deploymentLost" });
   }
+  return ofClosed(await unlessAbsent(client, workflowId, () => recordedStart(client, workflowId)) ?? { kind: "deploymentLost" });
 }
 
 const identified = (registration: RegistrationRequest["registration"]): IdentifiedRegistration => {
@@ -724,18 +750,30 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
-      const told = await unlessGone(client, request.workflowId, async () => {
-        try {
-          return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
-        } catch (error) {
-          if (isRejection(error) && error.cause.message === earlierEmitOwed) {
-            return { outcome: { kind: "owes", emit: error.cause.details![0] as OwedEmit } as const, handOver: null };
+      let paused = request.paused ?? 0;
+      const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
+        for (let asked = 0; ; asked += 1) {
+          try {
+            return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
+          } catch (error) {
+            const refused = isRejection(error) ? error.cause : null;
+            if (refused?.message === earlierEmitOwed) return { outcome: { kind: "owes", emit: refused.details![0] as OwedEmit } as const, handOver: null };
+            const pauseMs = refused?.message === runGoesOn ? goingOnPausesMs[asked] : undefined;
+            if (pauseMs !== undefined && paused + pauseMs <= goingOnPausedMs) {
+              paused += pauseMs;
+              await Context.current().sleep(pauseMs);
+              continue;
+            }
+            if (refused?.message === runGoesOn || refused?.message === capacityCode(CapacityBound.Updates)) {
+              return { outcome: refused.details![0] as ReachOutcome, handOver: null };
+            }
+            if (await closedUnfinished(handle, error)) return null;
+            throw error;
           }
-          if (await closedUnfinished(handle, error)) return null;
-          throw error;
         }
-      });
-      if (told !== null) return handed<ReachOutcome | OwesEarlier>(told, request.reach);
+      }));
+      const pauses = paused === 0 ? {} : { paused };
+      if (told !== null && told !== OnceSpent.Recorded) return { ...handed<ReachOutcome | OwesEarlier>(told, request.reach), ...pauses };
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed before it answered in its last
@@ -743,7 +781,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return ofClosed(recorded ?? { kind: "gone" });
+      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" })), ...pauses };
     },
     startPopulation: async (request) => {
       const { client } = Context.current();
@@ -765,15 +803,16 @@ export function createPopulationActivities(clock: () => number = () => performan
         }),
       });
       try {
-        return handed(await client.workflow.executeUpdateWithStart(populationStartedUpdate,
-          { args: [request.reach], startWorkflowOperation: start, updateId: startUpdateId }), request.reach);
+        const told = await unlessSpent("populationStart", () => client.workflow.executeUpdateWithStart(populationStartedUpdate,
+          { args: [request.reach], startWorkflowOperation: start, updateId: startUpdateId }));
+        if (told !== OnceSpent.Recorded) return handed(told, request.reach);
       } catch (error) {
-        // The instance identity started once and its chain has closed: its recorded start answers again, and a closed
-        // chain no population start made holds the identity as a running one does.
         const handle = client.workflow.getHandle(workflowId);
         if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
-        return ofClosed(await closedStart(client, workflowId) ?? { kind: "identityInUse" });
       }
+      // The instance identity started once, and its chain has closed or its Run takes no Update any more: its recorded start
+      // answers again, and a chain no population start made holds the identity whether it runs or not.
+      return ofClosed(await recordedStart(client, workflowId) ?? { kind: "identityInUse" });
     },
     readPopulationIntents: async (request) => {
       const { client } = Context.current();
@@ -789,7 +828,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const { workflowId, revision } = request;
       try {
-        await client.workflow.getHandle(workflowId).executeUpdate(emitSettledUpdate, { args: [revision], updateId: settledUpdateId(revision) });
+        await client.workflow.getHandle(workflowId).signal(emitSettledSignal, revision);
         return;
       } catch (error) {
         if (!(error instanceof WorkflowNotFoundError)) throw error;
@@ -825,8 +864,8 @@ export function createPopulationActivities(clock: () => number = () => performan
     },
     refuseRegistration: async (request) => {
       const { client } = Context.current();
-      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) }));
+      await unlessGone(client, request.workflowId, () => unlessSpent("registrationRefused", () => client.workflow.getHandle(request.workflowId)
+        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) })));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.
@@ -842,8 +881,8 @@ export function createPopulationActivities(clock: () => number = () => performan
     wakePopulationEmit: async (request) => {
       const { client, info } = Context.current();
       await client.withDeadline(wakeDeadlineMs(info.currentAttemptScheduledTimestampMs, Date.now()), () =>
-        unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
-          .executeUpdate(emitWakeUpdate, { args: [request.wake] })));
+        unlessGone(client, request.workflowId, () => unlessSpent("emitWake", () => client.workflow.getHandle(request.workflowId)
+          .executeUpdate(emitWakeUpdate, { args: [request.wake] }))));
     },
     startDeployment: async (request) => {
       const { client } = Context.current();

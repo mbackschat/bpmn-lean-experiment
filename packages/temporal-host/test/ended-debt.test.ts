@@ -89,6 +89,8 @@ async function open(args: RunProcessArgs, limit = 5_000) {
     temporal, ingress, offers, behind, quiet, client, send,
     /** Answers every offer under way. */
     answerOffers: async (verdict: EmitVerdict): Promise<void> => { for (const answer of waiting.splice(0)) answer(verdict); await quiet(); },
+    /** The ingress dealt with the Signals of the commit at `revision`. */
+    settled: (revision: number | undefined) => send(() => temporal.client().workflow.getHandle("W").signal("emitSettled", revision)),
     /** Sends an Update of the ingress's, or a `settle`. */
     update: <T = unknown>(name: string, ...given: readonly unknown[]) =>
       send(() => temporal.client().workflow.getHandle("W").executeUpdate(name, { args: given as [unknown] }) as Promise<T>),
@@ -142,7 +144,7 @@ test("an ended instance stays until its hand-off is settled, since only it holds
   assert.equal(outcome(await run.command(completing("B"))), "committed", "the caller waits for the acceptance alone");
   assert.equal(run.result(), null, "nobody has read its Signals yet");
   assert.deepEqual(run.snapshot().owed, { signals: 1, sinceRevision: run.offers[0] });
-  await run.update("emitSettled", run.offers[0]);
+  await run.settled(run.offers[0]);
   assert.deepEqual(run.result(), { kind: "ended", status: "completed", revision: run.offers[0] });
   assert.equal(run.snapshot().owed, null);
 });
@@ -155,7 +157,7 @@ test("a cancelled instance still delivers the Signals it threw before, and its o
   assert.deepEqual([run.snapshot().view?.status, run.snapshot().owed?.signals, run.result()], ["cancelled", 1, null], "it throws none itself");
   assert.deepEqual((await run.command({ ...cancelling as Record<string, JsonValue>, commandId: "another" })).answered, closed);
   await run.handBack();
-  await run.update("emitSettled", run.offers[0]);
+  await run.settled(run.offers[0]);
   assert.deepEqual(run.result(), { kind: "ended", status: "cancelled", revision: (cancelled.answered as CommandResult).revision });
   assert.deepEqual((await run.command(cancelling)).answered, cancelled.answered);
 });
@@ -180,7 +182,7 @@ test("an ended instance that owes its Signals continues as new once it is told t
   assert.equal(run.runs(), 2);
   assert.deepEqual((await run.command(completing("B"))).answered, run.thrower.answered, "it remembers its inputs");
   assert.deepEqual((run.temporal.peek("W", "publication", 0, 100) as PublicationPage).kind, "gap", "the pages went with the Run that published them");
-  await run.update("emitSettled", run.offers[0]);
+  await run.settled(run.offers[0]);
   assert.equal(run.result()?.kind, "ended");
 });
 
@@ -190,7 +192,7 @@ test("a halted instance that owes its Signals carries its halt into the next Run
   for (let sent = 0; sent < chainCapacity.updatesPerRun && run.runs() === 1; sent += 1) await run.update("settle");
   assert.deepEqual([run.runs(), run.snapshot().halt, run.snapshot().owed?.signals, run.result()], [2, halt, 1, null]);
   assert.deepEqual((await run.command(completing("H2"))).answered, closed);
-  await run.update("emitSettled", run.offers[0]);
+  await run.settled(run.offers[0]);
   assert.deepEqual(run.result(), { kind: "halted", halt, revision: run.snapshot().revision });
 });
 
@@ -318,7 +320,7 @@ for (const [name, over, kind] of [["ended", ended, "ended"], ["halted", halted, 
     const { instanceId, intents } = JSON.parse(text) as { readonly instanceId: string; readonly intents: readonly { readonly address: JsonValue; readonly origin: JsonValue }[] };
     assert.deepEqual([instanceId, intents.map(({ address, origin }) => [address, origin])],
       ["I", [[{ tag: "named", name: "Z" }, { processInstanceId: "I", element: "Throw", activation: 1 }]]]);
-    await run.update("emitSettled", run.offers[0]);
+    await run.settled(run.offers[0]);
     assert.equal(run.result()?.kind, kind);
   });
 }
@@ -337,9 +339,9 @@ test("an ended instance that owes one accepted and one deferred Signal stays for
     assert.deepEqual([run.runs(), run.offers.slice(2)], [2, [deferred]], "only the deferred one is offered again");
     const order = first === 0 ? [accepted, deferred] : [deferred, accepted];
     run.ingress.suggests = false;
-    await run.update("emitSettled", order[0]);
+    await run.settled(order[0]);
     assert.deepEqual([run.result(), run.snapshot().owed], [null, { signals: 1, sinceRevision: order[1] }]);
-    await run.update("emitSettled", order[1]);
+    await run.settled(order[1]);
     assert.equal(run.result()?.kind, "ended");
   }
 });
@@ -413,7 +415,7 @@ test("a hand-off whose acceptance was lost is offered again, and one settled mea
   const settled = await ended();
   settled.ingress.verdict = null;
   await settled.update("emitWake", { run: "X", revisions: settled.offers.slice(0, 1) });
-  await settled.update("emitSettled", settled.offers[0]);
+  await settled.settled(settled.offers[0]);
   assert.equal(settled.result(), null, "the offer is still under way");
   await settled.answerOffers({ kind: "accepted" });
   assert.equal(settled.result()?.kind, "ended");

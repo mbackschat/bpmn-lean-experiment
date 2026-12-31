@@ -51,6 +51,7 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
     named(workflowId);
     return {
       executeUpdate: async (_update: unknown, options?: { readonly updateId?: string }) => { named(options?.updateId); throw failure; },
+      signal: async () => { throw failure; },
       query: async () => { throw failure; },
       describe: async () => { throw failure; },
     };

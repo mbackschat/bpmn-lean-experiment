@@ -861,7 +861,7 @@ test("tells the user plainly that a busy instance took nothing and lets the task
   assert.equal(retained, null);
   assert.equal(closeDetail, false);
   const html = await renderWholePage(view, detail);
-  assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\./u);
+  assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\. If this goes on, the instance waits for a service: tell an operator\./u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /rejected/u);
 });

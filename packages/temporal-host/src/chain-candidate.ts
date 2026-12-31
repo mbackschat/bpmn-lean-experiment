@@ -131,7 +131,7 @@ export function startBound<P, S, I>(frame: ChainFrame<P, S, I>, start: JsonValue
  * it from a command within the command's own bound, but adds a target or an identity, so it can still be too long, which the
  * command's answer tells. A Signal that an instance threw was measured with both before the throw committed (`judgeCommitted`).
  */
-export function derivedRefusal<P, S, I>(frame: ChainFrame<P, S, I>, origin: PopulationOrigin, input: JsonValue): ReachOutcome | null {
+export function derivedRefusal<P, S, I>(frame: ChainFrame<P, S, I>, origin: PopulationOrigin, input: JsonValue): Extract<ReachOutcome, { kind: "failed" }> | null {
   const bound = origin.kind === InputOrigin.PopulationStart ? startBound(frame, input)
     : canonicalBytes(input) > chainCapacity.stimulusBytes ? CapacityBound.Stimulus : null;
   return bound === null ? null : { kind: "failed", failure: frame.populationPort.capacityFailure(capacityCode(bound)) };
