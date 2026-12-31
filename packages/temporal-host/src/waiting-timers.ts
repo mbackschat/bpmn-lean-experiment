@@ -74,6 +74,7 @@ export function waitingTimers(): WaitingTimers {
     isOverdue: (key) => overdue.has(key),
     waits: (arrival, waitsFor) => { waiting = [...waiting, { arrival, waitsFor }]; },
     ready: (view, holds, owes) => {
+      if (waiting.length === 0) return null;
       const turns = inTurn(view, holds);
       const free = waiting.filter(({ waitsFor }) => !(waitsFor.settlement && owes) && !waitsFor.behind.some((key) => turns.includes(key)));
       const first = turns.find((key) => free.some(({ arrival }) => arrival.key === key));
