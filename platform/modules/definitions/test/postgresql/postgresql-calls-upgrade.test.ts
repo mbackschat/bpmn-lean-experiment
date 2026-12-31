@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { DefinitionDeploymentService, PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions";
 import { DefinitionRegistrationStatus } from "@bpmn-lean/platform-engine-gateway";
-import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
@@ -54,7 +53,7 @@ if (baseUrl === undefined) {
   });
 
   test("a version from before the upgrade shows the callers that come after it, by every process of its file, and each caller tells what it calls", async () => {
-    const { engine } = decisionPlatform(undefined, CallerGateway);
+    const { engine } = decisionPlatform();
     const artifacts = new PostgresqlExactArtifactStore(runtime);
 
     /** The version as a server of that time stored it, and as the engine took it where `isTaken`. */

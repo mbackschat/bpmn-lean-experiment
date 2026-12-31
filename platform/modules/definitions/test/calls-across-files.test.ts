@@ -8,7 +8,6 @@ import { test, type TestContext } from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DeploymentNotice, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
-import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
@@ -17,7 +16,7 @@ import { decisionPlatform, profile, standardReading } from "./support/decision-f
 
 /** A platform whose engine fails the next registrations of a process in the ways given, and what its senders and its operator are told. */
 function platform(engineHost?: Parameters<typeof decisionPlatform>[0], databaseFile?: string) {
-  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, CallerGateway, databaseFile);
+  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, databaseFile);
   const failing = new Map<string, (() => never)[]>();
   const asked: string[] = [];
   const register = engine.registerDefinitionVersion.bind(engine);
@@ -129,7 +128,7 @@ test("a version refused for its calls tells the last reason, once to the operato
   const { state, waitsFor, refusal } = await calls("Check", version);
   const listed = decodeDefinitionVersionListResponse(await (await routes.handle(new Request(`http://localhost${definitionVersionsPath("Check")}`)))!.json());
   assert.deepEqual([listed.versions.map((one) => one.version), listed.pending], [[1, 2], [2]]);
-  assert.deepEqual([state, waitsFor, refusal], ["pending", null, { code: "host.call.crossDeployment", evidence: otherOptions("Check") }]);
+  assert.deepEqual([state, waitsFor, refusal], ["pending", null, { code: "host.call.options", evidence: otherOptions("Check") }]);
   assert.deepEqual(told.map((error) => error instanceof DiagnosedFailure && error.diagnosis), [FailureDiagnosis.EngineCallsUnfit]);
   asked.length = 0;
   await round();
@@ -199,7 +198,7 @@ test("a version that the platform lost comes back with the calls it has, also wh
   assert.deepEqual(await emptied.state("Order", 1), { state: "registered" });
   // The same file once more is a new version, which does take the newest of what it calls.
   assert.deepEqual(await emptied.deploy(file({ id: "Order", calls: ["Check"] })),
-    [422, "host.call.crossDeployment: `Check` version 2 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
+    [422, "host.call.options: `Check` version 2 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
 });
 
 test("a version overtaken by other deployments is told as saved", async () => {
@@ -232,7 +231,7 @@ test("a version refused for what it calls stays pending, and a deployment that e
 test("a version that keeps the call is refused with the reason, and one without it passes the earlier version and ends it", async () => {
   const { deploy, deployment, state, asked } = await unfitCaller();
   assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] }, { id: "Extra" })),
-    [422, "host.call.crossDeployment: `Check` version 1 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
+    [422, "host.call.options: `Check` version 1 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
   assert.equal(await state("Order", 1), null, "no refusal is recorded for it");
   assert.deepEqual(await deploy(file({ id: "Order" })), [201, ""]);
   assert.deepEqual([await state("Order", 1), await state("Order", 2)], [replaced("Version 2 of `Order`, which was sent later, is in use already."), { state: "registered" }]);

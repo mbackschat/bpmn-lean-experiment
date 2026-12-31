@@ -1,7 +1,6 @@
 /**
- * A deploying document compiles against its population: the host does not assemble another deployment's processes
- * into a program, so a Call that only such a process answers is the host's restriction, while a Call nothing answers
- * stays the kernel's refusal.
+ * A deploying document compiles against its population: a Call to a process of another deployment is bound to the newest one, a Call
+ * that the engine cannot bind there is the host's restriction, and one that nothing answers stays the kernel's refusal.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -10,12 +9,11 @@ import {
   EngineDefinitionCompilationStatus,
   compileBpmnDefinition,
   compileDefinitionForDeployment,
-  engineCrossDeploymentCallCode,
+  EngineCallRefusalCode,
   registerEngineDeployment,
   EngineDeploymentStatus,
   type EngineDiagnostic,
 } from "@bpmn-lean/engine-api";
-import { compileCaller } from "@bpmn-lean/engine-api/testing";
 
 import { cibProfile, limits, sha256, standardProfile, testHost, type TestHost } from "./support.ts";
 
@@ -44,19 +42,18 @@ async function withCallee(): Promise<TestHost> {
 
 async function refusalOf(host: TestHost, bytes: Uint8Array, profile = standardProfile): Promise<EngineDiagnostic | null> {
   const result = await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile, limits });
-  return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0] : null;
+  if (result.status === EngineDefinitionCompilationStatus.Rejected) return result.diagnostics[0];
+  return result.unbound[0] === undefined ? null : { ...result.unbound[0], element: null };
 }
 const codeOf = async (host: TestHost, bytes: Uint8Array): Promise<string | null> => (await refusalOf(host, bytes))?.code ?? null;
 const evidenceOf = async (host: TestHost, bytes: Uint8Array): Promise<string | null> => (await refusalOf(host, bytes))?.evidence ?? null;
 
-test("a Call that only another registered deployment's process answers is the host's cross-deployment refusal", async () => {
-  const host = await withCallee();
-  const result = await compileDefinitionForDeployment({ host, bytes: caller("Callee"), sourceId: "caller", profile: standardProfile, limits });
-  assert.equal(result.status, EngineDefinitionCompilationStatus.Rejected);
-  if (result.status !== EngineDefinitionCompilationStatus.Rejected) return;
-  assert.equal(result.diagnostics[0].code, engineCrossDeploymentCallCode);
-  assert.equal(engineCrossDeploymentCallCode, "host.call.crossDeployment");
-  assert.equal(result.diagnostics[0].element, null);
+test("a document that calls a process of another registered deployment compiles for deployment, though not alone", async () => {
+  const document = { bytes: caller("Callee"), sourceId: "caller", profile: standardProfile, limits };
+  const result = await compileDefinitionForDeployment({ host: await withCallee(), ...document });
+  assert.ok(result.status === EngineDefinitionCompilationStatus.Accepted);
+  assert.deepEqual([result.calledElsewhere, result.unbound], [["Callee"], []]);
+  assert.equal((await compileBpmnDefinition(document)).status, EngineDefinitionCompilationStatus.Rejected);
 });
 
 test("a Call that no deployment's process answers keeps the kernel's calledProcessMissing", async () => {
@@ -67,8 +64,8 @@ test("a Call that no deployment's process answers keeps the kernel's calledProce
 
 test("a Call that only a deployment Temporal no longer holds would answer tells which one is lost", async () => {
   const host = await withCallee();
-  assert.equal(await codeOf(host, caller("Callee")), engineCrossDeploymentCallCode);
   const lost: TestHost = { ...host, population: { ...host.population, registered: async () => null } };
+  assert.equal(await codeOf(lost, caller("Callee")), EngineCallRefusalCode.DeploymentLost);
   assert.equal(await evidenceOf(lost, caller("Callee")), "The engine no longer has `Callee` version 1. Deploy `Callee` again, then `Caller`.");
 });
 
@@ -79,7 +76,7 @@ test("a document admitted on its own compiles for deployment as it compiles alon
     await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), { ...alone, unbound: [] });
 });
 
-test("a Call binding another registered deployment's root by its version tag is the host's cross-deployment refusal", async () => {
+test("a Call binding another registered deployment's root by its version tag is the host's refusal of a fixed version", async () => {
   const profile = await cibProfile();
   const tagged = definitions(`<bpmn:process id="Callee" isExecutable="true" camunda:versionTag="t1">
   <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
@@ -99,7 +96,7 @@ test("a Call binding another registered deployment's root by its version tag is 
     const result = await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile, limits });
     return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0].code : null;
   };
-  assert.equal(await codeUnder(byTag("t1")), engineCrossDeploymentCallCode);
+  assert.equal(await codeUnder(byTag("t1")), EngineCallRefusalCode.Binding);
   assert.equal((await refusalOf(host, byTag("t2"), profile))?.evidence,
     "`Caller` calls a fixed version of `Callee`. The engine can only call the newest one of another file. Set the binding to `latest`.");
 });
@@ -124,13 +121,13 @@ test("a program over the host's byte bound is refused by its size, whatever admi
 });
 
 test("a caller compiles as unbound where nothing but the called process is wrong, and with its own refusals first where there are any", async () => {
-  const compiled = async (host: TestHost, bytes: Uint8Array) => await compileCaller({ host, bytes, sourceId: "caller", profile: standardProfile, limits });
+  const compiled = async (host: TestHost, bytes: Uint8Array) => await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile: standardProfile, limits });
   const missing = { code: "work.call.calledProcessMissing", evidence: "`Caller` calls the process `Callee`, which is not deployed. Deploy `Callee` first, then `Caller` again.", curedBy: ["Callee"] };
   const alone = await compiled(testHost(), caller("Callee"));
   assert.ok(alone.status === EngineDefinitionCompilationStatus.Accepted);
   assert.deepEqual([alone.calledElsewhere, alone.unbound], [["Callee"], [missing]]);
   const fixed = new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace(`calledElement="Callee"`, `calledElement="Callee" camunda:calledElementBinding="deployment"`));
-  const own = await compileCaller({ host: testHost(), bytes: fixed, sourceId: "caller", profile: await cibProfile(), limits });
+  const own = await compileDefinitionForDeployment({ host: testHost(), bytes: fixed, sourceId: "caller", profile: await cibProfile(), limits });
   assert.equal(own.status, EngineDefinitionCompilationStatus.Rejected, "no called process on its way makes it a version");
   const bound = await compiled(await withCallee(), caller("Callee"));
   assert.ok(bound.status === EngineDefinitionCompilationStatus.Accepted);

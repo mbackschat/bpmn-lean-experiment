@@ -155,7 +155,7 @@ test("a Message renamed in the called process is refused with both names, and wi
   await deployed(await version(host, "Order", 1, model("Order", [call("Check")]), profile));
   await deployed(await version(host, "Check", 2, model("Check", [catching], message("settled")), profile));
   const shop = model("Shop", [call("Order"), call("Check")]);
-  assert.deepEqual(await refusal(host, "Shop", shop), { code: "host.call.crossDeployment", evidence:
+  assert.deepEqual(await refusal(host, "Shop", shop), { code: "host.call.messageId", evidence:
     "`Shop` and the processes it calls use the id Message_1 for two different Messages: \"paid\" in `Check` version 1 and \"settled\" in `Check` version 2. " +
     "`Order` still has the older version. Deploy `Order` again, then `Shop`." });
   await deployed(await version(host, "Order", 2, model("Order", [call("Check")]), profile));

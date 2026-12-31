@@ -29,7 +29,7 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
-  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
+  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, identifierRefusal, toldOfCopies, type CallerProgram,
   type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
 } from "./caller-program.js";
 import {
@@ -414,28 +414,14 @@ export type EngineDeployableCompilation =
   | EngineRejectedDefinitionCompilation;
 
 /**
- * Compiles a document for deployment to `host`'s population, as `compileBpmnDefinition` does, with two exceptions. A
- * program over the host's byte bound is refused before admission (`programCapacityRefusal`). A document that calls processes of
- * other deployments is refused, however they stand: as `host.call.crossDeployment` where it could be registered with them, else for
- * what keeps it from that, in the words of `compileCaller`.
+ * Compiles a document for deployment to `host`'s population as its registration will, which `compileBpmnDefinition` does not: a program
+ * over the host's byte bound is refused before admission (`programCapacityRefusal`), and one that calls processes of other deployments
+ * is compiled with the newest of each. Where one of its Calls is bound to nothing, the document's own refusals come first, and without
+ * any it is accepted as `unbound`: a called process that is on its way can still make it a version.
  */
 export async function compileDefinitionForDeployment(
   request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDeployableCompilation> {
-  const compiled = await compileCaller(request);
-  if (compiled.status === EngineDefinitionCompilationStatus.Rejected || compiled.calledElsewhere.length === 0) return compiled;
-  const { source, unbound } = compiled;
-  const [first] = unbound;
-  return first !== undefined ? rejected(source, first.code, null, first.evidence) : rejected(source, engineCrossDeploymentCallCode, null,
-    "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
-}
-
-/**
- * Compiles a document as its registration will: one that calls processes of other deployments with the newest of each. Where one of its
- * Calls is bound to nothing, the document's own refusals come first, and without any it is accepted as `unbound`: a called process that
- * is on its way can still make it a version.
- */
-export async function compileCaller(request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>): Promise<EngineDeployableCompilation> {
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;

@@ -447,7 +447,7 @@ test("a process says first how many still use an older version and what that mea
 
 test("a version that the engine cannot take says why, what ends it and who waits for it", () => {
   const evidence = "`Score` version 1 was deployed with other profile options than `Check` has now. Deploy `Score` again with the profile of `Check`, then `Check`.";
-  const text = callsText({ state: "pending", numbers: [], refusal: { code: "host.call.crossDeployment", evidence }, pendingCallers: { listed: [{ processId: "Order", version: 2 }, { processId: "Shop", version: 1 }], more: 3 } });
+  const text = callsText({ state: "pending", numbers: [], refusal: { code: "host.call.options", evidence }, pendingCallers: { listed: [{ processId: "Order", version: 2 }, { processId: "Shop", version: 1 }], more: 3 } });
   assert.match(text, /cannot be started or called\. It cannot be taken with the processes it calls as they are now\.\n`Score` version 1 was deployed with other profile options/u);
   assert.match(text, /This version need not be sent again: once the reason is gone, the platform takes it by itself, which can take five minutes\. To give it up, deploy a later version of Check, which takes its place\.\n/u);
   assert.match(text, /Other versions wait for this one: Order version 2 and Shop version 1 and 3 more\.\n/u);

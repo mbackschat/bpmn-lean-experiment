@@ -21,7 +21,6 @@ import {
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
   type EngineDefinitionNotice,
-  type EngineDeployableCompilation,
   type EngineDeploymentScope,
   type EngineDiagnostic,
   type EngineHost,
@@ -325,12 +324,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
         { code: unknownProfileCode, element: null, evidence: `The profile catalog does not hold ${request.semanticProfile}.` });
     }
     // Product 2 compiles a source to deploy it, so the population's registered deployments classify a Call refusal.
-    return platformCompilationResult(await this.compileForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
-  }
-
-  /** The one question that the double of `@bpmn-lean/platform-engine-gateway/testing` answers otherwise. */
-  protected async compileForDeployment(request: Parameters<typeof compileDefinitionForDeployment>[0]): Promise<EngineDeployableCompilation> {
-    return await compileDefinitionForDeployment(request);
+    return platformCompilationResult(await compileDefinitionForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
   }
 
   async readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null> {

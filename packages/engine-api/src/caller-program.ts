@@ -14,10 +14,18 @@ import type { EngineFailure, JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 
 /**
- * The refusal of a document one of whose Calls only another registered deployment's process answers, where the engine binds no
- * such process: a host restriction ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)), not a missing process.
+ * Why a Call is not bound to the newest process of another file although there is one, or was one: what the engine cannot carry into
+ * one program, and not a missing process ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)).
  */
-export const engineCrossDeploymentCallCode = "host.call.crossDeployment";
+export const EngineCallRefusalCode = {
+  Binding: "host.call.binding",
+  Options: "host.call.options",
+  Namespace: "host.call.namespace",
+  MessageId: "host.call.messageId",
+  DeploymentLost: "host.call.deploymentLost",
+} as const;
+
+export type EngineCallRefusalCode = typeof EngineCallRefusalCode[keyof typeof EngineCallRefusalCode];
 
 /** The kernel's refusal of a Call no carried process answers: the one refusal assembly with other deployments can lift. */
 export const calledProcessMissingCode = "work.call.calledProcessMissing";
@@ -73,30 +81,29 @@ function curedBy(unbound: UnboundCall): readonly string[] {
 
 /** The refusal of a Call that names no newest version: only the document can end it, whatever is deployed. */
 function fixedBinding(caller: string, { key, binding }: OpenCall): EngineFailure {
-  return { code: engineCrossDeploymentCallCode, evidence: binding === CallBindingKind.Deployment
+  return { code: EngineCallRefusalCode.Binding, evidence: binding === CallBindingKind.Deployment
     ? `\`${caller}\` calls \`${key}\` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to \`latest\`.`
     : `\`${caller}\` calls a fixed version of \`${key}\`. The engine can only call the newest one of another file. Set the binding to \`latest\`.` };
 }
 
 function unboundCall(caller: string, bound: UnboundCall, newest: number | undefined): EngineFailure {
-  const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
-  if (bound.cause === UnboundCause.Message) return failure(messageClash(caller, bound));
+  if (bound.cause === UnboundCause.Message) return { code: EngineCallRefusalCode.MessageId, evidence: messageClash(caller, bound) };
   const called = `\`${bound.call.key}\``;
   const found = bound.found === null ? called : `${called} version ${String(bound.found.version)}`;
   switch (bound.cause) {
     case UnboundCause.Missing:
       return { code: calledProcessMissingCode, evidence: `\`${caller}\` calls the process ${called}, which is not deployed. Deploy ${called} first, then \`${caller}\` again.` };
     case UnboundCause.Lost:
-      return failure(`The engine no longer has ${called} version ${String(newest)}. Deploy ${called} again, then \`${caller}\`.`);
+      return { code: EngineCallRefusalCode.DeploymentLost, evidence: `The engine no longer has ${called} version ${String(newest)}. Deploy ${called} again, then \`${caller}\`.` };
     case UnboundCause.Binding:
       return fixedBinding(caller, bound.call);
     case UnboundCause.Namespace: {
       const which = bound.found === null ? "" : ` (version ${String(bound.found.version)})`;
-      return failure(`The newest process ${called}${which} is in ${namespaceWords(bound.found?.namespace ?? null)}; ` +
-        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. Give one of them another key.`);
+      return { code: EngineCallRefusalCode.Namespace, evidence: `The newest process ${called}${which} is in ${namespaceWords(bound.found?.namespace ?? null)}; ` +
+        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. Give one of them another key.` };
     }
     case UnboundCause.Options:
-      return failure(`${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.`);
+      return { code: EngineCallRefusalCode.Options, evidence: `${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.` };
   }
 }
 

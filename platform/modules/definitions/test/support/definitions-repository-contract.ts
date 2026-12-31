@@ -110,7 +110,7 @@ export function registerDefinitionsRepositoryContract(
       const registered = { numbers: [{ processId: "Linked", version: 1 }, { processId: "Second\u0000%", version: 7 }],
         calls: [{ caller: { processId: "Linked", version: 1, deployedAs: null }, element: "Call", called: { processId: "Check", version: 4, deployedAs }, within: false },
           { caller: { processId: "Second\u0000%", version: 7, deployedAs: null }, element: "Inner", called: { processId: "Linked", version: 1, deployedAs: null }, within: true }] };
-      const refusal = { code: "host.call.crossDeployment", evidence: "Deploy `Check\u0000` again 😀." };
+      const refusal = { code: "host.call.options", evidence: "Deploy `Check\u0000` again 😀." };
       const refusalNow = async () => (await definitions.pendingProcesses()).find((one) => one.processId === "Linked")?.refusal;
       await definitions.recordCallRefusal(linked, refusal);
       assert.deepEqual(await refusalNow(), refusal);
