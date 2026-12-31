@@ -444,7 +444,8 @@ test("an instance with waiting steps is listed once with the names of both, what
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));
     const step = (elementId: string) => ({ processInstanceId: "first", elementId, activation: 1 });
-    const waitingSteps = { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 2, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
+    const due = { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" };
+    let waitingSteps: object = { steps: [{ ...due, cause: "calls" }], moreSteps: 2, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
     // A stand-in: no engine host lets a step wait yet.
     const gateway = { observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, waitingSteps, unsupportedIncidents: [] }) };
     const list = aggregation({ repository, gateway });
@@ -453,9 +454,14 @@ test("an instance with waiting steps is listed once with the names of both, what
       const { search, addTo } = texts.forAnswer(find);
       const snapshot = await addTo(await list.currentSnapshot(search));
       assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-      assert.deepEqual(snapshot.waitingSteps?.instances.map(({ stepName, dueAt, moreSteps, awaitedSteps }) => [stepName, dueAt, moreSteps, awaitedSteps.map((awaited) => awaited.stepName)]),
+      assert.deepEqual(snapshot.waitingSteps?.instances.map((entry) => [entry.stepName, entry.dueAt, entry.moreSteps, entry.cause === "calls" ? entry.awaitedSteps.map((awaited) => awaited.stepName) : null]),
         [["Remind warehouse", "2026-12-31T09:12:00.000Z", 2, ["Book carrier"]]]);
     }
+    waitingSteps = { steps: [{ ...due, cause: "earlierDates", follows: step("Book") }], moreSteps: 0, awaitedCalls: [], moreAwaitedCalls: 0 };
+    const { search, addTo } = texts.forAnswer(undefined);
+    const snapshot = await addTo(await list.currentSnapshot(search));
+    assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+    assert.deepEqual(snapshot.waitingSteps?.instances.map((entry) => [entry.stepName, entry.cause === "earlierDates" ? entry.follows.stepName : null]), [["Remind warehouse", "Book carrier"]]);
   });
 });
 
@@ -463,13 +469,14 @@ test("what is wrong with the steps that only wait costs nothing else of their in
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));
     const step = (elementId: string) => ({ processInstanceId: "first", elementId, activation: 1 });
-    const waiting = { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
+    const due = { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z", cause: "calls" };
+    const waiting = { steps: [due], moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
     const incident = operationsIncident("first", "Charge");
     const sound = { status: "observed", incidents: [incident], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [], waitingSteps: waiting };
     const failed = new RangeError("a due time that is no date");
     for (const [wrong, unknown] of [
       [{ waitingSteps: { ...waiting, awaitedCalls: [{ ...step("Book"), role: "other" }] } }, "waiting"],
-      [{ waitingSteps: { ...waiting, first: { ...waiting.first, dueAt: "soon" } } }, "waiting"],
+      [{ waitingSteps: { ...waiting, steps: [{ ...due, dueAt: "soon" }] } }, "waiting"],
       [{ waitingSteps: "notKnown", stepsFailure: { cause: failed } }, "waiting"],
       [{ untakenSteps: { known: true, untaken: [{}] } }, "untaken"],
     ] as const) {

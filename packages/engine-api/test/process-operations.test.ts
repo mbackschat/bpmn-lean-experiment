@@ -19,6 +19,7 @@ import {
   engineIncidentOfScript,
   engineScriptFailure,
   EngineUntakenReason,
+  EngineWaitingCause,
   cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
   failingEngineInstances,
@@ -289,7 +290,7 @@ test("the steps that wait for a call are told beside the incidents as the host t
   const host = await begun();
   const { processes } = host;
   // No host of this process lets a step wait, so the answer of one that does stands in.
-  const waitingSteps = { first: { occurrence: { ...occurrence, elementId: "Remind" }, dueMs: 1_000 }, moreSteps: 2, awaitedCalls: [occurrence], moreAwaitedCalls: 0 } as const;
+  const waitingSteps = { steps: [{ cause: EngineWaitingCause.Calls, occurrence: { ...occurrence, elementId: "Remind" }, dueMs: 1_000 }], moreSteps: 2, awaitedCalls: [occurrence], moreAwaitedCalls: 0 } as const;
   const telling = { ...answeringAs(processes), hostView: async (id: string) => ({ ...await processes.hostView(id), waitingSteps }) };
   const observed = await observeEngineProcessIncidents({ host: { ...host, processes: telling }, locator, hostingProcessInstanceId: "incident-instance" });
   assert.ok(observed.status === EngineIncidentObservationStatus.Observed);

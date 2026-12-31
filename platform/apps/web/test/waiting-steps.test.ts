@@ -16,14 +16,20 @@ const hosting = (processInstanceId: string) => ({ processInstanceId, definition:
 const run = (elementId: string, processInstanceId = "order-1") => ({ processInstanceId, elementId, activation: 1 });
 /** In the reader's own zone, so that the words are the same wherever the test runs. */
 const due = new Date(2020, 11, 31, 9, 12).toISOString();
-const entry = (over: Partial<PublicWaitingInstance> = {}): PublicWaitingInstance => ({
-  hostingInstance: hosting("order-1"), occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due, moreSteps: 0,
+type Calls = Extract<PublicWaitingInstance, { cause: "calls" }>;
+const entry = (over: Partial<Calls> = {}): Calls => ({
+  cause: "calls", hostingInstance: hosting("order-1"), occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due, moreSteps: 0,
   awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }], moreAwaitedCalls: 0, ...over,
+});
+const signals = (moreSteps = 0): PublicWaitingInstance => ({ cause: "earlierSignals", hostingInstance: hosting("order-1"), occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due, moreSteps });
+const dates = (stepName?: string): PublicWaitingInstance => ({
+  cause: "earlierDates", hostingInstance: hosting("order-1"), occurrence: run("close"), stepName: "Close the case", dueAt: due, moreSteps: 0,
+  follows: { occurrence: run("remind"), ...(stepName === undefined ? {} : { stepName }) },
 });
 const render = (over: Partial<PublicWaitingSteps> = {}, openInstance?: (id: string) => void): string => renderToStaticMarkup(createElement(WaitingStepsSection, {
   waiting: { instances: [entry()], moreInstances: 0, notKnown: [], moreNotKnown: 0, ...over }, ...(openInstance === undefined ? {} : { openInstance }),
 }));
-const one = (over: Partial<PublicWaitingInstance>): string => words(render({ instances: [entry(over)] }));
+const one = (over: Partial<Calls>): string => words(render({ instances: [entry(over)] }));
 /** What a person reads. */
 const words = (html: string): string => html.replaceAll("<!-- -->", "").replace(/<[^>]*>/gu, "").replaceAll("&#x27;", "'");
 
@@ -37,6 +43,26 @@ test("a waiting step is told with its name, its date, what it waits for and what
   assert.doesNotMatch(words(html), /timer|temporal|workflow|activity|incident|answer/iu);
 });
 
+test("a step that waits for the instance's earlier Signals is told so, with what to look at where that takes long", () => {
+  const text = words(render({ instances: [signals()] }));
+  assert.ok(text.includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. It goes on by itself once the Signals that this instance sent earlier are delivered. If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”."), text);
+  assert.ok(text.includes("Process Order version 3, instance order-1"), text);
+  // A cancellation gets no answer while that part of the engine stands, so it is no way out here, and no call is waited for.
+  assert.doesNotMatch(text, /Cancel Process|has done very much|finished|timer|temporal|workflow|activity|incident|answer/iu);
+  assert.ok(words(render({ instances: [signals(3)] })).includes("09:12 and waits, as do 3 other steps of this instance."));
+});
+
+test("a step that waits for earlier dates names the step that it follows, by its ID where the file has no name, and what ends a loop of them", () => {
+  const text = words(render({ instances: [dates("Remind")] }));
+  assert.ok(text.includes("“Close the case” was due on 31 December 2020 at 09:12 and waits. It waits for earlier dates: it follows “Remind”. If those dates never end, as in a loop that repeats a date already passed, end the instance with Cancel Process."), text);
+  assert.doesNotMatch(text, /soon|Signal|has done very much|timer|temporal|workflow|activity|incident|answer/iu);
+  assert.match(render({ instances: [dates()] }), /it follows <code>remind<\/code>\./u);
+});
+
+test("the heading holds for every cause", () => {
+  for (const instances of [[entry()], [signals()], [dates()]]) assert.match(render({ instances }), /<h3>Steps that are due and wait<\/h3>/u);
+});
+
 test("the date of this year is told without the year", () => {
   const thisYear = new Date(new Date().getFullYear(), 0, 2, 3, 4);
   assert.ok(one({ dueAt: thisYear.toISOString() }).includes("was due on 2 January at 03:04 and waits."));
@@ -48,12 +74,12 @@ test("the other waiting steps of the instance are counted in its entry", () => {
 });
 
 test("several steps that have not finished are told as several, a few by name and the other runs counted", () => {
-  const two = { awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }, { occurrence: run("pay") }] as PublicWaitingInstance["awaitedSteps"] };
+  const two = { awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }, { occurrence: run("pay") }] as Calls["awaitedSteps"] };
   const text = one(two);
   assert.ok(text.includes("while “Book carrier” and pay have not finished. It goes on once they have finished. If it takes long, look whether their Workers or services run, or end the instance with Cancel Process."), text);
   assert.match(render({ instances: [entry(two)] }), /<code>pay<\/code>/u);
   assert.ok(one({ moreAwaitedCalls: 99 }).includes("while “Book carrier” and 99 other runs of steps have not finished. It goes on once they have finished."));
-  const three = ["a", "b", "c"].map((id) => ({ occurrence: run(id) })) as unknown as PublicWaitingInstance["awaitedSteps"];
+  const three = ["a", "b", "c"].map((id) => ({ occurrence: run(id) })) as unknown as Calls["awaitedSteps"];
   assert.ok(one({ awaitedSteps: three, moreAwaitedCalls: 1 }).includes("while a, b, c and 1 other run of a step have not finished."));
   assert.ok(one({ awaitedSteps: three }).includes("while a, b and c have not finished."));
 });

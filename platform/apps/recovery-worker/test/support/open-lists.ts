@@ -75,7 +75,9 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     histories: new Map<string, EngineHistory>(), pagesAlone: [] as number[],
     states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), isWorking: true, hasForms: true,
     /** Whether a due step of each instance `waits…` waits for a call, as a stand-in: no engine host lets one wait yet. */
-    lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
+    lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false,
+    /** How far from now the time is that the engine names to read again, `null` where it names none. */
+    lookAgainInMs: null as number | null, answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
@@ -111,7 +113,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     await engine.answersIn(id);
     const kind = state === "unknown" ? "notFound" : "unavailable";
     const history = state === "unknown" || isSilent ? { revision: null, execution: { kind }, occurrences: { kind } } : historyOf(id, { afterRevision, limit });
-    return { ...answer, ...history, mark: state === "unknown" ? null : mark, activities: engine.activities, running: state !== "closed" && state !== "unknown" } as unknown as Reading;
+    return { ...answer, ...history, mark: state === "unknown" ? null : mark, activities: engine.activities, lookAgainAtMs: engine.lookAgainInMs === null ? null : Date.now() + engine.lookAgainInMs, running: state !== "closed" && state !== "unknown" } as unknown as Reading;
   }
 
   const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
@@ -294,7 +296,7 @@ export async function completeReview(runtime: PostgresqlRuntime, id: string, out
 
 export function waitingSteps(processInstanceId: string) {
   const step = (elementId: string) => ({ processInstanceId, elementId, activation: 1 });
-  return { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 } as const;
+  return { steps: [{ occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z", cause: "calls" }], moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 } as const;
 }
 
 export function heldStep(processInstanceId: string) {

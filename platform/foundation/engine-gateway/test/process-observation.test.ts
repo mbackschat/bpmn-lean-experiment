@@ -163,19 +163,28 @@ test("the steps that wait are handed over in the contract's words, and what cann
   const call = { processInstanceId, elementId: "ServiceTask_Record", activation: 1 };
   const due = { processInstanceId, elementId: "Remind", activation: 2, role: "job" } as const;
   // No host of this process lets a step wait, so the answer of one that does stands in.
-  const observedWith = async (dueMs: number) => {
+  const waiting = (dueMs: number) => [
+    { occurrence: due, dueMs, cause: "calls" }, { occurrence: call, dueMs, cause: "earlierDates", follows: due }, { occurrence: due, dueMs, cause: "earlierSignals" },
+  ];
+  const observedWith = async (dueMs: number, steps: object[] = waiting(dueMs)) => {
     const telling = { ...host, processes: {
       describe: (id: string) => host.processes.describe(id), observation: (id: string) => host.processes.observation(id),
-      hostView: async (id: string) => ({ ...await host.processes.hostView(id), waitingSteps: { first: { occurrence: due, dueMs }, moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 } }),
+      hostView: async (id: string) => ({ ...await host.processes.hostView(id), waitingSteps: { steps, moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 } }),
     } } as unknown as MemoryEngineHost;
     const observed = await new BpmnProcessOperationsGateway(telling).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
     assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
     return observed;
   };
   const observed = await observedWith(1_000);
-  assert.deepEqual(observed.waitingSteps, { first: { occurrence: due, dueAt: "1970-01-01T00:00:01.000Z" }, moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 });
+  const at = "1970-01-01T00:00:01.000Z";
+  assert.deepEqual(observed.waitingSteps, { steps: [
+    { occurrence: due, dueAt: at, cause: "calls" }, { occurrence: call, dueAt: at, cause: "earlierDates", follows: due }, { occurrence: due, dueAt: at, cause: "earlierSignals" },
+  ], moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 });
   assert.deepEqual(decodeWaitingStepsReading(observed.waitingSteps), observed.waitingSteps);
   assert.equal(observed.stepsFailure, undefined);
+  // A cause that a later engine knows and this platform does not.
+  const later = await observedWith(1_000, [{ occurrence: due, dueMs: 1_000, cause: "somethingNew" }]);
+  assert.deepEqual([later.waitingSteps, later.incidents, later.stepsFailure !== undefined], ["notKnown", observed.incidents, true]);
   const unworkable = await observedWith(Number.MAX_SAFE_INTEGER);
   assert.deepEqual([unworkable.waitingSteps, unworkable.incidents, unworkable.stepsFailure?.cause instanceof RangeError], ["notKnown", observed.incidents, true]);
 });

@@ -34,6 +34,8 @@ export type EngineProcessReading = Readonly<{
    * server's answer lacked something of one.
    */
   activities: boolean;
+  /** When to ask again though nothing changed the mark (`HostSnapshot.lookAgainAtMs`), `null` where the host names no time. */
+  lookAgainAtMs: number | null;
   work: EngineOpenWorkResult;
   incidents: EngineIncidentObservationResult;
   execution: EngineExecutionPublicationResult;
@@ -50,7 +52,7 @@ export async function readEngineProcess(request: EnginePublicationRequest, nowEp
   } catch (error) {
     const instance = unanswered(host, error);
     const published = { status: EnginePublicationStatus.Unavailable } as const;
-    return { workflowId, mark: null, running: false, revision: null, activities: false, work: openWork(instance), incidents: await openIncidents(host, instance, nowEpochMs),
+    return { workflowId, mark: null, running: false, revision: null, activities: false, lookAgainAtMs: null, work: openWork(instance), incidents: await openIncidents(host, instance, nowEpochMs),
       execution: published, occurrences: published };
   }
   // Before the state and the revision, which are only so known to be those of its head (`headState`).
@@ -72,6 +74,7 @@ export async function readEngineProcess(request: EnginePublicationRequest, nowEp
   return {
     workflowId, mark: instance.kind === ObservedKind.Unknown ? null : description?.mark ?? null, running: description?.chain === ChainState.Running, revision,
     activities: description?.chain === ChainState.Running && description.pending?.length !== 0,
+    lookAgainAtMs: instance.kind === ObservedKind.Running ? instance.snapshot.lookAgainAtMs ?? null : null,
     work: openWork(instance), incidents, execution, occurrences: occurrencesOf(published),
   };
 }

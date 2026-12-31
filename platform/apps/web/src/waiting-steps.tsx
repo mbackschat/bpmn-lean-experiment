@@ -1,20 +1,22 @@
+import { WaitingCause } from "@bpmn-lean/platform-contracts";
 import type { PublicAwaitedStep, PublicProcessInstanceIdentity, PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { Fragment } from "react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { CalledInstance } from "./listed-step.tsx";
 import styles from "./waiting-steps.module.css";
 
-const heading = "Steps that wait for other steps to finish";
+const heading = "Steps that are due and wait";
 
 type Opening = Readonly<{ openInstance?: (processInstanceId: string) => void }>;
 
 /**
- * The instances whose due steps wait because they have done very much while a step of them has not finished. That is no failure
- * and there is no operation on it: the steps go on by themselves. The words hold for every kind of step on both sides: a Script or
- * a step that no Worker has taken may hold the others, and Timers, automatic steps and repeats of failed steps wait alike.
+ * The instances with due steps that wait: for steps of them that have not finished, after they have done very much, for dates due
+ * before theirs, or for the Signals they sent earlier. That is no failure and there is no operation on it. The words for `calls`
+ * hold for every kind of step on both sides: a Script or a step that no Worker has taken may hold the others, and Timers, automatic
+ * steps and repeats of failed steps wait alike.
  */
 export function WaitingStepsSection({ waiting: { instances, moreInstances, notKnown, moreNotKnown }, openInstance }: Opening & Readonly<{ waiting: PublicWaitingSteps }>) {
   const opening = openInstance === undefined ? {} : { openInstance };
@@ -37,15 +39,12 @@ export function WaitingStepsSection({ waiting: { instances, moreInstances, notKn
 }
 
 function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWaitingInstance }>) {
-  const { hostingInstance, occurrence, dueAt, moreSteps, awaitedSteps, moreAwaitedCalls, mayBeOver } = entry;
-  const several = awaitedSteps.length + moreAwaitedCalls > 1;
+  const { hostingInstance, occurrence, dueAt, moreSteps, mayBeOver } = entry;
   return (
     <li>
       <p>
         <StepName step={entry} /> was due on <time dateTime={dueAt}>{dueText(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
-        {" "}This instance has done very much while <Names steps={awaitedSteps} more={moreAwaitedCalls} /> {several ? "have" : "has"} not finished.
-        {" "}It goes on once {several ? "they have" : "that has"} finished.
-        {" "}If it takes long, look whether {several ? "their Workers or services run" : "its Worker or service runs"}, or end the instance with <strong>Cancel Process</strong>.
+        {" "}<WhatItWaitsFor entry={entry} />
       </p>
       <p>
         <Instance instance={hostingInstance} {...(openInstance === undefined ? {} : { openInstance })}><CalledInstance hosting={hostingInstance.processInstanceId} own={occurrence.processInstanceId} /></Instance>
@@ -53,6 +52,37 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
       </p>
     </li>
   );
+}
+
+/** Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are. */
+function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): ReactElement {
+  switch (entry.cause) {
+    case WaitingCause.Calls: {
+      const { awaitedSteps, moreAwaitedCalls } = entry;
+      const several = awaitedSteps.length + moreAwaitedCalls > 1;
+      return (
+        <>
+          This instance has done very much while <Names steps={awaitedSteps} more={moreAwaitedCalls} /> {several ? "have" : "has"} not finished.
+          {" "}It goes on once {several ? "they have" : "that has"} finished.
+          {" "}If it takes long, look whether {several ? "their Workers or services run" : "its Worker or service runs"}, or end the instance with <strong>Cancel Process</strong>.
+        </>
+      );
+    }
+    case WaitingCause.EarlierDates:
+      return (
+        <>
+          It waits for earlier dates: it follows <StepName step={entry.follows} />.
+          {" "}If those dates never end, as in a loop that repeats a date already passed, end the instance with <strong>Cancel Process</strong>.
+        </>
+      );
+    case WaitingCause.EarlierSignals:
+      return (
+        <>
+          It goes on by itself once the Signals that this instance sent earlier are delivered.
+          {" "}If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”.
+        </>
+      );
+  }
 }
 
 function Instance({ instance: { processInstanceId, definition: { processId, version } }, openInstance, children }: Opening & Readonly<{ instance: PublicProcessInstanceIdentity; children?: ReactNode }>) {

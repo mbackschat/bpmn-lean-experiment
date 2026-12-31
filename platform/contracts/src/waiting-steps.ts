@@ -20,19 +20,37 @@ import { UndecodableValueError } from "./undecodable-value-error.js";
 /** A run of a step as the engine names it; of a step of a called Process, the instance is the called one. */
 type StepOccurrence = PublicHeldStepId["occurrence"];
 
-/** A step that is due and has not run yet; `dueAt` is when it was due. */
-export type WaitingStep = DeepReadonly<{ occurrence: StepOccurrence; dueAt: string }>;
+/** Why a due step of an instance waits. */
+export const WaitingCause = {
+  /** The instance has done nearly as much as the engine lets it do while a step of it has not finished. */
+  Calls: "calls",
+  /** A Timer waits behind another that is due before it. */
+  EarlierDates: "earlierDates",
+  /** The Signals that the instance sent earlier are delivered first. The engine tells it once the step is more than a minute late. */
+  EarlierSignals: "earlierSignals",
+} as const;
+export type WaitingCause = typeof WaitingCause[keyof typeof WaitingCause];
+
+/** A step that is due and has not run yet; `dueAt` is when it was due, and `follows` the Timer step it waits behind. */
+export type WaitingStep = DeepReadonly<
+  & { occurrence: StepOccurrence; dueAt: string }
+  & (
+    | { cause: typeof WaitingCause.Calls }
+    | { cause: typeof WaitingCause.EarlierDates; follows: StepOccurrence }
+    | { cause: typeof WaitingCause.EarlierSignals }
+  )
+>;
 
 /**
- * What an instance's engine told of its steps that are due and wait, since the instance has done nearly as much as the engine lets
- * it do while a step of it has not finished, as its engine observation and its stored image carry it. `first` is the one due first
- * and `moreSteps` counts the others. `awaitedCalls` are runs of steps that have not finished, at most `awaitedCallsTold`, and
- * `moreAwaitedCalls` counts the others: the waiting steps go on once all of them have finished.
+ * What an instance's engine told of its steps that are due and wait, as its engine observation and its stored image carry it.
+ * `steps` are the ones due first, at most `waitingStepsTold`, the one due first first, and `moreSteps` counts the others.
+ * `awaitedCalls` are runs of steps that have not finished, at most `awaitedCallsTold`, at least one where a step of `steps` waits
+ * for calls, and `moreAwaitedCalls` counts the others: what waits for them goes on once all of them have finished.
  */
 export type WaitingStepsReading = DeepReadonly<{
-  first: WaitingStep;
+  steps: [WaitingStep, ...WaitingStep[]];
   moreSteps: number;
-  awaitedCalls: [StepOccurrence, ...StepOccurrence[]];
+  awaitedCalls: StepOccurrence[];
   moreAwaitedCalls: number;
 }>;
 
@@ -45,18 +63,18 @@ export type InstanceWaitingSteps = WaitingStepsReading | typeof waitingStepsNotK
 export type PublicAwaitedStep = DeepReadonly<{ occurrence: StepOccurrence; stepName?: string }>;
 
 /**
- * What the list of incidents tells of one instance with waiting steps: the step that was due first, how many others wait, and the
- * first of the steps that have not finished, each once. `moreAwaitedCalls` counts the runs that have not finished beyond one of
- * each step named.
+ * What the list of incidents tells of one instance with waiting steps: the step that was due first, how many others wait, and why
+ * that one waits. For `calls` the first of the steps that have not finished, each once, where `moreAwaitedCalls` counts the runs
+ * beyond one of each step named; for `earlierDates` the step that it follows.
  */
-export type PublicWaitingInstance = DeepReadonly<{
-  hostingInstance: PublicProcessInstanceIdentity;
-  occurrence: StepOccurrence;
-  dueAt: string;
-  moreSteps: number;
-  awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]];
-  moreAwaitedCalls: number;
-}> & LaterActionMark & Readonly<{ stepName?: string }>;
+export type PublicWaitingInstance = DeepReadonly<
+  & { hostingInstance: PublicProcessInstanceIdentity; occurrence: StepOccurrence; dueAt: string; moreSteps: number }
+  & (
+    | { cause: typeof WaitingCause.Calls; awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]]; moreAwaitedCalls: number }
+    | { cause: typeof WaitingCause.EarlierDates; follows: PublicAwaitedStep }
+    | { cause: typeof WaitingCause.EarlierSignals }
+  )
+> & LaterActionMark & Readonly<{ stepName?: string }>;
 
 /**
  * The waiting steps of all open instances, an entry for each, that of the step due first first. `notKnown` names the instances of
@@ -72,18 +90,29 @@ export type PublicWaitingSteps = DeepReadonly<{
 export const waitingInstancesShown = 64;
 export const awaitedStepsNamed = 3;
 export const awaitedCallsTold = 64;
+export const waitingStepsTold = 64;
 
 export function decodeWaitingStepsReading(value: unknown, label = "waiting steps"): WaitingStepsReading {
   requireObject(value, label);
-  requireExactKeys(value, label, ["awaitedCalls", "first", "moreAwaitedCalls", "moreSteps"]);
-  const awaitedCalls = decodeNonempty(readOwn(value, "awaitedCalls"), `${label}.awaitedCalls`, decodeStepOccurrence);
+  requireExactKeys(value, label, ["awaitedCalls", "moreAwaitedCalls", "moreSteps", "steps"]);
+  const steps = decodeNonempty(readOwn(value, "steps"), `${label}.steps`, decodeWaitingStep);
+  if (steps.length > waitingStepsTold) throw new UndecodableValueError(`${label}.steps must have at most ${waitingStepsTold} entries`);
+  // Canonical instants compare as text in the order of time.
+  if (steps.some((step, index) => index > 0 && steps[index - 1]!.dueAt > step.dueAt)) throw new UndecodableValueError(`${label}.steps must be in the order of their dates`);
+  const awaitedCalls = decodeArray(readOwn(value, "awaitedCalls"), `${label}.awaitedCalls`, decodeStepOccurrence);
   if (awaitedCalls.length > awaitedCallsTold) throw new UndecodableValueError(`${label}.awaitedCalls must have at most ${awaitedCallsTold} entries`);
-  return {
-    first: decodeWaitingStep(readOwn(value, "first"), `${label}.first`),
-    moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`),
-    awaitedCalls,
-    moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`),
-  };
+  const moreAwaitedCalls = requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`);
+  if (awaitedCalls.length === 0 && (moreAwaitedCalls > 0 || steps.some(({ cause }) => cause === WaitingCause.Calls))) {
+    throw new UndecodableValueError(`${label}.awaitedCalls must name a call that is waited for`);
+  }
+  return { steps, moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`), awaitedCalls, moreAwaitedCalls };
+}
+
+function decodeWaitingCause(value: object, label: string): WaitingCause {
+  const told = readOwn(value, "cause");
+  const cause = Object.values(WaitingCause).find((known) => known === told);
+  if (cause === undefined) throw new UndecodableValueError(`${label}.cause is no cause of waiting`);
+  return cause;
 }
 
 /** The waiting steps of all open instances as one list, `null` where no instance has or may have one. */
@@ -98,16 +127,19 @@ export function publicWaitingSteps(
       notKnown.push(structuredClone(hostingInstance));
       continue;
     }
-    const { first: { occurrence, dueAt }, moreSteps, awaitedCalls, moreAwaitedCalls } = reading;
-    const [step, ...steps] = eachStepOnce(awaitedCalls);
-    const awaitedSteps: PublicWaitingInstance["awaitedSteps"] = [{ occurrence: step }, ...steps.slice(0, awaitedStepsNamed - 1).map((other) => ({ occurrence: other }))];
+    const { steps: [first], steps, moreSteps } = reading;
+    const why = publicCause(first, reading);
+    // No decoded reading is without the call that its step waits for.
+    if (why === undefined) {
+      notKnown.push(structuredClone(hostingInstance));
+      continue;
+    }
     instances.push({
+      ...why,
       hostingInstance: structuredClone(hostingInstance),
-      occurrence,
-      dueAt,
-      moreSteps,
-      awaitedSteps,
-      moreAwaitedCalls: awaitedCalls.length + moreAwaitedCalls - awaitedSteps.length,
+      occurrence: first.occurrence,
+      dueAt: first.dueAt,
+      moreSteps: steps.length - 1 + moreSteps,
       ...(mayBeOver === undefined ? {} : { mayBeOver }),
     });
   }
@@ -118,6 +150,24 @@ export function publicWaitingSteps(
     notKnown: notKnown.sort(compareInstances).slice(0, waitingInstancesShown),
     moreNotKnown: Math.max(0, notKnown.length - waitingInstancesShown),
   };
+}
+
+type CauseOfEntry<Entry> = Entry extends unknown ? Pick<Entry, Extract<keyof Entry, "cause" | "awaitedSteps" | "moreAwaitedCalls" | "follows">> : never;
+
+function publicCause(step: WaitingStep, { awaitedCalls, moreAwaitedCalls }: WaitingStepsReading): CauseOfEntry<PublicWaitingInstance> | undefined {
+  switch (step.cause) {
+    case WaitingCause.Calls: {
+      const [call, ...calls] = awaitedCalls;
+      if (call === undefined) return undefined;
+      const [awaited, ...others] = eachStepOnce([call, ...calls]);
+      const named = others.slice(0, awaitedStepsNamed - 1).map((occurrence) => ({ occurrence }));
+      return { cause: step.cause, awaitedSteps: [{ occurrence: awaited }, ...named], moreAwaitedCalls: awaitedCalls.length + moreAwaitedCalls - 1 - named.length };
+    }
+    case WaitingCause.EarlierDates:
+      return { cause: step.cause, follows: { occurrence: step.follows } };
+    case WaitingCause.EarlierSignals:
+      return { cause: step.cause };
+  }
 }
 
 /** Decodes a snapshot's waiting steps, which the snapshot carries only when it has an instance to tell of. */
@@ -145,7 +195,7 @@ function decodeShown<Item>(value: unknown, label: string, decode: (item: unknown
   return items;
 }
 
-function eachStepOnce([first, ...rest]: WaitingStepsReading["awaitedCalls"]): [StepOccurrence, ...StepOccurrence[]] {
+function eachStepOnce([first, ...rest]: readonly [StepOccurrence, ...StepOccurrence[]]): [StepOccurrence, ...StepOccurrence[]] {
   const step = ({ processInstanceId, elementId }: StepOccurrence): string => JSON.stringify([processInstanceId, elementId]);
   const [, ...others] = new Map([first, ...rest].map((call) => [step(call), call])).values();
   return [first, ...others];
@@ -160,36 +210,58 @@ function compareWaitingInstances(left: PublicWaitingInstance, right: PublicWaiti
   return compareStrings(left.dueAt, right.dueAt) || compareInstances(left.hostingInstance, right.hostingInstance);
 }
 
-function decodeNonempty<Item>(value: unknown, label: string, decode: (item: unknown, label: string) => Item): [Item, ...Item[]] {
+function decodeArray<Item>(value: unknown, label: string, decode: (item: unknown, label: string) => Item): Item[] {
   if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
-  const [first, ...rest] = Array.from(value, (item: unknown, index) => decode(item, `${label}[${index}]`));
+  return Array.from(value, (item: unknown, index) => decode(item, `${label}[${index}]`));
+}
+
+function decodeNonempty<Item>(value: unknown, label: string, decode: (item: unknown, label: string) => Item): [Item, ...Item[]] {
+  const [first, ...rest] = decodeArray(value, label, decode);
   if (first === undefined) throw new UndecodableValueError(`${label} must not be empty`);
   return [first, ...rest];
 }
 
 function decodeWaitingStep(value: unknown, label: string): WaitingStep {
   requireObject(value, label);
-  requireExactKeys(value, label, ["dueAt", "occurrence"]);
-  return {
-    occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`),
-    dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`),
+  const cause = decodeWaitingCause(value, label);
+  const told = (keys: readonly string[]) => {
+    requireExactKeys(value, label, ["cause", "dueAt", "occurrence", ...keys]);
+    return { occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`), dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`) };
   };
+  switch (cause) {
+    case WaitingCause.EarlierDates:
+      return { ...told(["follows"]), cause, follows: decodeStepOccurrence(readOwn(value, "follows"), `${label}.follows`) };
+    case WaitingCause.Calls:
+    case WaitingCause.EarlierSignals:
+      return { ...told([]), cause };
+  }
 }
 
 function decodePublicWaitingInstance(value: unknown, label: string): PublicWaitingInstance {
   requireObject(value, label);
-  requireExactKeys(value, label, ["awaitedSteps", "dueAt", "hostingInstance", "moreAwaitedCalls", "moreSteps", "occurrence", ...nameKey(value)]);
-  const awaitedSteps = decodeNonempty(readOwn(value, "awaitedSteps"), `${label}.awaitedSteps`, decodeAwaitedStep);
-  if (awaitedSteps.length > awaitedStepsNamed) throw new UndecodableValueError(`${label}.awaitedSteps must have at most ${awaitedStepsNamed} entries`);
-  return {
-    hostingInstance: decodePublicProcessInstanceIdentity(readOwn(value, "hostingInstance"), `${label}.hostingInstance`),
-    occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`),
-    dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`),
-    moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`),
-    awaitedSteps,
-    moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`),
-    ...decodeStepName(value, label),
+  const cause = decodeWaitingCause(value, label);
+  const told = (keys: readonly string[]) => {
+    requireExactKeys(value, label, ["cause", "dueAt", "hostingInstance", "moreSteps", "occurrence", ...keys, ...nameKey(value)]);
+    return {
+      hostingInstance: decodePublicProcessInstanceIdentity(readOwn(value, "hostingInstance"), `${label}.hostingInstance`),
+      occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`),
+      dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`),
+      moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`),
+      ...decodeStepName(value, label),
+    };
   };
+  switch (cause) {
+    case WaitingCause.Calls: {
+      const common = told(["awaitedSteps", "moreAwaitedCalls"]);
+      const awaitedSteps = decodeNonempty(readOwn(value, "awaitedSteps"), `${label}.awaitedSteps`, decodeAwaitedStep);
+      if (awaitedSteps.length > awaitedStepsNamed) throw new UndecodableValueError(`${label}.awaitedSteps must have at most ${awaitedStepsNamed} entries`);
+      return { cause, ...common, awaitedSteps, moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`) };
+    }
+    case WaitingCause.EarlierDates:
+      return { cause, ...told(["follows"]), follows: decodeAwaitedStep(readOwn(value, "follows"), `${label}.follows`) };
+    case WaitingCause.EarlierSignals:
+      return { cause, ...told([]) };
+  }
 }
 
 function decodeAwaitedStep(value: unknown, label: string): PublicAwaitedStep {

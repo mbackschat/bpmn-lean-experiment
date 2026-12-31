@@ -29,9 +29,11 @@ import {
   type EngineSighting,
   type EngineOccurrenceId,
   type EngineUntakenReading,
+  EngineWaitingCause,
+  type EngineWaitingStep,
   type EngineWaitingSteps,
 } from "@bpmn-lean/engine-api";
-import { readAlone, unknownUntakenSteps, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
+import { WaitingCause, readAlone, unknownUntakenSteps, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
 import type {
   InstanceWaitingSteps,
   StepNoticeFailure,
@@ -43,6 +45,7 @@ import type {
   UnsupportedIncident,
   UntakenSteps,
   UntakenStepsReading,
+  WaitingStep,
   WaitingStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
@@ -128,12 +131,24 @@ function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenS
   }) };
 }
 
-/** The steps that are due and wait for others of their instance to finish. */
-function processWaitingSteps({ first: { occurrence, dueMs }, moreSteps, awaitedCalls: [call, ...calls], moreAwaitedCalls }: EngineWaitingSteps): WaitingStepsReading {
-  return {
-    first: { occurrence: occurrenceId(occurrence), dueAt: new Date(dueMs).toISOString() }, moreSteps,
-    awaitedCalls: [occurrenceId(call), ...calls.map(occurrenceId)], moreAwaitedCalls,
-  };
+/** The steps that are due and wait, each with why it does. */
+function processWaitingSteps({ steps: [first, ...rest], moreSteps, awaitedCalls, moreAwaitedCalls }: EngineWaitingSteps): WaitingStepsReading {
+  return { steps: [processWaitingStep(first), ...rest.map(processWaitingStep)], moreSteps, awaitedCalls: awaitedCalls.map(occurrenceId), moreAwaitedCalls };
+}
+
+function processWaitingStep(step: EngineWaitingStep): WaitingStep {
+  const told = { occurrence: occurrenceId(step.occurrence), dueAt: new Date(step.dueMs).toISOString() };
+  switch (step.cause) {
+    case EngineWaitingCause.Calls:
+      return { ...told, cause: WaitingCause.Calls };
+    case EngineWaitingCause.EarlierDates:
+      return { ...told, cause: WaitingCause.EarlierDates, follows: occurrenceId(step.follows) };
+    case EngineWaitingCause.EarlierSignals:
+      return { ...told, cause: WaitingCause.EarlierSignals };
+    default:
+      step satisfies never;
+      throw new TypeError("a cause of waiting that this platform does not know");
+  }
 }
 
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */

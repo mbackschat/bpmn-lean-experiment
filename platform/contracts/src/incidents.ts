@@ -93,8 +93,8 @@ export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStep
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
  * `heldSteps` is present exactly when an open instance has a held step.
  * `untakenSteps` is present exactly when no Worker has taken a step of an open instance, or when that is not known of one that was read.
- * `waitingSteps` is present exactly when due steps of an open instance wait for other steps of it to finish, or when that cannot be
- * told of one; no search narrows it.
+ * `waitingSteps` is present exactly when due steps of an open instance wait, or when that cannot be told of one; no search narrows
+ * it.
  * `unread` is present exactly when an open instance could not be read, so its incidents, held steps, untaken and waiting steps are
  * missing here, or has changed since.
  * `lostRecords` counts the instances whose own record the platform has lost, ended ones included; it is present exactly when

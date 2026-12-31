@@ -68,7 +68,7 @@ const expectedMigrationNames = [
   "0050_business-key-search-and-message-starts__b48fd66c3674205a8ebe3d7c85bcccc3594435cf5b678b47b4c0d9a480bc9aa2",
   "0051_definitions-processes__cbffc4f4afdb95075c864cfb95d93ba92bc9683b18c101ccada3fcee1d61a11e",
   "0052_instance-readings__4e60e88c5b698c71894977af553a288304daf3bd7d78ddd995613e71202a3ea7",
-  "0053_waiting-steps__6af08848b001e788783e425e85c1173ea4282a966627c5fedfc3554eff5058ae",
+  "0053_waiting-steps__6958985206913087f826d44b60be57e56fad06fbacf682e12b931bf8c5d9787b",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",

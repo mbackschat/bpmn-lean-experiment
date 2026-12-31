@@ -39,7 +39,7 @@ const row = {
     { handler: null, reason: "nextAttemptNotTaken", steps: 1, since, elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false },
     { handler: { protocol: "urn:p", operation: "ship" }, reason: "unanswered", steps: 1, since, elements: [{ elementId: "Ship", calledProcessId: null }], among: false },
   ] }),
-  waiting_steps_json: JSON.stringify({ first: { occurrence, dueAt: since }, moreSteps: 0, awaitedCalls: [occurrence], moreAwaitedCalls: 0 }),
+  waiting_steps_json: JSON.stringify({ steps: [{ occurrence, dueAt: since, cause: "calls" }], moreSteps: 0, awaitedCalls: [occurrence], moreAwaitedCalls: 0 }),
 };
 const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}', waiting_steps_json: null };
 

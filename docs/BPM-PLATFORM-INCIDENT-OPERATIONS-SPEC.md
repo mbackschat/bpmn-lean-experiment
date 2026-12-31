@@ -144,7 +144,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
-  /** The instances whose due steps wait for other steps of them to finish. */
+  /** The instances with due steps that wait. */
   waitingSteps?: PublicWaitingSteps;
   unread?: PublicUnreadInstances;
   lostRecords?: number;
@@ -471,13 +471,23 @@ One missing Worker can stop thousands of steps, so there is one line for each ha
 
 A place names the Process and version of the hosting instance. For a step of a Process that instance called, `calledProcessId` names that Process, since the step stands in its model and not in the hosting one.
 
-What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, the stored reading is older than this feature, or what was told or stored of these steps [cannot be read](#steps-that-wait-for-other-steps-to-finish). The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
+What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, the stored reading is older than this feature, or what was told or stored of these steps [cannot be read](#steps-that-are-due-and-wait). The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
 
 A local list asks when it is read. A shared list tells what the instance's last observation found, five minutes counted at that moment, and `untaken_steps_json` of the stored reading keeps it.
 
-### Steps that wait for other steps to finish
+### Steps that are due and wait
 
-An engine that has done nearly as much for an instance as it may without a fresh start cannot make that start while a step of the instance has not finished. What becomes due then waits, a Timer, an automatic step and the repeat of a failed step alike, and goes on once every unfinished step has finished. That is no failure and there is no operation on it: a person looks after what the instance waits for, or ends it with Cancel Process. The list therefore tells instances and not steps:
+A step that is due does not always run at once. Each waiting step has a cause, and where several hold for one step the engine names the first in this order:
+
+| `cause` | Why the step waits |
+|---|---|
+| `calls` | The engine has done nearly as much for the instance as it may without a fresh start, and cannot make that start while a step of the instance has not finished. What becomes due then waits, a Timer, an automatic step and the repeat of a failed step alike, until every unfinished step has finished. |
+| `earlierDates` | A Timer waits behind another that is due before it. `follows` names the open Timer step due first among those it waits behind. |
+| `earlierSignals` | The Signals that the instance sent earlier are delivered first. The engine tells this once the step is more than a minute late, so a step that is less late is not listed. |
+
+That is no failure and there is no operation on it. The steps go on by themselves, except where dates never end, as in a loop that repeats a date already passed, which only Cancel Process ends. A wait for earlier dates or Signals can last long, as while the engine takes no Messages and new starts. Cancel Process is committed but not confirmed while the engine does not answer the instance's Signals, so the page does not offer it for `earlierSignals`.
+
+The list tells instances and not steps, one entry for each, that of the step due first:
 
 ```ts
 type PublicWaitingSteps = DeepReadonly<{
@@ -487,13 +497,20 @@ type PublicWaitingSteps = DeepReadonly<{
     occurrence: PublicHeldStepId["occurrence"];
     stepName?: string;
     dueAt: string;
-    /** How many other steps of the instance wait. */
+    /** How many other steps of the instance wait, for whichever cause. */
     moreSteps: number;
-    /** At most three of the unfinished steps, each once. */
-    awaitedSteps: { occurrence: PublicHeldStepId["occurrence"]; stepName?: string }[];
-    /** How many runs have not finished beyond one of each step named. */
-    moreAwaitedCalls: number;
-  })[];
+  } & (
+    | {
+      cause: "calls";
+      /** At most three of the unfinished steps, each once. */
+      awaitedSteps: { occurrence: PublicHeldStepId["occurrence"]; stepName?: string }[];
+      /** How many runs have not finished beyond one of each step named. */
+      moreAwaitedCalls: number;
+    }
+    /** The step that it follows, by its ID where the file of the instance has no name for it. */
+    | { cause: "earlierDates"; follows: { occurrence: PublicHeldStepId["occurrence"]; stepName?: string } }
+    | { cause: "earlierSignals" }
+  ))[];
   moreInstances: number;
   /** The instances of which this cannot be told. */
   notKnown: PublicProcessInstanceIdentity[];
@@ -501,7 +518,9 @@ type PublicWaitingSteps = DeepReadonly<{
 }>;
 ```
 
-`waitingSteps` is present exactly when it names an instance. `instances` stands in the order of `dueAt` and `notKnown` in that of the instance IDs; each holds at most 64, and the count beside it the others. The entries do not count toward the 500, a search does not narrow them, and the page is not called empty while there is one. The page says of each instance what it waits for in words that hold for every kind of step, a Script and a step that no Worker has taken too. An instance that could not be read at all stands in `unread` instead.
+The engine's answer and the stored reading hold more than the list shows: `steps`, at most 64 waiting steps with `occurrence`, `dueAt`, `cause` and for `earlierDates` `follows`, the one due first first; `moreSteps` for those beyond; and `awaitedCalls` with `moreAwaitedCalls`, at least one call where a listed step waits for calls. The page of a Process instance shows a waiting Timer among its open waits, without its date or why it waits.
+
+`waitingSteps` is present exactly when it names an instance. `instances` stands in the order of `dueAt` and `notKnown` in that of the instance IDs; each holds at most 64, and the count beside it the others. The entries do not count toward the 500, a search does not narrow them, and the page is not called empty while there is one. The page says of each instance why its first step waits; the words for `calls` hold for every kind of step, a Script and a step that no Worker has taken too. An instance that could not be read at all stands in `unread` instead.
 
 The untaken and the waiting steps only tell of waiting, so each is read by itself. Where the engine's answer or the stored value of one of them cannot be read, the instance keeps its incidents, held steps and tasks and everything that can be done with them: its untaken steps count in `unknownInstances`, or it stands in `notKnown`, and the log of the server or of the recovery Worker says why.
 

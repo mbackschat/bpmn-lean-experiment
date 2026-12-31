@@ -111,6 +111,17 @@ export class InstanceReading {
     return (this.#options.monotonicMs ?? (() => performance.now()))();
   }
 
+  /**
+   * When an instance is read again though its mark stays: while it has an Activity out, after that pause, and otherwise from the time
+   * its engine names, never sooner than that pause and never later than the longest.
+   */
+  async #lookAgainAt({ activities, lookAgainAtMs }: Readonly<{ activities: boolean; lookAgainAtMs: number | null }>, nowEpochMs: number): Promise<number | null> {
+    if (!activities && lookAgainAtMs === null) return null;
+    const soonest = nowEpochMs + await this.#pauseForActivities();
+    // A named time that is no time must not cost the instance its reading.
+    return !activities && Number.isSafeInteger(lookAgainAtMs) ? Math.min(nowEpochMs + activityPauseMs.longest, Math.max(soonest, lookAgainAtMs!)) : soonest;
+  }
+
   async #pauseForActivities(): Promise<number> {
     const { database } = this.#options;
     if (this.#nowMs() >= this.#activityPause.countAgainAtMs) {
@@ -196,7 +207,7 @@ export class InstanceReading {
     const [cause = damage, ...furtherCauses] = [damage, ...parts.map((part) => part.cause)].filter((each) => each !== null);
     for (const { error } of furtherCauses) reportFailure(error);
     const isWhole = damage === null && parts.every((part) => part.isWhole);
-    const lookAgainAtEpochMs = answer.activities ? before.nowEpochMs + await this.#pauseForActivities() : null;
+    const lookAgainAtEpochMs = await this.#lookAgainAt(answer, before.nowEpochMs);
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";
     return {
       // One that is not whole keeps its pause with its reading. A lease would hold up what is told of the instance meanwhile.

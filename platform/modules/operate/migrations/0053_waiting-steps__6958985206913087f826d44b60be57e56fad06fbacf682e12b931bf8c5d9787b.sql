@@ -1,5 +1,5 @@
--- The due steps of an instance that wait until calls of it have ended, as canonical JSON. NULL says that none does, also for every
--- reading stored before this migration.
+-- The due steps of an instance that wait, each with why, as canonical JSON. NULL says that none does, also for every reading stored
+-- before this migration.
 ALTER TABLE bpmn_platform.operate_instance_readings
   ADD COLUMN waiting_steps_json text CHECK (length(waiting_steps_json) > 0);
 
