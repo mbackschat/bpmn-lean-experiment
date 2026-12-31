@@ -192,7 +192,7 @@ test("a Message that the engine refused says that nothing changed, why, and that
 test("an instance that went on or is full, a key without a value and a busy engine each say what is left to do", () => {
   assert.match(outcome({ kind: RejectedNoLongerWaiting, target }), /No Process changed\. Process instance <code>semantic-instance-42<\/code> went on or ended before the Message reached it.*“New command”/u);
   assert.match(outcome({ kind: RejectedInstanceFull, target }),
-    /No Process changed, and Process instance <code>semantic-instance-42<\/code> still waits for the Message\. It waits for a service too.*Once that service has answered.*“New command”.*Cancel Process/u);
+    /No Process changed, and Process instance <code>semantic-instance-42<\/code> still waits for the Message\. .*If it waits for a service too, it takes more once that service has answered.*If it waits for no service, it takes more a moment later\..*“New command”.*Cancel Process/u);
   const unreadable = outcome({ kind: RejectedKeyUnreadable, target: null });
   assert.match(unreadable, /An instance of this version waits for this Message and has no text to compare the value with/u);
   assert.match(unreadable, /Which instance it is could not be found out\./u);

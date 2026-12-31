@@ -50,8 +50,8 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
           ) : null}
           {shown.some(({ reason }) => reason === SignalFailureReason.InstanceFull) ? (
             <>
-              {" "}One that took no more while it waits for a service has nothing wrong in its Process: see that the service answers, and the instance takes later Signals again.
-              Until then it can only be ended, with Cancel Process on its page.
+              {" "}One that had taken as much as it may has nothing wrong in its Process. If it waits for a service, see that the service answers: the instance then takes later
+              Signals again, and it can be ended with Cancel Process on its page. If it waits for none, it takes later Signals again by itself.
             </>
           ) : null}
         </p>
@@ -157,7 +157,7 @@ export function signalFailureText(reason: SignalFailureReason): string {
     case SignalFailureReason.KeyNotText:
       return `After it, the instance would ${waitWithoutKey(reason)} Tell whoever maintains the process model ${keyBeforeWait}.`;
     case SignalFailureReason.InstanceFull:
-      return "The instance waits for a service that has not answered, has taken as much meanwhile as the engine lets it, and takes nothing more until then.";
+      return "The instance had taken as much as the engine lets it take at one stretch. It takes more once a service that it waits for has answered, or a moment later if it waits for none.";
     case SignalFailureReason.NoIdentity:
       return "The engine could not name the new instance: the name would be too long, or an instance has it already. The name comes from the instance that sent the Signal, so a corrected version of this Process does not help.";
     case SignalFailureReason.VersionLost:

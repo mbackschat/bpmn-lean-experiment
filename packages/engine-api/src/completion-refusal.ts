@@ -40,8 +40,8 @@ export const engineTooManyStepsCodes: readonly string[] = [capacityCode(Capacity
 export const engineTooManyTimersCode = capacityCode(CapacityBound.PendingTimers);
 
 /**
- * The instance found for a Message or a Signal took nothing, since its Workflow had taken as many inputs as the host lets one Run take
- * while it waits for a service. It takes the next one once the services it waits for have answered.
+ * The instance found for a Message or a Signal took nothing, since its Workflow had taken as many inputs as the host lets one Run
+ * take. It takes the next one once the services it waits for have answered, or, where it waits for none, once it went on by itself a moment later.
  */
 export const engineInstanceFullCode = capacityCode(CapacityBound.Updates);
 

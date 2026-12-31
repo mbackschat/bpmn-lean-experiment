@@ -139,10 +139,10 @@ test("a corrected version is advised only where a step of the Process failed, no
   assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
 });
 
-test("an instance that took nothing more while it waits for a service is no reason to correct its Process", () => {
+test("an instance that had taken as much as it may is no reason to correct its Process, whether it waits for a service or not", () => {
   const told = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), reason })) }));
   const full = told(SignalFailureReason.InstanceFull);
-  for (const text of ["waits for a service that has not answered", "nothing wrong in its Process: see that the service answers", "takes later Signals again", "Cancel Process on its page"]) assert.ok(full.includes(text), text);
+  for (const text of ["once a service that it waits for has answered, or a moment later if it waits for none", "nothing wrong in its Process. If it waits for a service, see that the service answers", "it takes later Signals again by itself", "Cancel Process on its page"]) assert.ok(full.includes(text), text);
   assert.doesNotMatch(full, /corrected|cannot change its data|The version named here/u);
   assert.match(told(SignalFailureReason.InstanceFull, SignalFailureReason.DataMissing), /only a corrected version of the Process helps.*see that the service answers/u);
   assert.doesNotMatch(told(SignalFailureReason.DataMissing), /see that the service answers/u);
