@@ -276,6 +276,40 @@ export function registerSingleRecordRepairContract(
       assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
     });
 
+    for (const wish of Object.values(TimerStartWish)) scenario(`a timer that is ${wish} and whose ${column} is damaged in its ${place} is again what it was, and a newer version takes over from it`, async (store, { clock, host, deploy, rounds, named, timers }) => {
+      const reference = { processId: "Nightly", version: 2 };
+      for (const one of [1, 2]) assert.equal(await deploy(nightly(String(one))), "deployed");
+      if (wish === TimerStartWish.Held) {
+        assert.equal((await timers.change({ reference, state: wish, revision: (await timers.get(reference))!.revision, actorId: "olga" })).kind, "changed");
+      }
+      const whole = await timers.list();
+      await store.damage({ table: "definition_timer_starts", column, processId: "Nightly", version: 2 }, place);
+      if (place !== "index" && column === "process_id") assert.deepEqual([(await timers.list()).unnamed, named()], [1, [{ kind: "timerStart", version: 2 }]]);
+      assert.deepEqual(await begin(store), { shown: shownOf("definition_timer_starts", "Nightly", { column, place }), failed: [] });
+      named();
+      await rounds();
+      assert.deepEqual([await timers.list(), named()], [whole, []]);
+      assert.equal(await deploy(nightly("3")), "deployed");
+      assert.equal((await timers.get({ processId: "Nightly", version: 3 }))?.state, wish);
+      clock.nowMs += hourMs + 1_000;
+      await host.timers.run();
+      await timers.settle("Nightly");
+      assert.equal((await timers.get({ processId: "Nightly", version: 3 }))?.lastStart !== null, wish === TimerStartWish.Active);
+    });
+
+    scenario(`a planned start whose ${column} is damaged in its ${place} is in the list again, and can be cancelled`, async (store, { host, deploy, schedules, named }) => {
+      for (const one of [1, 2]) assert.equal(await deploy(nightly(String(one), undefined, "Order"), TimerStartWish.Held), "deployed");
+      const version = { processId: "Order", version: 2 };
+      const [first] = (await schedules.occurrences(version, null, 1)).occurrences;
+      await schedules.put({ ...version, scheduleId: "evening", dueAt: first!.dueAt });
+      await store.damage({ table: "definition_schedules", column, processId: "Order", version: 2 }, place);
+      assert.deepEqual(await begin(store), { shown: shownOf("definition_schedules", "Order", { column, place }), failed: [] });
+      named();
+      assert.deepEqual((await schedules.list(version)).schedules.map(({ scheduleId, status }) => [scheduleId, status]), [["evening", "scheduled"]]);
+      assert.equal((await schedules.delete({ ...version, scheduleId: "evening" }))?.status, "cancelled");
+      assert.deepEqual([(await host.schedules.describe(definitionScheduleHostId({ ...version, scheduleId: "evening" })))?.paused, named()], [true, []]);
+    });
+
     for (const table of ["definition_processes", "definition_engine_registrations"] as const) {
       scenario(`a version of which ${table} has the ${column} damaged in its ${place} is in use as before, and the repair of a timer beside it goes on`, async (store, { at, deploy, rounds, named, listed, state, timers }) => {
         assert.equal(await deploy(nightly("one")), "deployed");

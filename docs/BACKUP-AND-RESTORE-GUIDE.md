@@ -186,7 +186,24 @@ FROM bpmn_platform.definition_versions AS damaged
 LEFT JOIN bpmn_platform.definition_processes AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
   AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version)
 WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version);
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+UNION ALL
+SELECT 'definition_timer_starts', encode(damaged.process_id, 'hex'), damaged.version,
+  convert_from(kept.process_id, 'UTF8'), kept.version, encode(kept.source_id, 'escape')
+FROM bpmn_platform.definition_timer_starts AS damaged
+LEFT JOIN bpmn_platform.definition_versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
+  AND kept.start_capabilities_json LIKE '%"timerStarts":[{%"' || damaged.start_event_id || '"%'
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_timer_starts AS known WHERE known.process_id = kept.process_id AND known.version = kept.version)
+WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+UNION ALL
+SELECT 'definition_schedules', encode(damaged.process_id, 'hex'), damaged.version,
+  convert_from(kept.process_id, 'UTF8'), kept.version, encode(damaged.source_id, 'escape')
+FROM bpmn_platform.definition_schedules AS damaged
+LEFT JOIN bpmn_platform.definition_versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
+  AND kept.source_sha256 = damaged.source_sha256
+WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version);
 ```
 
 Write `process` and `number` back into the table that it names, with `stored` and `version` of the same line behind `WHERE`:
