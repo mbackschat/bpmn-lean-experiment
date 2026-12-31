@@ -3,8 +3,8 @@ import Lean
 /-!
 Guard 6's axiom check of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
 read from the built environment because only the elaborated proof terms show what a theorem depends on: no theorem
-declared in a `Kernel.Laws.*` or `Kernel.Proofs.*` module, or in `Kernel.State.Map`, whose `@[csimp]` theorems decide what
-compiled code runs, depends on an axiom outside `propext`, `Quot.sound` and `Classical.choice`.
+declared in a `Kernel.Laws.*` or `Kernel.Proofs.*` module, or in `Kernel.State.Map` or `Kernel.IL.Codec.Value`, whose
+`@[csimp]` theorems decide what compiled code runs, depends on an axiom outside `propext`, `Quot.sound` and `Classical.choice`.
 
 - `sorry` adds `sorryAx`, a project `axiom` adds itself, and `native_decide` adds one fresh axiom per use,
   `<theorem>._native.native_decide.ax_<n>`, that asserts the compiler's and the interpreter's verdict
@@ -39,7 +39,7 @@ namespace KernelAxioms
 def allowed : List Name := [`propext, `Quot.sound, `Classical.choice]
 
 /-- The module families whose theorems are read; each must yield one, so a renamed family cannot empty the scan. -/
-def families : List Name := [`Kernel.Laws, `Kernel.Proofs, `Kernel.State.Map]
+def families : List Name := [`Kernel.Laws, `Kernel.Proofs, `Kernel.State.Map, `Kernel.IL.Codec.Value]
 
 structure Config where
   /-- The module a declaration belongs to; the fixture maps by namespace, a real scan by the module table. -/
@@ -98,6 +98,10 @@ namespace State.Map
 theorem sharedPlain : 2 + 2 = 4 := rfl
 theorem sharedSorry : 1 = 2 := sorry
 end State.Map
+namespace IL.Codec.Value
+theorem wrappedPlain : 2 + 2 = 4 := rfl
+theorem wrappedSorry : 1 = 2 := sorry
+end IL.Codec.Value
 namespace Step
 theorem outsideSorry : 1 = 2 := sorry
 end Step
@@ -107,11 +111,12 @@ end Kernel
 /-- Which fixture namespace is a module: the one that holds the declaration. -/
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let declaration := privateToUserName declaration
-  [`Kernel.Laws.Seed, `Kernel.Proofs.Seed, `Kernel.State.Map, `Kernel.Step].find? (·.isPrefixOf declaration)
+  [`Kernel.Laws.Seed, `Kernel.Proofs.Seed, `Kernel.State.Map, `Kernel.IL.Codec.Value, `Kernel.Step].find? (·.isPrefixOf declaration)
 
 /-- The seeded violations, each as the scan reports it (`Lean.reduceBool` carries `Lean.trustCompiler` beside
 `Lean.ofReduceBool`); Lean names the axiom `native_decide` adds, so only its prefix is fixed. -/
 def expected : List String := [
+  "AX Kernel.IL.Codec.Value Kernel.IL.Codec.Value.wrappedSorry: depends on the axiom sorryAx",
   "AX Kernel.Laws.Seed Kernel.Laws.Seed.hiddenSorry: depends on the axiom sorryAx",
   "AX Kernel.Laws.Seed Kernel.Laws.Seed.usesNative: depends on the axiom " ++
     "Kernel.Laws.Seed.usesNative._native.native_decide.",
