@@ -54,7 +54,7 @@ if (baseUrl === undefined) {
     assert.deepEqual([read.value.tasks[0]?.task, read.value.tasks[0]?.claim.claim?.actorId, read.value.tasks[0]?.structuredTask?.taskDefinition.worklistPriority], [task, "demo-user", 90]);
 
     const listedBy = async (groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
-      shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }), registrations: repository, hasUnrecordedInstances: async () => false,
+      shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
       actors: new FakeActorResolver({ id: "demo-user", groups }), authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     }).listTasks()).value;
     const reviewer = await listedBy(["reviewers"]);
@@ -80,7 +80,7 @@ if (baseUrl === undefined) {
     const read = new Map(tasks.map((item) => [item.task.id.activation, item]));
     assert.deepEqual([read.get(1)?.task.calledProcess, read.get(1)?.structuredTask?.catalogIdentity], [known.calledProcess, uploaded]);
     assert.deepEqual([read.get(2)?.task.calledProcess, read.get(2)?.structuredTask], [lost.calledProcess, null]);
-    const found = await new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }).find(known.id);
+    const found = await new PostgresqlWorkTaskLookup(runtime).find(known.id);
     assert.deepEqual(found?.structuredTask?.catalogIdentity, uploaded);
   });
 

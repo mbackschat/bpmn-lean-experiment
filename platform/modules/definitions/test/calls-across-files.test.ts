@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { DiagnosedFailure, FailureDiagnosis, calledDefinitionPath, decodeCalledDefinitionResponse, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DeploymentNotice, PublicCalledProcess, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
-import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, versionReplacedCode } from "@bpmn-lean/platform-definitions";
+import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, readCalledDefinitionToKeep, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
 import { callingFile as file, type CallingProcess as Process } from "./support/calling-files.ts";
 import { decisionPlatform, profile, standardReading } from "./support/decision-file-platform.ts";
@@ -673,4 +673,24 @@ test("a called file that was lost and sent again as a new version still gives a 
   assert.equal(await readCalledDefinition(restored.definitions, hosting, called), null);
   const stored = await restored.definitions.allocateNext(lost, null, [], 2);
   assert.deepEqual([stored.version, (await readCalledDefinition(restored.definitions, hosting, called))?.version], [3, 3]);
+});
+
+test("whoever keeps the file of a called task waits for what the engine told of the calling version, and for nothing else", async () => {
+  const { definitions } = await chain();
+  const order = (await definitions.get({ processId: "Order", version: 1 }))!;
+  const check = (await definitions.get({ processId: "Check", version: 1 }))!;
+  const called = { processId: "Check", version: 1, sourceSha256: check.source.sha256 };
+  assert.equal((await readCalledDefinitionToKeep(definitions, order, called))?.processId, "Check");
+  const pending = await definitions.allocateNext(order, null, []);
+  await assert.rejects(readCalledDefinitionToKeep(definitions, pending, called), /not stored yet/u);
+  // The answer is stored right after the first look for it.
+  const listPending = definitions.listPendingEngineRegistrations.bind(definitions);
+  definitions.listPendingEngineRegistrations = async (processId) => {
+    await definitions.recordEngineRegistration(pending, { state: "registered" }, await definitions.registeredProcesses(order));
+    return await listPending(processId);
+  };
+  assert.equal((await readCalledDefinitionToKeep(definitions, pending, called))?.processId, "Check");
+  for (const hosting of [order, { processId: "Order", version: 9 }]) {
+    assert.equal(await readCalledDefinitionToKeep(definitions, hosting, { ...called, sourceSha256: "f".repeat(64) }), null, "nobody will ever store it");
+  }
 });

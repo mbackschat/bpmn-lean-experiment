@@ -44,8 +44,8 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
   const refuse = async () => assert.fail("a list asks for no single task");
   const service = new PostgresqlWorkSnapshotService({
     shownTasks, reader: { read: async () => ({ value: { tasks, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
-    lookup: { find: refuse, isKnownAbsent: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
-    hasUnrecordedInstances: async () => false, actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
+    lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
+    callersOf: () => [], actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
     authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
   const answer = async (find: string) => {

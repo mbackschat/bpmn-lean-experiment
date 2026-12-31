@@ -11,9 +11,13 @@ import type { InstanceReadingsStore } from "./support/instance-readings-contract
 
 const migrations = new URL("../migrations/", import.meta.url);
 const migration = (await readdir(migrations)).find((name) => name.startsWith("0052_"))!;
+const inSqlite = (text: string) => text
+  .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
+  .replaceAll("strpos(", "instr(")
+  .replace(/unnest\([^)]*\)/u, "temp.given");
 const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
   // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
-  .map((statement) => statement.replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
+  .map((statement) => inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
 
 for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
@@ -22,6 +26,7 @@ for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
 /** SQLite runs the migration's own tables and view and the module's own statements. It has no arrays, so their values go through a table. */
 function sqliteStore(): InstanceReadingsStore {
   const database = new DatabaseSync(":memory:");
+  database.function("now_ms", () => Date.now());
   database.exec(`
     ATTACH ':memory:' AS bpmn_platform;
     CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT);
@@ -31,7 +36,6 @@ function sqliteStore(): InstanceReadingsStore {
     CREATE TABLE bpmn_platform.instance_action_heads (work_action_head INTEGER, operate_action_head INTEGER);
     INSERT INTO bpmn_platform.instance_action_heads VALUES (0, 0);
     CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB);
-    CREATE TEMP TABLE given (process_instance_id BLOB, mark TEXT, listed_at_epoch_ms INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
   `);
   const session = {
@@ -42,9 +46,9 @@ function sqliteStore(): InstanceReadingsStore {
         if (Array.isArray(value)) arrays.push(value);
         else parameters[`$${String(index + 1)}`] = value as SQLInputValue;
       }
-      database.exec("DELETE FROM temp.given");
-      for (const index of (arrays[0] ?? []).keys()) database.prepare("INSERT INTO temp.given VALUES (?, ?, ?)").run(...arrays.map((column) => column[index]!));
-      const statement = database.prepare(text.replace(/unnest\([^)]*\)/u, "temp.given"));
+      if (arrays.length > 0) database.exec(`DROP TABLE IF EXISTS temp.given; CREATE TEMP TABLE given (${arrays.map((_, index) => `c${String(index)}`).toString()})`);
+      for (const index of (arrays[0] ?? []).keys()) database.prepare(`INSERT INTO temp.given VALUES (${arrays.map(() => "?").toString()})`).run(...arrays.map((column) => column[index]!));
+      const statement = database.prepare(inSqlite(text));
       for (const [name, value] of Object.entries(parameters)) if (typeof value === "boolean") parameters[name] = Number(value);
       if (text.trimStart().startsWith("SELECT")) return { rows: statement.all(parameters), rowCount: null };
       return { rows: [], rowCount: Number(statement.run(parameters).changes) };

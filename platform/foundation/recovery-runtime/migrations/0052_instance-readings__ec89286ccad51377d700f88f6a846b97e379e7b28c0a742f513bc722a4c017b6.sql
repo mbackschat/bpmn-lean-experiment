@@ -4,6 +4,12 @@ CREATE TABLE bpmn_platform.instance_look (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   began_at_epoch_ms bigint NOT NULL CHECK (began_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   rests_until_epoch_ms bigint NOT NULL CHECK (rests_until_epoch_ms BETWEEN began_at_epoch_ms AND 9007199254740991),
+  -- What the list is known to show: every step until this time, as it shows a later one. NULL while nothing shows how far it goes.
+  shown_through_epoch_ms bigint CHECK (shown_through_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- Since when the list lacks a step that the engine told of, NULL while nothing shows that it does. No instance counts as unchanged since.
+  unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- When Temporal was last found put back to an older state. What was read before may be of steps that are gone.
+  put_back_at_epoch_ms bigint CHECK (put_back_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- How many readings of ended instances the looks have deleted. Whoever holds a copy of the readings sees by it that some are gone.
   deleted_readings bigint NOT NULL DEFAULT 0 CHECK (deleted_readings BETWEEN 0 AND 9007199254740991)
 );
@@ -26,10 +32,14 @@ CREATE TABLE bpmn_platform.instance_readings (
   incomplete boolean NOT NULL DEFAULT false,
   -- How many attempts in a row settled nothing, as their Worker ended in them or the database refused what they wrote.
   unsettled_attempts integer NOT NULL DEFAULT 0 CHECK (unsettled_attempts >= 0),
-  -- The mark the engine told with the reading, NULL where it told none.
+  -- The mark the engine told with the reading, NULL where it told none, and 'missing' of an instance that runs no more.
   read_mark text CHECK (length(read_mark) > 0),
+  -- When it was read with another mark last: the step of read_mark came later. NULL where that is not known.
+  changed_after_epoch_ms bigint CHECK (changed_after_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- When a reading first told a mark that the list lacks, NULL while it lacks none.
+  unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- What the last look that told something new found: the mark in the list, 'none' where the list showed the instance without one,
-  -- 'missing' where a whole look did not find it; NULL before the first.
+  -- 'several' where it showed two at once, 'missing' where a whole look did not find it; NULL before the first.
   listed_mark text CHECK (length(listed_mark) > 0),
   -- The listed_mark that the reading found: the list told nothing new for as long as both are the same.
   answered_mark text CHECK (length(answered_mark) > 0),
@@ -57,8 +67,9 @@ CREATE VIEW bpmn_platform.open_instances (process_instance_id) AS
   UNION
   SELECT process_instance_id FROM bpmn_platform.work_processes WHERE observation IN ('active', 'indeterminate');
 
--- Up to when each stored reading is known to be what the engine had. One that the list shows as unchanged was so at the last look, but
--- while the engine answers nobody, nothing is known of later than the silence.
+-- Up to when each stored reading is known to be what the engine had. One that the list shows as unchanged was so at the last look, or
+-- until the first step that the list is known to lack. While the engine answers nobody, nothing is known of later than the silence.
+-- A reading of a time to come is from before the clock was put back, so there is no telling its age: it counts as none.
 CREATE VIEW bpmn_platform.fresh_readings (process_instance_id, fresh_at_epoch_ms) AS
   SELECT reading.process_instance_id,
     CASE WHEN silence.since_epoch_ms < reading.fresh_at_epoch_ms THEN silence.since_epoch_ms ELSE reading.fresh_at_epoch_ms END
@@ -66,12 +77,16 @@ CREATE VIEW bpmn_platform.fresh_readings (process_instance_id, fresh_at_epoch_ms
     SELECT stored.process_instance_id,
       CASE
         WHEN stored.behind_since_epoch_ms IS NOT NULL THEN stored.behind_since_epoch_ms
-        WHEN look.began_at_epoch_ms > stored.read_at_epoch_ms THEN look.began_at_epoch_ms
+        WHEN look.shows_until_epoch_ms > stored.read_at_epoch_ms THEN look.shows_until_epoch_ms
         ELSE stored.read_at_epoch_ms
       END AS fresh_at_epoch_ms
     FROM bpmn_platform.instance_readings AS stored
-    LEFT JOIN bpmn_platform.instance_look AS look ON look.singleton
-    WHERE stored.read_at_epoch_ms IS NOT NULL
+    LEFT JOIN (
+      SELECT CASE WHEN unshown_since_epoch_ms < began_at_epoch_ms THEN unshown_since_epoch_ms ELSE began_at_epoch_ms END AS shows_until_epoch_ms
+      FROM bpmn_platform.instance_look
+      WHERE began_at_epoch_ms <= floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint
+    ) AS look ON true
+    WHERE stored.read_at_epoch_ms <= floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint + 1000
   ) AS reading
   LEFT JOIN bpmn_platform.engine_silence AS silence ON silence.singleton;
 

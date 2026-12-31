@@ -11,6 +11,7 @@ import type {
 import {
   IncidentActionAuditOutboxService,
   IncidentMutationService,
+  IncidentEntryNotFoundError,
   IncidentSnapshotUnavailableError,
   PostgresqlIncidentLookup,
   SqliteIncidentActionRepository,
@@ -84,12 +85,11 @@ test("prepares one exact shared incident action without fleet observation", asyn
           lookups += 1;
           return stored(registrations.get(owningId)!, current, interaction);
         },
-        isKnownAbsent: async () => assert.fail("a stored incident is not absent"),
       },
       repository,
       gateway,
       maxAgeMs: 1_000,
-      hasUnrecordedInstances: async () => false,
+      callersOf: () => assert.fail("a stored incident tells its instance"),
     });
     const mutations = mutationService(aggregation, actions, gateway);
 
@@ -123,23 +123,22 @@ type Setup = Readonly<{
   old?: boolean;
   closed?: boolean;
   registered?: boolean;
-  knownAbsent?: boolean;
-  unrecorded?: boolean;
+  /** The instances through which `called` was called. */
+  callers?: readonly string[];
   engine?: unknown;
 }>;
 
-function finding({ incident: entry, old = false, closed = false, registered = true, knownAbsent = false, unrecorded = false, engine }: Setup) {
+function finding({ incident: entry, old = false, closed = false, registered = true, callers = [], engine }: Setup) {
   const asked: string[] = [];
   const hosting = { ...registration(1, "host", "locator"), observation: closed ? "closed" : "active" } as const;
   const aggregation = new PostgresqlIncidentMutationAggregation({
     lookup: {
       find: async (interaction) => entry === undefined ? null : { ...stored(hosting, entry, interaction), ...(old ? { observedAtEpochMs: null } : {}) },
-      isKnownAbsent: async () => knownAbsent,
     },
     repository: { getRegistration: async (id) => registered && id === "host" ? hosting : null },
     gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return engine; } },
     maxAgeMs: 1_000,
-    hasUnrecordedInstances: async () => unrecorded,
+    callersOf: (id) => id === "called" ? callers : [],
   });
   return { aggregation, asked };
 }
@@ -183,13 +182,19 @@ test("an action the stored incident did not offer, and an entry that is not stor
   assert.equal(await finding({ engine: { status: "closed" } }).aggregation.publishedSubject(retry), null);
 });
 
-test("an entry of an instance nobody has registered is gone only when every open instance was read in time", async () => {
-  const [retry] = incident("called").availableInteractions;
+test("an entry of a called instance that is not stored is asked of the one that hosts it, and nothing but its answer says that it is gone", async () => {
+  const entry = incident("called");
+  const [retry] = entry.availableInteractions;
+  const callers = ["between", "host"];
+  const { aggregation, asked } = finding({ callers, engine: observed(entry) });
+  assert.equal((await aggregation.publishedSubject(retry))?.registration.instance.processInstanceId, "host");
+  assert.deepEqual((await aggregation.findIncident(retry.incidentId))?.value.incident, entry.incident);
+  assert.deepEqual(asked, ["host", "host"]);
   const release = { kind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: retry.incidentId.effectId } } as const;
   for (const interaction of [retry, release]) {
-    assert.equal(await finding({ knownAbsent: true }).aggregation.publishedSubject(interaction), null);
-    for (const setup of [{ knownAbsent: false }, { knownAbsent: true, unrecorded: true }]) {
-      await assert.rejects(finding(setup).aggregation.publishedSubject(interaction), IncidentSnapshotUnavailableError);
+    assert.equal(await finding({ callers, engine: observed() }).aggregation.publishedSubject(interaction), null);
+    for (const setup of [{}, { callers, registered: false }]) {
+      await assert.rejects(finding(setup).aggregation.publishedSubject(interaction), IncidentEntryNotFoundError, "nobody tells whom to ask");
     }
   }
 });
@@ -219,9 +224,6 @@ test("one stored entry is decoded alone, and damage in its row is told with its 
   const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
   const holds = { ...row, incident_process_instance_id: null, incident_element_id: null, incident_activation: null, incident_generation: null, incident_json: null };
   assert.deepEqual((await lookup([{ ...holds, held_steps_json: JSON.stringify([held]) }]).find(release))?.subject, { interaction: release });
-  for (const [rows, known] of [[[{ known_absent: true }], true], [[{ known_absent: false }], false], [[], false]] as const) {
-    assert.equal(await lookup(rows).isKnownAbsent(release), known);
-  }
 });
 
 /** What the lookup tells of `entry` for `interaction`, read at the instant 5. */

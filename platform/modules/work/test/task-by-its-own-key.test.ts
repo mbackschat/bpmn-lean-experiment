@@ -36,14 +36,14 @@ const storedItem = (hosting: string, task: Task, observation: Observation = "act
 type Setup = Readonly<{
   stored?: SystemWorkTask;
   registered?: ReturnType<typeof registration>;
-  knownAbsent?: boolean;
-  unrecorded?: boolean;
+  /** The instances through which `called` was called. */
+  callers?: readonly string[];
   /** What the engine has; a status instead of a task is its answer to every question. */
   engine?: Task | "notFound" | "closed" | "unknown" | "unavailable";
 }>;
 
 /** There is no list at all: whoever reads it here fails. */
-function tasks({ stored, registered, knownAbsent = false, unrecorded = false, engine = "notFound" }: Setup) {
+function tasks({ stored, registered, callers = [], engine = "notFound" }: Setup) {
   const asked: { hosting: string; names: readonly string[] }[] = [];
   const gateway: ExactCurrentWorkTaskGateway = {
     readWorkDetail: async ({ hostingProcessInstanceId, inputVariableNames }) => {
@@ -64,12 +64,12 @@ function tasks({ stored, registered, knownAbsent = false, unrecorded = false, en
       ...policies,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       reader: { read: async () => { throw new WorkSnapshotUnavailableError(); } },
-      lookup: { find: async () => stored ?? null, isKnownAbsent: async () => knownAbsent },
+      lookup: { find: async () => stored ?? null },
       registrations: {
         getProcessRegistration: async (id) => registered?.instance.processInstanceId === id ? registered : null,
         getClaim: async () => ({ claimGeneration: 3, claim: null }),
       },
-      hasUnrecordedInstances: async () => unrecorded,
+      callersOf: (id) => id === "called" ? callers : [],
     }),
   });
   return { exact, details: new WorkTaskDetailService({ work: exact, gateway: gateway as ConstructorParameters<typeof WorkTaskDetailService>[0]["gateway"] }), asked };
@@ -114,13 +114,21 @@ test("a task of a registered instance that is not stored is asked of the engine,
   assert.deepEqual(over.asked, []);
 });
 
-test("a task of an instance nobody has registered is gone only when every open instance was read in time", async () => {
-  const { id } = taskOf("called");
-  assert.equal(await tasks({ knownAbsent: true }).exact.findVisibleTask(id), null);
-  for (const setup of [{ knownAbsent: false }, { knownAbsent: true, unrecorded: true }]) {
-    const { exact, asked } = tasks(setup);
-    await assert.rejects(exact.findVisibleTask(id), WorkTaskNotFoundError);
-    assert.deepEqual(asked, []);
+test("a task of a called instance that is not stored is asked of the one that hosts it, and nothing but its answer says that it is gone", async () => {
+  const task = taskOf("called");
+  const registered = registration("host");
+  const callers = ["between", "host"];
+  const { exact, asked } = tasks({ registered, callers, engine: task });
+  assert.equal((await exact.findVisibleTask(task.id))?.registration.instance.processInstanceId, "host");
+  assert.deepEqual(asked, [{ hosting: "host", names: [] }]);
+  for (const engine of ["notFound", "closed"] as const) assert.equal(await tasks({ registered, callers, engine }).exact.findVisibleTask(task.id), null);
+  await assert.rejects(tasks({ registered, callers, engine: "unavailable" }).exact.findVisibleTask(task.id), WorkTaskNotKnownError);
+  assert.equal(await tasks({ registered: registration("host", "closed"), callers }).exact.findVisibleTask(task.id), null);
+
+  for (const setup of [{}, { callers }]) {
+    const unregistered = tasks(setup);
+    await assert.rejects(unregistered.exact.findVisibleTask(task.id), WorkTaskNotFoundError, "nobody tells whom to ask");
+    assert.deepEqual(unregistered.asked, []);
   }
 });
 
@@ -133,14 +141,11 @@ test("one stored task is decoded alone, and damage in its row is told with its c
     task_process_instance_id: bytes("called"), element_id: bytes("Review"), activation: "1",
     task_json: JSON.stringify(task), structured_task_json: null, worklist_priority: null, claim_generation: "2", actor_id: bytes("ann"),
   };
-  const lookup = (rows: readonly object[]) => new PostgresqlWorkTaskLookup({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1 });
+  const lookup = (rows: readonly object[]) => new PostgresqlWorkTaskLookup({ query: async () => ({ rows }) } as never);
   assert.deepEqual(await lookup([row]).find(task.id),
     { ...storedItem("caller", task), claim: { claimGeneration: 2, claim: { actorId: "ann", generation: 2 } } });
   assert.equal(await lookup([]).find(task.id), null);
   for (const damaged of [[row, row], [{ ...row, activation: "2" }], [{ ...row, task_json: "{}" }], [{ ...row, public_instance_json: null }]]) {
     await assert.rejects(lookup(damaged).find(task.id), (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause !== undefined);
-  }
-  for (const [rows, known] of [[[{ known_absent: true }], true], [[{ known_absent: false }], false], [[], false]] as const) {
-    assert.equal(await lookup(rows).isKnownAbsent(task.id), known);
   }
 });

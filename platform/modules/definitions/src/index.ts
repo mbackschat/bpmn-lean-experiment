@@ -296,4 +296,4 @@ export { DefinitionTimerStartHttpRoutes } from "./definition-timer-start-http-ro
 export { SqliteDefinitionTimerStartRepository } from "./sqlite-definition-timer-start-repository.js";
 export { PostgresqlDefinitionTimerStartRepository } from "./postgresql-definition-timer-start-repository.js";
 export { PostgresqlTimerStartRecoveryStep } from "./postgresql-timer-start-recovery-step.js";
-export { readCalledDefinition } from "./definition-calls.js";
+export { readCalledDefinition, readCalledDefinitionToKeep } from "./definition-calls.js";

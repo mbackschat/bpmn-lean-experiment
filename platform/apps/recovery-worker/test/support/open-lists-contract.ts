@@ -29,6 +29,34 @@ async function bothSeen(lists: readonly OpenList[], told: readonly string[], unr
 const observations = async (p: OpenLists, id: string) =>
   [(await p.operate.getRegistration(id))?.observation, (await p.work.getProcessRegistration(id))?.observation];
 
+/** Somebody acts and the instance `becomes` another one, which the engine tells and Temporal's list does not show. */
+async function standingStill(runtime: PostgresqlRuntime, becomes: "reviewed" | "closed"): Promise<void> {
+  const p = openLists(runtime);
+  const lists = p.lists();
+  await p.start("changes", "rests");
+  await p.turn();
+  await p.look();
+  assert.deepEqual(await p.turn(), []);
+  p.engine.isBehind = true;
+  p.engine.states.set("changes", becomes);
+  p.engine.step("changes");
+  await completeReview(runtime, "changes", "committed");
+  assert.deepEqual(await p.turn(), ["changes"]);
+  for (let looks = 0; looks < 3; looks += 1) {
+    await p.pass(maxAgeMs / 2);
+    await p.look();
+  }
+  for (const list of lists) {
+    const { aged } = await list.read();
+    assert.equal(aged?.processInstances, becomes === "closed" ? 1 : 2, list.name);
+    assert.ok(Date.now() - aged!.oldestEpochMs >= maxAgeMs * 1.4, `${list.name}: since the step that is not shown`);
+  }
+  assert.ok(await p.longestUnread() !== null, "one instance after the other is asked then");
+  p.engine.isBehind = false;
+  await p.look();
+  for (const list of lists) assert.equal((await list.read()).aged, undefined, `${list.name}: Temporal's list caught up`);
+}
+
 export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
   "nothing is told before the first look, and from then on each open instance is told as not read yet until its own reading is through": async (runtime) => {
     const p = openLists(runtime);
@@ -103,13 +131,16 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     for (const list of lists) assert.equal((await list.read()).aged, undefined, "one whole look tells of all of them");
   },
 
-  "an instance whose stored file cannot be read keeps its task and its incident, and costs no other anything": async (runtime) => {
+  "a form that cannot be read keeps no task out of the list, and its instance is read again until it can": async (runtime) => {
     const p = openLists(runtime);
     p.engine.hasForms = false;
     await p.start("a", "b");
     await p.turn();
+    await p.look();
     await bothSeen(p.lists(), ["a", "b"], {});
     assert.equal((await p.taskLookup.find(reviewOf("a").taskId))?.structuredTask, null);
+    p.engine.hasForms = true;
+    assert.deepEqual([await p.turn(), await p.turn()], [["a", "b"], []]);
   },
 
   "an answer that one part cannot use costs this part of this instance alone, which stays due until it can be used": async (runtime) => {
@@ -308,6 +339,73 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     for (const list of lists) assert.equal((await list.read()).aged, undefined, "one answer is enough, since the list told that nothing changed");
   },
 
+  "a task that opens while Temporal's list stands still makes no list look fresh": async (runtime) => { await standingStill(runtime, "reviewed"); },
+
+  "an end while Temporal's list stands still makes no list look fresh": async (runtime) => { await standingStill(runtime, "closed"); },
+
+  "one instance that Temporal's list has lost for good ages the others only until the list shows a later step of another one": async (runtime) => {
+    const p = openLists(runtime);
+    const lists = p.lists();
+    await p.start("lost", "other");
+    await p.turn();
+    await p.look();
+    p.engine.lostToList.add("lost");
+    p.engine.step("lost");
+    await operateOn(runtime, retryOf("lost"), "committed");
+    assert.deepEqual(await p.turn(), ["lost"]);
+    const agedNow = async () => await Promise.all(lists.map(async (list) => (await list.read()).aged?.processInstances ?? 0));
+    for (let looks = 0; looks < 3; looks += 1) {
+      await p.pass(maxAgeMs / 2);
+      await p.look();
+    }
+    assert.deepEqual(await agedNow(), [2, 2], "nobody can tell a list that lost one instance from one that is late");
+    // The net reads the other one, which changes only after that.
+    await p.store(await p.prepare(Buffer.from("other")));
+    await p.pass(maxAgeMs / 2);
+    p.engine.step("other");
+    await p.look();
+    await p.turn();
+    await p.look();
+    assert.deepEqual(await agedNow(), [0, 0], "both were just read");
+    for (let looks = 0; looks < 3; looks += 1) {
+      await p.pass(maxAgeMs / 2);
+      await p.look();
+    }
+    assert.deepEqual(await agedNow(), [1, 1], "the lost one is as old as its own reading, and the other one as fresh as the look");
+  },
+
+  "after the clock of the database was put back, newer answers are stored all the same, and a reading of a time to come is never told as fresh": async (runtime) => {
+    const p = openLists(runtime);
+    const lists = p.lists();
+    await p.start("a", "b");
+    await p.turn();
+    await p.look();
+    await p.pass(-60 * minute);
+    for (const list of lists) assert.deepEqual((await seen(list)).unread, { notReadYet: 2 }, "nobody knows how old they are");
+    p.engine.states.set("a", "closed");
+    assert.deepEqual(await p.turn(), ["a", "b"]);
+    await bothSeen(lists, ["b"], {});
+    await p.look();
+    for (const list of lists) assert.equal((await list.read()).aged, undefined);
+    assert.deepEqual(await p.turn(), []);
+  },
+
+  "what an Activity does shows only when its instance is read, so the list of incidents tells the age of that reading": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents, work] = p.lists();
+    p.engine.activities = true;
+    await p.start("calls");
+    await p.turn();
+    await p.pass(maxAgeMs + 1_000);
+    await p.look();
+    assert.deepEqual([(await incidents.read()).aged?.processInstances, (await work.read()).aged], [1, undefined]);
+    assert.deepEqual(await p.turn(), ["calls"]);
+    await p.pass(19_000);
+    assert.deepEqual(await p.turn(), []);
+    await p.pass(2_000);
+    assert.deepEqual([await p.turn(), (await incidents.read()).aged], [["calls"], undefined], "soon enough for lists that may be 30 seconds old");
+  },
+
   "an instance without an answer is told as such since its first question, and one that was read before keeps what was read": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();
@@ -349,7 +447,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await observations(p, "unknown"), ["closed", "closed"]);
   },
 
-  "an entry is found by its key alone however old its reading is, and called gone only where every open instance was read since": async (runtime) => {
+  "an entry is found by its key alone however old its reading is": async (runtime) => {
     const p = openLists(runtime);
     await p.start("held-1");
     await p.turn();
@@ -357,11 +455,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     const [present] = [reviewOf("held-1").taskId];
     const retry = (id: string) => ({ kind: "retryIncident", incidentId: failedEffect(id).incident.id }) as const;
     const release = (id: string) => ({ kind: "releaseHeldStep", heldStepId: heldStep(id).id }) as const;
-    const gone = async () => [await p.taskLookup.isKnownAbsent(absent), await p.incidentLookup.isKnownAbsent(retry("called")), await p.incidentLookup.isKnownAbsent(release("called"))];
-    assert.deepEqual(await gone(), [false, false, false], "nobody looked at the list yet");
     await p.look();
-    assert.deepEqual(await gone(), [true, true, true]);
-    assert.deepEqual([await p.taskLookup.isKnownAbsent(present), await p.incidentLookup.isKnownAbsent(retry("held-1")), await p.incidentLookup.isKnownAbsent(release("held-1"))], [false, false, false]);
     const found = async () => [
       (await p.taskLookup.find(present))?.registration.instance.processInstanceId,
       ...[await p.incidentLookup.find(retry("held-1")), await p.incidentLookup.find(release("held-1"))].flatMap((entry) => [entry?.registration.instance.processInstanceId, entry?.observedAtEpochMs != null]),
@@ -371,22 +465,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.equal(await p.incidentLookup.find(retry("called")), null);
 
     await p.pass(maxAgeMs + 1_000);
-    assert.deepEqual([await gone(), await found()], [[false, false, false], ["held-1", "held-1", false, "held-1", false]], "too long ago");
-    await p.look();
-    assert.deepEqual(await gone(), [true, true, true]);
-    await p.start("new");
-    assert.deepEqual(await gone(), [false, false, false], "one that was not read may have it");
-    p.engine.states.set("new", "unreadable");
-    await p.turn();
-    assert.deepEqual(await gone(), [false, false, false], "so may one that cannot be read");
-    p.engine.states.set("new", "running");
-    await p.turn();
-    assert.deepEqual(await gone(), [true, true, true]);
-    await completeReview(runtime, "new", "committed");
-    assert.deepEqual([await gone(), await p.taskLookup.find(reviewOf("new").taskId)], [[false, false, false], null], "and one that somebody did something with");
-    await p.turn();
-    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = $1", values: [Buffer.from("new")] });
-    assert.deepEqual(await gone(), [false, true, true], "and one whose registration is lost");
+    assert.deepEqual(await found(), ["held-1", "held-1", false, "held-1", false], "too long ago to be shown without asking");
   },
 
   "a lost registration takes the list from nobody, which counts it, and the instance is not asked for the missing half": async (runtime) => {

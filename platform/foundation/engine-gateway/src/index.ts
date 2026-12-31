@@ -241,7 +241,7 @@ export const definitionMessageNameTakenCode = "deployment.messageStartName";
 /** The code of a registration in whose reading of the called processes another file was deployed each time. */
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
-export { engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
+export { engineCallersOf as instanceCallersOf, engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
 
 export { needsOperator as notTakenNeedsOperator } from "./diagnosed-population.js";
 

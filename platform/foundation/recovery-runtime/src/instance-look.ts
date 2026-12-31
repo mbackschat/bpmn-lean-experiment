@@ -1,9 +1,12 @@
 import type { RecoveryCause } from "./recovery-contracts.js";
 
+/** Stands for the mark of an instance that one look found with two different ones, as of two Runs. Nobody can tell which is the newer. */
+export const severalMarks = "several";
+
 /** One instance as the engine's list showed it: its mark, `null` where the list shows none, and when that page was asked for. */
 export type ListedInstance = Readonly<{ processInstanceId: string; mark: string | null; listedAtEpochMs: number }>;
 
-/** The whole list of the running instances. An instance is in it once, and no other is due before `restsUntilEpochMs`. */
+/** The whole list of the running instances. An instance is in it once, and no other look is due before `restsUntilEpochMs`. */
 export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; restsUntilEpochMs: number; listed: readonly ListedInstance[] }>;
 
 export interface InstanceLookRepository {
@@ -82,8 +85,11 @@ export class InstanceLookService {
       if (this.#underWay !== look || look.place !== place) return null;
       look.pagesTookMs += monotonicMs() - askedAtMs;
       look.failures = 0;
-      // The list may shift while it is read, and an instance come twice: the later page is the newer one.
-      for (const { processInstanceId, mark } of page.instances) look.listed.set(processInstanceId, { processInstanceId, mark, listedAtEpochMs });
+      // An instance may come twice, as when it shifts to a later page, or goes into another Run and the list still has the one before.
+      for (const { processInstanceId, mark } of page.instances) {
+        const other = look.listed.get(processInstanceId);
+        look.listed.set(processInstanceId, { processInstanceId, mark: other === undefined || other.mark === mark ? mark : severalMarks, listedAtEpochMs });
+      }
       if (page.next === null) {
         this.#underWay = null;
         await repository.write(after, this.#whole(look, monotonicMs()));

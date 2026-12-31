@@ -20,6 +20,16 @@ export function engineCallsWithin(hostingProcessInstanceId: string, processInsta
   return callsWithin(hostingProcessInstanceId, processInstanceId)?.map(({ call }) => call).toReversed() ?? null;
 }
 
+/**
+ * The instances through which `processInstanceId` was called if it is a called one, its caller first. Which of them hosts it, the identity
+ * does not tell: that is the nearest one that somebody started.
+ */
+export function engineCallersOf(processInstanceId: string): readonly string[] {
+  const callers: string[] = [];
+  for (let from = calledFrom(processInstanceId); from !== null; from = calledFrom(from.caller)) callers.push(from.caller);
+  return callers;
+}
+
 type CalledFrom = Readonly<{ caller: string; call: string }>;
 
 function callsWithin(hostingProcessInstanceId: string, processInstanceId: string): readonly CalledFrom[] | null {

@@ -16,10 +16,10 @@ export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
   /** How many tasks the list shows; the rest are counted. */
   shownTasks: number;
   reader: Pick<PostgresqlWorkSnapshotReader, "read">;
-  lookup: Pick<PostgresqlWorkTaskLookup, "find" | "isKnownAbsent">;
+  lookup: Pick<PostgresqlWorkTaskLookup, "find">;
   registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration" | "getClaim">;
-  /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
-  hasUnrecordedInstances(): Promise<boolean>;
+  /** The instances through which one was called, if it is a called one, its caller first. */
+  callersOf(processInstanceId: string): readonly string[];
 }>;
 
 /** Applies existing actor visibility and claimability to one complete shared image. */
@@ -40,23 +40,22 @@ export class PostgresqlWorkSnapshotService {
   }
 
   /**
-   * Whom to ask for a task, however old the list is and however many instances are open. `null` says that it is gone, and
-   * only where that is certain: its instance is over, or a list within the permitted age read every open instance and found
-   * it in none. The pages link a called instance's task from the list alone, so whoever follows a link had it from a reading
-   * that is no newer than that one. A task that is only not stored yet, or stored no more, comes without itself, for the engine to tell.
+   * Whom to ask for a task, however old the list is and however many instances are open. `null` says that it is gone, which only the
+   * engine tells: its instance is over. A list may lack a task for as long as Temporal's list lacks its step, so one that is not stored
+   * comes without itself, for the engine to tell; a called instance's identity names those that may host it.
    */
   async findTaskCandidate(taskId: PublicWorkTaskId): Promise<WorkTaskCandidate | null> {
     const { lookup, registrations } = this.#options;
     const stored = await lookup.find(taskId);
     if (stored !== null) return stored.registration.observation === "closed" ? null : stored;
     const { processInstanceId } = taskId;
-    const registration = await registrations.getProcessRegistration(processInstanceId);
-    if (registration !== null) {
+    for (const hostingProcessInstanceId of [processInstanceId, ...this.#options.callersOf(processInstanceId)]) {
+      const registration = await registrations.getProcessRegistration(hostingProcessInstanceId);
+      if (registration === null) continue;
       if (registration.observation === "closed") return null;
-      return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId: processInstanceId, taskId }) };
+      return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId, taskId }) };
     }
-    // An instance called by another, or one that Product 2 has not taken up: nobody tells whom to ask.
-    if (await this.#options.hasUnrecordedInstances() || !await lookup.isKnownAbsent(taskId)) throw new WorkTaskNotFoundError();
-    return null;
+    // One that Product 2 has not taken up, or whose record is lost: nobody tells whom to ask.
+    throw new WorkTaskNotFoundError();
   }
 }

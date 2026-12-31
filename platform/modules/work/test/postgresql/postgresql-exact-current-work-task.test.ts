@@ -71,9 +71,9 @@ if (baseUrl === undefined) {
         maxAgeMs: 30_000,
         reportUnread: () => assert.fail("no stored row is damaged"),
       }),
-      lookup: new PostgresqlWorkTaskLookup({ runtime: counted.runtime, maxAgeMs: 30_000 }),
+      lookup: new PostgresqlWorkTaskLookup(counted.runtime),
       registrations: repository,
-      hasUnrecordedInstances: async () => false,
+      callersOf: () => [],
       actors,
       authorization,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -241,7 +241,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     const ids = ["caller", ...Array.from({ length: 100 }, (_, index) => `host-${String(index)}`)];
-    const lookup = new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 });
+    const lookup = new PostgresqlWorkTaskLookup(runtime);
     const hosting = async (id: string) => (await lookup.find(openTask(id).id))?.registration.instance.processInstanceId ?? null;
     for (const id of ids) {
       await repository.recordConfirmedProcessInstance(publication(id));

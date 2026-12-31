@@ -201,6 +201,23 @@ export async function readCalledDefinition(
     : { processId: stored.processId, version: stored.version, sourceSha256: stored.source.sha256, semanticProfile: stored.semanticProfile };
 }
 
+/**
+ * As `readCalledDefinition`, for whoever keeps the answer: it throws while the platform has not stored yet what the engine told of
+ * `hosting`. The engine has that version before, so an instance of it can run already.
+ */
+export async function readCalledDefinitionToKeep(
+  owners: Parameters<typeof readCalledDefinition>[0] & Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations">,
+  hosting: DefinitionReference, called: PublicCalledProcess,
+): Promise<HumanTaskCatalogBindingIdentityV1 | null> {
+  const file = await readCalledDefinition(owners, hosting, called);
+  if (file !== null) return file;
+  if ((await owners.listPendingEngineRegistrations(hosting.processId)).some(({ version }) => version === hosting.version)) {
+    throw new Error(`what version ${String(hosting.version)} of ${hosting.processId} calls is not stored yet`);
+  }
+  // It may have been stored between the two questions.
+  return await readCalledDefinition(owners, hosting, called);
+}
+
 const noUpdate: PublicCallUpdate = { changes: { listed: [], more: 0 }, steps: { listed: [], more: 0, cycle: null } };
 
 const part = <Entry>(entries: readonly Entry[], count: number): PublicPart<Entry> => ({ listed: entries.slice(0, count), more: Math.max(0, entries.length - count) });

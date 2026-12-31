@@ -181,7 +181,7 @@ test("a stored form of a called task comes back with the called version, and one
     task_process_instance_id: bytes("called-1"), element_id: bytes("Review"), activation: "1", task_json: JSON.stringify(open),
     structured_task_json: JSON.stringify(stored), worklist_priority: 30, claim_generation: null, actor_id: null,
   });
-  const find = async (one: object) => await new PostgresqlWorkTaskLookup({ runtime: { query: async () => ({ rows: [one] }) } as never, maxAgeMs: 1 }).find(task().id);
+  const find = async (one: object) => await new PostgresqlWorkTaskLookup({ query: async () => ({ rows: [one] }) } as never).find(task().id);
   assert.deepEqual((await find(row({ catalogIdentity: uploaded, taskDefinition })))?.structuredTask, { catalogIdentity: uploaded, taskDefinition });
   await assert.rejects(find(row({ catalogIdentity: { ...uploaded, sourceSha256: "d".repeat(64) }, taskDefinition })));
   await assert.rejects(find(row(taskDefinition!)), "without its version nobody knows whose form it is");

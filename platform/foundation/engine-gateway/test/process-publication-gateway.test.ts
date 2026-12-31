@@ -22,13 +22,13 @@ test("an instance without a committed step is asked for again, only one the engi
   };
   for (const processInstanceId of ["started", "unheard-of"]) {
     const place = { locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 };
-    const { mark, revision, activities, ...parts } = await new BpmnProcessReadingGateway(host).read(place);
+    const { mark, running, revision, activities, ...parts } = await new BpmnProcessReadingGateway(host).read(place);
     const incidents = await new BpmnProcessOperationsGateway(host).observeIncidents({ ...place, hostingProcessInstanceId: processInstanceId });
     assert.deepEqual(parts, {
       work: await locators.observeOpenWork({ ...place, hostingProcessInstanceId: processInstanceId }), incidents,
       execution: await new BpmnProcessExecutionPublicationGateway(host).observe(place), occurrences: await new BpmnProcessFlowNodeOccurrenceGateway(host).observe(place),
     }, "one reading tells what the four single questions do");
-    assert.deepEqual([typeof mark, revision !== null, activities], processInstanceId === "started" ? ["string", true, false] : ["object", false, false]);
+    assert.deepEqual([typeof mark, running, revision !== null, activities], processInstanceId === "started" ? ["string", true, true, false] : ["object", false, false, false]);
   }
   for (const gateway of [new BpmnProcessExecutionPublicationGateway(host), new BpmnProcessFlowNodeOccurrenceGateway(host)]) {
     const observe = async (processInstanceId: string) =>

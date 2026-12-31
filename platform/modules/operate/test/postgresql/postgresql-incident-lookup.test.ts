@@ -4,7 +4,6 @@ import { after, before, test } from "node:test";
 import { PostgresqlIncidentLookup, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { PublishedInteraction } from "@bpmn-lean/platform-operate";
 
-import { lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
 import { processPublication } from "../support/process-instance-repository-contract.ts";
 import { storeIncidents } from "../support/stored-open-incidents.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
@@ -40,8 +39,6 @@ if (connectionString === undefined) {
     assert.deepEqual([await hosting(release("called \"\\ü")), await hosting(release("caller"))], ["caller", null]);
     assert.deepEqual([await hosting(retry("called \"\\ü")), await hosting(retry("caller"))], ["caller", null]);
     assert.deepEqual(await Promise.all(absentOnes.map(hosting)), [null, null, null]);
-    await lookAtList(runtime);
-    assert.deepEqual(await Promise.all([...absentOnes, release("called \"\\ü")].map(async (interaction) => await lookup.isKnownAbsent(interaction))), [true, true, true, false]);
   });
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { InstanceLookService } from "@bpmn-lean/platform-recovery-runtime";
+import { InstanceLookService, severalMarks } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceLookOptions, InstanceLookRepository, WholeLook } from "@bpmn-lean/platform-recovery-runtime";
 
 /** A store and a list, each page of which takes `pageMs`; the store's clock moves only with the pages. */
@@ -47,12 +47,12 @@ test("a look reads the whole list, tells when each page was asked for, and rests
   assert.equal(slow.at.looks[0]!.restsUntilEpochMs - slow.at.looks[0]!.endedAtEpochMs, 24_000);
 });
 
-test("an instance that the shifting list shows twice counts as the later page has it", async () => {
+test("an instance that the list shows twice with different marks has none that counts, whichever page is the later one", async () => {
   const { at, service } = platform();
   at.pages = [["a", "b"], ["b"]];
   at.meanwhile = async () => { at.mark = "run:2"; };
   await service().step(inTime());
-  assert.deepEqual(at.looks[0]!.listed.map(({ processInstanceId, mark }) => [processInstanceId, mark]), [["a", "run:1"], ["b", "run:2"]]);
+  assert.deepEqual(at.looks[0]!.listed.map(({ processInstanceId, mark }) => [processInstanceId, mark]), [["a", "run:1"], ["b", severalMarks]]);
 });
 
 test("a look goes on in the next attempt, and the time between the two adds nothing to its rest", async () => {

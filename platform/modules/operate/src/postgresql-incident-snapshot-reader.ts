@@ -26,7 +26,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { actionsSinceSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
+import { actionsSinceSql, decodeLaterActions, endsInstance, freshWithActivitiesSql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { ActionHeads, LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
@@ -137,7 +137,7 @@ const incidentSnapshotReadSql = `
     process.population_ordinal,
     reading.read_at_epoch_ms,
     reading.unanswered_since_epoch_ms,
-    fresh.fresh_at_epoch_ms,
+    ${freshWithActivitiesSql("reading", "fresh")} AS fresh_at_epoch_ms,
     ${laterActionsValueSql("reading")} AS later_actions,
     part.unsupported_incidents_json,
     part.held_steps_json,

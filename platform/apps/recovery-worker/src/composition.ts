@@ -24,7 +24,7 @@ import {
   PostgresqlMessageStartRecoveryStep,
   PostgresqlTimerStartRecoveryStep,
   EngineDeploymentVersions,
-  readCalledDefinition,
+  readCalledDefinitionToKeep,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -426,7 +426,7 @@ function createDomainRecoveryBindings(
       catalogs: {
         readHumanTaskCatalog: async (reference) =>
           await definitions.getHumanTaskCatalog(reference),
-        readCalledDefinition: async (hosting, called) => await readCalledDefinition(definitions, hosting, called),
+        readCalledDefinition: async (hosting, called) => await readCalledDefinitionToKeep(definitions, hosting, called),
       },
       maxTasks: config.maxWorkTasksPerProcess,
     }),

@@ -64,12 +64,14 @@ test("one reading tells of a running instance, a stopped one and an ended one wh
   const running = await same({}, questions);
   assert.equal(running.mark, (await host.processes.describe(running.workflowId))!.mark);
   assert.deepEqual([running.revision, running.activities], [(await host.processes.hostView(running.workflowId)).revision, false]);
-  assert.equal((await same({ hostView: async (id) => ({ ...await host.processes.hostView(id), halt }) }, questions)).work.status, EngineOpenWorkStatus.Closed);
+  const halted = await same({ hostView: async (id) => ({ ...await host.processes.hostView(id), halt }) }, questions);
+  assert.deepEqual([halted.work.status, halted.running], [EngineOpenWorkStatus.Closed, true], "the list of running instances still shows it");
   assert.equal((await same({ describe: async (id) => ({ ...(await host.processes.describe(id))!, chain: ChainState.EndedOutside }) }, questions)).work.status, EngineOpenWorkStatus.Closed);
   const untold = await same({ describe: async (id) => ({ ...(await host.processes.describe(id))!, pending: null }) }, questions);
   assert.equal(untold.activities, true, "one of which the server's answer lacks something may be under way");
   await complete();
-  assert.equal((await same({}, questions)).incidents.status, EngineIncidentObservationStatus.Closed);
+  const over = await same({}, questions);
+  assert.deepEqual([over.incidents.status, over.running], [EngineIncidentObservationStatus.Closed, false]);
 });
 
 test("an instance that the engine does not know, or that another one stands for, is asked nothing more", async () => {

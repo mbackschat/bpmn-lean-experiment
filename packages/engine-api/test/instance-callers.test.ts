@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { engineCallersWithin, engineCallsWithin } from "@bpmn-lean/engine-api";
+import { engineCallersOf, engineCallersWithin, engineCallsWithin } from "@bpmn-lean/engine-api";
 import { instanceText } from "@bpmn-lean/kernel";
 
 const called = (caller: string, call: string, activation = 1) => instanceText({ caller, call, activation });
@@ -13,6 +13,7 @@ test("a called instance names those that called it, the nearest first and the st
     const third = called(second, "Check:Credit", 12);
     assert.deepEqual(engineCallersWithin(started, third), [second, started]);
     assert.deepEqual(engineCallersWithin(started, second), [started]);
+    assert.deepEqual([engineCallersOf(third), engineCallersOf(started)], [[second, started], []]);
     assert.deepEqual(engineCallersWithin(second, third), [second]);
     assert.deepEqual(engineCallersWithin(started, started), []);
     assert.deepEqual([started, second, third].map((own) => engineCallsWithin(started, own)), [[], ["Bezahlen_ü"], ["Bezahlen_ü", "Check:Credit"]], "the way, the first call first");

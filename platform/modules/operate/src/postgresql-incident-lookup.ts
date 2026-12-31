@@ -1,7 +1,7 @@
 import { decodePublicHeldStepId } from "@bpmn-lean/platform-contracts";
 import type { PublicIncident } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { allReadSinceSql, isActedOnSinceSql } from "@bpmn-lean/platform-recovery-runtime";
+import { freshWithActivitiesSql, isActedOnSinceSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -59,20 +59,6 @@ export class PostgresqlIncidentLookup {
       throw new IncidentSnapshotUnavailableError(error);
     }
   }
-
-  /**
-   * Whether the stored readings prove that no open instance has the entry: every instance that is open now was read within the permitted
-   * age and since anything was done with it, none of them has it, and no registration is lost, except such as somebody has dealt with.
-   * One statement, so that no newer reading can bring the entry between the two questions. It looks at every open instance, so
-   * only an absent entry of an unregistered instance is worth it.
-   */
-  async isKnownAbsent(interaction: PublishedInteraction): Promise<boolean> {
-    const { rows } = await this.#runtime.query({
-      text: knownAbsentSql(entriesOf(interaction)),
-      values: [this.#maxAgeMs, ...keyValues(interaction)],
-    });
-    return rows[0]?.known_absent === true;
-  }
 }
 
 /** Where the entries of one kind are stored, which of them the values from `$2` on name, and the value of the instance named. */
@@ -116,6 +102,8 @@ function keyValues(interaction: PublishedInteraction): readonly unknown[] {
   return [encodePostgresqlByteText(effectId.processInstanceId), encodePostgresqlByteText(effectId.elementId), effectId.activation, generation];
 }
 
+const freshSql = freshWithActivitiesSql("reading", "fresh");
+
 const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
   WITH matching AS MATERIALIZED (
     SELECT entry.process_instance_id AS hosting_id, ${columns}
@@ -137,8 +125,8 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
     process.public_identity_json,
     process.process_locator,
     process.observation,
-    fresh.fresh_at_epoch_ms AS observed_at_epoch_ms,
-    fresh.fresh_at_epoch_ms >= floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint AND NOT ${isActedOnSinceSql("reading")} AS fresh,
+    ${freshSql} AS observed_at_epoch_ms,
+    ${freshSql} >= floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint AND NOT ${isActedOnSinceSql("reading")} AS fresh,
     matching.incident_process_instance_id,
     matching.incident_element_id,
     matching.incident_activation,
@@ -149,13 +137,6 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
   JOIN bpmn_platform.instance_readings AS reading ON reading.process_instance_id = matching.hosting_id
   JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = matching.hosting_id
   LEFT JOIN bpmn_platform.operate_process_instances AS process ON process.process_instance_id = matching.hosting_id
-`;
-
-const knownAbsentSql = ({ table, named }: StoredEntries) => `
-  SELECT (${allReadSinceSql({ registrations: "bpmn_platform.operate_process_instances", parts: "bpmn_platform.operate_instance_readings", maxAgeMs: "$1" })})
-    -- An instance whose registration is gone may have it.
-    AND (SELECT operate_records FROM bpmn_platform.lost_instance_records) = 0
-    AND NOT EXISTS (SELECT 1 FROM ${table} AS entry WHERE ${named}) AS known_absent
 `;
 
 type StoredEntryRow = SnapshotIncidentRow & Readonly<{ held_steps_json: unknown; observed_at_epoch_ms: unknown; fresh: unknown }>;

@@ -3,7 +3,7 @@ import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contra
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
-import { readListedHumanTaskDefinition } from "./human-task-catalog-reader.js";
+import { readHumanTaskDefinition } from "./human-task-catalog-reader.js";
 import type { BoundHumanTaskDefinitionV1, HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { wasFinishedSince } from "./postgresql-finished-tasks.js";
 import { decodePostgresqlRegistration, encodePostgresqlWorkText } from "./postgresql-work-values.js";
@@ -61,7 +61,7 @@ export class PostgresqlOpenTasks {
   async prepare(registration: WorkProcessRegistration, answer: OpenWorkAnswer, isKnownEnd: boolean): Promise<InstancePart> {
     const { prepared, cause } = await this.#prepared(registration, answer, isKnownEnd);
     return {
-      cause, isWhole: prepared.kind !== "unread",
+      cause, isWhole: prepared.kind !== "unread" && cause === null,
       lock: async (session, actionHeads) => await lockForReading(session, registration, prepared, actionHeads.work),
       store: async (session, readAtEpochMs) => { await storeOpenTasks(session, registration, prepared, readAtEpochMs); },
     };
@@ -87,17 +87,22 @@ export class PostgresqlOpenTasks {
             throw new RangeError("the instance has more open tasks than its ceiling allows");
           }
           const tasks: OpenTask[] = [];
+          let withoutForm: RecoveryCause = null;
           for (const value of answer.openUserTasks) {
             const task = projectEngineOpenWorkTask(value, instance);
             if (tasks.some((other) => sameJson(other.task.id, task.id))) throw new TypeError("the engine names one open task twice");
-            const structuredTask = await readListedHumanTaskDefinition(this.#options.catalogs, instance, task);
+            // A form that cannot be read now keeps no task out of the list, but the instance is read again for it.
+            const structuredTask = await readHumanTaskDefinition(this.#options.catalogs, instance, task).catch((error: unknown) => {
+              withoutForm ??= { error };
+              return null;
+            });
             if (structuredTask !== null && !isFormOfTask(task, instance.definition,
               { catalogIdentity: structuredTask.catalogIdentity, elementId: structuredTask.taskDefinition.elementId })) {
               throw new TypeError("the form is not that of the open task");
             }
             tasks.push({ task, structuredTask });
           }
-          return { prepared: { kind: "open", tasks, unsupportedTasks }, cause: null };
+          return { prepared: { kind: "open", tasks, unsupportedTasks }, cause: withoutForm };
         } catch (error: unknown) {
           return unreadable(error);
         }

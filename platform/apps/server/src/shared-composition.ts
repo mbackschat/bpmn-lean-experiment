@@ -50,6 +50,7 @@ import {
   definitionScheduleHostId,
   messageStartPublicationCommandId,
   definitionStartProcessInstanceId,
+  instanceCallersOf,
   instanceCallersWithin,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
@@ -358,7 +359,6 @@ function composeSharedPlatformServer(
     deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
     takeUp: async () => { throw new TypeError("a server takes up no instance"); },
   });
-  const hasUnrecordedInstances = async () => await instanceSearch.hasUnrecorded();
 
   const incidentReader = new PostgresqlIncidentSnapshotReader({
     runtime: database,
@@ -380,7 +380,7 @@ function composeSharedPlatformServer(
     repository: processRepository,
     gateway: engine.processOperations,
     maxAgeMs: projectionMaxAgeMs,
-    hasUnrecordedInstances,
+    callersOf: instanceCallersOf,
   });
   const incidentMutations = new IncidentMutationService({
     isReleased,
@@ -405,9 +405,9 @@ function composeSharedPlatformServer(
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     }),
     shownTasks: config.maxWorkTasks,
-    lookup: new PostgresqlWorkTaskLookup({ runtime: database, maxAgeMs: projectionMaxAgeMs }),
+    lookup: new PostgresqlWorkTaskLookup(database),
     registrations: workRepository,
-    hasUnrecordedInstances,
+    callersOf: instanceCallersOf,
     actors,
     authorization: taskAuthorization,
     operationsAuthorization,

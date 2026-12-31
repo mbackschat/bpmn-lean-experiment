@@ -22,6 +22,11 @@ export type EngineProcessReading = Readonly<{
    * reading asks again once the list shows another mark (`EngineListedInstance.mark`). `null` where none was told.
    */
   mark: string | null;
+  /**
+   * Whether the chain still runs, so that the list of running instances shows the instance: one that is over may still owe Signals. The
+   * last step leaves no mark, so of a chain that ended the list goes on showing the mark from before until it lacks the instance.
+   */
+  running: boolean;
   /** The revision through which the instance has published, `null` where nothing told it. */
   revision: number | null;
   /**
@@ -45,7 +50,7 @@ export async function readEngineProcess(request: EnginePublicationRequest, nowEp
   } catch (error) {
     const instance = unanswered(host, error);
     const published = { status: EnginePublicationStatus.Unavailable } as const;
-    return { workflowId, mark: null, revision: null, activities: false, work: openWork(instance), incidents: await openIncidents(host, instance, nowEpochMs),
+    return { workflowId, mark: null, running: false, revision: null, activities: false, work: openWork(instance), incidents: await openIncidents(host, instance, nowEpochMs),
       execution: published, occurrences: published };
   }
   // Before the state and the revision, which are only so known to be those of its head (`headState`).
@@ -65,7 +70,7 @@ export async function readEngineProcess(request: EnginePublicationRequest, nowEp
   }
   const [incidents, execution] = await Promise.all([openIncidents(host, instance, nowEpochMs), executionOf(published, question, state, hostView)]);
   return {
-    workflowId, mark: instance.kind === ObservedKind.Unknown ? null : description?.mark ?? null, revision,
+    workflowId, mark: instance.kind === ObservedKind.Unknown ? null : description?.mark ?? null, running: description?.chain === ChainState.Running, revision,
     activities: description?.chain === ChainState.Running && description.pending?.length !== 0,
     work: openWork(instance), incidents, execution, occurrences: occurrencesOf(published),
   };

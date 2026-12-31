@@ -117,7 +117,7 @@ if (baseUrl === undefined) {
     } } as typeof runtime;
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
     assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
-    assert.deepEqual(changed, [1, 50, 0]);
+    assert.deepEqual(changed, [1, 1, 50, 0]);
   });
 
   test("a look that waits for a reading under way judges by what that reading stored", async () => {

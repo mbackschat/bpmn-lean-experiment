@@ -9,13 +9,13 @@ import type { PostgresqlIncidentLookup } from "./postgresql-incident-lookup.js";
 import type { PostgresqlProcessInstanceRepository } from "./postgresql-process-instance-repository.js";
 
 export type PostgresqlIncidentMutationAggregationOptions = Readonly<{
-  lookup: Pick<PostgresqlIncidentLookup, "find" | "isKnownAbsent">;
+  lookup: Pick<PostgresqlIncidentLookup, "find">;
   repository: Pick<PostgresqlProcessInstanceRepository, "getRegistration">;
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   /** The permitted age of a reading that is shown without asking the engine. */
   maxAgeMs: number;
-  /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
-  hasUnrecordedInstances(): Promise<boolean>;
+  /** The instances through which one was called, if it is a called one, its caller first. */
+  callersOf(processInstanceId: string): readonly string[];
 }>;
 
 /** Finds one incident or held step by its own key, for whoever opens it or acts on it, whatever state the whole list is in. */
@@ -29,7 +29,6 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
       return { registration: stored.registration, subject: stored.subject };
     }
     const registration = stored?.registration ?? await this.#registrationNamed(interaction);
-    if (registration === null) return null;
     const observed = await observedOperations(this.options.gateway, registration);
     const subject = observed === null ? null : subjectIn(observed, interaction);
     return subject === null ? null : { registration, subject };
@@ -43,7 +42,6 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
       return { value: stored.incident, freshness: { observedAfterEpochMs: stored.observedAtEpochMs, maxAgeMs: this.options.maxAgeMs } };
     }
     const registration = stored?.registration ?? await this.#registrationNamed(interaction);
-    if (registration === null) return null;
     const observed = await observedOperations(this.options.gateway, registration);
     const value = observed === null ? null : incidentIn(observed, registration.instance, incidentId);
     return value === null ? null : { value, freshness: null };
@@ -55,16 +53,16 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
   }
 
   /**
-   * The instance to ask for an entry that is not stored; `null` only where it is certain that no instance has the entry. The
-   * pages link a called instance's entry from the list alone, so whoever follows a link had it from a reading that is no newer.
+   * The instance to ask for an entry that is not stored. Only the engine tells that an entry is gone: the list may lack one for as long as
+   * Temporal's list lacks its step. A called instance's identity names those that may host it.
    */
-  async #registrationNamed(interaction: PublishedInteraction): Promise<OperateProcessRegistration | null> {
-    const registration = await this.options.repository.getRegistration(namedInstanceId(interaction));
-    if (registration !== null) return registration;
-    // An instance called by another, or one that Product 2 has not taken up: nobody tells whom to ask.
-    if (await this.options.hasUnrecordedInstances() || !await this.options.lookup.isKnownAbsent(interaction)) {
-      throw new IncidentEntryNotFoundError();
+  async #registrationNamed(interaction: PublishedInteraction): Promise<OperateProcessRegistration> {
+    const named = namedInstanceId(interaction);
+    for (const processInstanceId of [named, ...this.options.callersOf(named)]) {
+      const registration = await this.options.repository.getRegistration(processInstanceId);
+      if (registration !== null) return registration;
     }
-    return null;
+    // One that Product 2 has not taken up, or whose record is lost: nobody tells whom to ask.
+    throw new IncidentEntryNotFoundError();
   }
 }

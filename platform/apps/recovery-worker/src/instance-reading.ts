@@ -4,14 +4,18 @@ import { decodeOperateRecoveryCandidateKey } from "@bpmn-lean/platform-operate";
 import type { PostgresqlOpenIncidents } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
-  answerWithinAttempt, columnKey, dueReadingsSql, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind, recordUnanswered, storeReading, storeUnsettled, unsettledAttemptsAtFault,
+  answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
+  RecoveryHandlerOutcomeKind, recordUnanswered, storeReading, storeUnsettled, unsettledAttemptsAtFault, withActivitiesSql,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
 
-/** An Activity that is under way or waits for its Worker changes without a step, so no mark tells of it, and the instance is read again after this long. */
-const activityLookMs = 60_000;
+/**
+ * An Activity that is under way or waits for its Worker changes without a step, so no mark tells of it, and the instance is read again
+ * after a pause: a short one, or the list of incidents would grow older than permitted between two readings. With many such instances it
+ * grows with their number, or their questions, 83 a second at most, would hold up those about what changed.
+ */
+const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12, countedEvery: 5_000 };
 
 /** The loop asks for the instance of the safety net before every claim, and it is one an hour or a silent engine. */
 const safetyNetEveryMs = 2_000;
@@ -39,6 +43,7 @@ export class InstanceReading {
   readonly #options: InstanceReadingOptions;
   readonly #pager = new RecoveryCandidatePager();
   #safetyNetAgainAtMs = -Infinity;
+  #activityPause = { ms: activityPauseMs.shortest, countAgainAtMs: -Infinity };
 
   constructor(options: InstanceReadingOptions) {
     this.#options = options;
@@ -54,6 +59,16 @@ export class InstanceReading {
     if (monotonicMs() < this.#safetyNetAgainAtMs) return noRecoveryCandidates;
     this.#safetyNetAgainAtMs = monotonicMs() + safetyNetEveryMs;
     return await this.#pager.inOrder(database, { text: longestUnreadSql(family), key: columnKey("candidate_key") }, 1);
+  }
+
+  async #pauseForActivities(): Promise<number> {
+    const { database, monotonicMs = () => performance.now() } = this.#options;
+    if (monotonicMs() >= this.#activityPause.countAgainAtMs) {
+      const { rows: [row] } = await database.query({ text: withActivitiesSql });
+      const { shortest, longest, forEachInstance, countedEvery } = activityPauseMs;
+      this.#activityPause = { ms: Math.min(longest, Math.max(shortest, Number(row?.instances) * forEachInstance)), countAgainAtMs: monotonicMs() + countedEvery };
+    }
+    return this.#activityPause.ms;
   }
 
   async handle(
@@ -107,14 +122,15 @@ export class InstanceReading {
 
     const parts = await partsOf(answer);
     const isWhole = damage === null && parts.every((part) => part.isWhole);
+    const lookAgainAtEpochMs = answer.activities ? before.nowEpochMs + await this.#pauseForActivities() : null;
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";
     return {
       kind: isWhole ? RecoveryHandlerOutcomeKind.Complete : RecoveryHandlerOutcomeKind.Undecided,
       cause: damage ?? parts.find(({ cause }) => cause !== null)?.cause ?? null,
       apply: async (session) => {
         await storeReading(session, {
-          processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark, listedMark: before.listedMark,
-          lookAgainAtEpochMs: answer.activities ? before.nowEpochMs + activityLookMs : null, actionHeads: before.actionHeads,
+          processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark === null || answer.running ? answer.mark : endedMark, listedMark: before.listedMark,
+          lookAgainAtEpochMs, actionHeads: before.actionHeads,
         }, parts, isWhole);
         // Temporal tells of an end and of an unknown instance by itself.
         if (byWorker) await endSilence(session, family);

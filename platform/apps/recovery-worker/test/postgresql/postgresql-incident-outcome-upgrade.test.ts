@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { decodeIncidentAuditEvent } from "@bpmn-lean/platform-contracts";
 import {
   IncidentActionAuditOutboxService,
   IncidentMutationDeliveryMode,
@@ -106,9 +107,9 @@ if (baseUrl === undefined) {
         result_json: result === null ? null : JSON.stringify(result),
       });
     };
-    /** An event that is delivered already, so both streams have it. */
+    /** An event that is delivered already, so both streams have it, in the order of members in which every release stored it: that of its decoder. */
     const seedEvent = async (ordinal: number, binding: IncidentActionBinding, outcome: "reserved" | "indeterminate") => {
-      const event = incidentAudit(binding, outcome);
+      const event = decodeIncidentAuditEvent(incidentAudit(binding, outcome));
       const eventJson = JSON.stringify(event);
       await insert("operate_incident_action_audit_outbox", {
         ordinal, event_id: event.eventId, action_id: event.actionId, action_outcome: outcome, event_json: eventJson, delivered: true,

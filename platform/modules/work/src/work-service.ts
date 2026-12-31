@@ -70,7 +70,7 @@ export class WorkTaskNeedsNotKnownError extends WorkTaskNotKnownError {
   }
 }
 
-/** A task that is in none of the open instances read, while not all of them were read recently enough to be sure that it is gone. */
+/** A task that nobody could be asked for, or that none of the open instances read has, while not all of them could be read. */
 export class WorkTaskNotFoundError extends WorkTaskNotKnownError {
   constructor() {
     super();

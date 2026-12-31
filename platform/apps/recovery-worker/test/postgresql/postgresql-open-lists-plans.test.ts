@@ -80,12 +80,6 @@ if (baseUrl === undefined) {
       }).read();
       assert.deepEqual([value.incidents.length, value.unread?.causes.map(({ processInstances }) => processInstances)], [open, [1]]);
     }],
-    "whether a task is gone": [ofOpen, async (over) => {
-      assert.equal(await new PostgresqlWorkTaskLookup({ runtime: over, maxAgeMs }).isKnownAbsent(reviewOf("absent").taskId), false);
-    }],
-    "whether a held step is gone": [ofOpen, async (over) => {
-      assert.equal(await new PostgresqlIncidentLookup({ runtime: over, maxAgeMs }).isKnownAbsent({ kind: "releaseHeldStep", heldStepId: heldStep("absent").id }), false);
-    }],
   };
   const isHistory = `ANY (ARRAY[${histories.map((table) => `'bpmn_platform.${table}'::regclass`)}])`;
   /** What an installation may have otherwise than this one, each of which makes PostgreSQL prefer other plans. */

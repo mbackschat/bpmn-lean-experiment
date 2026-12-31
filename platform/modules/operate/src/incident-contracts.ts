@@ -244,7 +244,7 @@ export class IncidentSnapshotUnavailableError extends Error {
   }
 }
 
-/** An incident or held step that is in none of the open instances read, while not all of them were read recently enough to be sure that it is gone. */
+/** An incident or held step that nobody could be asked for, or that none of the open instances read has, while not all of them could be read. */
 export class IncidentEntryNotFoundError extends IncidentSnapshotUnavailableError {
   constructor() {
     super();

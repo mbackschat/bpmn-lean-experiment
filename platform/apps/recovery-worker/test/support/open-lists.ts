@@ -53,14 +53,18 @@ export function openLists(runtime: PostgresqlRuntime) {
   const steps = new Map<string, number>();
   const asked: string[] = [];
   const reported: unknown[] = [];
-  /** `isListed` is whether Temporal gives its list, and `answersIn` holds each answer back until it is through. */
+  /**
+   * `isListed` is whether Temporal gives its list, and `answersIn` holds each answer back until it is through. While the list `isBehind`,
+   * it shows every instance as it did before, and for good those that are `lostToList`.
+   */
   const engine = {
-    states, asked, isListed: true, isWorking: true, hasForms: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
+    states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), isWorking: true, hasForms: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
   };
   const markOf = (id: string) => `run:${String(steps.get(id) ?? 1)}`;
+  const shown = new Map<string, string>();
 
   async function read({ processInstanceId: id }: Readonly<{ processInstanceId: string }>): Promise<Reading> {
     asked.push(id);
@@ -81,7 +85,7 @@ export function openLists(runtime: PostgresqlRuntime) {
           },
         };
     await engine.answersIn(id);
-    return { ...answer, mark: state === "unknown" ? null : mark, revision: 1, activities: engine.activities, execution: { status: "unavailable" }, occurrences: { status: "unavailable" } } as unknown as Reading;
+    return { ...answer, mark: state === "unknown" ? null : mark, revision: 1, activities: engine.activities, running: state !== "closed" && state !== "unknown", execution: { status: "unavailable" }, occurrences: { status: "unavailable" } } as unknown as Reading;
   }
 
   const reading = new InstanceReading({
@@ -106,7 +110,12 @@ export function openLists(runtime: PostgresqlRuntime) {
       if (!engine.isListed) throw new Error("Temporal refuses the list");
       const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.operate_process_instances ORDER BY process_instance_id" });
       const ids = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString());
-      return { instances: ids.filter((id) => !["closed", "unknown"].includes(engine.state(id))).map((id) => ({ processInstanceId: id, mark: markOf(id) })), next: null };
+      for (const id of ids) {
+        if (engine.isBehind || engine.lostToList.has(id)) continue;
+        if (["closed", "unknown"].includes(engine.state(id))) shown.delete(id);
+        else shown.set(id, markOf(id));
+      }
+      return { instances: [...shown].map(([processInstanceId, mark]) => ({ processInstanceId, mark })), next: null };
     },
   });
 
@@ -151,8 +160,8 @@ export function openLists(runtime: PostgresqlRuntime) {
     /** Moves every stored time back, which is what the statements see when time passes. */
     pass: async (milliseconds: number) => {
       for (const [table, columns] of Object.entries({
-        instance_look: ["began_at_epoch_ms", "rests_until_epoch_ms"], engine_silence: ["since_epoch_ms"],
-        instance_readings: ["read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms"],
+        instance_look: ["began_at_epoch_ms", "rests_until_epoch_ms", "shown_through_epoch_ms", "unshown_since_epoch_ms", "put_back_at_epoch_ms"], engine_silence: ["since_epoch_ms"],
+        instance_readings: ["changed_after_epoch_ms", "unshown_since_epoch_ms", "read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms"],
         work_instance_readings: ["unread_since_epoch_ms"], operate_instance_readings: ["unread_since_epoch_ms"],
       })) {
         const moved = columns.map((column) => `${column} = ${column} - ${String(milliseconds)}`).toString();
@@ -160,7 +169,7 @@ export function openLists(runtime: PostgresqlRuntime) {
       }
     },
     lists: (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing),
-    taskLookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs }),
+    taskLookup: new PostgresqlWorkTaskLookup(runtime),
     incidentLookup: new PostgresqlIncidentLookup({ runtime, maxAgeMs }),
   };
 }

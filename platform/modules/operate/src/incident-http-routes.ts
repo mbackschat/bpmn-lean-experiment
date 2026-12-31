@@ -142,7 +142,7 @@ export class IncidentHttpRoutes {
         if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action
           ? error instanceof IncidentEntryNotFoundError
-            ? "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. Not every open Process instance was read recently, or the platform lost the record of one, so none of that is certain: try again later."
+            ? "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later."
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);
       }
