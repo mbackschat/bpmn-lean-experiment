@@ -297,6 +297,12 @@ The Diagram tab of a Process instance follows the same rule for open waits. Thos
 
 A stored action holds the incident without `calledProcess`, in the form of every earlier release.
 
+### Many incidents after an outage
+
+Known limit, 2026-12-31. When a mail server was away and 200 steps failed, a person opens each of the 200 incidents and chooses Retry there. The list has no Retry of its own and none for all matches of [a search](#finding-an-incident-or-a-held-step), and nothing repeats them by itself when the other system is back. The search gathers them, by the name or ID of the step or by the called process, and at most 500 are shown at a time; the others move up as the first ones are done.
+
+A program can do it with the routes that the page uses: it reads `GET /api/v1/incidents`, with `find` if it wants only some, and sends the `retryIncident` interaction of each incident to `PUT /api/v1/incident-actions/{actionId}` under an ID of its own. The answers mean [what they mean for a person](#action-contract), so it asks again under the same ID, and never under a new one, while an answer is `indeterminate`.
+
 ### Input values of a step
 
 A Service Task can be given input values, and a Script is given every variable in sight. An incident of such a step has its Retry and its Cancel like any other. A Retry names the incident alone, and the engine calls the step again with the values that it was first given, which the platform neither needs nor asks for.
@@ -1102,7 +1108,7 @@ Excluded:
 - cached or persisted incident rows as current authority;
 - cause, exception, stack, retry count, Activity attempt, host retry, raw engine identity, or private locator exposure;
 - platform-created occurrence identity, Cancel interaction, action priority, semantic result, or success from absence;
-- cancelling several instances at once, ending one called instance alone, nested-scope selection, compensation, variable repair, token movement, job editing, or incident migration;
+- [repeating several incidents at once](#many-incidents-after-an-outage), cancelling several instances at once, ending one called instance alone, nested-scope selection, compensation, variable repair, token movement, job editing, or incident migration;
 - authentication providers, tenancy, production security, external starts, M5 history/mining, and Temporal operator-console replacement.
 
 ## Versioning and implementation boundary
