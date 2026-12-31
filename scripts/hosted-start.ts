@@ -351,7 +351,7 @@ function openFailures(slug: string, cures: ReadonlyMap<number, Cure>, contained:
 function runRules(ranNow: Set<string>): string[] {
   return ruleProcesses(RULE_TESTS, present).flatMap((files) => {
     const started = Date.now();
-    const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], { cwd: projectRoot, encoding: "utf8", maxBuffer: 1 << 29 });
+    const result = spawnSync(process.execPath, ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", ...files], { cwd: projectRoot, encoding: "utf8", maxBuffer: 1 << 29 });
     say(`   exit ${String(result.status)}, ${String(Math.round((Date.now() - started) / 1000))} s: ${files.join(" ")}`);
     if (result.status === 0) {
       for (const file of files) ranNow.add(file);
@@ -470,8 +470,8 @@ function testFiles(files: readonly string[]): boolean {
   for (const [key, group] of groups) {
     const engine = key === "packages";
     const directory = engine ? "." : key;
-    const budget = engine ? ["--import", "./scripts/deep-assert-budget.ts"] : [];
-    const result = spawnSync(process.execPath, [...budget, "--test", "--test-concurrency=1", ...group.map((file) => path.relative(directory, file))], {
+    const runner = engine ? ["--import", "./scripts/deep-assert-budget.ts", "--test"] : ["--test"];
+    const result = spawnSync(process.execPath, [...runner, "--test-concurrency=1", ...group.map((file) => path.relative(directory, file))], {
       cwd: path.join(projectRoot, directory), stdio: "inherit",
     });
     green &&= result.status === 0;

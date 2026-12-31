@@ -11,16 +11,21 @@ export type TestRecord = Readonly<{ blob: string; file: string }>;
 const scripts = (names: string): string[] => names.trim().split(/\s+/u).map((name) => `scripts/${name}.test.ts`);
 const platformScripts = (names: string): string[] => names.trim().split(/\s+/u).map((name) => `scripts/${name}.platform-test.ts`);
 
-/** The repository's own rules: guard and source tests that need no build. */
+/** The repository's own rules: guard and source tests that need no build, no other checkout and no tool beside Node and Git. */
 export const RULE_TESTS: readonly string[] = [
   ...scripts(`source-hygiene harness-source-policy temporal-package-boundary platform-product-boundary moddle-boundary
     kernel-guards kernel-guards-host kernel-guards-boundary kernel-guards-pairing kernel-guards-refusal kernel-guards-admission
     kernel-guards-justified kernel-guards-kept-double kernel-pairing-history kernel-shape-history kernel-root kernel-structure
     status-map-refusal-codes markdown-links pre-release-architecture register-dashboard verification-entrypoint
     github-actions-runner-policy profile-register-selection kernel-field-deferrals build-coverage pre-push-selection
-    job-time-budget test-selection-coverage hosted-start`),
+    job-time-budget test-selection-coverage hosted-start
+    capability-catalog-disclosures capsule-roundtrip cib-observation-fidelity cibseven-overlay-placement
+    compose-engine-deployment deep-assert-budget extension-option-readers kernel-invariant-checks mue-preview-beta
+    occurrence-role-schema pipeline-budget publication-statistics row-closure-consistency scenario-incident-options
+    strict-json compensation-start-policy shape-ledger shape-ledger-register kernel-vocabulary lean-ci-pin
+    lean-proof-escapes lean-test-lane-policy cib-evidence-shards rc-showcase-catalog hub-census`),
   ...platformScripts(`ui-quality-boundary test-feedback-efficiency backup-guide-commands platform-harness-policy
-    platform-http-json-boundary platform-shared-runtime-policy`),
+    platform-http-json-boundary platform-shared-runtime-policy release-journey-coverage postgresql-migration-composition`),
 ];
 
 /** Script tests that a check does not run, by reason. The hosted run has all of them, and `test` runs one that a change touches. */
@@ -28,24 +33,20 @@ export const LEFT_OUT: ReadonlyMap<string, readonly string[]> = new Map([
   ["tests a script on examples of its own", scripts(`cib-bpmn-breadth cibseven-maven-budget cibseven-maven-build
     evaluation-distribution-restart kernel-guard-scan lean-declarations lean-source-header markdown-link-lexer
     scenario-binding-order time-budget-warnings`)],
-  ["hosted only", [
+  ["starts processes, or needs a build, another checkout or a server", [
     ...scripts(`a12-boundary a12-preservation bpmn-corpus-policy bpmn-schema-table bpmn-xml-validation canonical-ordering
-      capability-catalog-disclosures capsule-roundtrip cib-declared-harness-failures cib-evidence-branch cib-evidence-shards
-      cib-observation-fidelity cib-variable-value-projection cibseven-maven-java-home cibseven-overlay-placement
-      cibseven-population-evidence clean-committed-head compensation-start-policy compose-engine-deployment
-      contract-artifact-projections contract-artifacts contract-schema-coverage contributor-setup deep-assert-budget
-      engine-population-artifacts engine-population-contract execution-publication-contract-coverage extension-option-readers
-      flow-node-occurrence-publication-contract-schema hub-census java-home kernel-build-budget kernel-invariant-checks
-      kernel-vocabulary lean-ci-pin lean-full-gate lean-native-driver lean-proof-escapes lean-test-lane-policy live-demo
-      memory-brake message-payload-catch-scenario-contract message-start-contract-schema mue-preview-beta
-      normative-reference-resolution occurrence-role-schema pinned-toolchain pipeline-budget playwright-loopback-ports
-      pnpm-project-config portable-business-value-contract probe-cibseven-scenario project-tags publication-statistics
-      rc-showcase-catalog replace-cibseven-evidence row-closure-consistency run-command run-every run-guard
-      scenario-incident-options schedule-boundary service-task-incident-cancellation-contract-schema
-      service-task-incident-contract-schema shape-ledger-register shape-ledger strict-json structured-human-work-contract
-      summarize-command-receipts`),
+      cib-declared-harness-failures cib-evidence-branch cib-variable-value-projection cibseven-maven-java-home
+      cibseven-population-evidence clean-committed-head contract-artifact-projections contract-artifacts
+      contract-schema-coverage contributor-setup engine-population-artifacts engine-population-contract
+      execution-publication-contract-coverage flow-node-occurrence-publication-contract-schema java-home
+      kernel-build-budget lean-full-gate lean-native-driver live-demo memory-brake
+      message-payload-catch-scenario-contract message-start-contract-schema normative-reference-resolution
+      pinned-toolchain playwright-loopback-ports pnpm-project-config portable-business-value-contract
+      probe-cibseven-scenario project-tags replace-cibseven-evidence run-command run-every run-guard schedule-boundary
+      service-task-incident-cancellation-contract-schema service-task-incident-contract-schema
+      structured-human-work-contract summarize-command-receipts`),
     ...platformScripts(`backup-guide-blocks evaluation-distribution local-mode-quick-start platform-license-policy
-      postgresql-migration-composition release-journey-coverage walkthrough-screenshot-refresh`),
+      walkthrough-screenshot-refresh`),
   ]],
 ]);
 
