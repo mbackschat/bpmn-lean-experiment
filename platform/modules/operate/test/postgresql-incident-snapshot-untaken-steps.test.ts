@@ -32,7 +32,7 @@ const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader
 const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 2, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false };
 
 test("a stored reading is told, and none is told where every step was known to be taken", async () => {
-  assert.deepEqual(await read({ untaken_steps_json: JSON.stringify({ known: true, untaken: [] }) }), { incidents: [] });
+  assert.deepEqual(await read({ untaken_steps_json: JSON.stringify({ known: true, untaken: [] }) }), { incidents: [], everyInstanceAskedSinceEpochMs: 999 });
   const { untakenSteps } = await read({ untaken_steps_json: JSON.stringify({ known: false, untaken: [untaken] }) });
   assert.deepEqual([untakenSteps?.handlers.map(({ handler, steps, example }) => [handler, steps, example.processInstanceId]), untakenSteps?.unknownInstances],
     [[[null, 2, "order-1"]], 1]);
