@@ -13,7 +13,6 @@ import {
 
 import { characters } from "./character-count.ts";
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
-import { changedNeedsMessage, repeatChangedNeedsMessage } from "./work-refusal-without-entries.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -249,6 +248,12 @@ export function resolveCompletionError(
       : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error, operation.request), submitAgain: error.status === 503 || error.status === 413 },
   };
 }
+
+/** The server found that the task needs or takes over something else than the page showed; the page then reads the task again. */
+const compareAgain = "what it asks for or takes over has changed since this page showed it. Compare what the page shows now, then complete it again.";
+const changedNeedsMessage = `The task was not completed, and nothing was sent: ${compareAgain}`;
+/** Leaves open what becomes of the earlier submission. */
+const repeatChangedNeedsMessage = `Your repeated completion was not accepted: ${compareAgain}`;
 
 /** The server's word for a completion without entries whose task needs or takes over something else than was shown. */
 function needsChanged({ request }: RetainedCompletionOperation, { status, code }: WorkApiError): boolean {

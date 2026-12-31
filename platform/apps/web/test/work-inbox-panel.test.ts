@@ -7,6 +7,7 @@ import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, isValidElement } from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerender } from "react-dom/static";
 import { build } from "vite";
 
 import type {
@@ -114,6 +115,7 @@ async function loadBuiltModule(sourceName: string): Promise<unknown> {
         external: (id) => dependencies.includes(id as typeof dependencies[number]) ||
           id.includes("definition-diagram") || id.includes("bpmn-viewer") ||
           id.includes("bpmn-js-factory"),
+        output: { inlineDynamicImports: true },
       },
     },
   });
@@ -809,7 +811,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
   assert.match(html, /approved/u);
 });
 
-test("clears a committed operation and closes detail while rendering rejection honestly", () => {
+test("clears a committed operation and closes detail while rendering rejection honestly", async () => {
   const detail = claimedBooleanDetail();
   const operation = createRetainedCompletionOperation(
     detail,
@@ -836,13 +838,13 @@ test("clears a committed operation and closes detail while rendering rejection h
     const rejected = resolveCompletionResult(operation, rejectedResult);
     assert.equal(rejected.operation, null);
     assert.equal(rejected.closeDetail, false);
-    const html = renderPage(rejected.view, detail);
+    const html = await renderWholePage(rejected.view, detail);
     assert.match(html, /Your completion was not taken|The task was not completed/u);
     assert.doesNotMatch(html, /Completion committed/u);
   }
 });
 
-test("tells the user plainly that a busy instance took nothing and lets the task be completed again", () => {
+test("tells the user plainly that a busy instance took nothing and lets the task be completed again", async () => {
   const detail = claimedBooleanDetail();
   const operation = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-busy");
   const { operation: retained, closeDetail, view } = resolveCompletionResult(operation, {
@@ -853,7 +855,7 @@ test("tells the user plainly that a busy instance took nothing and lets the task
   });
   assert.equal(retained, null);
   assert.equal(closeDetail, false);
-  const html = renderPage(view, detail);
+  const html = await renderWholePage(view, detail);
   assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\./u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /rejected/u);
@@ -973,12 +975,21 @@ test("the inbox says how old it is and how much of it is shown", () => {
 });
 
 /** One task's page as the inbox composes it; `null` is a task whose details cannot be read. */
-function renderPage(
+function renderPage(...of: Parameters<typeof taskPage>): string {
+  return renderToStaticMarkup(taskPage(...of));
+}
+
+/** The same with what comes from a file of its own, as the words for a refusal do. */
+async function renderWholePage(...of: Parameters<typeof taskPage>): Promise<string> {
+  return await new Response((await prerender(taskPage(...of))).prelude).text();
+}
+
+function taskPage(
   completionView: WorkCompletionView,
   detail: PublicTaskDetail | null,
   currentness: TaskDetailCurrentness = TaskDetailCurrentness.Current,
-): string {
-  return renderToStaticMarkup(createElement(WorkTaskPage, {
+): ReactElement {
+  return createElement(WorkTaskPage, {
     completionView,
     onBack: () => undefined,
     onRetry: () => undefined,
@@ -990,7 +1001,7 @@ function renderPage(
       onReadAgain: () => undefined,
       task: detail.workTask,
     }),
-  }));
+  });
 }
 
 function inertApi() {

@@ -15,7 +15,7 @@ type ViteManifestEntry = Readonly<{
   isEntry?: boolean;
 }>;
 
-test("keeps Work eager and optional workspaces plus detail-only code deferred", async () => {
+test("keeps Work eager and optional workspaces plus detail-only code deferred", async (context) => {
   const manifest = JSON.parse(await readFile(
     path.join(distRoot, ".vite/manifest.json"),
     "utf8",
@@ -32,8 +32,9 @@ test("keeps Work eager and optional workspaces plus detail-only code deferred", 
 
   assert.ok(
     initialBytes < entryJavaScriptCeilingBytes,
-    `default Work JavaScript graph must stay below ${entryJavaScriptCeilingBytes} bytes`,
+    `the start page's JavaScript is ${initialBytes} bytes and must stay below ${entryJavaScriptCeilingBytes}`,
   );
+  context.diagnostic(`the start page's JavaScript is ${initialBytes} bytes, ${entryJavaScriptCeilingBytes - initialBytes} below the limit`);
   assert.match(initialSource, /Candidate group/u);
   assert.doesNotMatch(initialSource, /bjs-powered-by|http:\/\/bpmn\.io/u);
 
@@ -62,6 +63,11 @@ test("keeps Work eager and optional workspaces plus detail-only code deferred", 
       .filter((name) => !initialPaths.includes(path.join(assetRoot, name)))
       .map(async (name) => readFile(path.join(assetRoot, name), "utf8")),
   )).join("\n");
+  // What a refused completion and a failed Script say is read on other pages, or after a form that has its own file.
+  for (const text of [/Your completion was not taken/u, /The script threw an error/u]) {
+    assert.doesNotMatch(initialSource, text);
+    assert.match(deferredSource, text);
+  }
   assert.match(deferredSource, /bjs-powered-by/u);
   assert.match(deferredSource, /http:\/\/bpmn\.io/u);
 });

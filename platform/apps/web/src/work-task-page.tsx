@@ -1,11 +1,14 @@
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
-import { useEffect, useRef } from "react";
+import { lazy, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
+import { LaterPart, partFile } from "./later-part.ts";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import type { WorkCompletionView } from "./work-completion-operation";
-import { rejectedCompletionMessage } from "./work-completion-refusal.ts";
 import styles from "./work-inbox.module.css";
+
+/** Comes with the form, in the same file, so whoever submitted one has the words for its refusal already. */
+const RejectedCompletion = lazy(async () => ({ default: (await partFile(import("./work-task-detail-workspace"))).RejectedCompletion }));
 
 export type WorkTaskPageProps = Readonly<{
   children: ReactNode;
@@ -54,9 +57,9 @@ function CompletionState({
         retryRef.current?.focus();
         return;
       case WorkCompletionViewKind.NotAccepted:
-      case WorkCompletionViewKind.Rejected:
         statusRef.current?.focus();
         return;
+      case WorkCompletionViewKind.Rejected:
       case WorkCompletionViewKind.ValidationFailed:
       case WorkCompletionViewKind.Idle:
       case WorkCompletionViewKind.Submitting:
@@ -83,11 +86,7 @@ function CompletionState({
         </div>
       );
     case WorkCompletionViewKind.Rejected:
-      return (
-        <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">
-          {rejectedCompletionMessage(view.result, view.withoutEntries)}
-        </p>
-      );
+      return <LaterPart loading={null}><RejectedCompletion view={view} /></LaterPart>;
     case WorkCompletionViewKind.NotAccepted:
       return (
         <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">

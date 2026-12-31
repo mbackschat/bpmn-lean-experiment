@@ -45,7 +45,7 @@ import { readAgainWhileFresh, useOldSince } from "./answer-age.ts";
 import type { AnswerAge, Aging } from "./answer-age.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, awaitsReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
-import { UnsupportedIncidents } from "./unsupported-entries.tsx";
+import { UnsupportedIncidents } from "./unsupported-incidents.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 

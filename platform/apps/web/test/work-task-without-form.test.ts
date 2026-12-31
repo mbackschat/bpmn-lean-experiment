@@ -19,7 +19,8 @@ import type { WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 
 const { WorkTaskForm } = await load<{ WorkTaskForm: ComponentType<WorkTaskFormProps> }>("work-task-detail-workspace.tsx");
 const { claimUnlessHopeless } = await load<Pick<typeof import("../src/work-task-without-form.tsx"), "claimUnlessHopeless">>("work-task-without-form.tsx");
-const { UnsupportedTasks, UnsupportedIncidents } = await load<Record<"UnsupportedTasks" | "UnsupportedIncidents", ComponentType<{ entries: readonly unknown[] }>>>("unsupported-entries.tsx");
+const { UnsupportedTasks } = await load<Readonly<{ UnsupportedTasks: ComponentType<{ entries: readonly unknown[] }> }>>("unsupported-entries.tsx");
+const { UnsupportedIncidents } = await load<Readonly<{ UnsupportedIncidents: ComponentType<{ entries: readonly unknown[] }> }>>("unsupported-incidents.tsx");
 
 const taskId = { processInstanceId: "process-1", elementId: "Review", activation: 1 } as const;
 const claimed = { workTask: { task: { id: taskId }, claim: { actorId: "demo-user", generation: 3 } }, form: null } as unknown as PublicTaskDetail;

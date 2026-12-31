@@ -38,6 +38,8 @@ import { MissingForm, MissingValues, TaskWithoutEntries } from "./work-task-with
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
+export { RejectedCompletion } from "./rejected-completion.tsx";
+
 const StructuredWorkForm = lazy(async () => {
   const module = await partFile(import("./structured-work-form"));
   return { default: module.StructuredWorkForm };

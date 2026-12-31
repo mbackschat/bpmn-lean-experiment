@@ -40,12 +40,6 @@ export function refusalWithoutEntries({ outcome, reason, names }: SemanticRefusa
 export const entriesExpectedMessage = (names: readonly string[] = []): string =>
   `The engine expects a value ${names.length === 0 ? "" : `for ${new Intl.ListFormat("en").format(names)} `}at this point that this page has no field for. ${unchanged} Completing it here again gives the same. An operator can cancel the Process instance under Operations, Process instances. Release the task, so that it does not wait under your name, and tell whoever maintains the process model.`;
 
-/** The server found that the task needs or takes over something else than the page showed; the page then reads the task again. */
-const compareAgain = "what it asks for or takes over has changed since this page showed it. Compare what the page shows now, then complete it again.";
-export const changedNeedsMessage = `The task was not completed, and nothing was sent: ${compareAgain}`;
-/** Leaves open what becomes of the earlier submission. */
-export const repeatChangedNeedsMessage = `Your repeated completion was not accepted: ${compareAgain}`;
-
 function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
   switch (outcome) {
     case "rolledBack":
