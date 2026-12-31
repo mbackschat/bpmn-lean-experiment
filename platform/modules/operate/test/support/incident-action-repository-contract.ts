@@ -14,11 +14,14 @@ import type {
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { guide, inLocalMode, printedBlocks } from "../../../../../scripts/backup-guide-commands.ts";
 import { processPublication } from "./process-instance-repository-contract.ts";
 
 export type IncidentRepositoryContractFixture = Readonly<{
   processes: ProcessInstanceRepository;
   incidents: IncidentActionRepository;
+  /** The rows of one statement in the words of PostgreSQL. */
+  ask: (statement: string) => Promise<readonly Readonly<Record<string, unknown>>[]>;
   dispose: () => Promise<void>;
 }>;
 
@@ -250,6 +253,35 @@ export function registerIncidentActionRepositoryContract(
       const [event] = await fixture.incidents.listUndeliveredAuditEvents();
       assert.deepEqual(event?.event, incidentAudit(binding, "reserved"));
       assert.equal(event.event.hostingProcessInstanceId, "incident-instance");
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label}: the printed queries name who cancelled an instance beside a damaged event, and the actions that are open before an update`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const cancelled = cancellationBinding("a cancellation");
+      const waits = incidentBinding("b waits", "operator-b", 2);
+      for (const binding of [cancelled, waits]) await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      const [[shownTo, inFile], [openTo, openInFile]] = [
+        await printedBlocks(guide, "Who acted on an instance", "sql"),
+        await printedBlocks(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "If you go on all the same", "sql"),
+      ];
+      assert.deepEqual([inFile, openInFile], [inLocalMode(shownTo!), inLocalMode(openTo!)]);
+      const open = (actor: string, action_kind: string) => ({ instance: "incident-instance", action_kind, state: "reserved", actor });
+      assert.deepEqual(await fixture.ask(openTo!), [open("operator-a", "cancelInstance"), open("operator-b", "retryIncident")]);
+
+      await fixture.incidents.beginSubmission(cancelled.actionId, cancelled);
+      const committed = incidentAudit(cancelled, "committed");
+      await fixture.incidents.recordOutcome(cancelled, outcome(cancelled, "committed"), committed);
+      await fixture.ask("UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = '{' WHERE action_outcome = 'reserved' AND action_id = convert_to('a cancellation', 'UTF8')");
+      const shown = await fixture.ask(shownTo!.replace("the ID of the instance", "incident-instance"));
+      assert.deepEqual(shown.map(({ actor, action_kind, state }) => [actor, action_kind, state]),
+        [["operator-a", "cancelInstance", "committed"], ["operator-b", "retryIncident", "reserved"], ["operator-a", "cancelInstance", "committed"]]);
+      assert.deepEqual([shown[0]!.event_json, JSON.parse(String(shown[2]!.event_json))], ["{", committed]);
+      assert.deepEqual(await fixture.ask(openTo!), [open("operator-b", "retryIncident")]);
     } finally {
       await fixture.dispose();
     }

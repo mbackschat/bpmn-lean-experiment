@@ -61,6 +61,20 @@ Set the new version up as a second installation and let the first one finish **w
 
 No test covers running instances across an update, and nobody repairs what it breaks. Single instances can stand still for good, because the new engine works out a step otherwise than their history holds it. Such an instance answers nobody, takes no completion and no Message, and Product 2 cannot cancel it. It shows on the Incidents page under ["Steps the engine fails to carry out"](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), with the reason that its release could not continue what an earlier one began. Others go on beside it. The [backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says how to copy both stores before.
 
+**Look before the update which actions of operators are still open.** This version sends each of them by itself, with a shared database when its first recovery Worker starts and in local mode at the first start of the server: also those that the earlier version kept back because it could not read [an event of the action history](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read). A cancellation then ends its instance, also when somebody has repaired it meanwhile. Nothing takes an open action back, so not updating is the only way to stop one that nobody wants any more. These statements only read. With a shared database:
+
+```sql
+SELECT convert_from(hosting_process_instance_id, 'UTF8') AS instance, action_kind, state, convert_from(actor_id, 'UTF8') AS actor
+FROM bpmn_platform.operate_incident_actions WHERE state IN ('reserved', 'submitting', 'indeterminate') ORDER BY action_id;
+```
+
+In local mode, in the root directory of the checkout with `node scripts/local-database.ts .data/platform/process-instances.sqlite`:
+
+```sql
+SELECT hosting_process_instance_id AS instance, action_kind, state, actor_id AS actor
+FROM incident_actions WHERE state IN ('reserved', 'submitting', 'indeterminate') ORDER BY action_id;
+```
+
 Everything below about stored rows, versions deployed earlier and running instances is only for this case.
 
 ## Before a migration
@@ -375,10 +389,6 @@ The Incidents page now names the steps whose service is called again and again [
 ### Starts without an answer in time
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
-
-### Actions that waited for the action history
-
-With a shared database an earlier version kept back every Retry, step Cancel, release of a held step and cancellation of an instance behind [an audit event that it could not read](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read); the first recovery Worker of this version sends them all at once, and a cancellation then ends its instance, also when somebody has repaired it meanwhile. In local mode the start of the server likewise sends those that were stored and not sent. No migration belongs to it.
 
 ## Tests
 

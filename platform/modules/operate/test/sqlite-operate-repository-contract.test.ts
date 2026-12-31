@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   SqliteExecutionPublicationRepository,
@@ -9,6 +10,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
+import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
 import {
   registerExecutionPublicationRepositoryContract,
 } from "./support/execution-publication-repository-contract.ts";
@@ -46,6 +48,14 @@ registerIncidentActionRepositoryContract(
     return {
       processes,
       incidents,
+      ask: async (statement) => {
+        const database = new DatabaseSync(store.databaseFile);
+        try {
+          return database.prepare(inLocalMode(statement)).all().map((row) => ({ ...row }));
+        } finally {
+          database.close();
+        }
+      },
       dispose: async () => {
         incidents.close();
         processes.close();

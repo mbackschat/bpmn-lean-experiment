@@ -159,7 +159,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `processInstanceId` or `instanceRelease`, and the line says that the program could not read a record that may be sound | Nothing changes for the instance in the engine, and a release that is named took place. Each list that would name the instance or the release counts it without its name, and an unknown instance cannot be released. An instance that the search found is not taken up. The page of the instance, or a search for exactly this one, may fail. In local mode an instance named at the start of the server stays out of the lists until a later start can read its record. | Repair nothing in the database and put nothing back. Report the line with the class of the error, which stands under `cause`. If Product 2 was updated shortly before, going back to the former release helps too, as step 1 says. |
 | `processInstanceId`, and the line speaks of step counts | Nothing. The instance was released, and the step metrics of its version are right. | Nothing is left to repair. Only step 2 above matters: something damaged the database. |
 | `instanceRelease` | Nothing. The release took place and its instances stay released. The Incidents page counts it among the last releases without telling who released them and when. The export of the operator history of these instances may not be available. | Nothing here repairs it. Report the line. |
-| `workAuditEvent`, `incidentAuditEvent` | Only the action history cannot be shown. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the action history would then lack it without a word. Go on working and report the line. After an update, going back to the former release helps too. A backup from before the damage, of [Product 2's database](#putting-back-product-2s-database) or in local mode of [the whole data directory](#local-mode), brings the history back, but loses the actions recorded since. |
+| `workAuditEvent`, `incidentAuditEvent` | Only the action history cannot be shown, with the operator history of each instance and its export. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the action history would then lack it without a word. Go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile. A backup from before the damage, of [Product 2's database](#putting-back-product-2s-database) or in local mode of [the whole data directory](#local-mode), brings the history back, but not the actions since: the engine has carried them out, and Product 2 has no record of them any more. **Then keep the database that you put aside for as long as somebody may have to prove who did what.** Going back to the former release after an update loses the same, and that release holds actions back again when it cannot read an event. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
 In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
@@ -279,6 +279,26 @@ Delete that Schedule in Temporal first, or it still starts its instance on its d
 DELETE FROM bpmn_platform.definition_schedules
 WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
 ```
+
+### Who acted on an instance
+
+These statements only read, so nothing has to be stopped. They name who retried, cancelled or released something in one instance, also where the action history cannot be shown. The time is `recordedAt` in `event_json`, unless that event is the damaged one. Ask a database that you put aside in the same way. With a shared database:
+
+```sql
+SELECT convert_from(actor_id, 'UTF8') AS actor, action_kind, state, event_json
+FROM bpmn_platform.operate_incident_actions AS asked LEFT JOIN bpmn_platform.operate_incident_action_audit_outbox USING (action_id)
+WHERE asked.hosting_process_instance_id = convert_to('the ID of the instance', 'UTF8') ORDER BY ordinal;
+```
+
+In local mode, with `node scripts/local-database.ts .data/platform/process-instances.sqlite`:
+
+```sql
+SELECT actor_id AS actor, action_kind, state, event_json
+FROM incident_actions AS asked LEFT JOIN incident_action_audit_outbox USING (action_id)
+WHERE asked.hosting_process_instance_id = 'the ID of the instance' ORDER BY ordinal;
+```
+
+`cancelInstance` cancelled the whole instance, `cancelIncidentProcess` a step with an incident. What became of it is in `state`: only `committed` was certainly carried out.
 
 ### Beginning the search for instances anew
 
@@ -794,7 +814,7 @@ Then repeat [the block that puts back](#putting-the-backup-back).
 
 ### Removing what was kept
 
-**Not on the day of the restore.** Wait some days, until somebody has seen that everything is back and that nobody needs the old files, claims and histories any more. This names what restores have kept and how large each is:
+**Not on the day of the restore.** Wait some days, until somebody has seen that everything is back and that nobody needs the old files, claims and histories any more. After a restore because of a damaged action history that is as long as [who did what](#who-acted-on-an-instance) may have to be proved. This names what restores have kept and how large each is:
 
 ```sh
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"

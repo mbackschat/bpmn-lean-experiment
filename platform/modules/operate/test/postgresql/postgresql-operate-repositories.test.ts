@@ -61,6 +61,7 @@ if (baseUrl === undefined) {
       return {
         processes: new PostgresqlProcessInstanceRepository(runtime),
         incidents: new PostgresqlIncidentActionRepository(runtime),
+        ask: async (statement) => (await runtime.query({ text: statement })).rows,
         dispose: async () => undefined,
       };
     },
