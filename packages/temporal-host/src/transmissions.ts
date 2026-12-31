@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./status-detail.js";
-import { sendLimitEpochMs } from "./send-limit.js";
+import { isSentOnce, sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];
 type Status = Parameters<GrpcRetryOptions["delayFunction"]>[1];
@@ -119,12 +119,13 @@ export const recordingRetries: Interceptor = (options, nextCall) => {
   transmissions?.seen();
   const end = Math.min(transmissions?.sendBeforeEpochMs ?? Infinity, sendLimitEpochMs());
   requireTimeBefore(end);
+  const once = isSentOnce();
   const defaults = defaultGrpcRetryOptions();
   let delayMs = 0;
   return makeGrpcRetryInterceptor({
     ...defaults,
     retryableDecider: (attempt, status) => {
-      if (!defaults.retryableDecider(attempt, status)) return false;
+      if (once || !defaults.retryableDecider(attempt, status)) return false;
       if (transmissions !== undefined && saysClosing(status)) return false;
       delayMs = defaults.delayFunction(attempt, status);
       return Date.now() + delayMs < end;

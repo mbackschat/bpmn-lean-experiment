@@ -97,6 +97,15 @@ export class EndedUnreadableError extends Error {
   }
 }
 
+/** The server had no room for a question to its list, mostly as the Namespace was at its limit of such questions a second. It says nothing of the chains. */
+export class ListRefusedError extends Error {
+  override readonly name = "ListRefusedError";
+
+  constructor(cause: unknown) {
+    super("the server has no room for a question to its list of Workflows at the moment", { cause });
+  }
+}
+
 /** The member of a chain's memo that holds the mark of its last step (`change-mark.ts`). */
 export const changeMarkMember = "changeMark";
 
@@ -210,7 +219,7 @@ export interface ProcessHost {
   failing(taskQueue: string): Promise<FailingChains>;
   /**
    * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later (`listed-chains.ts`), ended ones included unless only
-   * those `running` are asked for. It takes no Worker.
+   * those `running` are asked for. It takes no Worker. Throws `ListRefusedError` where the server has no room for the question.
    */
   instancesSince(taskQueue: string, sinceMs: number | null, page: string | null, running?: boolean): Promise<ListedChains>;
   /** For how long Temporal keeps a Run that ended, `null` where it does not say; it takes no Worker. */

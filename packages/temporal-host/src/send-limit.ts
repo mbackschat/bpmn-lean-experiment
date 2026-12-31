@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const limits = new AsyncLocalStorage<number>();
+const withoutRepeats = new AsyncLocalStorage<true>();
 
 /**
  * Runs `work`, which sends nothing from `epochMs` on. The innermost time holds: `Infinity` within work that has one is for
@@ -19,4 +20,16 @@ export async function sendingBefore<T>(epochMs: number, work: () => Promise<T>):
 /** The time of the work that is being done, `Infinity` when nobody set one. */
 export function sendLimitEpochMs(): number {
   return limits.getStore() ?? Infinity;
+}
+
+/**
+ * Runs `work`, whose requests the connection sends once each. It is for whoever keeps a pace of its own or measures how long the server takes:
+ * a repeat, and the pause before it, would be neither seen nor counted.
+ */
+export async function sendingOnce<T>(work: () => Promise<T>): Promise<T> {
+  return await withoutRepeats.run(true, work);
+}
+
+export function isSentOnce(): boolean {
+  return withoutRepeats.getStore() ?? false;
 }

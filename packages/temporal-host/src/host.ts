@@ -58,7 +58,7 @@ export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime
 export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
-  ChainState, EndedUnreadableError, PopulationSightingKind, listedChainsAtOnce, populationStarted, type ListedChain, type ListedChains, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation,
+  ChainState, EndedUnreadableError, ListRefusedError, PopulationSightingKind, listedChainsAtOnce, populationStarted, type ListedChain, type ListedChains, type PopulationHost, type PopulationSighting, type PopulationStarted, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation,
 } from "./process-port.js";
 export {
   PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs, type PendingStep, type UntakenElement, type UntakenReading, type UntakenSteps,
@@ -68,7 +68,7 @@ export {
   type FailingChain, type FailingChains, type FailingPart, type PopulationStand, type PopulationStanding,
 } from "./failing-step.js";
 export { scriptFailureReason, type ScriptFailureReason } from "./script-ends.js";
-export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
+export { sendLimitEpochMs, sendingBefore, sendingOnce } from "./send-limit.js";
 export {
   TimerDriverState, TimerNotMadeReason,
   type TimerDriverView, type TimerName, type TimerNotMade, type TimerOrder, type TimerOrderState, type TimerStarted,

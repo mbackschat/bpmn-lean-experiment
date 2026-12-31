@@ -3,13 +3,16 @@
  * server's visibility store: it is written after the Workflow, mostly within seconds, so a caller looks again at what began
  * shortly before. It takes no Worker.
  */
-import type { Client } from "@temporalio/client";
+import { isGrpcServiceError, type Client } from "@temporalio/client";
 
 import { workflowType } from "./host-contract.js";
 import type { JsonValue } from "./port.js";
-import { changeMark, listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
+import { ListRefusedError, changeMark, listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
 import { decodedPayload } from "./run-history.js";
 import { onTaskQueue } from "./task-queue-query.js";
+
+/** gRPC's RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcResourceExhausted = 8;
 
 /**
  * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later, from the first on with `null`, ended ones
@@ -21,7 +24,7 @@ export async function listChains(client: Client, taskQueue: string, sinceMs: num
     ...sinceMs === null ? [] : [`StartTime >= "${new Date(sinceMs).toISOString()}"`]);
   const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
-  });
+  }).catch((error: unknown): never => { throw isRefused(error) ? new ListRefusedError(error) : error; });
   const own = (executions ?? []).filter((listed) => listed.taskQueue === taskQueue);
   const chains = await Promise.all(own.map(async ({ execution, startTime, memo: listed }): Promise<ListedChain> => {
     const { workflowId, runId } = execution ?? {};
@@ -33,6 +36,15 @@ export async function listChains(client: Client, taskQueue: string, sinceMs: num
     };
   }));
   return { chains, next: nextPageToken == null || nextPageToken.length === 0 ? null : Buffer.from(nextPageToken).toString("base64") };
+}
+
+/**
+ * Whether the server had no room: it takes 10 questions to its list a second for each Namespace and frontend unless
+ * `frontend.namespaceRPS.visibility` says otherwise, those for Schedules and counts among them (Server 1.31.0, `constants.go`, `quotas.go`).
+ */
+function isRefused(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return cause.code === grpcResourceExhausted;
+  return false;
 }
 
 type Fields = Readonly<Record<string, Parameters<typeof decodedPayload>[2]>>;

@@ -10,7 +10,7 @@ import { Connection } from "@temporalio/client";
 const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
 
-const { sendingBefore } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
+const { sendingBefore, sendingOnce } = await import(new URL("../dist/send-limit.js", import.meta.url).href) as typeof import("../src/send-limit.ts");
 
 type Listener = Readonly<{ onReceiveMessage(message: unknown): void; onReceiveStatus(status: unknown): void }>;
 type Interceptor = Parameters<typeof recordingRetries>;
@@ -148,6 +148,14 @@ test("a call whose time is over sends nothing, and one that runs out of it is no
     "the SDK by itself repeats it later than that");
   const { sent, ended } = await requestOf(new Transmissions(Date.now() + 60_000), [unavailable, []]);
   assert.deepEqual([sent, ended], [2, 0]);
+});
+
+test("work that keeps its own pace has each request sent once, whatever its failure", async (context) => {
+  context.mock.method(Math, "random", () => 0);
+  for (const ended of [[resourceExhausted, typed], [unavailable, []]] as const) {
+    const { sent, ended: code } = await sendingOnce(() => sendingBefore(Infinity, () => requestOf(new Transmissions(), ended)));
+    assert.deepEqual([sent, code], [1, ended[0]]);
+  }
 });
 
 test("a request that its call comes to only after its time is not sent", async () => {

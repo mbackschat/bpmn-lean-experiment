@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Client } from "@temporalio/client";
+import { ServiceError, type Client } from "@temporalio/client";
 
+const { ListRefusedError } = await import(new URL("../dist/process-port.js", import.meta.url).href) as typeof import("../src/process-port.ts");
 const { listChains } = await import(new URL("../dist/listed-chains.js", import.meta.url).href) as typeof import("../src/listed-chains.ts");
 
 type Execution = Readonly<{ id: string; seconds: number; taskQueue: string; memo?: Readonly<Record<string, string>> }>;
@@ -49,4 +50,19 @@ test("the chains of a queue are listed page by page with their memos and marks, 
     { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew"', pageSize: 500, token: [2] },
     { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus = "Running"', pageSize: 500, token: null },
   ]);
+});
+
+test("a question that the server has no room for is told apart from every other failure", async () => {
+  const asked = async (error: Error) => {
+    const client = { options: { namespace: "orders" }, workflowService: { listWorkflowExecutions: async () => { throw error; } } } as unknown as Client;
+    return await listChains(client, "bpmn", null, null, true).then(() => null, (thrown: unknown) => thrown);
+  };
+  const failed = (code: number) => Object.assign(new Error("namespace rate limit exceeded"), { code, details: "namespace rate limit exceeded", metadata: {} });
+  const [direct, wrapped] = [failed(8), new ServiceError("the SDK's error", { cause: failed(8) })];
+  for (const error of [direct, wrapped]) {
+    const thrown = await asked(error);
+    assert.ok(thrown instanceof ListRefusedError);
+    assert.equal(thrown.cause, error);
+  }
+  for (const other of [failed(14), new Error("no answer")]) assert.equal(await asked(other), other);
 });

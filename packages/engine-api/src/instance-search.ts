@@ -2,7 +2,7 @@
  * The instances the engine holds, for a caller whose own record of them may lack some, as after its database was restored.
  * What tells an instance is the memo its chain retains; whether its start committed only the chain itself knows.
  */
-import { ChainState, populationStarted, sendingBefore, type ListedChain } from "@bpmn-lean/temporal-host/host";
+import { ChainState, populationStarted, sendingBefore, sendingOnce, type ListedChain } from "@bpmn-lean/temporal-host/host";
 
 import { member, type EngineDefinitionIdentity, type EngineIntent } from "./common.js";
 import { engineDirectStartProtocol } from "./definition-start.js";
@@ -39,6 +39,14 @@ export async function engineInstancesSince(
   const { chains, next } = await sendingBefore(sendBeforeEpochMs, () => host.processes.instancesSince(host.taskQueue, sinceEpochMs, page, running));
   const instances = chains.map((chain) => listedInstance(host, chain)).filter((instance) => instance !== null);
   return { instances, foreign: chains.length - instances.length, next };
+}
+
+/**
+ * One page of the running instances, for a caller that reads the whole list again and again at a pace of its own: it is asked for with one request.
+ * `EngineListRefusedError` is thrown where the server has no room for it, and every other failure as it is.
+ */
+export async function engineRunningInstances(host: EngineHost, page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
+  return await sendingOnce(() => engineInstancesSince(host, null, page, sendBeforeEpochMs, true));
 }
 
 function listedInstance(host: EngineHost, { workflowId, memo, startedMs, mark }: ListedChain): EngineListedInstance | null {

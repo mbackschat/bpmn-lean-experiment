@@ -250,7 +250,7 @@ export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, popula
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
 
 /** The code of an undecided registration whose population another version of the project made. */
-export { engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
+export { EngineListRefusedError, engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /**
  * The codes of the starts that end with a registration's arrival, and with another deployment of the document, and of the sent
  * start whose address another one holds.
