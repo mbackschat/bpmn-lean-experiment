@@ -124,7 +124,10 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
   "an instance at rest keeps its page however long nothing happens in it, and a reading that tells nothing new writes nothing of its history": async (runtime) => {
     const texts: string[] = [];
     const p = openLists({
-      ...runtime,
+      query: async (query) => await runtime.query(query),
+      withDedicatedSession: async (run) => await runtime.withDedicatedSession(run),
+      databaseClockEpochMs: async () => await runtime.databaseClockEpochMs(),
+      close: async () => { await runtime.close(); },
       transaction: async (run) => await runtime.transaction(async (session) => await run({ query: async (query) => { texts.push(query.text); return await session.query(query); } })),
     });
     await p.start("rests");

@@ -131,12 +131,14 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
     last = own.catch(() => undefined);
     return await own;
   };
-  return {
+  const runtime: PostgresqlRuntime = {
     ...session, transaction,
     withDedicatedSession: async (run) => await run(session),
     databaseClockEpochMs: async () => Date.now(),
     close: async () => { database.close(); },
   };
+  // The methods of the real runtime belong to its class, so a copy made with `...` has none of them; nor has one of this.
+  return Object.create(runtime) as PostgresqlRuntime;
 }
 
 /** A number of the program would be stored as a fraction, `1.0`, also where it is none. */
