@@ -110,7 +110,12 @@ test("returns every public GET state as 200 and returns missing as route-owned 4
     publicationRequest("GET"),
   );
   assert.equal(missing?.status, 404);
-  assert.equal(await responseCode(missing), PublicApiErrorCode.NotFound);
+  assert.deepEqual(await responseJson(missing), { error: { code: PublicApiErrorCode.NotFound, message:
+    "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same request again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance." } });
+
+  // Nothing failed, so nothing is reported, which the fixture would refuse.
+  const underWay = await createFixture({ getResult: "underWay" }).routes.handle(publicationRequest("GET"));
+  assert.deepEqual([underWay?.status, underWay?.headers.get("retry-after"), await responseCode(underWay)], [503, "5", PublicApiErrorCode.StartUndecided]);
 });
 
 test("rejects an oversized streamed publication body before service entry", async () => {
@@ -363,7 +368,7 @@ type FixtureOptions = Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   putResult?: PutMessageStartPublicationResult;
   putError?: unknown;
-  getResult?: MessageStartPublication | null;
+  getResult?: MessageStartPublication | "underWay" | null;
   getError?: unknown;
 }>;
 

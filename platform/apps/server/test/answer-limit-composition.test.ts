@@ -76,6 +76,9 @@ test("every entry is answered in time while the engine answers nothing, and the 
       for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);
     }
+    // The Message start goes on without its row, so nobody may read that there is none.
+    const looked = await send("GET", entries["Message start"]![1]);
+    assert.deepEqual([looked.status, looked.body], unansweredWith["Message start"]);
     assert.equal(failures.reports.length, Object.keys(entries).length);
 
     // One request still waits when the server is told to close, as at a signal.

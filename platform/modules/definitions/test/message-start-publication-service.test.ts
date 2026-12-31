@@ -77,6 +77,56 @@ test("an ambiguous missing description is durable and never redispatches after r
   });
 });
 
+test("a look at a publication whose request is under way is no answer that there is none, until that request ended without storing one", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const host = new RecordingHost();
+    const sut = service(repository, host, artifacts, definitions);
+    for (const [publicationId, registryReadable, afterwards] of [["kept", true, "accepted"], ["lost", false, undefined]] as const) {
+      const reached = Promise.withResolvers<void>();
+      const engine = Promise.withResolvers<void>();
+      host.registryReadable = registryReadable;
+      host.onReady = async () => { reached.resolve(); await engine.promise; };
+      const asked = [sut.put(publicationId, request()), sut.put(publicationId, request())].map(async (put) => await put.then(({ publication }) => publication.status, () => undefined));
+      await reached.promise;
+      assert.equal(await sut.get(publicationId), "underWay");
+      assert.equal(await sut.get("another"), null);
+      engine.resolve();
+      assert.deepEqual(await Promise.all(asked), [afterwards, afterwards]);
+      const told = await sut.get(publicationId);
+      assert.equal(told === null || told === "underWay" ? told : told.status, afterwards ?? null);
+    }
+    repository.close();
+  });
+});
+
+test("a look that finds no publication while its request ends says that it was under way", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const looked = Promise.withResolvers<void>();
+    let isLook = false;
+    const slow = { ...forwarding(repository), get: async (publicationId: string) => {
+      const found = await repository.get(publicationId);
+      if (isLook) { isLook = false; await looked.promise; }
+      return found;
+    } };
+    const host = new RecordingHost();
+    const engine = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    host.onReady = async () => { reached.resolve(); await engine.promise; };
+    const sut = service(slow, host, artifacts, definitions);
+    const put = sut.put("raced", request());
+    await reached.promise;
+    isLook = true;
+    const look = sut.get("raced");
+    engine.resolve();
+    assert.equal((await put).publication.status, "accepted");
+    looked.resolve();
+    assert.equal(await look, "underWay");
+    repository.close();
+  });
+});
+
 test("accepted is the only state exposing the reserved semantic instance", async () => {
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const repository = new SqliteMessageStartPublicationRepository(databaseFile);
@@ -485,6 +535,7 @@ class RecordingHost implements MessageStartPublicationHost {
   startBehavior: "started" | "throw" | "integrityFailure" = "started";
   descriptionStatus: MessageStartPublicationDescriptionResult["status"] = "matching";
   onStart: (() => Promise<void>) | null = null;
+  onReady: (() => Promise<void>) | null = null;
   mutatePreparationRequest = false;
   startedRequest: MessageStartPublicationHostRequest | null = null;
 
@@ -509,6 +560,7 @@ class RecordingHost implements MessageStartPublicationHost {
   }
 
   async ready(request: MessageStartPublicationHostRequest): Promise<MessageStartPublicationReadiness> {
+    await this.onReady?.();
     if (!this.registryReadable) throw new Error("the registry could not be read");
     return this.refusal === null
       ? { status: "ready", send: async () => await this.#send(request) }

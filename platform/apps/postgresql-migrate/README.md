@@ -390,6 +390,8 @@ The Incidents page now names the steps whose service is called again and again [
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
+`GET` of a Message start whose `PUT` the same server still works on is answered 503 `startUndecided` too. It was 404 `notFound`. With several servers, a 404 can still come from one that does not know of the `PUT`: send the same `PUT` again.
+
 ### Completions of an instance that waits for a service
 
 The `engineResult` of a refused completion with the kind `notTaken` can have the new member `waitsForService`, which is always `true`: the instance takes the completion only after all its services have answered. A strict reader of the former answer refuses it. No migration belongs to it, and refusals stored before keep their words. Replace all servers and recovery Workers together, since one of the version before takes a completion stored with the new member for damaged. So does the version before if you go back to it, which therefore needs the [backup from before the update](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#taking-a-backup). Reload the pages that are open.
