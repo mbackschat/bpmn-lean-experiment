@@ -185,6 +185,21 @@ test("a step that gave its slot back for lack of an answer is untaken only once 
   assert.deepEqual(await readUntakenSteps([], snapshot(waits, [], back), "engine", now, never), none, "and the server is not asked again for it alone");
 });
 
+test("a step that nobody took is told beside one that gave its slot back for lack of an answer, and never disappears behind it", async () => {
+  const waits = [open("Ship"), open("Pack")];
+  const since = now - 20 * 3_600_000;
+  const back = [{ occurrence: waits[0]!.id, sinceMs: since, taken: false }, { occurrence: waits[1]!.id, sinceMs: null, taken: true }];
+  const told = async (...first: readonly PendingStep[]) => (await readUntakenSteps(first, snapshot(waits, [], back), "engine", now, async () => first)).untaken
+    .map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
+  const { NotTaken, NextAttemptNotTaken } = UntakenReason;
+  const both = [[NotTaken, 1, since], [NextAttemptNotTaken, 1, old - 60_000]];
+  const called = pending("2", { scheduledAtMs: old - 60_000 });
+  assert.deepEqual(await told(called), both, "the first waits in the line");
+  assert.deepEqual(await told(called, pending("3", { scheduledAtMs: old + 60_000 })), both, "it has a new Activity");
+  assert.deepEqual(await told(called, pending("3", { scheduledAtMs: old - 120_000 })), both, "and so for long, which counts it once");
+  assert.deepEqual(await told(), [[NotTaken, 1, since]]);
+});
+
 const notBegun = (attempt: number, scheduledAtMs: number): PendingStep =>
   pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine"), attempt, scheduledAtMs, notBegun: true });
 

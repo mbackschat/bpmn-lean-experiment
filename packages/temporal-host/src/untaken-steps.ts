@@ -188,13 +188,14 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     // Those that waited longest are taken to be the ones a Worker has or that count as a later attempt.
     const surely = back.filter(({ certain }) => certain).slice((taken.get(at) ?? 0) + later.length);
     const unmoved = steps.filter(({ attempt }) => attempt === 1).map(({ scheduledAtMs }) => scheduledAtMs).sort((one, other) => one - other);
+    // Counted beside the others, since a step that nobody took would else disappear behind one that a Worker had to the last.
+    const called = unmoved.splice(Math.max(0, unmoved.length - (unanswered.get(at) ?? 0)));
     const still = Math.max(unmoved.length, surely.length);
     // Those that waited shortest, so that the time told is not too early.
     const had = still === 0 ? [] : back.filter((step) => step.taken).map(({ sinceMs }) => sinceMs).slice(-still);
     const alone = unmoved.slice(had.length);
-    const called = alone.splice(Math.max(0, alone.length - (unanswered.get(at) ?? 0)));
     for (const [reason, count, since] of [
-      [UntakenReason.NotTaken, still - had.length - called.length, [...alone, ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
+      [UntakenReason.NotTaken, still - had.length, [...alone, ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
       [UntakenReason.NextAttemptNotTaken, later.length + had.length + called.length, [...later, ...had, ...called]],
       [UntakenReason.NotBegun, notBegun.length, notBegun],
     ] as const) {
