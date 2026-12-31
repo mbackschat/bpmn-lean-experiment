@@ -88,6 +88,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   const hasUnread = Object.hasOwn(value, "unread");
   const lostRecords = Object.hasOwn(value, "lostRecords");
   const lacksUnrecorded = Object.hasOwn(value, "unrecordedInstances");
+  const lacksKeys = Object.hasOwn(value, "unsearchedBusinessKeys");
   requireExactKeys(value, "Work task snapshot", [
     ...(hasAged ? ["aged"] : []),
     ...(lostRecords ? ["lostRecords"] : []),
@@ -95,10 +96,11 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     "tasks",
     ...(hasUnread ? ["unread"] : []),
     ...(lacksUnrecorded ? ["unrecordedInstances"] : []),
+    ...(lacksKeys ? ["unsearchedBusinessKeys"] : []),
     ...(hasUnsupported ? ["unsupportedTasks"] : []),
   ]);
-  if (lacksUnrecorded && readOwn(value, "unrecordedInstances") !== true) {
-    throw new TypeError("Work task snapshot.unrecordedInstances must be true where it is present");
+  for (const [mark, isPresent] of [["unrecordedInstances", lacksUnrecorded], ["unsearchedBusinessKeys", lacksKeys]] as const) {
+    if (isPresent && readOwn(value, mark) !== true) throw new TypeError(`Work task snapshot.${mark} must be true where it is present`);
   }
   const tasksValue = readOwn(value, "tasks");
   if (!Array.isArray(tasksValue)) {
@@ -126,6 +128,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "Work task snapshot.unread") }
       : {}),
     ...(lacksUnrecorded ? { unrecordedInstances: true } : {}),
+    ...(lacksKeys ? { unsearchedBusinessKeys: true } : {}),
   };
 }
 

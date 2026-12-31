@@ -70,8 +70,8 @@ export class WorkApiClient {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  listTasks(): Promise<WorkTaskSnapshot> {
-    return this.#get(workTasksPath(), decodeWorkTaskSnapshot, "Work task snapshot");
+  async listTasks(find?: string): Promise<WorkTaskSnapshot> {
+    return await this.#get(workTasksPath(find), decodeWorkTaskSnapshot, "Work task snapshot");
   }
 
   async getTask(taskId: PublicWorkTaskId): Promise<PublicTaskDetail> {

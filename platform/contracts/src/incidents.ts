@@ -91,6 +91,8 @@ export type PublicIncident = DeepReadonly<{
  * `aged` is present exactly when an instance was read longer ago than the permitted age.
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
+ * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
+ * `omittedHeldSteps` count further ones, and the rest is as without it.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: (PublicIncident & LaterActionMark)[];

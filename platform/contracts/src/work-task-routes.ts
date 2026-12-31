@@ -1,5 +1,6 @@
 import { decodeAuditOrder } from "./audit-cursor.js";
 import { withinIdentifierLimit } from "./caller-identifier.js";
+import { decodeListQuery, listPath } from "./find-query.js";
 import {
   decodeOpaqueWorkAuditCursor,
   decodePublicWorkTaskId,
@@ -35,9 +36,9 @@ export type MatchedWorkReleaseRoute = Readonly<{
   request: WorkReleaseRequest;
 }>;
 
-/** Public current-actor inbox route. */
-export function workTasksPath(): string {
-  return workTasksBasePath;
+/** Public current-actor inbox route, with `find` only for the tasks that match it. */
+export function workTasksPath(find?: string): string {
+  return listPath(workTasksBasePath, find);
 }
 
 /** Public detail route for one complete engine-published occurrence. */
@@ -77,14 +78,10 @@ export function workAuditPath(request: WorkAuditRequest = {}): string {
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
 
-/** Matches the exact inbox collection and rejects query or fragment drift. */
-export function matchWorkTasksPath(pathAndQuery: string): boolean {
+/** Matches the exact inbox collection, with one search at most, and rejects any other query and a fragment. */
+export function matchWorkTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "Work task collection");
-  if (pathname !== workTasksBasePath) {
-    return false;
-  }
-  requireNoQuery(query, "Work task collection");
-  return true;
+  return pathname === workTasksBasePath ? decodeListQuery(query, "Work task collection") : null;
 }
 
 /** Matches one exact task detail route. */

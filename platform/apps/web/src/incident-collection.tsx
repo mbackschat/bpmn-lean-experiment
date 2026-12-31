@@ -17,6 +17,8 @@ import { scriptEndText } from "./script-end-texts.ts";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
+  /** What the table holds, as its name. */
+  label?: string;
   incidents: readonly (PublicIncident & LaterActionMark)[];
   onSelect: (incident: PublicIncident) => void;
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
@@ -33,6 +35,7 @@ const scriptReasonColumn: DataTableColumn<PublicIncident & LaterActionMark> = {
 
 /** The current incidents that could be read, with navigation-only row affordances. */
 export function IncidentCollection({
+  label = "Current incidents",
   incidents,
   onSelect,
   rowRef,
@@ -82,7 +85,7 @@ export function IncidentCollection({
   }];
   return (
     <DataTable
-      aria-label="Current incidents"
+      aria-label={label}
       columns={columns}
       responsiveMode={DataTableResponsiveMode.Cards}
       rowId={incidentKey}

@@ -168,3 +168,13 @@ test("a failed reading reaches only those who waited for it", async () => {
   state.isAway = false;
   assert.deepEqual(await look(), [["read"], ["silent"]]);
 });
+
+test("a search looks into the shared reading and takes nothing from what others get of it", async () => {
+  const { state, reader } = store();
+  const found = async (find?: string) => {
+    const { incidents, heldSteps, untakenSteps, unread } = (await reader.read(find)).value;
+    return [incidents.length, heldSteps?.length ?? 0, untakenSteps?.handlers.length, unread?.causes.length];
+  };
+  assert.deepEqual([await found("ship read"), await found(effectId.elementId), await found("silent"), await found()], [[0, 2, 1, 1], [1, 0, 1, 1], [0, 0, 1, 1], [1, 2, 1, 1]]);
+  assert.equal(state.readings, 1);
+});

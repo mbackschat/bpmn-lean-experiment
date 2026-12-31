@@ -1,5 +1,6 @@
 import {
   CallerIdentifierTooLongError,
+  FindTextError,
   InvalidAuditCursorError,
   PublicApiErrorCode,
   LegacyWorkCompletionRequestBodyByteLimit,
@@ -69,7 +70,8 @@ type CompletionServiceResult =
     }>;
 
 type WorkTaskOperations = Readonly<{
-  listTasks(): Promise<ProjectionRead<WorkTaskSnapshot>>;
+  /** The list, or with `find` its tasks that match that. */
+  listTasks(find?: string): Promise<ProjectionRead<WorkTaskSnapshot>>;
   getTaskDetail(taskId: PublicWorkTaskId): Promise<PublicTaskDetail | null>;
   claimTask(taskId: PublicWorkTaskId, request: WorkClaimRequest): Promise<ClaimServiceResult>;
   releaseTask(taskId: PublicWorkTaskId, request: WorkReleaseRequest): Promise<ReleaseServiceResult>;
@@ -99,7 +101,7 @@ const RouteKind = {
 } as const;
 
 type MatchedRoute =
-  | Readonly<{ kind: typeof RouteKind.Tasks }>
+  | Readonly<{ kind: typeof RouteKind.Tasks; find?: string }>
   | Readonly<{ kind: typeof RouteKind.Detail; taskId: PublicWorkTaskId }>
   | Readonly<{ kind: typeof RouteKind.Claim; taskId: PublicWorkTaskId }>
   | Readonly<{
@@ -170,7 +172,7 @@ export class WorkHttpRoutes {
       case RouteKind.Tasks:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return await this.#tasks();
+        return await this.#tasks(route.find);
       case RouteKind.Detail:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
@@ -195,10 +197,10 @@ export class WorkHttpRoutes {
     }
   }
 
-  async #tasks(): Promise<Response> {
+  async #tasks(find: string | undefined): Promise<Response> {
     // Asked first: an instance taken up between the two reads is then told once too often, and never left out unnoticed.
     const unrecorded = await this.options.hasUnrecordedInstances();
-    const { value, freshness } = await this.options.tasks.listTasks();
+    const { value, freshness } = await this.options.tasks.listTasks(find);
     return taskSnapshotResponse({ value: unrecorded ? { ...value, unrecordedInstances: true } : value, freshness });
   }
 
@@ -270,7 +272,8 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   }
   const detail = matchWorkTaskPath(target);
   if (detail !== null) return { kind: RouteKind.Detail, taskId: detail };
-  return matchWorkTasksPath(target) ? { kind: RouteKind.Tasks } : null;
+  const tasks = matchWorkTasksPath(target);
+  return tasks === null ? null : { kind: RouteKind.Tasks, ...tasks };
 }
 
 async function readJson<Result>(
@@ -370,7 +373,7 @@ function jsonResponse(status: number, value: unknown): Response {
 
 function invalidRequest(cause?: TypeError): Response {
   return errorResponse(400, PublicApiErrorCode.InvalidRequest,
-    cause instanceof CallerIdentifierTooLongError ? cause.message : "The Work request is invalid.");
+    cause instanceof CallerIdentifierTooLongError || cause instanceof FindTextError ? cause.message : "The Work request is invalid.");
 }
 
 /** One text for every reason, since a task that is hidden from this person must not read differently from one that is gone. */

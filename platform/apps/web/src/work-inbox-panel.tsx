@@ -43,9 +43,12 @@ import { WorkTaskPage } from "./work-task-page.tsx";
 import { businessKeyLines } from "./business-key-lines.ts";
 import styles from "./work-inbox.module.css";
 import { EntryMark } from "./entry-mark.tsx";
+import { FindEntries } from "./find-entries.tsx";
+import { taskSearchResult } from "./list-search.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
+import { WhyMissing } from "./why-missing.ts";
 
 const tasksQueryKey = ["work", "tasks"] as const;
 const WorkTaskDetailWorkspace = lazy(async () => {
@@ -70,6 +73,10 @@ export function WorkInboxPanel({
   navigation,
 }: WorkInboxPanelProps) {
   const queryClient = useQueryClient();
+  const [localFind, setLocalFind] = useState<string>();
+  const find = navigation === undefined ? localFind : navigation.search.find;
+  const searched = useMemo<WorkSearch>(() => find === undefined ? {} : { find }, [find]);
+  const listKey = find === undefined ? tasksQueryKey : [...tasksQueryKey, find] as const;
   const [localSelected, setSelected] = useState<PublicWorkTask | null>(null);
   const collectionHeadingRef = useRef<HTMLHeadingElement>(null);
   const taskButtonRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -86,8 +93,8 @@ export function WorkInboxPanel({
   // The task that a released submission may still complete, for as long as this page can show it.
   const [uncertainTaskId, setUncertainTaskId] = useState<string | null>(null);
   const tasks = useQuery({
-    queryKey: tasksQueryKey,
-    queryFn: () => api.listTasks(),
+    queryKey: listKey,
+    queryFn: () => api.listTasks(find),
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -153,7 +160,7 @@ export function WorkInboxPanel({
   const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
     const rowId = workTaskRowId(task);
     const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
-    queryClient.setQueryData<WorkTaskSnapshot>(tasksQueryKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
+    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
     queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
@@ -208,7 +215,7 @@ export function WorkInboxPanel({
       if (resolution.closeDetail) {
         returnFocusRef.current = "collection";
         if (navigation === undefined) setSelected(null);
-        else navigation.navigate({}, true);
+        else navigation.navigate(searched, true);
         await queryClient.invalidateQueries({ queryKey: tasksQueryKey });
       }
     },
@@ -275,7 +282,7 @@ export function WorkInboxPanel({
             lastSelectedTaskIdRef.current = workTaskRowId(row);
             completionOperationRef.current = null;
             if (navigation === undefined) setSelected(row);
-            else navigation.navigate({ task: workTaskRowId(row), view: "form" });
+            else navigation.navigate({ ...searched, task: workTaskRowId(row), view: "form" });
             setCompletionView({ kind: WorkCompletionViewKind.Idle });
             complete.reset();
           }}
@@ -292,7 +299,7 @@ export function WorkInboxPanel({
         </Button>
       </div>
     ),
-  }], [claim, release, complete, completionOperation, navigation]);
+  }], [claim, release, complete, completionOperation, navigation, searched]);
   // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it. Of a list that is shown, the
   // line above it says since when it could not be read again.
   const error = selected === null ? claim.error ?? release.error ?? (tasks.data === undefined ? tasks.error : null) : reading.error;
@@ -302,7 +309,7 @@ export function WorkInboxPanel({
     if (completionOperationRef.current !== null) return;
     returnFocusRef.current = "task";
     if (navigation === undefined) setSelected(null);
-    else navigation.navigate({});
+    else navigation.navigate(searched);
     setCompletionView({ kind: WorkCompletionViewKind.Idle });
     complete.reset();
   };
@@ -363,6 +370,7 @@ export function WorkInboxPanel({
       </WorkTaskPage>
     );
   }
+  const result = find === undefined || tasks.data === undefined ? null : taskSearchResult(find, tasks.data);
   return (
     <section className={styles.panel} aria-labelledby="human-work-heading">
       <div className={styles.heading}>
@@ -374,23 +382,38 @@ export function WorkInboxPanel({
           Refresh
         </Button>
       </div>
+      <FindEntries
+        label="Find a task"
+        help="Enter words from the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
+        find={find}
+        onFind={(next) => {
+          if (next === find) readNow();
+          else if (navigation === undefined) setLocalFind(next);
+          else navigation.navigate(next === undefined ? {} : { find: next });
+        }}
+      />
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
-      {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
+      {find === undefined
+        ? tasks.isPending ? <p role="status">Loading current tasks…</p> : null
+        : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
+      {result === null ? null : <WhyMissing reasons={result.reasons} />}
       <NotReadAgain sinceMs={isFailing && tasks.data !== undefined ? tasks.dataUpdatedAt : null} />
       <AgedReadings aged={tasks.data?.aged} />
-      <OmittedEntries entries={[{ name: "tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
-        Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. The others appear as those before them are done.
+      <OmittedEntries entries={[{ name: find === undefined ? "tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
+        Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. {find === undefined
+          ? "The others appear as those before them are done. The search above finds them too."
+          : "Add a word to see fewer."}
       </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
       <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">Operators find on the Incidents page what can be done.</LostRecords>
-      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
+      {find === undefined && tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
         ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
         <div className={styles.taskTable}>
           <DataTable
-            aria-label="Current tasks"
+            aria-label={find === undefined ? "Current tasks" : "Matching tasks"}
             columns={columns}
             rows={tasks.data.tasks}
             rowId={workTaskRowId}

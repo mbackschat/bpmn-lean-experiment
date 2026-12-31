@@ -155,6 +155,7 @@ type WorkTaskSnapshot = DeepReadonly<{
   lostRecords?: number;
   aged?: PublicAgedReadings;
   omittedTasks?: number;
+  unsearchedBusinessKeys?: true;
 }>;
 ```
 
@@ -176,6 +177,20 @@ A business key is what a business calls an instance, such as an order number. It
 - Where the keys cannot be read, the list goes on without them, and the server's log says so once.
 
 The tasks stand in the order in which they are [to be worked on](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), and `omittedTasks` counts those that are not shown. The tasks of one instance follow the exact Unicode scalar order of task Process identity and BPMN element identity, then the numeric activation. No locale collation, normalization, or Workflow identity enters ordering.
+
+### Finding a task
+
+Decided 2026-12-31. The field "Find a task" above the list takes words. A task matches when every word occurs in one of these, whole or in part, in whatever case: its name, its element ID, its process ID, the ID of its instance and of the started one, its candidate group, and the [business keys](#business-keys) that the list knows for it, with the ID of the process each belongs to. There is no language of criteria.
+
+- **All tasks, not only the shown ones.** The server looks through every task that the reader may see, before it cuts the list to 500. So this is the way to a task that the list only counts. The answer is a list like the other one: its `tasks` are the matches in the usual order, `omittedTasks` counts those beyond 500, and the page then asks for one more word.
+- **The whole key.** A key is compared as it is stored, not as the row shows it, so also the part behind "…" finds the task.
+- **What the reader may not see** is neither found nor counted, and no key is read for it. The operations group also finds the tasks that the list cannot show.
+- **Nothing found.** The page gives the result first and then the reasons why a match might be missing. "No matches found in the open tasks that you can see." stands there only when everything was read. Where instances are unread, not taken up or lost, where a part of the list is old, or where the keys could not be read (`unsearchedBusinessKeys`, always `true`), it is "No matches found so far." It never says that a task does not exist, and does not hint at one that is hidden.
+- **While the page is open** it goes on reading the matches by itself, like the list. What is being typed stays, and so does the focus.
+- **How long.** 1 to 200 characters. The page and the API refuse more in words, and the page keeps what was typed.
+- **In local mode** with more than 100 open instances one look asks 100 of them. The answer then says "so far", and the next reading, five seconds later, has the others.
+
+**The search is part of the page's address,** as [every submitted filter](BPM-PLATFORM-INFORMATION-ARCHITECTURE-SPEC.md) is, so that a reload, the browser's Back and an opened task keep it and a link leads to it. Whoever opens such a link finds only what they may see themselves. The part of the address with the search stands behind `#`, and a browser sends that to no server. The request of the page is another matter: `GET /api/v1/work-tasks?find=…` names the search, and [a proxy may log it](../platform/apps/server/README.md#what-a-proxy-may-log). A business key is no reason to keep the search out of the address: leaving it out there would take nothing out of the request, the search of the process instances by a key has it in both as well, and the start form asks to enter nothing confidential as a key. The search also stays in the history of the browser.
 
 ## Current actor and authorization
 
@@ -262,7 +277,7 @@ Product 2 is the only structured-form authority. Its catalog-selected Zod contra
 
 The public surface is:
 
-- `GET /api/v1/work-tasks` for one current actor-visible snapshot;
+- `GET /api/v1/work-tasks` for one current actor-visible snapshot, with `?find=` for [the tasks in it that match](#finding-a-task);
 - `GET /api/v1/work-tasks/{taskProcessInstanceId}/{elementId}/{activation}` for current task detail;
 - `PUT /api/v1/work-tasks/{taskProcessInstanceId}/{elementId}/{activation}/claim` for an idempotent current-actor claim;
 - `DELETE /api/v1/work-tasks/{taskProcessInstanceId}/{elementId}/{activation}/claim?actionId={actionId}&generation={generation}` for claimant-only release;

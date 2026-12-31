@@ -641,7 +641,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     aggregation: {
-      currentSnapshot: async () => await dependencies.incidentSnapshot.currentSnapshot(),
+      currentSnapshot: async (find) => await dependencies.incidentSnapshot.currentSnapshot(find),
       findIncident: async (incidentId) => await dependencies.incidentAggregation.findIncident(incidentId),
     },
     mutations: dependencies.incidentMutations,
@@ -661,8 +661,8 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   });
   const workRoutes = new WorkHttpRoutes({
     tasks: {
-      listTasks: async () => {
-        const { value, freshness } = await dependencies.workSnapshot.listTasks();
+      listTasks: async (find) => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find));
         return { value: await taskKeys.addTo(value), freshness };
       },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),

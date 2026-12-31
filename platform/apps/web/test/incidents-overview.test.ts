@@ -22,7 +22,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [], wai
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -186,4 +186,13 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   assert.match(silent, /role="status">Nothing has been read from the engine since <time/u);
   assert.match(silent, /There were no incidents then\./u);
   assert.doesNotMatch(silent, /No current incidents/u);
+});
+
+test("a search tells its result above everything else and never calls the page empty", () => {
+  const found = render({ find: "charge", result: { sentence: "Found: 2 incidents.", reasons: [] }, incidents: [incident], omitted: { incidents: 1 } });
+  assert.match(found, /Find an incident or held step<input[^>]*value="charge".*role="status">Found: 2 incidents\..*1 of 2 matching incidents are shown\..*Add a word to see fewer\..*aria-label="Matching incidents"/su);
+  const none = render({ find: "ship", result: { sentence: "No matches found so far.", reasons: ["Some Process instances could not be searched yet."] } });
+  assert.match(none, /No matches found so far\..*Why a match might be missing.*could not be searched yet/su);
+  assert.doesNotMatch(none, /No current incidents/u);
+  assert.match(render({ find: "ship", loading: true, shown: false }), /role="status">Searching…</u);
 });

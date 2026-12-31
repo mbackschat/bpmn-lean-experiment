@@ -182,6 +182,13 @@ The incident of a step that was given input values now has [Retry and Cancel](..
 - While a server and a recovery Worker of different releases run side by side, this lasts. Actions taken before are finished and recognized as before.
 - In the answers of `GET /api/v1/incidents` and of a single incident `effect.withheldInputs`, a number, takes the place of the empty list `effect.arguments`, and the notice reason `effectArguments` is gone. A strict reader of the former answer refuses the new one.
 
+### Search in the lists
+
+The lists of tasks, incidents and held steps have [a search](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). No migration belongs to it.
+
+- `GET /api/v1/work-tasks` and `GET /api/v1/incidents` take the new optional parameter `find`. An answer without it is what it was.
+- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read.
+
 ## Tests
 
 The ordinary package loop is database-free:

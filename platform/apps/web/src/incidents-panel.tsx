@@ -21,7 +21,11 @@ import { HistoryLossesSection, mayLoseSteps, useHistoryLosses } from "./history-
 import type { HistoryLossesView } from "./history-losses.tsx";
 import { UnknownInstancesSection, tellsUnknownInstance, useInstanceReleases, useUnknownInstances } from "./unknown-instances.tsx";
 import type { InstanceReleases, UnknownInstancesView } from "./unknown-instances.tsx";
+import { FindEntries } from "./find-entries.tsx";
 import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
+import { incidentSearchResult } from "./list-search.ts";
+import type { SearchResult } from "./list-search.ts";
+import { WhyMissing } from "./why-missing.ts";
 import { RefreshNote } from "./refresh-note.tsx";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
@@ -64,6 +68,12 @@ export function IncidentsPanel({
   const [lostRecords, setLostRecords] = useState<number | null>(null);
   const [lostTaskRecords, setLostTaskRecords] = useState<number | null>(null);
   const [omitted, setOmitted] = useState<OmittedCounts>({});
+  const [localFind, setLocalFind] = useState<string>();
+  const find = navigation === undefined ? localFind : navigation.search.find;
+  const latestFind = useRef(find);
+  latestFind.current = find;
+  /** The search whose answer is shown, `null` for the whole list, with what it says of itself. */
+  const [answered, setAnswered] = useState<Readonly<{ find: string; result: SearchResult }> | null>(null);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
   /** When the list that is shown came, `null` before the first one. */
@@ -93,8 +103,9 @@ export function IncidentsPanel({
   const { view: search, load: loadSearch, loadAgain: loadSearchAgain } = useInstanceSearch(api);
   const { view: unknown, load: loadUnknown } = useUnknownInstances(api);
 
-  const show = useCallback((snapshot: PublicIncidentSnapshot) => {
+  const show = useCallback((snapshot: PublicIncidentSnapshot, sought: string | undefined) => {
     setReadAtMs(Date.now());
+    setAnswered(sought === undefined ? null : { find: sought, result: incidentSearchResult(sought, snapshot) });
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
     setHeld(snapshot.heldSteps ?? []);
@@ -117,9 +128,10 @@ export function IncidentsPanel({
     void loadSearch();
     void loadUnknown();
     try {
-      const snapshot = await api.listIncidents();
+      const sought = latestFind.current;
+      const snapshot = await api.listIncidents(sought);
       if (!requests.current.isCurrent(generation)) return null;
-      show(snapshot);
+      show(snapshot, sought);
       setError(null);
       if (focusHeading && active.current) queueFocus(heading.current);
       return snapshot;
@@ -130,7 +142,11 @@ export function IncidentsPanel({
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
   }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, show]);
-  const releases = useHeldStepReleases(api, loadCollection);
+  // The matches of a search do not tell whether a hold still stands, so a release that ends in doubt looks at the whole list.
+  const releases = useHeldStepReleases(api, useCallback(async () => {
+    const snapshot = await loadCollection();
+    return latestFind.current === undefined ? snapshot : await api.listIncidents().catch(() => null);
+  }, [api, loadCollection]));
   // The list of the unknown instances last, so that its answer is awaited and no other reading takes its place.
   const instanceReleases = useInstanceReleases(api, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
 
@@ -168,7 +184,7 @@ export function IncidentsPanel({
       // Activity hides effects without discarding state; obsolete reads must not publish on return.
       detailLoader.current.clear(() => undefined);
     };
-  }, [isActive, loadCollection, openIncident, routed]);
+  }, [find, isActive, loadCollection, openIncident, routed]);
 
   // While the page stands open, its list and its other parts are read again. The unknown instances are not: a person chooses among
   // them, and what was chosen must not change meanwhile.
@@ -178,9 +194,10 @@ export function IncidentsPanel({
     read: useCallback(async () => {
       const generation = requests.current.begin();
       try {
-        const snapshot = await api.listIncidents();
+        const sought = latestFind.current;
+        const snapshot = await api.listIncidents(sought);
         if (!requests.current.isCurrent(generation)) return;
-        show(snapshot);
+        show(snapshot, sought);
         setError(null);
       } finally {
         // An instance that stops takes its entries out of the list, so they are not to be gone without a word.
@@ -214,7 +231,7 @@ export function IncidentsPanel({
     return () => {
       detailLoader.current.clear(() => undefined);
     };
-  }, [isActive, loadCollection, openIncident, routeIncident, routed]);
+  }, [find, isActive, loadCollection, openIncident, routeIncident, routed]);
 
   useEffect(() => {
     const pending = restoreCollectionFocus.current;
@@ -292,10 +309,23 @@ export function IncidentsPanel({
     );
   }
 
+  // What another search found is not shown under this one.
+  const isAnswered = answered?.find === find;
+  const seek = (next: string | undefined): void => {
+    if (next === find) {
+      void loadCollection();
+    } else if (navigation === undefined) {
+      setLocalFind(next);
+    } else {
+      const { find: _find, ...others } = navigation.search;
+      navigation.navigate(next === undefined ? others : { ...others, find: next });
+    }
+  };
   return (
     <IncidentsOverview
-      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={omitted} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
-      loading={loading} shown={readAtMs !== null} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
+      find={find} onFind={seek} result={isAnswered ? answered?.result ?? null : null}
+      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
         if (navigation === undefined) void openIncident(incident);
@@ -317,6 +347,10 @@ export function IncidentsPanel({
 type OmittedCounts = Readonly<{ incidents?: number | undefined; heldSteps?: number | undefined }>;
 
 type IncidentsOverviewProps = Readonly<{
+  /** The search that is on, with its result once it is there. */
+  find: string | undefined;
+  onFind: (find: string | undefined) => void;
+  result: SearchResult | null;
   incidents: PublicIncidentSnapshot["incidents"];
   unsupported: readonly PublicUnsupportedIncident[];
   held: readonly PublicListedHeldStep[];
@@ -353,7 +387,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -369,23 +403,33 @@ export function IncidentsOverview({
           <p>Inspect failed and held steps before selecting an operation.</p>
         </div>
       </div>
+      <FindEntries
+        label="Find an incident or held step"
+        help="Enter words from the step ID, Process ID or instance ID. A part of a word is enough, and all words must match. The other parts of this page are not searched."
+        find={find}
+        onFind={onFind}
+      />
+      {find === undefined ? null : <p role="status">{result !== null ? result.sentence : loading ? "Searching…" : ""}</p>}
+      {result === null ? null : <WhyMissing reasons={result.reasons} />}
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {!loading ? null
         : shown ? <RefreshNote>Loading current incidents…</RefreshNote>
-          : <p role="status" className={styles.status}>Loading current incidents…</p>}
+          : find !== undefined ? null : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       <NotReadAgain sinceMs={notReadSinceMs} />
       <AgedReadings aged={aged} />
       <OmittedEntries entries={[
-        { name: "incidents", shown: incidents.length, omitted: omitted.incidents },
-        { name: "held steps", shown: held.length, omitted: omitted.heldSteps },
+        { name: find === undefined ? "incidents" : "matching incidents", shown: incidents.length, omitted: omitted.incidents },
+        { name: find === undefined ? "held steps" : "matching held steps", shown: held.length, omitted: omitted.heldSteps },
       ]}>
-        They are those of the Process instances that the platform has known longest. The others appear as these are dealt with.
+        They are those of the Process instances that the platform has known longest. {find === undefined
+          ? "The others appear as these are dealt with. The search above finds them too."
+          : "Add a word to see fewer."}
       </OmittedEntries>
       <LostRecords count={lostRecords} entries="incidents, held steps and untaken steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
       <LostRecords count={lostTaskRecords} entries="tasks may be missing on the Work page">{lossHelp}</LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {(shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
@@ -394,7 +438,7 @@ export function IncidentsOverview({
       <StandingEngineSection view={failing} />
       <WaitingRoomSection view={failing} />
       {urgent ? lossesSection : null}
-      {incidents.length === 0 ? null : <IncidentCollection incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
+      {incidents.length === 0 ? null : <IncidentCollection {...(find === undefined ? {} : { label: "Matching incidents" })} incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
       <NewInstances unread={unread} entries="incidents, held steps and untaken steps" isEmpty={isEmpty} />
       <FailingInstancesSection view={failing} {...opening} />
       <StoppedInstancesSection view={stopped} isAged={isStoppedAged} older={olderStopped} {...(loadOlderStopped === undefined ? {} : { loadOlder: loadOlderStopped })} {...opening} />

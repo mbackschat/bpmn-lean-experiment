@@ -105,7 +105,9 @@ export type PublicWorkTask = DeepReadonly<{
  * whose own record the platform has lost, ended ones included; it is present exactly when there are any that nobody has dealt
  * with, whose tasks may be missing here without a name. `aged` is present exactly when an instance was read longer ago than the permitted age, and
  * `omittedTasks` exactly when the reader may see so many more tasks than are shown. The tasks come in the order in which they
- * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first.
+ * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first. In the answer to
+ * a search `tasks` and `unsupportedTasks` are the matches, `omittedTasks` counts further ones, and the rest is as without it.
+ * `unsearchedBusinessKeys` is there only, exactly when a business key could not be read, so that a match by it may be missing.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: (PublicWorkTask & LaterActionMark)[];
@@ -115,6 +117,7 @@ export type WorkTaskSnapshot = DeepReadonly<{
   lostRecords?: number;
   aged?: PublicAgedReadings;
   omittedTasks?: number;
+  unsearchedBusinessKeys?: true;
 }>;
 
 /**

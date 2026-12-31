@@ -68,8 +68,9 @@ export class IncidentAggregationService {
     }
   }
 
-  async currentSnapshot(): Promise<IncidentSnapshot> {
-    return currentIncidentList(await this.#parts(), this.#shownEntries);
+  /** The list, or with `find` its matching incidents and held steps. */
+  async currentSnapshot(find?: string): Promise<IncidentSnapshot> {
+    return currentIncidentList(await this.#parts(), this.#shownEntries, find);
   }
 
   async #parts(): Promise<IncidentListParts> {

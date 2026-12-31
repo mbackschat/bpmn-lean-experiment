@@ -1,0 +1,35 @@
+.find {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+.find label {
+  color: var(--ui-color-text);
+  display: grid;
+  flex: 1 1 16rem;
+  font: var(--ui-font-label);
+  gap: var(--ui-space-2);
+  max-width: 32rem;
+}
+
+.find input {
+  background: var(--ui-color-surface);
+  border: var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-color-text);
+  min-height: 44px;
+  padding: var(--ui-space-3);
+  width: 100%;
+}
+
+.find p {
+  color: var(--ui-color-muted);
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.find .refusal {
+  color: var(--ui-color-error);
+}

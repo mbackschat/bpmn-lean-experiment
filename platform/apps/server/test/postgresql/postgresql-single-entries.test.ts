@@ -104,7 +104,7 @@ if (baseUrl === undefined) {
     for (const id of ids) {
       tasks.set(id, reviewTask(id));
       incidents.set(id, failedEffect(id));
-      await operate.recordConfirmed(processPublication(id));
+      await operate.recordConfirmed({ ...processPublication(id), ...(id === "many-500" ? { businessKey: "Order 4711" } : {}) });
       await work.recordConfirmedProcessInstance(processPublication(id));
     }
     await readBothLists(ids.length);
@@ -125,6 +125,14 @@ if (baseUrl === undefined) {
       assert.deepEqual([failed.incidents.length, failed.omittedIncidents], [500, 1]);
       for (const { unread } of [listed, failed]) assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
       await requestJson(otto!, incidentDetailPath(incidents.get("many-501")!.incident.id), 200);
+      const isShown = (id: string) => listed.tasks.some(({ task }) => task.id.processInstanceId === id);
+      assert.deepEqual([isShown("many-500"), failed.incidents.some(({ hostingInstance }) => hostingInstance.processInstanceId === "many-501")], [false, false]);
+      const byKey = await requestJson(ann!, workTasksPath("order 471"), 200) as WorkTaskSnapshot;
+      assert.deepEqual([byKey.tasks.map(({ task }) => task.id.processInstanceId), byKey.unsearchedBusinessKeys], [["many-500"], undefined]);
+      const byName = await requestJson(ann!, workTasksPath("review many"), 200) as WorkTaskSnapshot;
+      assert.deepEqual([byName.tasks.length, byName.omittedTasks], [500, 1]);
+      const incident = await requestJson(otto!, incidentsPath("many-501"), 200) as PublicIncidentSnapshot;
+      assert.deepEqual(incident.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["many-501"]);
     } finally {
       await Promise.all(servers.map(async (server) => { await server.close(); }));
     }

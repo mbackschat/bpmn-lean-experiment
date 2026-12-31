@@ -32,6 +32,7 @@ import {
   readListedHumanTaskDefinition,
   readBoundHumanTaskDefinitionByIdentity,
 } from "./human-task-catalog-reader.js";
+import type { EntrySearch } from "./task-business-keys.js";
 import type {
   KnownInstanceEnds,
   WorkClaimSnapshot,
@@ -39,9 +40,9 @@ import type {
   WorkTaskReference,
 } from "./work-contracts.js";
 import {
+  findWorkTasks,
   projectEngineOpenWorkTask,
   projectVisibleSystemWorkTask,
-  projectWorkTaskSnapshot,
 } from "./work-task-projection.js";
 
 /** `cause` is set only when a caught failure was met, which the HTTP boundary then reports. */
@@ -259,8 +260,9 @@ export class WorkService {
     };
   }
 
-  async listTasks(): Promise<WorkTaskSnapshot> {
-    return projectWorkTaskSnapshot(await this.observeSystemTasks(), this.#options, this.#options.limits.maxTasks);
+  /** With `search` the tasks that it finds among all that the actor may see. */
+  async listTasks(search?: EntrySearch): Promise<WorkTaskSnapshot> {
+    return await findWorkTasks(await this.observeSystemTasks(), this.#options, this.#options.limits.maxTasks, search);
   }
 
   /**

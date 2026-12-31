@@ -40,7 +40,7 @@ test("uses the approved Operations information architecture and complete respons
   assert.match(workspace, /label: "Incidents"/u);
   assert.match(workspace, /label: "Action history"/u);
   assert.match(workspace, /ProcessInstanceSearchPanel/u);
-  assert.match(collection, /aria-label="Current incidents"/u);
+  assert.match(collection, /label = "Current incidents"/u);
   assert.match(collection, /DataTableResponsiveMode\.Cards/u);
   assert.doesNotMatch(collection, /Retry[^\n]*onPress|Cancel Process[^\n]*onPress/u);
 });

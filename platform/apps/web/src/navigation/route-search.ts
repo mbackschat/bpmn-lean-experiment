@@ -1,6 +1,7 @@
 export type WorkSearch = Readonly<{
   task?: string;
   view?: "form" | "diagram" | "details";
+  find?: string;
 }>;
 
 export type DefinitionSearch = Readonly<{
@@ -32,6 +33,8 @@ export type OperationsSearch = Readonly<{
   version?: number;
   source?: string;
   key?: string;
+  /** The search among the incidents and held steps. */
+  find?: string;
 }>;
 
 export type WorkspaceNavigation<Search> = Readonly<{
@@ -44,6 +47,7 @@ export function validateWorkSearch(input: Record<string, unknown>): WorkSearch {
   return {
     ...textField(input, "task"),
     ...choiceField(input, "view", ["form", "diagram", "details"]),
+    ...textField(input, "find"),
   };
 }
 
@@ -64,7 +68,7 @@ export function validateOperationsSearch(input: Record<string, unknown>): Operat
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),
     ...textField(input, "filterInstance"), ...textField(input, "process"),
-    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"),
+    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"), ...textField(input, "find"),
   };
 }
 

@@ -87,17 +87,18 @@ export class PostgresqlIncidentSnapshotReader {
     this.#shared = options.sharedForMs === undefined ? null : new SharedReading(async () => await this.#readAll(), options.sharedForMs);
   }
 
-  async read(): Promise<ProjectionRead<PublicIncidentSnapshot>> {
-    if (this.#shared === null) return this.#told(await this.#readAll());
+  /** The list, or with `find` its matching incidents and held steps, from the same reading as everybody's. */
+  async read(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+    if (this.#shared === null) return this.#told(await this.#readAll(), find);
     const { value, isEarlier } = await this.#shared.look();
-    if (!isEarlier) return this.#told(value);
+    if (!isEarlier) return this.#told(value, find);
     const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.auditHead] });
-    return this.#told(withoutEnded(value, rows) ?? await this.#shared.renew());
+    return this.#told(withoutEnded(value, rows) ?? await this.#shared.renew(), find);
   }
 
-  #told({ parts, readings, freshness }: DecodedRead): ProjectionRead<PublicIncidentSnapshot> {
+  #told({ parts, readings, freshness }: DecodedRead, find: string | undefined): ProjectionRead<PublicIncidentSnapshot> {
     try {
-      const list = currentIncidentList(withLaterActions(parts, readings), this.#options.shownEntries);
+      const list = currentIncidentList(withLaterActions(parts, readings), this.#options.shownEntries, find);
       return { value: structuredClone(decodePublicIncidentSnapshot(list)), freshness: { ...freshness } };
     } catch (error: unknown) {
       throw new IncidentSnapshotUnavailableError(error);
