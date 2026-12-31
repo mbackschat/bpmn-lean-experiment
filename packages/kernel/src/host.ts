@@ -105,7 +105,7 @@ import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
 
 // The host records a step's failure and bounds the names it publishes as the kernel does; `Kernel/Host.lean` imports
 // `Hooks` and through it `State` publicly, so these are the host interface's in Lean too.
-export { nameWithinBound } from "./hooks.js";
+export { nameWithinBound, publishedNameCharacters } from "./hooks.js";
 export { recorded } from "./state.js";
 
 /**
