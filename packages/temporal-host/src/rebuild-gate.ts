@@ -160,8 +160,8 @@ export class RebuildGate {
   /**
    * Whether an instance of this Worker only waits for its turn, or for the end of the turn it has. One whose turns were in vain, or over
    * which the gate was opened, does not. One whose Task or Query was given back still does for as long as its rank is kept: a look
-   * asks it again only after all others, which take half a minute for each sixteen. After a turn in vain it does only until its next
-   * Task is due, since a broken instance would otherwise pass for a waiting one again after each start of the Worker.
+   * asks it again only after all others, which take half a minute for each sixteen. After a turn in vain it does only for the time of
+   * one Task, in which a healthy one comes again, since a broken one would otherwise pass for a waiting one again after each start of the Worker.
    */
   awaits(workflowId: string): boolean {
     const now = performance.now();
