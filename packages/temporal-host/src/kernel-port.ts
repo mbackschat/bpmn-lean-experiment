@@ -56,15 +56,16 @@ import {
   EffectResultKind,
   Route,
   type Binding,
-  type EffectResult,
   type HostView,
   type JsonValue,
   type KernelPort,
   type OccurrenceId,
+  type ScriptResult,
   type ScriptSource,
   type WaitEnds,
   type WaitView,
 } from "./port.js";
+import { readScriptFailure } from "./script-ends.js";
 import { expandStrings, fromWire, internStrings, toWire } from "./wire-codec.js";
 
 function decoded<T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: string }, what: string): T {
@@ -112,11 +113,16 @@ function inNameOrder(outputs: unknown): unknown {
  * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
  * and the Workflow both ask before the kernel's decoder sees an answer, since a throw there would stop the whole instance.
  * The kernel takes outputs in name order alone, each name once, so their order says nothing, and a handler need not know it.
+ * Whoever reaches the server may complete an Activity with any text, and a Script's failure is published, so only a Script's
+ * answer (`ofScript`) names one, and only by a code of the host's.
  */
-export function readEffectResult(answer: unknown): { readonly result: EffectResult } | { readonly refusal: string } {
+export function readEffectResult(answer: unknown, ofScript: boolean): { readonly result: ScriptResult } | { readonly refusal: string } {
   if (typeof answer !== "object" || answer === null || !("kind" in answer) ||
       !Object.values<unknown>(EffectResultKind).includes(answer.kind)) return { refusal: "it names no known kind of result" };
-  const result = ("outputs" in answer ? { ...answer, outputs: inNameOrder(answer.outputs) } : answer) as EffectResult;
+  if ("scriptFailure" in answer && (!ofScript || answer.kind !== EffectResultKind.TechnicalFailure || readScriptFailure(answer.scriptFailure) === null)) {
+    return { refusal: "it names no known failure of a Script" };
+  }
+  const result = ("outputs" in answer ? { ...answer, outputs: inNameOrder(answer.outputs) } : answer) as ScriptResult;
   try {
     effectOutcome(result);
     return { result };
@@ -125,7 +131,7 @@ export function readEffectResult(answer: unknown): { readonly result: EffectResu
   }
 }
 
-function effectOutcome(result: EffectResult): EffectOutcome {
+function effectOutcome(result: ScriptResult): EffectOutcome {
   switch (result.kind) {
     case EffectResultKind.Success:
       // A script this host runs reaches no `execution`, so it reports no variable operation (R-48); the request loop that
@@ -135,7 +141,7 @@ function effectOutcome(result: EffectResult): EffectOutcome {
       return { tag: EffectOutcomeTag.BusinessFailure, code: textField(result.code, "code"),
         message: result.message == null ? null : textField(result.message, "message"), outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
-      return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null, cause: { tag: FailureCauseTag.Reported } };
+      return { tag: EffectOutcomeTag.TechnicalFailure, message: "scriptFailure" in result ? result.scriptFailure : null, worker: null, cause: { tag: FailureCauseTag.Reported } };
     case EffectResultKind.Unsupported:
       return { tag: EffectOutcomeTag.Unsupported, code: textField(result.code, "code") };
   }

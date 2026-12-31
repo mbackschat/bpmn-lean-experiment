@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 
 import { evaluateScript } from "./script-handler.js";
 import type { ScriptRequest } from "./host-machine.js";
-import type { EffectResult } from "./port.js";
+import type { ScriptResult } from "./port.js";
 
 export interface ScriptOrder {
   readonly request: ScriptRequest;
@@ -16,7 +16,7 @@ export interface ScriptOrder {
 /** `ready` once, before the first order; then one answer to each. `fault` is an evaluation that was not possible at all. */
 export type ScriptReply =
   | { readonly ready: true }
-  | { readonly result: EffectResult }
+  | { readonly result: ScriptResult }
   | { readonly fault: { readonly name: string; readonly message: string } };
 
 // Where the machine runs short of memory, Linux is to end this process before the Worker: typed arrays count toward no heap limit.

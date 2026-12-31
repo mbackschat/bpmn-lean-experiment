@@ -13,6 +13,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
+import { scriptEndText } from "./script-end-texts.ts";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
@@ -20,6 +21,15 @@ export type IncidentCollectionProps = Readonly<{
   onSelect: (incident: PublicIncident) => void;
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
 }>;
+
+/** Shown only where there is a Script among the incidents: of any other step the engine tells no reason. */
+const scriptReasonColumn: DataTableColumn<PublicIncident & LaterActionMark> = {
+  id: "reason",
+  header: "Reason",
+  responsiveLabel: "Reason",
+  cardWidth: DataTableCardWidth.Full,
+  cell: ({ incident: { scriptFailure } }) => scriptFailure === undefined ? "The handler of the step failed" : scriptEndText[scriptFailure],
+};
 
 /** The current incidents that could be read, with navigation-only row affordances. */
 export function IncidentCollection({
@@ -61,7 +71,7 @@ export function IncidentCollection({
     header: "Generation",
     responsiveLabel: "Generation",
     cell: (row) => row.incident.id.generation,
-  }, {
+  }, ...(incidents.some(({ incident }) => incident.scriptFailure !== undefined) ? [scriptReasonColumn] : []), {
     id: "available",
     header: "Available",
     responsiveLabel: "Available",

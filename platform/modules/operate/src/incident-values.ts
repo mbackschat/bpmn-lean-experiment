@@ -1,6 +1,7 @@
 import {
   decodeHeldSteps,
   decodePublicHeldStepId,
+  decodeScriptFailure,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
   decodeUntakenStepsReading,
@@ -416,7 +417,8 @@ function snapshotPublishedOperations(
 }
 
 function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string): EffectIncident {
-  if (!isRecord(value) || !hasOnlyKeys(value, ["kind", "id", "effect"]) ||
+  const failed = isRecord(value) && Object.hasOwn(value, "scriptFailure");
+  if (!isRecord(value) || !hasOnlyKeys(value, ["kind", "id", "effect", ...(failed ? ["scriptFailure"] : [])]) ||
       value.kind !== "effectExecutionFailed" || !isRecord(value.effect) ||
       !hasOnlyKeys(value.effect, ["id", "descriptor", "arguments"]) ||
       !isRecord(value.effect.descriptor) ||
@@ -440,6 +442,7 @@ function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string
       },
       arguments: [],
     },
+    ...(failed ? { scriptFailure: decodeScriptFailure(value.scriptFailure, "effect incident.scriptFailure") } : {}),
   };
 }
 

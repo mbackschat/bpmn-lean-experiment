@@ -9,6 +9,7 @@ import {
   engineInstanceStart,
   engineInstanceTooLargeCode,
   engineInstancesSince,
+  engineScriptFailure,
   failingEngineInstances,
   observeEngineProcessIncidents,
   parseEngineProcessLocator,
@@ -99,8 +100,8 @@ export type ProcessCancellationResult =
   | Readonly<{ kind: "tooManyOpenSteps"; commandId: string }>;
 
 /** The step of one hold as the engine tells it, which is all of it: no value and no text of its handler reaches Product 2. */
-export function processHeldStep({ id: { life, number, occurrence }, atMs, reason, received }: EngineHeldStep): HeldStep {
-  return { id: { life, number, occurrence: occurrenceId(occurrence) }, heldAt: new Date(atMs).toISOString(), reason, received };
+export function processHeldStep({ id: { life, number, occurrence }, atMs, ...rest }: EngineHeldStep): HeldStep {
+  return { id: { life, number, occurrence: occurrenceId(occurrence) }, heldAt: new Date(atMs).toISOString(), ...rest };
 }
 
 /** The steps no Worker has taken, by the handler they wait for. */
@@ -119,7 +120,9 @@ function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenS
 export function processIncident(wait: EngineIncidentWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
   const { detail } = wait;
   const reason = unsupportedIncidentReason(wait.id, detail, hostingProcessInstanceId);
-  if (reason !== null) return unsupportedEntry(wait.id, reason);
+  const failure = engineScriptFailure(detail);
+  const script = failure === null ? {} : { scriptFailure: failure };
+  if (reason !== null) return { ...unsupportedEntry(wait.id, reason), ...script };
   if (detail.effect === undefined) throw new TypeError("an incident of a job or Timer passed for presentable");
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };
@@ -132,6 +135,7 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
         descriptor: { protocol: detail.effect.protocol, operation: detail.effect.operation },
         arguments: [],
       },
+      ...script,
     },
     interactions: detail.cancellable
       ? [retry, { kind: "cancelIncidentProcess", processInstanceId: hostingProcessInstanceId, incidentId }]

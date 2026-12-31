@@ -239,18 +239,20 @@ test("keeps the readable incidents beside the ones it cannot present", async () 
     await repository.recordConfirmed(publication("second"));
     await repository.recordConfirmed(publication("first"));
     const notice = { processInstanceId: "called", elementId: "Timer", reason: "timer" };
+    const script = { ...notice, elementId: "Job", reason: "effectArguments", scriptFailure: "scriptTime" };
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed",
-        incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
-        heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
+        incidents: [operationsIncident(hostingProcessInstanceId, "Task")].map((own) => ({ ...own, incident: { ...own.incident, scriptFailure: "scriptThrew" } })),
+        heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, script] : [notice],
       }),
     };
     const snapshot = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(snapshot.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
     assert.deepEqual(snapshot.unsupportedIncidents?.map(({ hostingInstance, entry }) => [
-      hostingInstance.processInstanceId, entry.elementId, entry.reason,
-    ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
+      hostingInstance.processInstanceId, entry.elementId, entry.reason, entry.scriptFailure,
+    ]), [["first", "Timer", "timer", undefined], ["second", "Job", "effectArguments", "scriptTime"], ["second", "Timer", "timer", undefined]]);
+    assert.deepEqual(snapshot.incidents.map(({ incident }) => incident.scriptFailure), ["scriptThrew", "scriptThrew"]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
   });
 });

@@ -12,6 +12,7 @@ import type {
 } from "./incident-errors.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { ScriptFailure } from "./script-failures.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 import type { PublicUntakenSteps } from "./untaken-steps.js";
@@ -29,7 +30,7 @@ export type PublicEffectIncidentId = DeepReadonly<{
   generation: number;
 }>;
 
-/** Exact payload-free failed effect published by the engine. */
+/** Exact payload-free failed effect published by the engine. `scriptFailure` is present exactly when it is a Script's and the engine told how it failed. */
 export type PublicEffectIncident = DeepReadonly<{
   kind: "effectExecutionFailed";
   id: PublicEffectIncidentId;
@@ -38,6 +39,7 @@ export type PublicEffectIncident = DeepReadonly<{
     descriptor: { protocol: string; operation: string };
     arguments: [];
   };
+  scriptFailure?: ScriptFailure;
 }>;
 
 export type PublicRetryIncidentInteraction = DeepReadonly<{

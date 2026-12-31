@@ -85,6 +85,7 @@ test("an answer the kernel cannot read fails the Activity for good with the reas
     [{ kind: "success", outputs: [{ name: "a", value: nestedLists(1_500) }] }, "effect outputs: codec.depth: more than 200 levels of arrays and objects"],
     [{ kind: "success" }, "effect outputs: expected JSON array"],
     [{ ...failure, code: 7 }, "code is not text"], [{ ...failure, message: 7 }, "message is not text"], [{ kind: "unsupported" }, "code is not text"],
+    [{ kind: "technicalFailure", scriptFailure: "script-time-exceeded" }, "it names no known failure of a Script"],
   ];
   for (const [answer, reason] of malformed) {
     await assert.rejects(answering(answer as JsonValue).executeEffect(request), (error: unknown) => {
@@ -183,7 +184,7 @@ for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600]
     const answer = await new MockActivityEnvironment({ startToCloseTimeoutMs }).run(evaluateScript, {
       key: "effect-key", occurrence: request.occurrence, script: { format: "javascript", source: "while (true) {}", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [] });
     const tookMs = performance.now() - begun;
-    assert.deepEqual(answer, { kind: "technicalFailure" });
+    assert.deepEqual(answer, { kind: "technicalFailure", scriptFailure: "script-time-exceeded" });
     assert.ok(tookMs < below, `it took ${String(Math.round(tookMs))} ms`);
   });
 }

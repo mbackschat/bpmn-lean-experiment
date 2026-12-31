@@ -54,9 +54,9 @@ export type EngineHoldId = Readonly<{ life: string; number: number; occurrence: 
 
 /**
  * A step that rests because the host could not commit what its attempt brought (`HostSnapshot.holds`): since when, why,
- * and what the attempt had brought. The rest of its instance goes on.
+ * and what the attempt had brought. The rest of its instance goes on. `script` is present exactly when the step is a Script.
  */
-export type EngineHeldStep = Readonly<{ id: EngineHoldId; atMs: number; reason: `${HoldReason}`; received: `${HoldReceived}` }>;
+export type EngineHeldStep = Readonly<{ id: EngineHoldId; atMs: number; reason: `${HoldReason}`; received: `${HoldReceived}`; script?: true }>;
 
 export type Observed =
   | Readonly<{
@@ -114,7 +114,7 @@ export async function observeProcess(
 
 /** The holds of `snapshot`, each named by the life that same snapshot tells. */
 function heldSteps({ firstRunId, holds }: HostSnapshot): readonly EngineHeldStep[] {
-  return holds.map(({ number, atMs, reason, received, occurrence }) => ({ id: { life: firstRunId, number, occurrence }, atMs, reason, received }));
+  return holds.map(({ number, occurrence, ...rest }) => ({ id: { life: firstRunId, number, occurrence }, ...rest }));
 }
 
 /**

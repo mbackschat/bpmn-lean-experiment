@@ -10,7 +10,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import type { ScriptRequest } from "./host-machine.js";
-import type { EffectResult } from "./port.js";
+import { ScriptFailure, type ScriptResult } from "./port.js";
 import type { ScriptOrder, ScriptReply } from "./script-process.js";
 
 export type ScriptProcessLimits = Readonly<{
@@ -38,6 +38,13 @@ export class ScriptProcessLost extends Error {
 /** The Script ended its process or did not come to an end in it, and would again. */
 export class ScriptBroken extends Error {
   override readonly name = "ScriptBroken";
+
+  readonly failure: ScriptFailure;
+
+  constructor(failure: ScriptFailure, message: string) {
+    super(message);
+    this.failure = failure;
+  }
 }
 
 /** The signals by which a process ends itself, V8's own end at the heap limit (`SIGABRT`) among them. */
@@ -87,7 +94,7 @@ export class ScriptProcesses {
   }
 
   /** The Script's result. Fails with one of the errors above, with the reason of a signal, or as the evaluation itself did. */
-  async evaluate(request: ScriptRequest, { timeoutMs, beginWithinMs, overrunMs, signal, waitSignal }: ScriptTimes): Promise<EffectResult> {
+  async evaluate(request: ScriptRequest, { timeoutMs, beginWithinMs, overrunMs, signal, waitSignal }: ScriptTimes): Promise<ScriptResult> {
     const place = await this.#place(beginWithinMs, AbortSignal.any([signal, waitSignal]));
     let over: ReturnType<typeof setTimeout> | undefined;
     const reply = await new Promise<ScriptReply | Error>((resolve) => {
@@ -107,7 +114,7 @@ export class ScriptProcesses {
       signal.addEventListener("abort", stop, { once: true });
       // An answer that came while this thread was held is read first.
       over = setTimeout(() => setImmediate(() => {
-        if (place.run?.settle === settle) end(new ScriptBroken(`the Script did not end at its limit of ${String(timeoutMs)} ms, so its process was ended`));
+        if (place.run?.settle === settle) end(new ScriptBroken(ScriptFailure.Time, `the Script did not end at its limit of ${String(timeoutMs)} ms, so its process was ended`));
       }), timeoutMs + overrunMs);
       place.child.send({ request, timeoutMs } satisfies ScriptOrder, () => undefined);
     });
@@ -197,9 +204,9 @@ export class ScriptProcesses {
 
   #endOf({ told }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
     if (!ownEnds.has(signal)) return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
-    return new ScriptBroken(told.includes("JavaScript heap out of memory")
-      ? `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`
-      : `the Script ended its process (${signal ?? `code ${String(code)}`})`);
+    return told.includes("JavaScript heap out of memory")
+      ? new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`)
+      : new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
   }
 
   #free(place: Place): void {

@@ -15,12 +15,14 @@
  */
 // guard-exception(13): a Script Task's source is model content run as an effect, never the model compiled to code.
 import vm from "node:vm";
+import { types } from "node:util";
 
 import { isJavascriptFormat } from "@bpmn-lean/kernel/admission";
 
 import { unsupportedScriptFormat } from "./host-contract.js";
 import type { ScriptRequest } from "./host-machine.js";
-import { EffectResultKind, type EffectResult, type JsonValue, type ScriptSource } from "./port.js";
+import { EffectResultKind, ScriptFailure, type JsonValue, type ScriptResult, type ScriptSource } from "./port.js";
+import { ScriptRefusal } from "./script-ends.js";
 
 export interface ScriptOptions {
   readonly timeoutMs: number;
@@ -173,22 +175,30 @@ const prepare = `(function (text) {
     enumerable: true, configurable: true,
   });
   for (const [name, form, kept] of JSON.parse(text)) {
-    if (kept) plain(name, build(form)); else guard(name, "script-value-unrepresentable");
+    if (kept) plain(name, build(form)); else guard(name, "${ScriptRefusal.Value}");
   }
-  guard("execution", "script-host-object");
-  guard("Java", "script-host-object");
+  guard("execution", "${ScriptRefusal.HostObject}");
+  guard("Java", "${ScriptRefusal.HostObject}");
   return { access: () => access, bound };
 })`;
 
-function unsupported(code: string): EffectResult {
+function unsupported(code: string): ScriptResult {
   return { kind: EffectResultKind.Unsupported, code };
+}
+
+/**
+ * Whether `error` is Node's own at the time limit, which it makes in the Script's context, so that only its `code` tells it. No
+ * code of the Script runs here, since that would have no limit: a Proxy is no native error, and an accessor is not called.
+ */
+function isTimeLimit(error: unknown): boolean {
+  return types.isNativeError(error) && Object.getOwnPropertyDescriptor(error, "code")?.value === "ERR_SCRIPT_EXECUTION_TIMEOUT";
 }
 
 /**
  * Evaluates the Script over the effect's arguments. Without a result variable the completion value is discarded
  * whatever it is, as CIB writes nothing then (`ScriptTaskActivityBehavior.java:56-59`).
  */
-export function evaluateScript(request: ScriptRequest, options: ScriptOptions): EffectResult {
+export function evaluateScript(request: ScriptRequest, options: ScriptOptions): ScriptResult {
   const { format, source, resultVariable } = request.script;
   if (!isJavascriptFormat(format)) {
     throw new UnsupportedScriptFormat(`script-format-unsupported: ${format}`);
@@ -206,21 +216,22 @@ export function evaluateScript(request: ScriptRequest, options: ScriptOptions): 
   const { access: probe, bound } = (vm.runInContext(prepare, context) as
     (text: string) => { readonly access: () => string | null; readonly bound: boolean })(argumentsText);
   // CIB hands every variable to GraalJS before it runs the Script, which throws for such a name (CIB-EXT-0048).
-  if (!bound) return { kind: EffectResultKind.TechnicalFailure };
+  if (!bound) return { kind: EffectResultKind.TechnicalFailure, scriptFailure: ScriptFailure.Name };
   let completion: unknown;
-  let failed = false;
+  let failure: ScriptFailure | null = null;
   try {
     completion = new vm.Script(source, { filename: `script:${request.occurrence.elementId}` })
-      .runInContext(context, { timeout: options.timeoutMs });
-  } catch {
+      // To show an error Node would read its `stack` after the limit has ended, and with it code of the Script (Node 26.14.0).
+      .runInContext(context, { timeout: options.timeoutMs, displayErrors: false });
+  } catch (error) {
     // The Script's own exception, its syntax error or its timeout, which CIB reports as the command's or job's failure.
-    failed = true;
+    failure = isTimeLimit(error) ? ScriptFailure.Time : ScriptFailure.Threw;
   }
   const access = probe();
   if (access !== null) return unsupported(access);
-  if (failed) return { kind: EffectResultKind.TechnicalFailure };
+  if (failure !== null) return { kind: EffectResultKind.TechnicalFailure, scriptFailure: failure };
   if (resultVariable === null) return { kind: EffectResultKind.Success, outputs: [] };
   const value = resultValue(completion, request.script.resultBounds);
-  if (value === undefined) return unsupported("script-result-unrepresentable");
+  if (value === undefined) return unsupported(ScriptRefusal.Result);
   return { kind: EffectResultKind.Success, outputs: value === null ? [] : [{ name: resultVariable, value }] };
 }

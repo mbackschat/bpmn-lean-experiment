@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  ScriptFailure,
   decodeIncidentActionRequest,
   decodeIncidentActionResult,
   decodeIncidentActionApiResponse,
@@ -72,6 +73,20 @@ test("decodes the exact incident and canonical snapshot", () => {
   assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [incident] }), {
     incidents: [incident],
   });
+});
+
+test("an incident and a notice tell how a Script failed in the engine's fixed words, and nothing else", () => {
+  const step = { processInstanceId: "process-1", elementId: "Step", reason: "effectArguments" };
+  const list = (scriptFailure: unknown) => ({
+    incidents: [{ ...incident, incident: { ...incident.incident, scriptFailure } }],
+    unsupportedIncidents: [{ hostingInstance, entry: { ...step, scriptFailure } }],
+  });
+  for (const failure of Object.values(ScriptFailure)) assert.deepEqual(decodePublicIncidentSnapshot(list(failure)), list(failure));
+  for (const wrong of ["scriptValue", "script-error-thrown", "Error: secret", null, undefined]) {
+    const { incidents, unsupportedIncidents } = list(wrong);
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents }), TypeError);
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents }), TypeError);
+  }
 });
 
 test("only an incident of a list says that it may be over, and only that it may", () => {

@@ -446,10 +446,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const confirmStart = (): void => { startAnswered = true; };
   // A cancelled Run ends as its main loop does; what it confirmed before stands.
   if (!startAnswered) condition(() => instance !== null && !answerOwed()).then(confirmStart, () => undefined);
+  const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
+  const isScript = (wait: WaitView): boolean => scriptOf(wait) !== null;
   setHandler(hostViewQuery, (from) => textPage({
     firstRunId: workflowInfo().firstExecutionRunId, startAnswered,
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
-    owed: over() ? owedSignals(held.emits) : null, holds: over() ? [] : heldSteps(holds),
+    owed: over() ? owedSignals(held.emits) : null, holds: over() || instance === null ? [] : heldSteps(holds, instance.view, isScript),
     slots: over() || instance === null ? { waiting: 0, givenBack: [] } : slotsOf(line, instance.view, atWork, Date.now()),
   } satisfies HostSnapshot, from));
   setHandler(populationSignalQuery, (question) => instance === null || over()
@@ -777,7 +779,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     );
   };
 
-  const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
   /** Starts the Activity of `run`; `judgeCommitted` refused every key whose queue's name Temporal would not take. */
   const perform = ({ activity, request }: EffectRun, loan: Loan): void => {
     loans.set(request.key, loan);
@@ -789,7 +790,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, activity === "executeEffect" ? [request, handlerErrors] : [request],
       { ...options, scheduleToStartTimeout: loan.forMs }),
       (answer) => {
-        const usable = usableAnswer(port, answer);
+        const usable = usableAnswer(port, answer, activity === "evaluateScript");
         arrivals.push("result" in usable ? { kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result: usable.result }
           : { kind: ArrivalKind.EffectFailure, key: request.key, cause: usable.cause });
       },
@@ -856,7 +857,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
     if (applied.committed) return null;
     const handlers = arrival.kind === ArrivalKind.Effect && arrival.result.kind === EffectResultKind.Unsupported;
-    return { cause: arrivalCause(arrival, applied.capacity), ...(handlers ? {} : { code: applied.code }) };
+    return { cause: arrivalCause(arrival, applied.capacity, isScript(wait)), ...(handlers ? {} : { code: applied.code }) };
   };
   /** Applies `arrival`, whose wait is open, or holds its step under a number of its own, which the log alone tells the code of. */
   const settle = (arrival: Arrival, wait: WaitView): void => {

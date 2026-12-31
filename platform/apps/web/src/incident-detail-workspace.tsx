@@ -32,6 +32,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
+import { scriptAttemptText, scriptEndText } from "./script-end-texts.ts";
 import styles from "./incident-detail-workspace.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
@@ -361,9 +362,9 @@ function RepeatedRetryWarning() {
   );
 }
 
-/** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. */
-function isReopened(incident: PublicIncident): boolean {
-  return incident.incident.id.generation > 1;
+/** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. A Script has none and writes nothing outside. */
+function isReopened({ incident }: PublicIncident): boolean {
+  return incident.id.generation > 1 && incident.scriptFailure === undefined;
 }
 
 type IncidentOverviewProps = Readonly<{
@@ -390,7 +391,7 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { effectId, generation } = incident.incident.id;
+  const { id: { effectId, generation }, scriptFailure } = incident.incident;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -413,6 +414,12 @@ function IncidentOverview({
               <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
             </div>
           </dl>
+          {scriptFailure === undefined ? null : (
+            <>
+              <p className={styles.warning}>{scriptEndText[scriptFailure]}</p>
+              <p className={styles.warning}>{scriptAttemptText("Retry")}</p>
+            </>
+          )}
           {repeatedRetry ? <RepeatedRetryWarning /> : null}
           <div className={styles.actions}>
             {offers("retryIncident") ? (

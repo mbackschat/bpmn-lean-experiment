@@ -39,6 +39,7 @@ import type {
 } from "./incidents.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
+import { decodeScriptFailure } from "./script-failures.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
 import { decodePublicUntakenSteps } from "./untaken-steps.js";
 
@@ -87,7 +88,8 @@ export function decodePublicEffectIncident(
   label = "effect incident",
 ): PublicEffectIncident {
   requireObject(value, label);
-  requireExactKeys(value, label, ["effect", "id", "kind"]);
+  const failed = Object.hasOwn(value, "scriptFailure");
+  requireExactKeys(value, label, ["effect", "id", "kind", ...(failed ? ["scriptFailure"] : [])]);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
     throw new TypeError(`${label}.kind must be effectExecutionFailed`);
   }
@@ -126,6 +128,7 @@ export function decodePublicEffectIncident(
       },
       arguments: [],
     },
+    ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };
 }
 

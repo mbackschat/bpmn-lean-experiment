@@ -29,7 +29,7 @@ function run(source: string, resultVariable: string | null = "result", context: 
 
 const written = (value: unknown, name = "result") => ({ kind: EffectResultKind.Success, outputs: [{ name, value }] });
 const unsupported = (code: string) => ({ kind: EffectResultKind.Unsupported, code });
-const technicalFailure = { kind: EffectResultKind.TechnicalFailure };
+const technicalFailure = { kind: EffectResultKind.TechnicalFailure, scriptFailure: "script-error-thrown" };
 
 test("the completion value is written to the result variable", () => {
   assert.deepEqual(run("price * 2"), written({ kind: "integer", value: 6 }));
@@ -159,7 +159,7 @@ test("every Script beside a variable whose name JavaScript keeps for itself fail
     for (const value of [{ kind: "integer", value: 41 }, { kind: "null" }, { kind: "decimal", coefficient: "125", scale: 2 }]) {
       const context: Binding[] = [{ name, value }, price];
       for (const source of ["price", "", name, "execution", "while (true) {}", "'use strict'; ("]) {
-        for (const result of ["result", null]) assert.deepEqual(run(source, result, context), technicalFailure, `${name}: ${source}`);
+        for (const result of ["result", null]) assert.deepEqual(run(source, result, context), { ...technicalFailure, scriptFailure: "script-name-unbindable" }, `${name}: ${source}`);
       }
       assert.deepEqual(run("price", "result", [{ name: `${name}s`, value: { kind: "null" } }, price]), written({ kind: "integer", value: 3 }), name);
     }
@@ -183,10 +183,25 @@ test("the built-ins of later editions are taken out, so calling one fails as on 
   }
 });
 
-test("an exception, a syntax error or the timeout is the effect's technical failure", () => {
-  for (const source of ["throw new Error('x')", "while (true) {}", "unknownName", "'use strict'; (", "throw 1"]) {
+test("an exception, a syntax error or the timeout is the effect's technical failure, by a code that holds no word of the Script's", () => {
+  for (const source of ["throw new Error('x')", "unknownName", "'use strict'; (", "throw 1", "throw null"]) {
     assert.deepEqual(run(source), technicalFailure, source);
   }
+  const late = { ...technicalFailure, scriptFailure: "script-time-exceeded" };
+  for (const source of ["while (true) {}", "try { while (true) {} } catch (e) { 1 }", "function again() { Promise.resolve().then(again); } again()"]) assert.deepEqual(run(source), late, source);
+});
+
+test("nothing a Script throws is read outside its time, which no accessor, Proxy or text of it can outlast", () => {
+  const forever = "{ for (;;); }";
+  const started = performance.now();
+  for (const source of [`throw { toString() ${forever} }`, `throw Object.defineProperty(new Error(), "code", { get() ${forever} })`,
+    `throw Object.defineProperty(new Error(), "stack", { get() ${forever} })`, `Error.prepareStackTrace = () => ${forever}; throw new Error()`,
+    `throw new (class extends Error { get name() ${forever} })()`, `throw new Proxy(new Error(), { get() ${forever}, getPrototypeOf() ${forever} })`,
+    `throw Object.setPrototypeOf(new Error(), new Proxy({}, { get() ${forever}, getPrototypeOf() ${forever} }))`,
+    "const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); throw proxy", "throw 'x'.repeat(2 ** 28)"]) {
+    assert.deepEqual(run(source), technicalFailure, source);
+  }
+  assert.ok(performance.now() - started < 5_000);
 });
 
 test("the format is read ignoring ASCII case, and any other language is a host refusal", () => {

@@ -11,13 +11,13 @@ import {
   Route,
   type Binding,
   type DecodedStimulus,
-  type EffectResult,
   type EffectView,
   type HostView,
   type JsonValue,
   type KernelPort,
   type OccurrenceId,
   type Requirements,
+  type ScriptResult,
   type ScriptSource,
   type StepRefusal,
   type WaitView,
@@ -299,7 +299,7 @@ export enum ArrivalKind {
  */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }
-  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult }
+  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: ScriptResult }
   | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly cause: Pick<HeldStep, "reason" | "received"> };
 
 /** An arrival the kernel has an input for. */

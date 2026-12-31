@@ -128,6 +128,20 @@ test("each fact Product 2 cannot present is told as the step and its fixed reaso
   }
 });
 
+test("how a Script failed is told on its incident, and on the notice of one with variables, but no other text of a cause", () => {
+  const script = { ...effect, protocol: "urn:bpmn-lean:effect-protocol:script-v1" };
+  const told = (given: object, cause: string) => {
+    const entry = processIncident(read({ ...incident, effect: given, cause }).incident, hosting);
+    return "reason" in entry ? decodeUnsupportedIncident(entry).scriptFailure : decodePublicEffectIncident(entry.incident).scriptFailure;
+  };
+  const withVariables = { ...script, arguments: [{ name: "a", value: { kind: "null" } }] };
+  for (const given of [script, withVariables]) {
+    assert.equal(told(given, "script-memory-exceeded"), "scriptMemory");
+    assert.equal(told(given, "connection refused"), undefined);
+  }
+  assert.equal(told(effect, "script-memory-exceeded"), undefined);
+});
+
 test("a group or field name is presented exactly where the Work contract decodes it", () => {
   const instance = {
     processInstanceId: hosting,
