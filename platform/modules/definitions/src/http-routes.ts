@@ -33,7 +33,6 @@ import {
   DefinitionStartUndecidedError,
   DefinitionVersionPendingError,
   DefinitionVersionStartStatus,
-  HeldStartAddress,
   versionReplacedCode,
 } from "./contracts.js";
 import type {
@@ -59,6 +58,7 @@ import {
   requireNoQuery,
 } from "./definition-http-responses.js";
 import type { DefinitionStartService } from "./definition-start-service.js";
+import { heldStartMessage } from "./held-start-message.js";
 import {
   decodeDecisionFileName,
   decodeProcessId,
@@ -517,7 +517,7 @@ export class DefinitionHttpRoutes {
         return errorResponse(
           409,
           PublicApiErrorCode.Conflict,
-          heldStartMessage(result.held, rawVersion),
+          heldStartMessage(result.held, "start ID"),
         );
       default:
         return assertNever(result);
@@ -640,19 +640,6 @@ function usedUpNumber({ processId, version }: DefinitionReference): string {
 /** The name as RFC 8187 writes it in a header, where `encodeURIComponent` leaves four characters that it does not allow. */
 function encodeExtendedHeaderValue(name: string): string {
   return encodeURIComponent(name).replace(/['()*]/gu, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-function heldStartMessage(held: HeldStartAddress, version: string): string {
-  switch (held) {
-    case HeldStartAddress.OtherStart:
-      return "The start identity already belongs to another start. Nothing was started now.";
-    case HeldStartAddress.OtherDefinition:
-      return `The start identity belongs to a start made when version ${version} of the definition had another file, semantic profile or overlay. Nothing was started now. Use a new start identity to start the present version.`;
-    case HeldStartAddress.Gone:
-      return "The start identity belongs to an earlier start that the engine no longer keeps. Nothing was started now. Use a new start identity.";
-    default:
-      return assertNever(held);
-  }
 }
 
 function toPublicStartResult(

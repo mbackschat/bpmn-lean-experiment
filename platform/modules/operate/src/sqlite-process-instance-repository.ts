@@ -148,6 +148,26 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
   }
 
+  /** The place of the registration made last, 0 before the first. */
+  newestOrdinal(): number {
+    return Number(this.#database.prepare("SELECT coalesce(max(ordinal), 0) AS newest FROM process_instances").get()?.newest);
+  }
+
+  /** The registrations that are not closed, and the closed ones behind `ordinal`. */
+  listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
+    return this.#database.prepare(`
+      SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
+      FROM process_instances
+      WHERE observation != 'closed' OR ordinal > ?
+      ORDER BY ordinal
+    `).all(ordinal).map(decodeRegistrationRow);
+  }
+
+  /** Keeps keys that the steps of an instance told; one that is kept already stays. */
+  keepBusinessKeys(keys: readonly StoredBusinessKey[]): void {
+    if (keys.length > 0) this.#transaction(() => { storeSqliteBusinessKeys(this.#database, keys); });
+  }
+
   async recordObservation(
     processInstanceId: string,
     observation: OperateProcessObservation,

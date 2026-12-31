@@ -13,7 +13,7 @@ import { Button, ButtonVariant, DataTable, DataTableResponsiveMode } from "@bpmn
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
 import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
-import { listedBusinessKeyLines, nothingFoundText, typedBusinessKey } from "./business-key-search.ts";
+import { businessKeySearchHelpText, listedBusinessKeyLines, nothingFound, typedBusinessKey } from "./business-key-search.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import {
@@ -406,15 +406,19 @@ export function ProcessInstanceSearchPanel({
           />
         </label>
         {seesKeys ? (
-          <label>
-            Business key
-            <input
-              name="businessKey"
-              type="text"
-              value={businessKey}
-              onChange={(event) => { setBusinessKey(event.currentTarget.value); }}
-            />
-          </label>
+          <div className={styles.keyField}>
+            <label>
+              Business key
+              <input
+                name="businessKey"
+                type="text"
+                value={businessKey}
+                aria-describedby="business-key-search-help"
+                onChange={(event) => { setBusinessKey(event.currentTarget.value); }}
+              />
+            </label>
+            <p id="business-key-search-help">{businessKeySearchHelpText}</p>
+          </div>
         ) : null}
         <Button type="submit" isPending={busy !== null}>
           {busy === "search" ? "Searching…" : "Search"}
@@ -423,7 +427,7 @@ export function ProcessInstanceSearchPanel({
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
       {searched && instances.length === 0 ? (
-        <p className={styles.empty}>{nothingFoundText(activeRequest ?? {})}</p>
+        <NothingFound request={activeRequest ?? {}} />
       ) : (
         <ProcessInstanceSearchTable
           instances={instances}
@@ -453,6 +457,20 @@ export function ProcessInstanceSearchPanel({
         </Button>
       )}
     </section>
+  );
+}
+
+/** The place of an empty list. */
+export function NothingFound({ request }: Readonly<{ request: ProcessInstanceSearchRequest }>) {
+  const { sentences, reasons } = nothingFound(request);
+  return (
+    <div className={styles.empty}>
+      {sentences.map((sentence) => <p key={sentence}>{sentence}</p>)}
+      {reasons.length === 0 ? null : <>
+        <h3>Why a match might be missing</h3>
+        <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+      </>}
+    </div>
   );
 }
 

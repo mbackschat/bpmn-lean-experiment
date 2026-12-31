@@ -1,8 +1,11 @@
 /** The business keys of three processes that call one another, over HTTP and the engine: what the list of tasks shows and what the operations group finds. */
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { decodeProcessInstanceSearchPage, decodeWorkTaskSnapshot, flowNodeMetricsPath, messageStartPublicationPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { decodeProcessInstanceSearchPage, decodeWorkTaskSnapshot, messageStartPublicationPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 
 import { withSilenceableServer } from "./support/silenceable-server.ts";
 
@@ -21,7 +24,7 @@ const model = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/201005
   <bpmn:process id="Credit" isExecutable="true"><bpmn:startEvent id="CreditStart"/>${task("Check")}<bpmn:endEvent id="CreditEnd"/>${flow("CreditStart", "Check")}${flow("Check", "CreditEnd")}</bpmn:process></bpmn:definitions>`;
 
 test("of three nested processes with three keys a task shows its own and the outermost one, and each key finds the started instance", async () => {
-  await withSilenceableServer(async ({ deploy, send, failures }) => {
+  await withSilenceableServer(async ({ dataDirectory, deploy, send, failures, close, restart }) => {
     const { startCapabilities } = await deploy("order.bpmn", "cibseven-2.2.0", model);
     const publish = async (publicationId: string, businessKey: string) => await send("PUT", messageStartPublicationPath(publicationId),
       JSON.stringify({ definition: { processId: "Order", version: 1 }, messageStart: startCapabilities.messageStarts[0], businessKey }), "application/json");
@@ -35,9 +38,14 @@ test("of three nested processes with three keys a task shows its own and the out
     const order = { processId: "Order", businessKey: "ORDER-1" };
     assert.deepEqual(await keysOfTasks(), { Pack: { thisProcess: order }, Book: { originalProcess: order }, Check: { originalProcess: order } });
 
-    // Without recovery Workers the keys of called instances come once somebody opened the metrics of the started one's version.
+    // Without recovery Workers the server asks for the keys of called instances by itself; nobody opens the instance or a metric here.
     const { processInstanceId } = (started.body as { instance: { processInstanceId: string } }).instance;
-    assert.equal((await send("GET", flowNodeMetricsPath("Order", 1))).status, 200);
+    // The key the order was started with is gone as well, as where the platform stopped before it had recorded the instance.
+    await close();
+    const stored = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
+    try { assert.equal(stored.prepare("DELETE FROM business_keys").run().changes, 1); } finally { stored.close(); }
+    await restart(undefined, 20);
+    for (let look = 0; look < 200 && (await keysOfTasks()).Check?.thisProcess === undefined; look += 1) await delay(20);
     assert.deepEqual(await keysOfTasks(), {
       Pack: { thisProcess: order },
       Book: { thisProcess: { processId: "Payment", businessKey: "PAY-22" }, originalProcess: order },

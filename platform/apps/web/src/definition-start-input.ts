@@ -3,7 +3,7 @@ import type { DefinitionVersionStartCommand } from "@bpmn-lean/platform-contract
 
 export type DefinitionStartInput = Readonly<{ name: string; value: string }>;
 
-/** What stands beside every field in which a person gives an instance its key. */
+/** What stands beside every field in which a person gives an instance its key: who sees it, since nobody can take a key back from an instance. */
 export const businessKeyHelpText = "An order number or another reference. Everybody who sees a task of this instance, or of a process it calls, sees the key, and the operations group can search by it. Enter nothing confidential. Several instances may have the same key, and it cannot be changed later. Spaces before and after it are left out.";
 
 /** The key as a start takes it. It loses the spaces around it, which nobody would see in a list; an empty field means that the instance has none. */

@@ -4,7 +4,9 @@ import { after, before, beforeEach, test } from "node:test";
 
 import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { nestedOccurrenceFirstPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
@@ -41,7 +43,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await read(), { keys: [], damaged: 0 });
   });
 
-  test("a search by the exact key finds by its index the instances that have it or call one that has it, with the other filters and page by page", async () => {
+  test("a search by the exact key finds the instances that have it or call one that has it, with the other filters and page by page", async () => {
     const longest = "\u{1F680}".repeat(256);
     await instances.recordConfirmed({ ...publication("first"), businessKey: "B-1" });
     await instances.recordConfirmed({ ...publication("longest"), businessKey: longest });
@@ -58,11 +60,41 @@ if (baseUrl === undefined) {
     assert.deepEqual(await instances.findCalledWithBusinessKey(["first", "host", "without"], "B-1"), [
       { hostingProcessInstanceId: "host", processInstanceId: "called-instance-1", processId: "Called", businessKey: "B-1" },
     ]);
-    const plan = await runtime.transaction(async (session) => {
-      await session.query({ text: "SET LOCAL enable_seqscan = off" });
-      return await session.query({ text: "EXPLAIN SELECT hosting_process_instance_id FROM bpmn_platform.operate_business_keys WHERE sha256(business_key) = sha256('B-1'::bytea)" });
+  });
+
+  test("among 50,000 instances with a key each the whole search goes by the key's index and reads neither table through", async () => {
+    await instances.recordConfirmed({ ...publication("first"), businessKey: "4711" });
+    await seedInPortions({ first: 2, last: 50_000, rowsEach: 2 }, async (from, to) => {
+      const values = ["first", from, to];
+      await runtime.query({
+        text: `
+          INSERT INTO bpmn_platform.operate_process_instances (
+            process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
+          ) SELECT convert_to('later-' || number, 'UTF8'), process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, number
+            FROM bpmn_platform.operate_process_instances CROSS JOIN generate_series($2::bigint, $3::bigint) AS number
+            WHERE process_instance_id = convert_to($1, 'UTF8')
+        `,
+        values,
+      });
+      await runtime.query({
+        text: `
+          INSERT INTO bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key)
+          SELECT convert_to('later-' || number, 'UTF8'), convert_to('later-' || number, 'UTF8'), process_id, convert_to('order-' || number, 'UTF8')
+          FROM bpmn_platform.operate_business_keys CROSS JOIN generate_series($2::bigint, $3::bigint) AS number
+          WHERE hosting_process_instance_id = convert_to($1, 'UTF8')
+        `,
+        values,
+      });
     });
-    assert.match(JSON.stringify(plan.rows), /operate_business_keys_digest_idx/u);
+    for (const table of ["process_instances", "business_keys"]) await runtime.query({ text: `ANALYZE bpmn_platform.operate_${table}` });
+    let asked: PostgresqlQuery | undefined;
+    const observed = new PostgresqlProcessInstanceRepository({
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { asked = query; return await runtime.query<Row>(query); },
+    } as PostgresqlRuntime);
+    assert.deepEqual((await observed.search({ businessKey: "4711", limit: 50 })).map(({ instance }) => instance.processInstanceId), ["first"]);
+    const plan = (await runtime.query({ text: `EXPLAIN ${asked!.text}`, values: asked!.values ?? [] })).rows.map((row) => String(row["QUERY PLAN"]));
+    assert.ok(plan.some((line) => line.includes("operate_business_keys_digest_idx")), JSON.stringify(plan));
+    assert.deepEqual(plan.filter((line) => /Seq Scan on operate_(?:business_keys|process_instances)/u.test(line)), []);
   });
 
   test("a called instance has the key its call gave it, and a damaged row keeps nobody from the others", async () => {

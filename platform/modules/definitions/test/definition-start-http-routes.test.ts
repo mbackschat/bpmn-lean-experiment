@@ -380,16 +380,18 @@ test("a start whose address another one holds is a conflict that says what the i
     holding({}), { status: DefinitionStartDescriptionStatus.Divergent },
     holding({ sourceSha256: "c".repeat(64) }), holding({ semanticProfile: "another-profile" }), { status: DefinitionStartDescriptionStatus.Missing },
   ]);
+  const onlyForAnother = "This request started nothing. Use a new start ID only if you want to start another instance.";
+  const otherDetails = "was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new start ID only if you want to start another instance.";
   for (const told of [
-    /already belongs to another start\. Nothing was started now/u,
-    /already belongs to another start\. Nothing was started now/u,
-    /belongs to a start made when version 1 of the definition had another file, semantic profile or overlay\. .*Use a new start identity/u,
-    /belongs to a start made when version 1 of the definition had another file, semantic profile or overlay\. .*Use a new start identity/u,
-    /that the engine no longer keeps.*Use a new start identity/u,
+    `This start ID ${otherDetails}`,
+    `This start ID ${otherDetails}`,
+    `This start ID belongs to a start made when this version number had another file, semantic profile or overlay. ${onlyForAnother}`,
+    `This start ID belongs to a start made when this version number had another file, semantic profile or overlay. ${onlyForAnother}`,
+    `This start ID belongs to an earlier start that the engine no longer keeps. ${onlyForAnother}`,
   ]) {
     const response = await routes.handle(startRequest({ initialVariables: [] }));
     assert.equal(response?.status, 409);
-    assert.match(await response!.text(), told);
+    assert.equal((JSON.parse(await response!.text()) as { error: { message: string } }).error.message, told);
   }
 });
 

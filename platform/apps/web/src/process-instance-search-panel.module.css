@@ -47,6 +47,16 @@
   color: var(--ui-color-text);
 }
 
+.keyField {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+
+.keyField p {
+  margin: 0;
+  color: var(--ui-color-muted);
+}
+
 .businessKey {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -72,8 +82,17 @@
 }
 
 .empty {
-  margin: 0;
   color: var(--ui-color-muted);
+}
+
+.empty p,
+.empty ul {
+  margin: 0;
+}
+
+.empty h3 {
+  margin: var(--ui-space-3) 0 var(--ui-space-1);
+  font: var(--ui-font-label);
 }
 
 .error {

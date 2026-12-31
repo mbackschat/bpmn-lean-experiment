@@ -15,7 +15,7 @@ import type {
 
 import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
 
-import { HeldStartAddress } from "./contracts.js";
+import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationNotFoundError,
@@ -100,7 +100,7 @@ export class MessageStartPublicationHttpRoutes {
       return errorResponse(
         409,
         PublicApiErrorCode.Conflict,
-        heldPublicationMessage(error.held),
+        heldStartMessage(error.held, "publication ID"),
       );
     }
     if (error instanceof MessageStartPublicationNotFoundError) {
@@ -197,19 +197,6 @@ async function readPublicationRequest(
       );
     }
     throw error;
-  }
-}
-
-function heldPublicationMessage(held: HeldStartAddress): string {
-  switch (held) {
-    case HeldStartAddress.OtherStart:
-      return "The publication identity already belongs to another start, which may differ in its business key alone. Nothing was started now. Use a new publication identity.";
-    case HeldStartAddress.OtherDefinition:
-      return "The publication identity belongs to a start made when the definition version had another file, semantic profile or overlay. Nothing was started now. Use a new publication identity to start the present version.";
-    case HeldStartAddress.Gone:
-      return "The publication identity belongs to an earlier start that the engine no longer keeps. Nothing was started now. Use a new publication identity.";
-    default:
-      return assertNever(held);
   }
 }
 
