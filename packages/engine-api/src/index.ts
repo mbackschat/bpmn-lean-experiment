@@ -141,6 +141,7 @@ export {
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
+  registeredOtherwise,
   type EngineDeployableCompilation,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,

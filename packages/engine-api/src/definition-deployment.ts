@@ -539,6 +539,15 @@ export async function programChanged(host: EngineHost, registered: Readonly<{ de
   };
 }
 
+/**
+ * Whether the engine holds `version` with another program than `compiled`, as after an update of its reader: then its instances run
+ * that one, and a fresh start is refused (`programChanged`). `null` where the engine holds no such version.
+ */
+export async function registeredOtherwise(host: EngineHost, compiled: CompiledDefinition, version: number): Promise<boolean | null> {
+  const deployment = await engineDeployment(host, atVersion(compiled, version).compilation.definition);
+  return "code" in deployment ? null : deployment.programSha256 !== programSha256(compiled);
+}
+
 /** The registered deployment a fresh operation of `compiled` runs under, or the refusal of an unregistered or changed program. */
 export async function registeredDeployment(host: EngineHost, compiled: CompiledDefinition):
   Promise<EngineRegisteredDeployment | EngineFailure> {

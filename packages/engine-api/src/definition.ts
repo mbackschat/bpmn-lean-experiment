@@ -290,6 +290,8 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
 /** What the reading of a source tells: the notices to its author, the User Tasks they are about, and the keys of its processes, its own first. */
 export type EngineDefinitionReading = Readonly<{
   notices: readonly EngineDefinitionNotice[]; userTasks: readonly EngineDefinitionUserTask[]; declaredProcesses: readonly string[];
+  /** What the source compiles to, admitted or not, for a comparison with a registration (`registeredOtherwise`). */
+  compiled: CompiledDefinition;
 }>;
 
 /**
@@ -298,7 +300,7 @@ export type EngineDefinitionReading = Readonly<{
  */
 export async function readDefinitionNotices(request: EngineDefinitionCompilationRequest): Promise<EngineDefinitionReading | EngineRejectedDefinitionCompilation> {
   const read = await readDefinition(request);
-  return "decoded" in read ? { notices: read.notices, userTasks: definitionUserTasks(read.decoded), declaredProcesses: declaredProcesses(read.decoded) } : read;
+  return "decoded" in read ? { notices: read.notices, userTasks: definitionUserTasks(read.decoded), declaredProcesses: declaredProcesses(read.decoded), compiled: compiledDefinition(read) } : read;
 }
 
 /** `read` with `program` in place of its document's own, assembled with processes of other deployments, for its admission. */

@@ -244,6 +244,15 @@ test("a list that no repetition fills is told with what is stored instead, how t
   assert.match(html, /<li>Step <code>Report<\/code> names the list <code>Results<\/code>, which the repeated step does not fill\. If <code>Report<\/code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it\.<\/li>/u);
 });
 
+test("a version that the engine keeps as it read it earlier says that its notices may not hold and what to do before a new start", () => {
+  const shown = (notices: DefinitionNoticesResponse["notices"], over: Partial<DefinitionNoticesResponse> = { isRegisteredOtherwise: true }): string =>
+    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, ...over } })).replaceAll("<!-- -->", "");
+  const cycle = [{ code: "reader.retryCycleIgnored", element: "Prepare", detail: "R1/PT1M" }];
+  assert.match(shown(cycle), /still follow the earlier reading, so what the notices say may not hold for them\. You cannot start this version here any more: deploy the file again and start the new version\.[\s\S]*its retry cycle/u);
+  assert.match(shown([]), /still follow the earlier reading\. You cannot start/u);
+  assert.doesNotMatch(shown(cycle, {}), /earlier reading/u);
+});
+
 test("a version opened later shows its notices, none where it has none, and says when nobody can tell them", () => {
   const shown = (notices: DefinitionNoticesResponse["notices"]): string =>
     renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices } })).replaceAll("<!-- -->", "");

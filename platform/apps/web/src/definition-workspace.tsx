@@ -350,9 +350,23 @@ export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
   );
 }
 
-export function NoticesOfVersion({ answer: { notices } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
-  if (notices !== null) return <DeploymentNotices notices={notices} />;
+export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
+  if (notices !== null) {
+    return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
+  }
   return <div className={styles.notices}><p>The engine cannot read this version&apos;s files as it is set up now, so nobody can tell what of the model it ignores. Asking again does not change that. To read why, deploy the files again.</p></div>;
+}
+
+/** Of a version whose start by hand is refused as `host.deployment.programChanged`, before anybody tries it. */
+function EarlierReading({ hasNotices }: Readonly<{ hasNotices: boolean }>) {
+  return (
+    <div className={styles.notices}>
+      <p>
+        The engine keeps this version as it read the file earlier, and it reads the file differently now. Instances that run already, and those that a timer or another process starts, still follow the earlier reading
+        {hasNotices ? ", so what the notices say may not hold for them" : ""}. You cannot start this version here any more: deploy the file again and start the new version.
+      </p>
+    </div>
+  );
 }
 
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
