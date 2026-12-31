@@ -249,7 +249,7 @@ test("a start of the local platform reports each open row whose identity cannot 
 
     reported.length = 0;
     assert.deepEqual(await instances.listForReconciliation((error) => reported.push(error)), ["b"]);
-    assert.match(String(reported), /^TypeError: process_instance_id must be nonempty well-formed Unicode$/u);
+    assert.match(String(reported), /^UndecodableValueError: process_instance_id must be nonempty well-formed Unicode$/u);
   } finally {
     database.close();
     publications.close();

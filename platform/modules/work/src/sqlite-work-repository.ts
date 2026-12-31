@@ -128,6 +128,12 @@ export class SqliteWorkRepository {
     }
   }
 
+  async recorded(processInstanceId: string): Promise<ConfirmedProcessWorkPublication | null> {
+    const row = this.#registrationRow(processInstanceId);
+    const read = row === undefined ? undefined : this.#readRegistrationRow(row);
+    return read === undefined || "cause" in read ? null : { instance: read.instance, locator: read.locator };
+  }
+
   /**
    * A registration that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from
    * now on like one that cannot be read, for the reason `damage`.

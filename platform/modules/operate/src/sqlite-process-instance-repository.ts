@@ -130,6 +130,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return typeof recorded === "number" ? null : recorded;
   }
 
+  async recorded(processInstanceId: string): Promise<ConfirmedProcessOperationsPublication | null> {
+    const row = this.#registrationRow(processInstanceId);
+    const read = row === undefined ? undefined : this.#readRegistrationRow(row);
+    return read === undefined || isUnreadable(read) ? null : { instance: read.instance, locator: read.locator };
+  }
+
   /**
    * A record that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from now
    * on like one that cannot be read, for the reason `damage`.

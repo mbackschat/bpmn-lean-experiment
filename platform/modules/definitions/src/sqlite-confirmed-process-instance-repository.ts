@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
+import { UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
@@ -293,7 +294,7 @@ function decodeRow(
       requireStringField(row, "public_instance_json"),
     );
     if (instance.processInstanceId !== processInstanceId) {
-      throw new TypeError("stored public identity disagrees with its primary key");
+      throw new UndecodableValueError("stored public identity disagrees with its primary key");
     }
     const intent = decodeDirectIntent(
       requireNullableStringField(row, "direct_intent_json"),
@@ -324,7 +325,7 @@ function requireNullableBlobField(
   const value = row[label];
   if (value === null) return null;
   if (value instanceof Uint8Array) return Uint8Array.from(value);
-  throw new TypeError(`${label} must be a blob or null`);
+  throw new UndecodableValueError(`${label} must be a blob or null`);
 }
 
 function requireBooleanIntegerField(
@@ -334,7 +335,7 @@ function requireBooleanIntegerField(
   const value = row[label];
   if (value === 0) return false;
   if (value === 1) return true;
-  throw new TypeError(`${label} must be zero or one`);
+  throw new UndecodableValueError(`${label} must be zero or one`);
 }
 
 function requireStringField(
@@ -343,7 +344,7 @@ function requireStringField(
 ): string {
   const value = row[label];
   if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) {
-    throw new TypeError(`${label} must be nonempty well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must be nonempty well-formed Unicode`);
   }
   return value;
 }
@@ -354,7 +355,7 @@ function requireNullableStringField(
 ): string | null {
   const value = row[label];
   if (value === null || typeof value === "string") return value;
-  throw new TypeError("direct_intent_json must be text or null");
+  throw new UndecodableValueError(`${label} must be text or null`);
 }
 
 function requirePositiveSafeInteger(value: unknown, label: string): void {

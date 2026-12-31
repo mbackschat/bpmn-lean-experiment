@@ -1,6 +1,7 @@
 import {
   decodeCanonicalDefinitionVersionStartCommand,
   decodePublicProcessInstanceIdentity,
+  UndecodableValueError,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicProcessInstanceIdentity,
@@ -45,7 +46,7 @@ export function snapshotDirectIntent(
 ): DirectProcessInstanceIntent {
   const protocol = requireNonemptyWellFormed(intent.protocol, "intent.protocol");
   if (!sha256Pattern.test(intent.intentSha256)) {
-    throw new TypeError("intent.intentSha256 must be a lowercase SHA-256 digest");
+    throw new UndecodableValueError("intent.intentSha256 must be a lowercase SHA-256 digest");
   }
   return { protocol, intentSha256: intent.intentSha256 };
 }
@@ -64,7 +65,7 @@ export function decodeDirectIntent(
   }
   const value: unknown = JSON.parse(encoded);
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError("stored direct intent must be an object");
+    throw new UndecodableValueError("stored direct intent must be an object");
   }
   const candidate = value as Record<string, unknown>;
   const keys = Object.keys(candidate).sort();
@@ -75,7 +76,7 @@ export function decodeDirectIntent(
     typeof candidate.protocol !== "string" ||
     typeof candidate.intentSha256 !== "string"
   ) {
-    throw new TypeError("stored direct intent has an invalid shape");
+    throw new UndecodableValueError("stored direct intent has an invalid shape");
   }
   return snapshotDirectIntent({
     protocol: candidate.protocol,
@@ -85,7 +86,7 @@ export function decodeDirectIntent(
 
 export function snapshotStartCommandBytes(bytes: Uint8Array): Uint8Array {
   if (!(bytes instanceof Uint8Array)) {
-    throw new TypeError("startCommandBytes must be canonical UTF-8 bytes");
+    throw new UndecodableValueError("startCommandBytes must be canonical UTF-8 bytes");
   }
   const snapshot = Uint8Array.from(bytes);
   decodeCanonicalDefinitionVersionStartCommand(snapshot);
@@ -104,9 +105,9 @@ export function requireDirectEvidence(
   startCommandBytes: Uint8Array | null,
   state: ConfirmedProcessInstanceState,
 ): void {
-  if (intent === null && startCommandBytes !== null) throw new TypeError("a stored start command needs its intent");
+  if (intent === null && startCommandBytes !== null) throw new UndecodableValueError("a stored start command needs its intent");
   if (startCommandBytes === null && state !== ConfirmedProcessInstanceState.Confirmed) {
-    throw new TypeError("only a confirmed row may omit the start command");
+    throw new UndecodableValueError("only a confirmed row may omit the start command");
   }
 }
 
@@ -163,7 +164,7 @@ export function requireState(value: string): ConfirmedProcessInstanceState {
   )) {
     return value as ConfirmedProcessInstanceState;
   }
-  throw new TypeError("stored confirmed Process-instance state is invalid");
+  throw new UndecodableValueError("stored confirmed Process-instance state is invalid");
 }
 
 /** The row a store returned for `processInstanceId`; one stored under another identity may not be followed, moved or answered from. */
@@ -255,7 +256,7 @@ function requireNonemptyWellFormed(value: string, label: string): string {
     value.length === 0 ||
     !value.isWellFormed()
   ) {
-    throw new TypeError(`${label} must be nonempty well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must be nonempty well-formed Unicode`);
   }
   return value;
 }
