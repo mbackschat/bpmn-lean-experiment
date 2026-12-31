@@ -1,7 +1,8 @@
 /**
  * Steps that publish several pairs of batches, on a real server and in the SDK's sandbox: an order of 42 lines in one step and
  * a task for 260 people at once. What a reader gets, pair by pair, from closed Runs and from one that another Worker rebuilt,
- * is what the memory host publishes, and every Run replays.
+ * is what the memory host publishes, and every Run replays. A cancellation whose one micro-step is larger than an ordinary page
+ * is taken and read as well.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -149,5 +150,23 @@ test("260 people get their task in one step, also from a Worker that has to rebu
   assert.equal((await send({ kind: "cancelInstance", commandId: randomUUID(), processInstanceId: instanceId, externallyTerminated: true })).outcome, "committed");
   assert.equal(firstDisagreement(await read(2), await expected()), null);
   await environment.client.workflow.getHandle(workflowId).result();
+  await replayClosedRuns(workflowId, await chainHistories(environment.client, workflowId));
+});
+
+test("an instance with 240 open tasks and an identifier of 1,024 characters is cancelled, and its end, larger than an ordinary page, is read", async () => {
+  const groups = ["1", "2", "3", "4"];
+  const program = await model('<bpmn:parallelGateway id="Fork"/>', groups.map((group) => user(`Enter${group}`) +
+    `<bpmn:userTask id="Ask${group}"><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopCardinality>60</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>`).join(""),
+    flows(["Start", "Fork"], ...groups.flatMap((group) => [["Fork", `Enter${group}`], [`Enter${group}`, `Ask${group}`], [`Ask${group}`, "End"]] as const)));
+  const { workflowId, instanceId, send, completing, read, expected } = await onBoth("long identifier", program, false, randomUUID().padEnd(1_024, "0"));
+  for (const group of groups) assert.equal((await send(completing(`Enter${group}`))).outcome, "committed");
+  assert.equal((await client.hostView(workflowId)).view?.openWaits.length, 240);
+  assert.equal((await send({ kind: "cancelInstance", commandId: randomUUID(), processInstanceId: instanceId, externallyTerminated: true })).outcome, "committed");
+  const published = await expected();
+  const largest = Math.max(...pairsOf(published));
+  assert.ok(largest > chainCapacity.queryBytes, String(largest));
+  console.log(`READING long identifier: the largest pair holds ${String(largest)} bytes`);
+  await environment.client.workflow.getHandle(workflowId).result();
+  assert.equal(firstDisagreement(await read(100), published), null);
   await replayClosedRuns(workflowId, await chainHistories(environment.client, workflowId));
 });
