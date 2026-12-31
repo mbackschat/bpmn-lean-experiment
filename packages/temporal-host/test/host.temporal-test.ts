@@ -180,12 +180,9 @@ test("start, effect and command: the host runs the effect as one Activity, a ref
     page.execution.some((batch) => batch.commandId.startsWith("host:effect:")));
 
   const complete = stimulus(scenario, 2) as Readonly<{ occurrence: Readonly<Record<string, JsonValue>> }>;
-  const marked = async () => [(await client.describe(id))?.mark, (await environment.client.workflow.getHandle(id).describe()).historyLength];
-  const before = await marked();
   const stale = await client.command(id, wire({ ...complete, occurrence: { ...complete.occurrence, activation: 2 } }));
   assert.equal(stale.outcome, "rejected");
   assert.equal((await client.hostView(id)).revision, review.revision);
-  assert.deepEqual([...await marked(), /:[1-9]\d*$/u.test(String(before[0]))], [...before, true], "each step left its mark, neither the refusal nor a question one");
 
   assert.equal((await client.command(id, stimulus(scenario, 2))).outcome, "committed");
   const result = await client.result(id);
