@@ -115,6 +115,8 @@ export async function installPublicApiFixtures(
         return json(route, { tasks: [] });
       }
       const candidates = taskCandidates(options, claims);
+      const find = new URL(request.url()).searchParams.get("find");
+      if (find !== null) return json(route, { tasks: candidates.filter(({ task }) => task.name.toLowerCase().includes(find.toLowerCase())) });
       if (work === FixtureWorkState.Unsupported) {
         const [{ hostingInstance, task }] = candidates;
         const { processInstanceId, elementId } = task.id;

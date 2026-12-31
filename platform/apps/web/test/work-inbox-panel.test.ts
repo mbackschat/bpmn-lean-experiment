@@ -694,7 +694,7 @@ test("falls back to the collection heading when the selected task disappears", (
 test("surfaces a complete task snapshot failure without hidden query retries", () => {
   assert.match(
     workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(\),[\s\S]*retry: false,/u,
+    /queryFn: \(\) => api\.listTasks\(find\),[\s\S]*retry: false,/u,
   );
 });
 
@@ -967,3 +967,23 @@ function claimedBooleanDetail(): PublicTaskDetail {
 function committedResult(actionId: string): WorkCompletionResult {
   return { state: "committed", actionId, taskId: task.task.id };
 }
+
+test("a search stands in the field and shows its matches, and an opened task and the way back keep it", () => {
+  const client = createQueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [] });
+  client.setQueryData(["work", "tasks", "review 4711"], { tasks: [{ ...task, claim: { actorId: "demo-user", generation: 1 } }], omittedTasks: 1 });
+  const navigated: object[] = [];
+  const render = (find: string) => renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, {
+    api: inertApi(), navigation: { search: { find }, navigate: (search: object) => { navigated.push(search); }, retainSelection: () => undefined },
+  }) })).replaceAll("<!-- -->", "");
+  const found = render("review 4711");
+  assert.match(found, /<form[^>]*role="search".*Find a task<input[^>]*value="review 4711".*>Search<.*>Clear search</su);
+  assert.match(found, /role="status">2 tasks match\.</u);
+  assert.match(found, /1 of 2 matching tasks are shown\..*Add a word to see fewer\./su);
+  assert.match(found, /aria-label="Matching tasks"/u);
+  assert.match(render("other"), /role="status">Searching…</u);
+  client.setQueryData(["work", "tasks", "other"], { tasks: [] });
+  const none = render("other");
+  assert.match(none, /No matches found in the open tasks that you can see\..*Why a match might be missing/su);
+  assert.doesNotMatch(none, /No current tasks/u);
+});

@@ -1,6 +1,7 @@
 export type WorkSearch = Readonly<{
   task?: string;
   view?: "form" | "diagram" | "details";
+  find?: string;
 }>;
 
 export type DefinitionSearch = Readonly<{
@@ -44,6 +45,7 @@ export function validateWorkSearch(input: Record<string, unknown>): WorkSearch {
   return {
     ...textField(input, "task"),
     ...choiceField(input, "view", ["form", "diagram", "details"]),
+    ...textField(input, "find"),
   };
 }
 

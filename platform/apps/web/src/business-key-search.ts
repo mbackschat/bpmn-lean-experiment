@@ -19,6 +19,12 @@ export function listedBusinessKeyLines(keys: ListedInstanceBusinessKeys | undefi
   ];
 }
 
+/** Why an instance may be missing among those found by a business key. */
+export const missingKeyReasons = [
+  "Keys from called processes appear after the platform reads their steps.",
+  "Instances started before the update have no searchable business key here.",
+] as const;
+
 /** What stands beside the field, before anybody searches. */
 export const businessKeySearchHelpText = "Enter the full key. Uppercase and lowercase letters matter.";
 
@@ -32,8 +38,7 @@ export function nothingFound({ businessKey, processInstanceId, processId, versio
       ...(processId === undefined ? [] : ["Process ID applies to the starting process. Try clearing it."]),
     ],
     reasons: [
-      "Keys from called processes appear after the platform reads their steps.",
-      "Instances started before the update have no searchable business key here.",
+      ...missingKeyReasons,
       "A key that ends in “…” in the task list is cut there. Search for the full key.",
     ],
   };
