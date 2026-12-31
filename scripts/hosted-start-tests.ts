@@ -25,7 +25,8 @@ export const RULE_TESTS: readonly string[] = [
     strict-json compensation-start-policy shape-ledger shape-ledger-register kernel-vocabulary lean-ci-pin
     lean-proof-escapes lean-test-lane-policy cib-evidence-shards rc-showcase-catalog hub-census`),
   ...platformScripts(`ui-quality-boundary test-feedback-efficiency backup-guide-commands platform-harness-policy
-    platform-http-json-boundary platform-shared-runtime-policy release-journey-coverage postgresql-migration-composition`),
+    platform-http-json-boundary platform-shared-runtime-policy release-journey-coverage postgresql-migration-composition
+    local-mode-quick-start`),
 ];
 
 /** Script tests that a check does not run, by reason. The hosted run has all of them, and `test` runs one that a change touches. */
@@ -45,8 +46,7 @@ export const LEFT_OUT: ReadonlyMap<string, readonly string[]> = new Map([
       probe-cibseven-scenario project-tags replace-cibseven-evidence run-command run-every run-guard schedule-boundary
       service-task-incident-cancellation-contract-schema service-task-incident-contract-schema
       structured-human-work-contract summarize-command-receipts`),
-    ...platformScripts(`backup-guide-blocks evaluation-distribution local-mode-quick-start platform-license-policy
-      walkthrough-screenshot-refresh`),
+    ...platformScripts(`backup-guide-blocks evaluation-distribution platform-license-policy walkthrough-screenshot-refresh`),
   ]],
 ]);
 
