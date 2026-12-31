@@ -1,7 +1,7 @@
 /**
  * The kernel port of what runs programs in its caller's own process to test the host's clients: the memory host and the
  * scenario tools. They admit as the kernel's own runner does, at once and for however long it takes; whatever serves
- * callers asks the admission's thread instead (`admission-service.ts`, guard 4's admission clause).
+ * callers asks the admission's process instead (`admission-service.ts`, guard 4's admission clause).
  */
 import { type Program, type State } from "@bpmn-lean/kernel";
 import { admit } from "@bpmn-lean/kernel/admission";

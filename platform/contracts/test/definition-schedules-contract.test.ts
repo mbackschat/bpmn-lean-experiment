@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CompletionRefusalReason,
   decodeDefinitionSchedule,
   decodeDefinitionScheduleConflictErrorResponse,
   decodeDefinitionScheduleListResponse,
@@ -159,6 +160,7 @@ test("decodes every closed public schedule status and reconstructs nested values
     { ...scheduled, status: DefinitionScheduleStatus.Cancelled },
     { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown },
     { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "timer-start-superseded" },
+    { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "host.capacity.pendingTimers", refusalReason: CompletionRefusalReason.TooManyTimers },
     {
       ...scheduled,
       status: DefinitionScheduleStatus.Started,
@@ -250,6 +252,10 @@ test("rejects malformed schedule identities, capabilities, instants, and status 
     {
       value: { ...scheduled, refusal: "timer-start-superseded" },
       message: /definition schedule must contain exactly its public fields/u,
+    },
+    {
+      value: { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "code", refusalReason: "taskNotOpen" },
+      message: /refusalReason is not public/u,
     },
     {
       value: { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "" },

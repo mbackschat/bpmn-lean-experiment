@@ -9,6 +9,7 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeRefusalReason } from "./engine-refusals.js";
 import { DefinitionScheduleStatus } from "./definition-schedules.js";
 import type {
   DefinitionSchedule,
@@ -43,6 +44,7 @@ export function decodeDefinitionSchedule(
     "dueAt",
     "instance",
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
+    ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
     "status",
     "timerStart",
@@ -59,6 +61,7 @@ export function decodeDefinitionSchedule(
         status,
         instance,
         refusal: requireNonemptyString(readOwn(value, "refusal"), `${label}.refusal`),
+        ...decodeRefusalReason(value, label),
       };
     case DefinitionScheduleStatus.Scheduled:
     case DefinitionScheduleStatus.Missed:

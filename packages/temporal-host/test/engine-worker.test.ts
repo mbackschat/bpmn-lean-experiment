@@ -1,7 +1,7 @@
 /**
  * That the SDK still builds a Workflow through the method the engine's Worker overrides (`engine-worker.ts`). The method is
  * protected and no part of the SDK's published interface, so the type checker is no guard of who calls it and when: here a
- * replay Worker of the installed SDK reads a history, which needs no server, and the admission's own thread answers.
+ * replay Worker of the installed SDK reads a history, which needs no server, and the admission's own process answers.
  */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";

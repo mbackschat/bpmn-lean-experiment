@@ -6,14 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { PostgresqlDefinitionRepository, PostgresqlConfirmedProcessInstanceRepository, ConfirmedProcessInstancePublicationService, DefinitionStartService } from "@bpmn-lean/platform-definitions";
 import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 import { PostgresqlProcessInstanceRepository, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 import type { DefinitionVersionStarter } from "@bpmn-lean/platform-engine-gateway";
-import { SHARED_PLATFORM_SCHEMA_EPOCH } from "@bpmn-lean/platform-server";
 
 const baseConnectionString = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"].map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
@@ -118,7 +117,7 @@ if (baseConnectionString === undefined) {
       .flat().filter((name) => name.endsWith(".sql")).map((name) => name.slice(0, -".sql".length)).toSorted();
     assert.deepEqual(applied.appliedNames, catalog);
     assert.match(applied.appliedNames[12] ?? "", /^0013_definitions-source-overlay__/u);
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: SHARED_PLATFORM_SCHEMA_EPOCH }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: platformSchemaEpoch }]);
     assert.equal((await definitions.get(definition))?.sourceOverlay, null);
     assert.equal((await confirmed.get("reserved-🚀\u0000"))?.instance.definition.sourceOverlay, null);
     for (const [processInstanceId, prior] of priorSnapshots) {

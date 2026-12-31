@@ -2,8 +2,7 @@
  * The process a Worker evaluates Scripts in (`script-processes.ts`), one after the other: whatever a Script does to it
  * reaches no Workflow and no other instance's Script.
  */
-import { writeFileSync } from "node:fs";
-
+import { beginHelper, tellOwner } from "./helper-entry.js";
 import { evaluateScript } from "./script-handler.js";
 import type { ScriptRequest } from "./host-machine.js";
 import type { ScriptResult } from "./port.js";
@@ -19,23 +18,11 @@ export type ScriptReply =
   | { readonly result: ScriptResult }
   | { readonly fault: { readonly name: string; readonly message: string } };
 
-// Where the machine runs short of memory, Linux is to end this process before the Worker: typed arrays count toward no heap limit.
-if (process.platform === "linux") {
-  try {
-    writeFileSync("/proc/self/oom_score_adj", "1000");
-  } catch {
-    // A container may keep this file from its processes, and Scripts are to run there as well.
-  }
-}
-
+beginHelper();
 // As in GraalJS, whose `js.unhandled-rejections` is `none` by default: the completion value counts.
 process.on("unhandledRejection", () => undefined);
-// Sent to the whole group of a Worker that is told to stop, which gives the Script under way its time.
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => undefined);
-// The Worker is gone without having ended this process. A busy one hears it once its Script has ended, at its limit at the latest.
-process.on("disconnect", () => { process.exit(); });
 
-const send = (reply: ScriptReply): void => { process.send?.(reply, undefined, undefined, (error) => { if (error !== null) process.exit(); }); };
+const send = (reply: ScriptReply): void => { tellOwner(reply); };
 
 process.on("message", ({ request, timeoutMs }: ScriptOrder) => {
   try {

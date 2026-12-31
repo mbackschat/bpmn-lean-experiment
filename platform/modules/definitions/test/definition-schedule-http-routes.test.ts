@@ -132,6 +132,10 @@ test("publishes a refused firing with the engine's code and no instance", async 
 
   assert.equal(response?.status, 200);
   assert.deepEqual(await responseJson(response), refused);
+
+  const explained = createFixture({ getResult: { ...refused, refusal: "host.capacity.pendingTimers" } });
+  assert.deepEqual(await responseJson(await explained.routes.handle(scheduleRequest("GET"))),
+    { ...refused, refusal: "host.capacity.pendingTimers", refusalReason: "tooManyTimers" });
 });
 
 test("publishes a schedule whose outcome nobody can tell any more", async () => {

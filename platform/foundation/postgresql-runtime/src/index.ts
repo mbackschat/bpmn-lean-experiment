@@ -3,6 +3,7 @@ export {
   InvalidPostgresqlRuntimeOptionsError,
   sqlStateOf,
 } from "./postgresql-runtime.js";
+export { platformSchemaEpoch } from "./schema-epoch.js";
 export type {
   PostgresqlQuery,
   PostgresqlQueryResult,

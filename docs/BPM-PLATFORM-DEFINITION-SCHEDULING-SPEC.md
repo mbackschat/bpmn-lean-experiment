@@ -92,7 +92,7 @@ type DefinitionSchedule =
       status: "started";
       instance: PublicProcessInstanceIdentity;
     }>)
-  | (DefinitionScheduleBase & Readonly<{ status: "refused"; instance: null; refusal: string }>)
+  | (DefinitionScheduleBase & Readonly<{ status: "refused"; instance: null; refusal: string; refusalReason?: EngineRefusalReason }>)
   | (DefinitionScheduleBase & Readonly<{ status: "missed"; instance: null }>)
   | (DefinitionScheduleBase & Readonly<{ status: "cancelled"; instance: null }>)
   | (DefinitionScheduleBase & Readonly<{ status: "outcomeUnknown"; instance: null }>);
@@ -266,7 +266,7 @@ All are for the operations group only. `revision` is the one the caller read, so
 
 ### Dates without an instance
 
-`notMade` counts the dates for which no instance is known, by reason: `refused` by the engine with its code, `skipped`, or `answerLost`, where an instance may have begun. Dates that pass during a hold are not counted.
+`notMade` counts the dates for which no instance is known, by reason: `refused` by the engine with its code and, where the platform has words for it, the `refusalReason` of [a refused start](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-that-the-engine-refused), `skipped`, or `answerLost`, where an instance may have begun. Dates that pass during a hold are not counted.
 
 Somebody of the operations group can mark the first `count` dates of a reason as done, which starts nothing. `done` of the entry then tells the count, who marked it and when. The entry is open again once the engine counts one date more, and a timer with an open entry comes first in the list. A mark on more dates than the engine told is refused with 409 `conflict`; one on fewer than are done already changes nothing.
 

@@ -1,5 +1,5 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
+import { platformSchemaEpoch, sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -13,7 +13,6 @@ import type {
   RecoveryLeaseStore,
 } from "@bpmn-lean/platform-recovery-runtime";
 
-export const RECOVERY_WORKER_SCHEMA_EPOCH = 51;
 const readinessFamily = "recovery-worker.readiness";
 
 type ReadinessRow = PostgresqlRow & Readonly<{
@@ -95,7 +94,7 @@ async function requireSchemaEpoch(runtime: Pick<PostgresqlRuntime, "query">): Pr
   if (
     decodeInteger(row.server_major) !== 18 ||
     decodeInteger(row.epoch_rows) !== 1 ||
-    decodeInteger(row.schema_epoch) !== RECOVERY_WORKER_SCHEMA_EPOCH
+    decodeInteger(row.schema_epoch) !== platformSchemaEpoch
   ) {
     throw new StoreContractError("recovery-worker PostgreSQL readiness contract is not satisfied");
   }

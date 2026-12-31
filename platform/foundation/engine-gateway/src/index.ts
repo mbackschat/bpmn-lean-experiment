@@ -604,6 +604,7 @@ export {
   type DefinitionTimerHost,
   type DefinitionTimerOrder,
 } from "./timer-start-gateway.js";
+export { engineRefusalReason } from "./refusal-reason.js";
 export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-lean/engine-api";
 export {
   decodeEngineDeployment,

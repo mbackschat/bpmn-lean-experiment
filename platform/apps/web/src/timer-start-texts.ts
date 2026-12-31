@@ -2,6 +2,8 @@
 import { StartByHandState, TimerStartEngineLack, TimerStartNotMadeReason, TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
 
+import { refusedDateMessage } from "./start-refusal.ts";
+
 export const pausedText = "Automatic starts are paused. Starts by hand are available.";
 
 /** Beside the choice at the deployment form, `null` for none. Nobody reads the model before it is deployed, so it is said of every model. */
@@ -181,12 +183,12 @@ export function byHandText({ state, actorId, at }: NonNullable<PublicTimerStart[
 
 /** Why there is no instance for these dates, and what somebody can do. */
 export function notMadeText(entry: PublicTimerStartNotMade, timeZone?: string): string {
-  const { reason, refusal, count, atLeast, firstDueAt, lastDueAt } = entry;
+  const { reason, refusal, refusalReason, count, atLeast, firstDueAt, lastDueAt } = entry;
   const dates = `${counted(count, "date")}${atLeast ? " or more" : ""}`;
   const when = count === 1 ? `on ${zonedDate(lastDueAt, timeZone)}` : `from ${zonedDate(firstDueAt, timeZone)} to ${zonedDate(lastDueAt, timeZone)}`;
   switch (reason) {
     case TimerStartNotMadeReason.Refused:
-      return `The engine refused to start the process at ${dates}, ${when}. Its code for the reason is ${String(refusal)}.`;
+      return `The engine refused to start the process at ${dates}, ${when}. ${refusedDateMessage(String(refusal), refusalReason)}`;
     case TimerStartNotMadeReason.Skipped:
       return `No instance started at ${dates}, ${when}, because another date was late or its start still under way. These dates are not made up.`;
     case TimerStartNotMadeReason.AnswerLost:

@@ -6,6 +6,20 @@ import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 /** What whoever sent a start gave the Process with it: a Message start brings a business key alone. */
 export type StartInput = "values" | "businessKey";
 
+/** The engine's codes that say more of a planned date than of its start. */
+const dateTexts: Readonly<Record<string, string>> = {
+  "timer-start-superseded": "A newer version of the process was deployed before this date, and only the newest one starts at its dates. Plan a date of that version.",
+  "timer-start-occurrence-consumed": "An instance was already started for this date, as by the timer of the process itself, so this one started no second one.",
+};
+
+/** Why the engine refused the start of an instance at a date. Nobody gives such a start values, so another date of the same version can end the same way. */
+export function refusedDateMessage(code: string, reason?: EngineRefusalReason): string {
+  const known = dateTexts[code];
+  if (known !== undefined) return known;
+  const { cause, model = "" } = reason === undefined ? { cause: "" } : reasonText(reason, "nothing");
+  return `${cause === "" ? "" : `${cause}${model} A start at a date brings no values, so another date can end the same way. `}Tell whoever maintains the process model, with the code ${code}.`;
+}
+
 type Told = Readonly<{ cause: string; help: string; model?: string }>;
 
 /** Why the engine refused a start and what the person who sent it can do now. */
@@ -13,7 +27,7 @@ export function refusedStartMessage(refusal: EngineRefusal | null, input: StartI
   if (refusal === null) {
     return `Nothing was started, and nothing runs. Why the engine refused this start is no longer known. ${again(input)} If it is refused again, the reason stands here.`;
   }
-  const { cause, help, model = "" } = refusal.reason === undefined ? outcomeText(refusal.outcome) : reasonText(refusal.reason);
+  const { cause, help, model = "" } = refusal.reason === undefined ? outcomeText(refusal.outcome) : reasonText(refusal.reason, input);
   const advice = input === "values"
     ? help
     : "A Message start brings no values, so only another business key can help, where the Process uses it";
@@ -23,12 +37,12 @@ export function refusedStartMessage(refusal: EngineRefusal | null, input: StartI
 /** The page never sends a refused start's own identity again. */
 const again = (input: StartInput): string => input === "values" ? "Starting again here makes a new start." : "Publishing again here makes a new start under a new publication ID.";
 
-function reasonText(reason: EngineRefusalReason): Told {
+function reasonText(reason: EngineRefusalReason, input: StartInput | "nothing"): Told {
   switch (reason) {
     case CompletionRefusalReason.ValueTooLarge:
-      return { cause: "What the start brings is too long for the engine to store.", help: "Shorten the longest texts" };
+      return { cause: `${input === "nothing" ? "A text of the process" : "What the start brings"} is too long for the engine to store.`, help: "Shorten the longest texts" };
     case CompletionRefusalReason.ResultNotStorable:
-      return { cause: "One of the first steps computes something from the start's data that the engine cannot compute or store.", help: "Shorter texts or smaller numbers can help" };
+      return { cause: `One of the first steps computes something${input === "nothing" ? "" : " from the start's data"} that the engine cannot compute or store.`, help: "Shorter texts or smaller numbers can help" };
     case CompletionRefusalReason.TooMuchData:
       return { cause: "The Process instance would hold or pass on more data at once than the engine can take.", help: "Shorter texts can help" };
     case CompletionRefusalReason.TooMuchForScript:

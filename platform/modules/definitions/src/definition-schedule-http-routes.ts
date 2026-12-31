@@ -13,6 +13,7 @@ import type {
   DefinitionScheduleOccurrenceListResponse,
   InternalFailureReporter,
 } from "@bpmn-lean/platform-contracts";
+import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 
 import {
   DefinitionScheduleConflictError,
@@ -330,8 +331,10 @@ function toPublicSchedule(
     case DefinitionScheduleState.Cancelled:
     case definitionScheduleOutcomeUnknown:
       return { ...base, status: schedule.status, instance: null };
-    case DefinitionScheduleState.Refused:
-      return { ...base, status: schedule.status, instance: null, refusal: schedule.refusal };
+    case DefinitionScheduleState.Refused: {
+      const refusalReason = engineRefusalReason(schedule.refusal);
+      return { ...base, status: schedule.status, instance: null, refusal: schedule.refusal, ...(refusalReason === null ? {} : { refusalReason }) };
+    }
     case DefinitionScheduleState.Started:
       return {
         ...base,

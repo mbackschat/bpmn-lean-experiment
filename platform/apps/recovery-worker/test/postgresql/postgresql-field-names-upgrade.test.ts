@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import {
@@ -89,7 +89,7 @@ if (baseUrl === undefined) {
     await assert.rejects(work.getCompletionAction(binding.actionId), WorkRepositoryStoredValueError);
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 51 }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: platformSchemaEpoch }]);
     const stored = await work.getCompletionAction(binding.actionId);
     assert.deepEqual([stored?.binding, stored?.state], [binding, "indeterminate"]);
     const texts = await runtime.query({
