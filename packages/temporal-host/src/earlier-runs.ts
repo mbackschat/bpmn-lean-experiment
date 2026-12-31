@@ -17,6 +17,7 @@ import type { PublicationReading } from "./process-port.js";
 import { publicationQuery } from "./protocol.js";
 import { PageKind, type PublicationPage } from "./publication.js";
 import { firstRunEvent, workflowInput } from "./run-history.js";
+import { sendingForAll, sendingOnce } from "./send-limit.js";
 
 type AvailablePage = Extract<PublicationPage, { readonly kind: PageKind.Available }>;
 
@@ -287,7 +288,9 @@ export class EarlierRuns {
       const { promise: read, resolve: settle } = Promise.withResolvers<void>();
       this.#wanted.set(name, { workflowId, runId, after, end, read, settle });
     }
-    void this.#readWanted();
+    // Whoever asks next gets the part, so it does not end with this reader, whose attempt may be shorter than one Query takes. The
+    // pause after a failure is kept here (`#failures`); a repeat of the connection's would outlive its close (TD-010).
+    void sendingForAll(() => sendingOnce(() => this.#readWanted()));
     return this.#wanted.get(name) ?? null;
   }
 
@@ -379,8 +382,11 @@ async function within(ms: number, read: Promise<void>): Promise<void> {
   clearTimeout(timer);
 }
 
-/** `RunReads` of the Namespace `client` serves. */
-export function runReads(client: Client): RunReads {
+/**
+ * `RunReads` of the Namespace `client` serves. Once `closing` is aborted no closed Run is asked any more, and the Query of one that is
+ * under way ends: nobody waits for it there, and closing the connection does not end it.
+ */
+export function runReads(client: Client, closing: AbortSignal): RunReads {
   return {
     current: async (workflowId) => (await client.workflow.getHandle(workflowId).describe()).runId,
     beginning: async (workflowId, runId) => {
@@ -394,9 +400,19 @@ export function runReads(client: Client): RunReads {
       const predecessor = event.workflowExecutionStartedEventAttributes?.continuedExecutionRunId;
       return { base: args.cursor.revision, predecessor: predecessor ? predecessor : null, startedAtMs };
     },
-    page: (workflowId, runId, afterRevision, limit, withinMs) => {
+    page: async (workflowId, runId, afterRevision, limit, withinMs) => {
       const query = () => client.workflow.getHandle(workflowId, runId).query(publicationQuery, afterRevision, limit);
-      return withinMs === undefined ? query() : client.withDeadline(Date.now() + withinMs, query);
+      if (withinMs === undefined) return await query();
+      closing.throwIfAborted();
+      // A signal of its own: the SDK adds a listener for each call and never removes it, and `closing` lasts as long as the process.
+      const own = new AbortController();
+      const end = (): void => { own.abort(); };
+      closing.addEventListener("abort", end);
+      try {
+        return await client.withAbortSignal(own.signal, () => client.withDeadline(Date.now() + withinMs, query));
+      } finally {
+        closing.removeEventListener("abort", end);
+      }
     },
     retentionMs: () => namespaceRetentionMs(client),
   };

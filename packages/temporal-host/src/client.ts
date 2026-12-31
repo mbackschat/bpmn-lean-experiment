@@ -37,6 +37,7 @@ import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
 import { ChainState, changeMark, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
+import { ServerWatch } from "./server-watch.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -325,9 +326,13 @@ async function refusedStart(run: WorkflowHandle<ProcessWorkflow>): Promise<Comma
 
 export class ProcessClient implements ProcessHost {
   private readonly earlierRuns: EarlierRuns;
+  private readonly server: ServerWatch;
 
-  constructor(private readonly client: Client, private readonly taskQueue: string, earlierRuns: Partial<EarlierRunTerms> = {}) {
-    this.earlierRuns = new EarlierRuns(runReads(client), earlierRuns);
+  /** `closing` is aborted when the connection is about to close (`runReads`). */
+  constructor(private readonly client: Client, private readonly taskQueue: string, earlierRuns: Partial<EarlierRunTerms> = {},
+    closing: AbortSignal = new AbortController().signal) {
+    this.earlierRuns = new EarlierRuns(runReads(client, closing), earlierRuns);
+    this.server = new ServerWatch(client);
   }
 
   /**
@@ -413,27 +418,29 @@ export class ProcessClient implements ProcessHost {
   }
 
   async observation(workflowId: string): Promise<JsonValue> {
-    return await observationOf(this.handle(workflowId));
+    return await this.server.whileThere(() => observationOf(this.handle(workflowId)));
   }
 
   async taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation> {
     const handle = this.handle(workflowId);
-    return await readPages((from) => handle.query(taskObservationQuery, task, names, from)) as TaskObservation;
+    return await this.server.whileThere(() => readPages((from) => handle.query(taskObservationQuery, task, names, from))) as TaskObservation;
   }
 
   /** The chain's encoded kernel state (`stateQuery`); a closed Workflow still answers it. */
   async state(workflowId: string): Promise<JsonValue> {
     const handle = this.handle(workflowId);
-    return await readPages((from) => handle.query(stateQuery, from)) as JsonValue;
+    return await this.server.whileThere(() => readPages((from) => handle.query(stateQuery, from))) as JsonValue;
   }
 
   async hostView(workflowId: string): Promise<HostSnapshot> {
-    return await hostViewOf(this.handle(workflowId));
+    return await this.server.whileThere(() => hostViewOf(this.handle(workflowId)));
   }
 
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationReading> {
-    const page = await askChain(this.client, workflowId, (chain) => chain.query(publicationQuery, afterRevision, limit));
-    return page.kind === PageKind.Gap ? await this.earlierRuns.read(workflowId, afterRevision, limit) : page;
+    return await this.server.whileThere(async () => {
+      const page = await askChain(this.client, workflowId, (chain) => chain.query(publicationQuery, afterRevision, limit));
+      return page.kind === PageKind.Gap ? await this.earlierRuns.read(workflowId, afterRevision, limit) : page;
+    });
   }
 
   result(workflowId: string): Promise<ProcessResult> {
@@ -449,7 +456,11 @@ export class ProcessClient implements ProcessHost {
     }
   }
 
-  async describe(workflowId: string): Promise<ProcessDescription | null> {
+  describe(workflowId: string): Promise<ProcessDescription | null> {
+    return this.server.whileThere(() => this.described(workflowId));
+  }
+
+  private async described(workflowId: string): Promise<ProcessDescription | null> {
     try {
       const description = await this.handle(workflowId).describe();
       const chain = !closedForGood[description.status.code] ? ChainState.Running

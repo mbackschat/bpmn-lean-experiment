@@ -12,13 +12,18 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./status-detail.js";
-import { isSentOnce, sendLimitEpochMs } from "./send-limit.js";
+import { currentReading, isSentOnce, sendLimitEpochMs } from "./send-limit.js";
 
 type Interceptor = NonNullable<ConnectionOptions["interceptors"]>[number];
 type Status = Parameters<GrpcRetryOptions["delayFunction"]>[1];
 
 /** The gRPC status RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
 const resourceExhausted = 8;
+/** And UNAVAILABLE, and those the connection gives by itself: CANCELLED and DEADLINE_EXCEEDED. */
+const unavailable = 14;
+const ownStatuses: readonly number[] = [1, 4];
+/** How long before the server counts as away a reading tries it for the last time, however long the SDK would pause. */
+const lastTryMs = 100;
 
 const calls = new AsyncLocalStorage<Transmissions>();
 
@@ -110,6 +115,7 @@ export function runIsClosing(error: unknown): boolean {
  * The SDK's default interceptor, which repeats a request, telling the call's record of each transmission it repeats. A
  * request of a call or of work (`send-limit.ts`) that has a time ends with it: it is not begun later, no repeat is waited
  * for that would be, and gRPC cancels the one that is not answered by then, which still waits for its connection perhaps.
+ * One of a reading (`sendingFor`) is not repeated once that is over, nor once the server counts as away.
  *
  * A recorded call names its Run, so one that is told the Run is closing decides itself where to go on: the SDK would ask
  * a closed Run ten times over about forty seconds. A call without a record names a chain, whose next Run takes the repeat.
@@ -119,15 +125,24 @@ export const recordingRetries: Interceptor = (options, nextCall) => {
   transmissions?.seen();
   const end = Math.min(transmissions?.sendBeforeEpochMs ?? Infinity, sendLimitEpochMs());
   requireTimeBefore(end);
+  const reading = currentReading();
+  if (reading?.over) throw new Error("nothing is sent any more: the reading is over");
   const once = isSentOnce();
   const defaults = defaultGrpcRetryOptions();
   let delayMs = 0;
   return makeGrpcRetryInterceptor({
     ...defaults,
+    // Asked for every status, the last one too.
     retryableDecider: (attempt, status) => {
-      if (once || !defaults.retryableDecider(attempt, status)) return false;
+      if (status.code === unavailable) reading?.unreachable();
+      else if (!ownStatuses.includes(status.code)) reading?.answered();
+      if (once || reading?.over || !defaults.retryableDecider(attempt, status)) return false;
       if (transmissions !== undefined && saysClosing(status)) return false;
       delayMs = defaults.delayFunction(attempt, status);
+      if (reading !== undefined && status.code === unavailable) {
+        delayMs = Math.min(delayMs, reading.awayFromEpochMs - lastTryMs - Date.now());
+        if (delayMs <= 0) return false;
+      }
       return Date.now() + delayMs < end;
     },
     // Asked once for each transmission that is followed by another, right after the decision.

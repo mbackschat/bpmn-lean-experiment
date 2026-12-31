@@ -7,7 +7,37 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const limits = new AsyncLocalStorage<number>();
-const withoutRepeats = new AsyncLocalStorage<true>();
+const withoutRepeats = new AsyncLocalStorage<true | undefined>();
+const readers = new AsyncLocalStorage<Reading | undefined>();
+
+/**
+ * What a reading knows of the server, by the answers to its own requests and to the looks for the server beside them
+ * (`server-watch.ts`), so that both agree on when it counts as away.
+ */
+export class Reading {
+  #signEpochMs = Date.now();
+  #unreachableSinceEpochMs: number | null = null;
+  /** Whether nobody waits for it any more. */
+  over = false;
+
+  constructor(private readonly awayMs: number) {}
+
+  /** The server answered something, a refusal included. */
+  answered(): void {
+    this.#signEpochMs = Date.now();
+    this.#unreachableSinceEpochMs = null;
+  }
+
+  /** A request of the reading reached nobody. Until the first of a row the connection held, so the time runs from there. */
+  unreachable(): void {
+    this.#unreachableSinceEpochMs ??= Date.now();
+  }
+
+  /** From when on the server counts as away, unless it answers before. */
+  get awayFromEpochMs(): number {
+    return (this.#unreachableSinceEpochMs ?? this.#signEpochMs) + this.awayMs;
+  }
+}
 
 /**
  * Runs `work`, which sends nothing from `epochMs` on. The innermost time holds: `Infinity` within work that has one is for
@@ -32,4 +62,22 @@ export async function sendingOnce<T>(work: () => Promise<T>): Promise<T> {
 
 export function isSentOnce(): boolean {
   return withoutRepeats.getStore() ?? false;
+}
+
+/**
+ * Runs `work`, which only asks, as `reading`. Once that is over it begins no request and waits for no repeat; one that waits already is
+ * still sent. A request that reaches nobody is repeated until the server counts as away, as often as the SDK repeats one at most.
+ */
+export async function sendingFor<T>(reading: Reading, work: () => Promise<T>): Promise<T> {
+  return await readers.run(reading, work);
+}
+
+/** The reading that is being done, `undefined` outside one. */
+export function currentReading(): Reading | undefined {
+  return readers.getStore();
+}
+
+/** Runs `work`, which serves others than the caller it began with, so nothing that this caller set for its own requests holds for it. */
+export async function sendingForAll<T>(work: () => Promise<T>): Promise<T> {
+  return await limits.run(Infinity, () => readers.run(undefined, () => withoutRepeats.run(undefined, work)));
 }

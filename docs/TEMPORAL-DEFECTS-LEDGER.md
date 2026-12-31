@@ -19,6 +19,7 @@ This document owns defect IDs, project disposition, impact, next actions and clo
 | [TD-007: Built-in global reads cost about 75 times as much in the Workflow sandbox](#td-007-built-in-global-reads-cost-about-75-times-as-much-in-the-workflow-sandbox) | Recorded only; no SDK work. The host binds the bundle's built-ins once (`bindBuiltIns`, `packages/temporal-host/src/worker.ts`) | Node `vm` characteristic of a contextified global, which the SDK's sandbox inherits; not shown to be a defect |
 | [TD-008: A timed-out legacy Query stops the Worker](#td-008-a-timed-out-legacy-query-stops-the-worker) | Recorded only; no SDK work. The project's cause, a kernel step near the 5000 ms isolate timeout, is bounded by the host since 2026-12-28, with two kinds of a step left | SDK: Core rejects the completion the TypeScript SDK sends; the timeout that triggers it is the project's |
 | [TD-009: The run of a failed Worker never settles](#td-009-the-run-of-a-failed-worker-never-settles) | Recorded only; no SDK work. The host ends a Worker group on the state `FAILED` instead of waiting for `run` (`packages/temporal-host/src/worker-group.ts`) | SDK defect, reproduced without BPMN and without a Temporal server |
+| [TD-010: A client connection that closes while a repeat waits ends the process](#td-010-a-client-connection-that-closes-while-a-repeat-waits-ends-the-process) | Recorded only; no SDK work | SDK defect, reproduced without BPMN and without a Temporal server |
 
 Retain each ID when its disposition changes or it closes. Record a correction's exact revision and qualification evidence before marking it closed. A passing rerun or accepted release exception does not establish a causal repair. A validated private correction remains open until required product qualification and adoption are complete. These entries are investigation boundaries, not a count of proven independent upstream bugs.
 
@@ -174,6 +175,15 @@ The owner directed prevention of runtime-investigation drift on 2026-10-04. The 
 - **Project disposition:** No SDK repair. The host listens to the state subject behind `Worker.getState`, which is a protected member (`packages/temporal-host/src/sdk-worker.ts`), stops the group's other Workers in the same turn and rejects once they have drained. It waits one second for `run` to tell the reason, and otherwise its error points to the SDK's log entry `Worker failed`. The evaluation Worker's process then exits explicitly, because the native Worker would keep it alive.
 - **Next action:** None. An SDK upgrade checks that the subject still tells `FAILED`; the type check notices only that it is gone.
 - **Closure:** An adopted SDK release rejects `run` after a poll that failed for good, shown by the same reproduction.
+
+## TD-010: A client connection that closes while a repeat waits ends the process
+
+- **Impact:** Where Temporal cannot be reached and a client's connection closes while a request waits to be repeated, the process ends with an uncaught `Error: Channel has been shut down`. A platform server or a recovery Worker that is stopped while Temporal is away can so end with a stack trace in place of its orderly end.
+- **Established cause:** `makeGrpcRetryInterceptor` of `@temporalio/client` 1.27.0 (`src/grpc-retry.ts`) repeats a request from a `setTimeout` that nothing cancels. `Connection.close` shuts the channel down, whose `createCall` then throws (`@grpc/grpc-js` 1.14.5, `internal-channel.ts`), and nobody catches what a timer throws.
+- **Evidence:** Reproduced on 2026-12-31 with the released SDK alone: one `getSystemInfo` over `Connection.lazy` to an address where nobody listens, closed after one second.
+- **Project disposition:** No SDK repair. The replay of a closed Run, which outlives the reader who asked for it, is sent once and so has no repeat waiting. A question about an instance has none once Temporal counts as away ([reading from a Temporal that is away](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#reading-from-a-temporal-that-is-away)), but for one that waits already when the server is found silent. Starts, inputs and population commands may have one for about 19 seconds, unless their caller sets an earlier end.
+- **Next action:** None.
+- **Closure:** An adopted SDK release closes a connection with a repeat waiting and leaves the process alive, shown by the same reproduction.
 
 ## Unattributed qualification observations
 
