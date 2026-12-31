@@ -63,6 +63,8 @@ for (const [where, { files, named }] of Object.entries(cases)) {
         const { incidents, unsupportedIncidents } = decodePublicIncidentSnapshot((await send("GET", incidentsPath())).body);
         assert.equal(unsupportedIncidents, undefined);
         const found = incidents.find(({ incident }) => incident.id.effectId.elementId === "Send");
+      const byProcess = decodePublicIncidentSnapshot((await send("GET", incidentsPath("payment"))).body);
+      assert.deepEqual(byProcess.incidents.map(({ incident }) => incident.id.effectId.elementId), named ? ["Send"] : [], "the process that the row names finds it");
         assert.ok(found !== undefined, "the step in the called process is listed as an incident");
         assert.notEqual(found.incident.id.effectId.processInstanceId, hosting);
         assert.equal(found.hostingInstance.processInstanceId, hosting);

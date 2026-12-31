@@ -1,5 +1,5 @@
 import { cutText, findTextMatcher, maximumStepNameLength } from "@bpmn-lean/platform-contracts";
-import type { ListedStepTexts, PublicEntryBusinessKeys, PublicIncidentSnapshot, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { ListedStepTexts, PublicCalledProcess, PublicEntryBusinessKeys, PublicIncidentSnapshot, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type { IncidentSearch, ReadInstance } from "./incident-list.js";
 
@@ -30,8 +30,8 @@ export class IncidentTexts {
   searchFor(find: string): IncidentSearch {
     const matches = findTextMatcher(find);
     return async (read) => {
-      const entries = read.flatMap((instance) => stepsOf(instance).map((step) => ({ step, hosting: instance.hostingInstance })));
-      const byTexts = entries.map(({ step, hosting }) => matches(textsOf(step, hosting)));
+      const entries = read.flatMap((instance) => stepsOf(instance).map((listed) => ({ ...listed, hosting: instance.hostingInstance })));
+      const byTexts = entries.map((entry) => matches(textsOf(entry)));
       const others = entries.filter((_, index) => byTexts[index] !== true);
       const names = await this.#namesOf(others);
       const { matches: byNameOrKey, hasAllKeys } = await this.options.keys.searchFor(find)(others.map((entry, index) => searched(entry, names[index])));
@@ -45,10 +45,10 @@ export class IncidentTexts {
   async addTo(snapshot: PublicIncidentSnapshot, find?: string): Promise<PublicIncidentSnapshot> {
     const { incidents, heldSteps, unsupportedIncidents } = snapshot;
     const listed = [
-      ...incidents.map((entry) => ({ entry, step: entry.incident.id.effectId })),
-      ...(heldSteps ?? []).map((entry) => ({ entry, step: entry.heldStep.id.occurrence })),
-      ...(unsupportedIncidents ?? []).map((entry) => ({ entry, step: entry.entry })),
-    ].map(({ entry, step }) => ({ entry, step, hosting: entry.hostingInstance }));
+      ...incidents.map((entry) => ({ entry, step: entry.incident.id.effectId, calledProcess: entry.incident.calledProcess })),
+      ...(heldSteps ?? []).map((entry) => ({ entry, step: entry.heldStep.id.occurrence, calledProcess: undefined })),
+      ...(unsupportedIncidents ?? []).map((entry) => ({ entry, step: entry.entry, calledProcess: entry.entry.calledProcess })),
+    ].map((placed) => ({ ...placed, hosting: placed.entry.hostingInstance }));
     if (listed.length === 0) return snapshot;
     const names = await this.#namesOf(listed);
     const reasons = find === undefined ? [] : await this.options.keys.reasonsFor(find, listed.map((entry, index) => searched(entry, names[index])));
@@ -72,19 +72,25 @@ export class IncidentTexts {
   }
 }
 
-type PlacedStep = Readonly<{ step: Step; hosting: PublicProcessInstanceIdentity }>;
+/** `calledProcess` as the row of the step names it. */
+type CalledStep = Readonly<{ step: Step; calledProcess: PublicCalledProcess | undefined }>;
+type PlacedStep = CalledStep & Readonly<{ hosting: PublicProcessInstanceIdentity }>;
 
 function toldEach<Entry, Told>([first, ...rest]: readonly [Entry, ...Entry[]], told: (entry: Entry) => Told): readonly [Told, ...Told[]] {
   return [told(first), ...rest.map(told)];
 }
 
-function searched({ step, hosting }: PlacedStep, name: string | null | undefined): SearchedStep {
-  return { hostingProcessInstanceId: hosting.processInstanceId, processInstanceId: step.processInstanceId, texts: [...textsOf(step, hosting), name] };
+function searched(placed: PlacedStep, name: string | null | undefined): SearchedStep {
+  return { hostingProcessInstanceId: placed.hosting.processInstanceId, processInstanceId: placed.step.processInstanceId, texts: [...textsOf(placed), name] };
 }
 
-const textsOf = (step: Step, { definition, processInstanceId }: PublicProcessInstanceIdentity): readonly string[] =>
-  [definition.processId, processInstanceId, step.processInstanceId, step.elementId];
+const textsOf = ({ step, calledProcess, hosting: { definition, processInstanceId } }: PlacedStep): readonly string[] =>
+  [definition.processId, processInstanceId, step.processInstanceId, step.elementId, ...(calledProcess === undefined ? [] : [calledProcess.processId])];
 
-function stepsOf({ incidents, unsupportedIncidents, heldSteps }: ReadInstance): readonly Step[] {
-  return [...incidents.map(({ incident }) => incident.id.effectId), ...unsupportedIncidents, ...heldSteps.map(({ id }) => id.occurrence)];
+function stepsOf({ incidents, unsupportedIncidents, heldSteps }: ReadInstance): readonly CalledStep[] {
+  return [
+    ...incidents.map(({ incident: { id, calledProcess } }) => ({ step: id.effectId, calledProcess })),
+    ...unsupportedIncidents.map((step) => ({ step, calledProcess: step.calledProcess })),
+    ...heldSteps.map(({ id }) => ({ step: id.occurrence, calledProcess: undefined })),
+  ];
 }
