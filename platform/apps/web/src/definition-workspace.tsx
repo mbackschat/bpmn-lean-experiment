@@ -440,6 +440,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine, because the step, or the loop where the cycle stands, is not asynchronous. Work of this step that fails is run three times in all, without the pauses of the cycle, and is then shown as an incident. For the cycle to count, write <code>camunda:asyncBefore="true"</code> at the step or the loop, where the cycle stands.</>;
     case "reader.retryCycleNotInside":
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. It does not count for the steps inside or in the called Process. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore="true"</code>.</>;
+    case "reader.retryCycleOwnJobOnly":
+      return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> counts here only for entering or leaving the step, not for work inside it or in the called Process. In CIB Seven it also counts for a step inside that runs before the next wait, if the outer step has an asynchronous start. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore="true"</code>.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
