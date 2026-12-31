@@ -16,13 +16,15 @@ import {
   publishEngineMessage,
   registeredCorrelatedChannels,
   type EngineAcceptedDefinitionCompilation,
-  type EngineDefinitionCapabilities,
+  type EngineProcessCorrelatedChannels,
   type EnginePopulationCommandAnswer,
   type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
-import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
+import { messageCatchKey } from "@bpmn-lean/platform-contracts";
+import type { PublicMessageCatch, PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 
+import { calledProcessOf } from "./entry-facts.js";
 import type { GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
@@ -33,8 +35,8 @@ export type DefinitionCorrelationIdentity = StoredDefinitionVersion & Readonly<{
 }>;
 
 export type DefinitionCorrelatedMessageCapability = Readonly<{
-  /** The elements that wait for it, each named once; two called files may give the same name to an element each. */
-  catchEventIds: readonly [string, ...string[]];
+  /** The elements that wait for it, each named once. */
+  catches: readonly [PublicMessageCatch, ...PublicMessageCatch[]];
   channel: Readonly<{
     kind: "operationMessage";
     interfaceId: string;
@@ -201,16 +203,18 @@ const unserved: DefinitionCorrelationUnavailable = {
  * What every correlated catch waits for, an operation channel with exactly one criterion, the shape admission admits
  * (`message.correlation.channel`, `message.correlation.keys`); `null` when the engine publishes another.
  */
-function correlatedMessages(correlatedChannels: EngineDefinitionCapabilities["correlatedChannels"]): DefinitionCorrelatedMessageCapability[] | null {
+function correlatedMessages(processes: readonly EngineProcessCorrelatedChannels[]): DefinitionCorrelatedMessageCapability[] | null {
   const messages = new Map<string, DefinitionCorrelatedMessageCapability>();
-  for (const { channel, catches } of correlatedChannels) {
+  const waits = processes.flatMap(({ definition, channels }) => channels.map((one) => ({ ...one, called: calledProcessOf({ definition }) })));
+  for (const { channel, catches, called } of waits) {
     for (const { elementId, criteria } of catches) {
       const [criterion] = criteria;
       if (channel.kind !== "operationMessage" || criterion === undefined || criteria.length !== 1) return null;
       const key = JSON.stringify([channel.interfaceId, channel.interfaceOperationId, channel.messageId, criterion.key]);
-      const { catchEventIds } = messages.get(key) ?? { catchEventIds: [elementId] };
+      const awaiting = { elementId, ...called };
+      const known = messages.get(key)?.catches ?? [awaiting];
       messages.set(key, {
-        catchEventIds: catchEventIds.includes(elementId) ? catchEventIds : [...catchEventIds, elementId],
+        catches: known.some((one) => messageCatchKey(one) === messageCatchKey(awaiting)) ? known : [...known, awaiting],
         channel: { ...channel },
         correlationKeyId: criterion.key,
       });
@@ -306,7 +310,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
   async #channels({ calledElsewhere, capabilities, definition }: EngineAcceptedDefinitionCompilation, version: number) {
     const registered = calledElsewhere.length === 0 ? null
       : await registeredCorrelatedChannels(this.#context.host, { ...definition, ref: { ...definition.ref, version } });
-    return registered ?? capabilities.correlatedChannels;
+    return registered ?? [{ definition: null, channels: capabilities.correlatedChannels }];
   }
 
   async publish(request: DefinitionCorrelatedMessagePublishRequest): Promise<DefinitionCorrelatedMessagePublicationResult> {

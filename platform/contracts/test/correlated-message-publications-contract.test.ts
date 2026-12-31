@@ -40,7 +40,7 @@ const definition = {
 } as const satisfies DeployedDefinitionVersion;
 
 const correlatedMessage = {
-  catchEventIds: ["Catch_Settlement"],
+  catches: [{ elementId: "Catch_Settlement" }, { elementId: "Catch_Settlement", calledProcess: { processId: "Payment", version: 1, sourceSha256: "b".repeat(64) } }],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
@@ -112,12 +112,12 @@ test("rejects malformed, duplicate, and private correlated Message capabilities"
       message: /messages must not repeat a channel with one correlation key/u,
     },
     {
-      value: { ...capabilities, messages: [{ ...correlatedMessage, catchEventIds: ["Catch", "Catch"] }] },
-      message: /catchEventIds must name each Catch Event once/u,
+      value: { ...capabilities, messages: [{ ...correlatedMessage, catches: [{ elementId: "Catch" }, { elementId: "Catch" }] }] },
+      message: /catches must name each waiting element once/u,
     },
     {
-      value: { ...capabilities, messages: [{ ...correlatedMessage, catchEventIds: [] }] },
-      message: /catchEventIds must name each Catch Event once/u,
+      value: { ...capabilities, messages: [{ ...correlatedMessage, catches: [] }] },
+      message: /catches must name each waiting element once/u,
     },
     {
       value: {

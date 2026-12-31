@@ -148,6 +148,7 @@ export {
   type EngineDeploymentResult,
   type EngineDeploymentScope,
   type EngineDeployedVersion,
+  type EngineProcessCorrelatedChannels,
 } from "./definition-deployment.js";
 export {
   EnginePopulationCommandStatus,

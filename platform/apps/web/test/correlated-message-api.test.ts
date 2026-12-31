@@ -37,7 +37,7 @@ const definition = {
   startCapabilities: { messageStarts: [], timerStarts: [] },
 } as const;
 const correlatedMessage = {
-  catchEventIds: ["Catch/Settlement"],
+  catches: [{ elementId: "Catch/Settlement" }],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",

@@ -5,12 +5,14 @@ import {
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   isSameCorrelatedMessageAddress,
+  messageCatchKey,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
   DeployedDefinitionVersion,
   PublicCorrelatedMessageCapability,
+  PublicMessageCatch,
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
@@ -218,11 +220,16 @@ export function CorrelatedMessagePanel({
   );
 }
 
-function ElementIds({ ids }: Readonly<{ ids: readonly string[] }>) {
-  return ids.map((id, index) => <span key={id}>{index === 0 ? null : ", "}<code>{id}</code></span>);
+function Catches({ catches }: Readonly<{ catches: readonly PublicMessageCatch[] }>) {
+  return catches.map((one, index) => (
+    <span key={messageCatchKey(one)}>
+      {index === 0 ? null : ", "}<code>{one.elementId}</code>
+      {one.calledProcess === undefined ? null : <> in called Process <code>{one.calledProcess.processId}</code>, version {one.calledProcess.version}</>}
+    </span>
+  ));
 }
 
-function CorrelatedMessageCapability({
+export function CorrelatedMessageCapability({
   capability,
   selected,
 }: Readonly<{
@@ -233,7 +240,7 @@ function CorrelatedMessageCapability({
     <dl aria-current={selected ? "true" : undefined}>
       <div>
         <dt>Awaited at</dt>
-        <dd><ElementIds ids={capability.catchEventIds} /></dd>
+        <dd><Catches catches={capability.catches} /></dd>
       </div>
       <div>
         <dt>Interface Operation</dt>
@@ -274,7 +281,9 @@ export function CorrelatedMessagePublicationResult({
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
           return (
             <ResultFrame publication={publication} tone="rejected" title="Multiple matching subscriptions">
-              <p>No Process changed. Ambiguity is an explicit semantic refusal, never an arbitrary selection.</p>
+              <p>
+                No Process changed. More than one step waits for this value, in one instance or in several, and this page cannot choose between them. Once only one of them still waits, send it again with “New command”. A program can name the one instance through the engine's API, unless two steps of the same instance wait.
+              </p>
             </ResultFrame>
           );
         default:

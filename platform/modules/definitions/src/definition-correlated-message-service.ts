@@ -183,8 +183,9 @@ function hostDescribeRequest(
 function cloneCapability(
   capability: DefinitionCorrelatedMessageCapability,
 ): PublicCorrelatedMessageCapability {
+  const [first, ...rest] = capability.catches;
   return {
-    catchEventIds: [...capability.catchEventIds],
+    catches: [first, ...rest],
     channel: { ...capability.channel },
     correlationKeyId: capability.correlationKeyId,
   };

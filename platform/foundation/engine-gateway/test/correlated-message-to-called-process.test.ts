@@ -25,7 +25,15 @@ function calling(processId: string, ...called: readonly [name: string, processId
 }
 const channel = { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" } as const;
 const message: PublicCorrelatedMessageCapability =
-  { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel, correlationKeyId: "CorrelationKey_SettlementReference" };
+  { catches: [{ elementId: "MessageCatch_CorrelatedSettlement" }], channel, correlationKeyId: "CorrelationKey_SettlementReference" };
+
+/** The same Message, awaited in these called files alone. */
+const awaitedIn = (awaited: PublicCorrelatedMessageCapability, ...called: readonly (readonly [bytes: Uint8Array, processId: string, version: number])[]) => {
+  const [first, ...rest] = called.map(([bytes, processId, version]) =>
+    ({ elementId: "MessageCatch_CorrelatedSettlement", calledProcess: { processId, version, sourceSha256: createHash("sha256").update(bytes).digest("hex") } }));
+  assert.ok(first !== undefined);
+  return { ...awaited, catches: [first, ...rest] } as const;
+};
 
 function deployment() {
   const host = testHost();
@@ -46,8 +54,8 @@ test("the version that calls the process offers its Message and delivers it, and
   const { host, engine, deploy, gateway } = deployment();
   const called = await deploy(await scenarioBytes("message-key-correlation/process.bpmn"), settlement);
   const order = await deploy(calling("Order", ["Settle", settlement]), "Order");
-  for (const version of [called, order]) {
-    assert.deepEqual(await gateway.describe(version), { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
+  for (const [version, awaited] of [[called, message], [order, awaitedIn(message, [called.bytes, settlement, 1])]] as const) {
+    assert.deepEqual(await gateway.describe(version), { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [awaited] });
   }
 
   const started = await engine.startDefinitionVersion({ bytes: order.bytes, resources: [], sourceId: "s", expectedSha256: order.definition.source.sha256,
@@ -73,19 +81,20 @@ test("a version offers one Message for each channel and key, however many of the
   const { deploy, gateway } = deployment();
   const settle = new TextDecoder().decode(await scenarioBytes("message-key-correlation/process.bpmn"));
   const edited = (from: string, to: string) => new TextEncoder().encode(settle.replaceAll(from, to));
-  await deploy(edited("", ""), settlement);
+  const first = await deploy(edited("", ""), settlement);
   await deploy(calling("Middle", ["Settle", settlement]), "Middle");
   // The correction of the called file, and another file from the same template with a Message of its own.
-  await deploy(edited("Review settlement", "Review the settlement"), settlement, 2);
+  const corrected = await deploy(edited("Review settlement", "Review the settlement"), settlement, 2);
   const refund = new TextDecoder().decode(edited(settlement, "Process_Refund")).replaceAll("Message_SettlementConfirmed", "Message_RefundConfirmed");
-  await deploy(new TextEncoder().encode(refund), "Process_Refund");
+  const refunded = await deploy(new TextEncoder().encode(refund), "Process_Refund");
   const top = await deploy(calling("Top", ["Middle_Call", "Middle"], ["Settle", settlement], ["Refund", "Process_Refund"]), "Top");
 
   const described = await gateway.describe(top);
   assert.ok(described.status === DefinitionCorrelatedMessageCapabilityStatus.Available);
-  const refundMessage = { ...message, channel: { ...channel, messageId: "Message_RefundConfirmed" } };
+  const refundMessage = awaitedIn({ ...message, channel: { ...channel, messageId: "Message_RefundConfirmed" } }, [refunded.bytes, "Process_Refund", 1]);
+  const settledMessage = awaitedIn(message, [first.bytes, settlement, 1], [corrected.bytes, settlement, 2]);
   const byMessage = (left: PublicCorrelatedMessageCapability, right: PublicCorrelatedMessageCapability) => left.channel.messageId < right.channel.messageId ? -1 : 1;
-  assert.deepEqual([...described.messages].sort(byMessage), [refundMessage, message]);
+  assert.deepEqual([...described.messages].sort(byMessage), [refundMessage, settledMessage]);
   const { definition } = top;
   const stored = { ...definition, source: { kind: "bpmnSource", ...definition.source, declaredEncoding: "UTF-8", decodedAs: "UTF-8" }, sourceOverlay: null };
   assert.equal(decodeDefinitionCorrelatedMessageCapabilities({ definition: stored, messages: described.messages }).messages.length, 2);

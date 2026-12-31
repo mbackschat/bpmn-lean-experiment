@@ -1,3 +1,4 @@
+import { decodeCalledProcess } from "./called-process.js";
 import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
 import {
   readOwn,
@@ -17,6 +18,7 @@ import type {
   DefinitionCorrelatedMessageResolution,
   PublicCorrelatedMessageAddress,
   PublicCorrelatedMessageCapability,
+  PublicMessageCatch,
   PutDefinitionCorrelatedMessagePublicationRequest,
 } from "./correlated-message-publications.js";
 import { decodePublicOperationMessageChannel } from "./deployed-definition-decoder.js";
@@ -27,14 +29,29 @@ export function decodePublicCorrelatedMessageCapability(
   label = "correlated Message capability",
 ): PublicCorrelatedMessageCapability {
   requireObject(value, label);
-  requireExactKeys(value, label, ["catchEventIds", "channel", "correlationKeyId"]);
-  const ids = readOwn(value, "catchEventIds");
-  if (!Array.isArray(ids)) throw new TypeError(`${label}.catchEventIds must be an array`);
-  const [first, ...rest] = Array.from(ids, (id: unknown, index) => requireNonemptyString(id, `${label}.catchEventIds[${index}]`));
-  if (first === undefined || new Set([first, ...rest]).size !== ids.length) {
-    throw new TypeError(`${label}.catchEventIds must name each Catch Event once`);
+  requireExactKeys(value, label, ["catches", "channel", "correlationKeyId"]);
+  const catches = readOwn(value, "catches");
+  if (!Array.isArray(catches)) throw new TypeError(`${label}.catches must be an array`);
+  const [first, ...rest] = Array.from(catches, (one: unknown, index) => decodeMessageCatch(one, `${label}.catches[${index}]`));
+  if (first === undefined || new Set([first, ...rest].map(messageCatchKey)).size !== catches.length) {
+    throw new TypeError(`${label}.catches must name each waiting element once`);
   }
-  return { catchEventIds: [first, ...rest], ...decodeAddress(value, label) };
+  return { catches: [first, ...rest], ...decodeAddress(value, label) };
+}
+
+/** Tells an element from one with the same ID in another file or another version of it. */
+export function messageCatchKey({ elementId, calledProcess }: PublicMessageCatch): string {
+  return JSON.stringify([elementId, ...(calledProcess === undefined ? [] : [calledProcess.processId, calledProcess.version, calledProcess.sourceSha256])]);
+}
+
+function decodeMessageCatch(value: unknown, label: string): PublicMessageCatch {
+  requireObject(value, label);
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "elementId"]);
+  return {
+    elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
+  };
 }
 
 function decodeAddress(value: object, label: string): PublicCorrelatedMessageAddress {

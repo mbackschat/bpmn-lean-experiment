@@ -7,7 +7,7 @@
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
 import { openCalls, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { decodeProgram, hostRequirements, type Program } from "@bpmn-lean/kernel";
+import { decodeProgram, elementHeader, hostRequirements, programProcessOf, type Program } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   NotTakenError,
@@ -74,6 +74,7 @@ import {
   type ReadDefinition,
 } from "./definition.js";
 import type { EngineCorrelatedChannel } from "./definition-capabilities.js";
+import type { EngineCalledDefinition } from "./open-waits.js";
 import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
 /** A start or publication naming a definition version no registration holds (the kernel's selector refusal). */
@@ -576,15 +577,26 @@ function decodedRegistered(registered: JsonValue): Program {
   return program.value;
 }
 
+/** The channels on which one process of a version waits, `null` for the process that the version starts. */
+export type EngineProcessCorrelatedChannels = Readonly<{ definition: EngineCalledDefinition | null; channels: readonly EngineCorrelatedChannel[] }>;
+
 /**
- * The channels on which instances of the registered version `definition` can wait for a correlated Message, those in the processes it
- * calls from other files included; `null` where the version is not registered or Temporal no longer answers for its program.
+ * The channels on which instances of the registered version `definition` can wait for a correlated Message, for each of its processes
+ * apart, since two files can give one element ID each; `null` where the version is not registered or Temporal no longer answers for
+ * its program.
  */
 export async function registeredCorrelatedChannels(host: EngineHost, definition: EngineDefinitionIdentity):
-  Promise<readonly EngineCorrelatedChannel[] | null> {
+  Promise<readonly EngineProcessCorrelatedChannels[] | null> {
   const deployment = await engineDeployment(host, definition);
   const registered = "code" in deployment ? null : await host.population.registered(deployment.deploymentId);
-  return registered === null ? null : programCapabilities(decodedRegistered(registered.program)).correlatedChannels;
+  if (registered === null) return null;
+  const program = decodedRegistered(registered.program);
+  const placed = program.elements.map((element) => ({ element, process: programProcessOf(program, elementHeader(element)) }));
+  return [null, ...program.processes].map((process) => ({
+    definition: process?.definition ?? null,
+    // An element belongs to one process whole, with what it encloses, so the kernel answers for each as for a program of its own.
+    channels: programCapabilities({ ...program, elements: placed.filter((one) => one.process === process).map(({ element }) => element) }).correlatedChannels,
+  }));
 }
 
 /**

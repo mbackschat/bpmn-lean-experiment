@@ -8,7 +8,7 @@ import type {
 declare const capability: PublicCorrelatedMessageCapability;
 
 // @ts-expect-error Catch Event identity is immutable.
-capability.catchEventIds = ["replacement"];
+capability.catches[0].elementId = "replacement";
 // @ts-expect-error Correlation-key identity is immutable.
 capability.correlationKeyId = "replacement";
 // @ts-expect-error Channel identity is deeply immutable.
@@ -37,7 +37,7 @@ request.processInstanceId;
 declare const publication: DefinitionCorrelatedMessagePublication;
 
 // @ts-expect-error The selected capability remains immutable.
-publication.correlatedMessage.catchEventIds = ["replacement"];
+publication.correlatedMessage.catches = [{ elementId: "replacement" }];
 // @ts-expect-error Resolution identity is immutable.
 publication.resolution.commandId = "replacement";
 // @ts-expect-error Temporal Workflow identity is never public resolution state.

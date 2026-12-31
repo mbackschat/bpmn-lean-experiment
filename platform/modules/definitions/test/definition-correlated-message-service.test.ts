@@ -45,7 +45,7 @@ const definition = {
   sourceOverlay: null,
 } as const satisfies DefinitionMetadata;
 const capability = {
-  catchEventIds: ["Catch_Settlement"],
+  catches: [{ elementId: "Catch_Settlement" }],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
