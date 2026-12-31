@@ -256,6 +256,19 @@ for (const [step, holds] of [[service("S"), true], ['<bpmn:scriptTask id="S" scr
   });
 }
 
+test("a full Run gives the kernel's own reason for what the kernel rejects, and promises nothing for what it cannot carry out", async () => {
+  for (const [mark, reach] of marks) {
+    const chain = await hanging();
+    const early = await chain.send({ ...completing("S") as object, commandId: "early" } as JsonValue);
+    assert.equal(outcome(early), "rejected");
+    await reach(chain);
+    assert.deepEqual(await chain.send({ ...completing("S") as object, commandId: "late" } as JsonValue), early);
+    const answer = await chain.send(small(-1));
+    assert.ok(answer instanceof NotTakenError);
+    assert.deepEqual([answer.code, answer.waitsForService], [mark, false]);
+  }
+});
+
 test("past the Updates its population may send it a Run refuses a delivery and a wake without taking them, and still takes a cancellation", async (context) => {
   const chain = await hanging(beside(), true);
   const table = chainCapacity as { updatesPerRun: number; populationUpdatesPerRun: number };

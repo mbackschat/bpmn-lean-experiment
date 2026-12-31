@@ -756,11 +756,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    */
   const takes = (route: Route, stimulus: JsonValue, full: CapacityBound | null): void => {
     const verdict = judgeCallers(admitted(route, stimulus));
-    if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
-    if (full !== null && (!verdict.committed || !freesRun(verdict.view))) throw rejection(capacityCode(full), { waitsForService: serviceUnderWay() } satisfies FullRunDetail);
+    if (!verdict.committed && (verdict.capacity || verdict.rejected)) throw rejection(verdict.code);
+    if (full !== null && (!verdict.committed || !freesRun(verdict.view))) {
+      throw rejection(capacityCode(full), { waitsForService: verdict.committed && serviceUnderWay() } satisfies FullRunDetail);
+    }
     judgedInput.keep(verdict);
   };
-  /** A Script does not count, since the engine ends it within minutes. */
+  /** A Script does not count: it runs in the engine, and nobody can ask a service about it. */
   const serviceUnderWay = (): boolean => instance !== null && instance.view.openWaits.some((wait) => {
     const work = isScript(wait) ? null : hostWork(wait);
     return work !== null && effects.has(work.key);

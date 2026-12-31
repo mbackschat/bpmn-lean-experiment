@@ -19,7 +19,7 @@ import {
 export class NotTakenError extends Error {
   override readonly name = "NotTakenError";
 
-  /** `waitsForService`: the instance takes the request once a service answers, which can take days. Never of an ingress. */
+  /** `waitsForService`: the instance would take the request but for services that have yet to answer, which can take days. Never of an ingress. */
   constructor(readonly code: string, readonly waitsForService = false) {
     super(`the host could not take the request at that moment (${code})`);
   }

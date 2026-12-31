@@ -211,7 +211,7 @@ export enum DeliveryRefusal {
 }
 /** What a full Run says beside its refusal of a caller's new input. */
 export interface FullRunDetail {
-  /** Whether a service step is under way, which the Run waits for before it goes on: it takes the input after that. */
+  /** Whether the kernel would take the input now and only the service steps under way are in the way: the Run goes on once all of them ended. */
   readonly waitsForService: boolean;
 }
 /** A code that this version's chain refuses a delivery with. */

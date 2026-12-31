@@ -857,7 +857,7 @@ test("tells the user that an instance which waits for a service took nothing, an
   });
   assert.deepEqual([retained, closeDetail], [null, false]);
   const html = await renderWholePage(view, detail);
-  assert.match(html, /This instance waits for a service and has done very much meanwhile\. Nothing was changed\. You can complete the task once the service has answered\. If that takes long, tell an operator\./u);
+  assert.match(html, /This instance waits for a service and has done very much meanwhile\. Nothing was changed\. You can complete the task once all its services have answered\. If that takes long, tell an operator\./u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /busy|rejected/u);
 });
@@ -874,7 +874,8 @@ test("tells the user plainly that a busy instance took nothing and lets the task
   assert.equal(retained, null);
   assert.equal(closeDetail, false);
   const html = await renderWholePage(view, detail);
-  assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\. If this goes on, the instance waits for a service: tell an operator\./u);
+  assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\. If this goes on, tell an operator\./u);
+  assert.doesNotMatch(html, /service/u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /rejected/u);
 });
