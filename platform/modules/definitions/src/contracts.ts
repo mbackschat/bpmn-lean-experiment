@@ -239,6 +239,12 @@ export interface ExactArtifactStore {
   get(sha256: string): Promise<Uint8Array | null>;
 }
 
+/** Told why an entry of a list cannot be read, which the list then goes on without. */
+export type PassOver = (cause: unknown) => void;
+
+/** What a list does without a `PassOver`. */
+export const failTheList: PassOver = (cause) => { throw cause; };
+
 /** Metadata capability consumed by the definitions business workflow. */
 export interface DefinitionRepository {
   /** Stores a version under the number after the highest one given of its process and after `above`, the highest one used elsewhere. */
@@ -251,8 +257,9 @@ export interface DefinitionRepository {
     /** Absent for a version of one process that calls none of another file. */
     processes?: StoredProcesses,
   ): Promise<DefinitionMetadata>;
-  listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
-  listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
+  /** Both lists tell why a version cannot be read to `passOver` and go on, and fail without it. */
+  listLatest(passOver?: PassOver): Promise<ReadonlyArray<DefinitionMetadata>>;
+  listVersions(processId: string, passOver?: PassOver): Promise<ReadonlyArray<DefinitionMetadata>>;
   get(reference: DefinitionReference): Promise<DefinitionMetadata | null>;
   /** The DMN files of a version in the order of their names; none for a version without any, or one not stored. */
   decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>>;

@@ -150,6 +150,13 @@ const review: DeployedDefinitionVersion = {
 };
 
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
+test("processes and versions that are missing because their record is damaged are counted on the page", () => {
+  const html = workspaceAfter(null, { unnamedDefinitions: 1, unnamedVersions: 2 }).replaceAll("<!-- -->", "");
+  assert.match(html, /1 process is missing here, because its record is damaged\. Tell whoever runs the platform\./u);
+  assert.match(html, /2 versions of this process are missing here, because their records are damaged\. Tell whoever runs the platform\./u);
+  assert.doesNotMatch(workspaceAfter(null).replaceAll("<!-- -->", ""), /missing here/u);
+});
+
 function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
   return workspaceAfter({
     status: "deployed",

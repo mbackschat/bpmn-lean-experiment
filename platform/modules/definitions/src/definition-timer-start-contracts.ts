@@ -1,7 +1,7 @@
 import type { StartByHandState, TimerStartEngineLack, TimerStartNotMade, TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
-import type { DefinitionReference } from "./contracts.js";
+import type { DefinitionReference, PassOver } from "./contracts.js";
 
 /** What a new version is stored with beside its metadata; a version stored without it is held, so that it starts nothing by itself. */
 export type NewTimerStart = Readonly<{
@@ -100,9 +100,10 @@ export interface DefinitionTimerStartRepository {
   recordStartByHand(start: StartByHand): Promise<void>;
   /**
    * The timers of the running and the waiting versions and those the engine runs in the place of one it lacks: first the ones that are
-   * not confirmed or lack something, then those with something that did not happen and nobody is done with.
+   * not confirmed or lack something, then those with something that did not happen and nobody is done with. Why a timer
+   * cannot be read goes to `passOver`, and without it the list fails.
    */
-  list(limit: number): Promise<readonly StoredTimerStart[]>;
+  list(limit: number, passOver?: PassOver): Promise<readonly StoredTimerStart[]>;
 }
 
 /**

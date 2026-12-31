@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import {
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationReconciliationService,
@@ -169,6 +169,20 @@ test("every stopped instance is counted and named with its reason and the time i
     await executions.applyPage(oldest, stopped("began first, stopped last", { stopped: "stoppedByEngine", stopReason: "waitingInstancesFull" }));
     assert.deepEqual((await statistics.stoppedInstances()).named.map(({ stopReason, noticedAt }) => [stopReason, Date.parse(noticedAt)])[0], ["waitingInstancesFull", 3_000],
       "a reason that is learned later keeps the time");
+  });
+});
+
+test("a stopped instance whose record is damaged is told of by itself and hides none of the others", async () => {
+  await withStore(async ({ start, executions, statistics, clock, execute }) => {
+    for (const [index, id] of ["whole", "no identity", "no execution"].entries()) {
+      clock.now = index;
+      await executions.mark(await start(id), ExecutionPublicationProjectionStatus.EndedOutside);
+    }
+    execute("UPDATE process_instances SET public_identity_json = '{}' WHERE process_instance_id = 'no identity'");
+    execute("UPDATE execution_publications SET current_json = 'no JSON' WHERE process_instance_id = 'no execution'");
+    const { count, named, damaged } = await statistics.stoppedInstances();
+    assert.deepEqual([count, named.map(({ instance }) => instance.processInstanceId), damaged?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])], [3, ["whole"], [
+      [FailureDiagnosis.InstanceRecordDamaged, "no execution"], [FailureDiagnosis.InstanceRecordDamaged, "no identity"]]]);
   });
 });
 

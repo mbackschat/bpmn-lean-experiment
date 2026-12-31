@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
-import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 
-import type { NewDefinitionMetadata } from "./contracts.js";
+import { failTheList } from "./contracts.js";
+import type { NewDefinitionMetadata, PassOver } from "./contracts.js";
 import { confirmedProcessInstancesTableSql, requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
@@ -79,14 +80,14 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
     `).run(processInstanceId, reference.processId, reference.version, actorId, atEpochMs);
   }
 
-  async list(limit: number): Promise<readonly StoredTimerStart[]> {
-    return this.#database.prepare(`
+  async list(limit: number, passOver: PassOver = failTheList): Promise<readonly StoredTimerStart[]> {
+    return readableItems(this.#database.prepare(`
       SELECT timer.*, CAST(timer.process_id AS BLOB) AS exact_process_id, ${timerStartNotesSql} FROM definition_timer_starts AS timer
       LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       LEFT JOIN (${runningVersionsSql}) AS running USING (process_id)
       WHERE registration.state IS NOT 'refused' AND (timer.version >= COALESCE(running.version, 0) OR timer.engine_lacks = 'laterVersion')
       ORDER BY timer.confirmed AND timer.engine_lacks IS NULL, timer.needs_attention DESC, timer.process_id, timer.version LIMIT ?
-    `).all(limit).map((row) => decodeTimerStart(row, exactProcessId(row)));
+    `).all(limit), (row) => decodeTimerStart(row, exactProcessId(row)), passOver);
   }
 
   async listDue(nowEpochMs: number, limit: number): Promise<readonly string[]> {

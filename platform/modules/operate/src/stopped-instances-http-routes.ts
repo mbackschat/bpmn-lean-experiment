@@ -1,5 +1,5 @@
 import { PublicApiErrorCode, decodePublicStoppedInstances, matchStoppedInstancesPath, reportInternalFailure } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter, PublicApiErrorResponse, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, InternalFailureReporter, PublicApiErrorResponse, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
@@ -7,8 +7,8 @@ import { requireBodylessGet } from "./bodyless-get.js";
 import { stoppedInstancesPosition } from "./stopped-instance-row.js";
 import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
 
-/** What the platform's store tells of the instances that stopped without a BPMN end. */
-export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstance">;
+/** What the platform's store tells of the instances that stopped without a BPMN end; `damaged` says why some of them cannot be named, and is absent without any. */
+export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstance" | "unnamed"> & Readonly<{ damaged?: readonly DiagnosedFailure[] }>;
 
 type StoppedInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
@@ -22,6 +22,9 @@ type StoppedInstancesHttpRoutesOptions = Readonly<{
 
 /** Tells the operations group which instances go on no more, since such an instance leaves every other list. */
 export class StoppedInstancesHttpRoutes {
+  /** The damaged ones that were reported, as the page asks again and again. */
+  readonly #reported = new Set<string | undefined>();
+
   constructor(private readonly options: StoppedInstancesHttpRoutesOptions) {}
 
   async handle(request: Request): Promise<Response | null> {
@@ -51,7 +54,15 @@ export class StoppedInstancesHttpRoutes {
       return invalidRequest();
     }
     try {
-      return jsonResponse(200, decodePublicStoppedInstances({ ...await this.options.read(after), everyInstance: this.options.everyInstance }));
+      const { damaged = [], ...reading } = await this.options.read(after);
+      for (const failure of damaged) {
+        if (this.#reported.has(failure.processInstanceId)) continue;
+        this.#reported.add(failure.processInstanceId);
+        reportInternalFailure(this.options.reportInternalFailure, "StoppedInstancesHttpRoutes", request, failure);
+      }
+      return jsonResponse(200, decodePublicStoppedInstances({
+        ...reading, ...damaged.length === 0 ? {} : { unnamed: damaged.length }, everyInstance: this.options.everyInstance,
+      }));
     } catch (error: unknown) {
       return this.#internalFailure(request, error);
     }

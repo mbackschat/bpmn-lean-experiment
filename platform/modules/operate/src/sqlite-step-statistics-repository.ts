@@ -93,8 +93,9 @@ export class SqliteStepStatisticsRepository {
   async stoppedInstances(after: StoppedInstancesPosition | null = null): Promise<StoppedInstancesReading> {
     const rows = this.#database.prepare(`
       SELECT stop.process_instance_id, stop.noticed_at_epoch_ms, process.public_identity_json,
-        coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') AS stopped,
-        json_extract(execution.current_json, '$.stopReason') AS stop_reason
+        -- The extraction of a text that is no JSON would fail the whole list.
+        CASE WHEN coalesce(json_valid(execution.current_json), 1) THEN coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') END AS stopped,
+        CASE WHEN json_valid(execution.current_json) THEN json_extract(execution.current_json, '$.stopReason') END AS stop_reason
       FROM noticed_stops AS stop
       JOIN execution_publications AS execution USING (process_instance_id)
       JOIN process_instances AS process USING (process_instance_id)

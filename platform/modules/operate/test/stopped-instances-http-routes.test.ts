@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import { StoppedInstancesHttpRoutes, type StoppedInstancesPosition, type StoppedInstancesReading } from "@bpmn-lean/platform-operate";
@@ -60,4 +61,11 @@ test("a cursor asks for the ones before a position, and one that no answer gave 
     assert.equal((await ask(undefined, cursor(wrong))).status, 400, JSON.stringify(wrong));
   }
   assert.equal(asked.length, 2);
+});
+
+test("damaged ones are counted without their names, and each is reported once however often the page asks", async () => {
+  const damaged = ["a", "b"].map((processInstanceId) => new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId }));
+  const { ask, reports } = platform(async () => ({ ...reading, count: 4, damaged }));
+  for (let asked = 0; asked < 2; asked += 1) assert.deepEqual(await ask(), { status: 200, body: { ...reading, count: 4, unnamed: 2, everyInstance: true } });
+  assert.deepEqual(reports.map(({ error }) => (error as DiagnosedFailure).processInstanceId), ["a", "b"]);
 });

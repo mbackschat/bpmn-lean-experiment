@@ -187,12 +187,17 @@ export class DefinitionScheduleService {
     }
   }
 
+  /** `passOver` is told of each schedule whose record cannot be read. */
   async list(
     reference: DefinitionReference,
+    passOver: () => void = () => undefined,
   ): Promise<ReadonlyArray<DefinitionSchedule>> {
     const selected = cloneDefinitionReference(reference);
     requireDefinitionReference(selected);
-    const schedules = await this.#dependencies.schedules.listForDefinition(selected);
+    const schedules = await this.#dependencies.schedules.listForDefinition(selected, (cause) => {
+      this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { cause }));
+      passOver();
+    });
     const result: DefinitionSchedule[] = [];
     for (const record of schedules) {
       const schedule = await this.#read(record);

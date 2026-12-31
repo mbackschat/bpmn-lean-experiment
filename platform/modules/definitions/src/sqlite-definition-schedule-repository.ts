@@ -5,8 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
+import { failTheList } from "./contracts.js";
 import type {
   DefinitionMetadata,
+  PassOver,
   DefinitionReference,
 } from "./contracts.js";
 import {
@@ -99,15 +101,16 @@ implements DefinitionScheduleRepository {
 
   async listForDefinition(
     reference: DefinitionReference,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
-    return this.#database.prepare(`
+    return readableItems(this.#database.prepare(`
       ${selectColumns}
       WHERE process_id = ? AND version = ?
       ORDER BY schedule_id COLLATE BINARY ASC
-    `).all(reference.processId, reference.version).map((row) => {
+    `).all(reference.processId, reference.version), (row) => {
       const record = decodeRecord(row);
       return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
-    });
+    }, passOver);
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {

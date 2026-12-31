@@ -85,3 +85,9 @@ test("an entry that cannot be read after it met a taken ID leaves the refusal to
   assert.deepEqual([page.result.schedules, page.result.error, page.result.busy], [[planned], "It is stored, but its ID is in use.", null]);
   page.leave();
 });
+
+test("a list that lacks a damaged planned start says how many, and never that there are none", async () => {
+  const page = await opened({ list: async () => ({ definition, schedules: [], unnamed: 1 }) });
+  assert.deepEqual([page.result.unnamed, page.result.isKnownEmpty], [1, false]);
+  page.leave();
+});

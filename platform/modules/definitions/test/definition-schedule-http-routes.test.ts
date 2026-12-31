@@ -108,6 +108,11 @@ test("lists, reads, and cancels schedules without exposing private host identity
   assert.equal(JSON.stringify(deleted).includes("workflowId"), false);
 });
 
+test("a schedule whose record is damaged is counted beside the others", async () => {
+  const response = await createFixture({ damaged: 2 }).routes.handle(new Request(collectionUrl()));
+  assert.deepEqual([response?.status, await responseJson(response)], [200, { definition, schedules: [scheduled], unnamed: 2 }]);
+});
+
 test("lists the engine's occurrences with an optional from and a bounded limit", async () => {
   const fixture = createFixture();
   const occurrences = (query: string) => fixture.routes.handle(new Request(
@@ -384,6 +389,7 @@ test("rejects malformed/query/body route input and leaves unknown paths unclaime
 });
 
 type FixtureOptions = Readonly<{
+  damaged?: number;
   reportInternalFailure?: InternalFailureReporter;
   definition?: DefinitionMetadata | null;
   putResult?: PutDefinitionScheduleResult;
@@ -412,7 +418,10 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
     },
     get: async (_reference: DefinitionScheduleReference) =>
       structuredClone(options.getResult === undefined ? scheduled : options.getResult),
-    list: async (_reference: DefinitionReference) => [structuredClone(scheduled)],
+    list: async (_reference: DefinitionReference, passOver: () => void = () => undefined) => {
+      for (let count = 0; count < (options.damaged ?? 0); count += 1) passOver();
+      return [structuredClone(scheduled)];
+    },
     occurrences: async (_reference: DefinitionReference, from: string | null, limit: number) => {
       occurrenceQueries.push({ from, limit });
       if (options.occurrencesError !== undefined) throw options.occurrencesError;

@@ -6,7 +6,7 @@ import {
   decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
-import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -16,7 +16,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
-import { versionKey } from "./contracts.js";
+import { failTheList, versionKey } from "./contracts.js";
 import type { NumberedProcess } from "./called-ways.js";
 import type {
   CallRefusal,
@@ -28,6 +28,7 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  PassOver,
   DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
@@ -250,8 +251,8 @@ export class SqliteDefinitionRepository implements
     })).sort(byDecisionThenProcess);
   }
 
-  async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return this.#database.prepare(`
+  async listLatest(passOver: PassOver = failTheList): Promise<ReadonlyArray<DefinitionMetadata>> {
+    return readableItems(this.#database.prepare(`
       SELECT ${metadataColumns}
       FROM (${listedDefinitionsSql}) AS definition
       INNER JOIN (
@@ -262,18 +263,19 @@ export class SqliteDefinitionRepository implements
         ON current.process_id = definition.process_id
         AND current.version = definition.version
       ORDER BY definition.process_id ASC
-    `).all().map(decodeMetadata);
+    `).all(), decodeMetadata, passOver);
   }
 
   async listVersions(
     processId: string,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return this.#database.prepare(`
+    return readableItems(this.#database.prepare(`
       SELECT ${metadataColumns}
       FROM (${listedDefinitionsSql}) AS definition
       WHERE definition.process_id = ?
       ORDER BY definition.version ASC
-    `).all(processId).map(decodeMetadata);
+    `).all(processId), decodeMetadata, passOver);
   }
 
   async listPendingEngineRegistrations(

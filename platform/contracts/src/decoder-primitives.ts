@@ -24,6 +24,16 @@ export function requireExactKeys(
   }
 }
 
+/** The count of entries that a list lacks as their record is damaged; it is there exactly when there are any. */
+export type UnnamedEntries = Readonly<{ unnamed?: number }>;
+
+/** Requires exactly `expectedKeys` and, where the list lacks entries, their count `unnamed`, which it returns. */
+export function requireListKeys(value: object, label: string, expectedKeys: ReadonlyArray<string>): UnnamedEntries {
+  const lacksEntries = hasOwn(value, "unnamed");
+  requireExactKeys(value, label, lacksEntries ? [...expectedKeys, "unnamed"] : expectedKeys);
+  return lacksEntries ? { unnamed: requirePositiveSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`) } : {};
+}
+
 export function readOwn<Key extends string>(value: object, key: Key): unknown {
   if (!hasOwn(value, key)) {
     throw new TypeError(`missing required field ${key}`);

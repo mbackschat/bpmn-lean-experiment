@@ -64,6 +64,14 @@ if (baseUrl === undefined) {
       ["without", "stoppedByEngine", null, 2_000], ["full", "stoppedByEngine", "waitingInstancesFull", 1_000]]]);
   });
 
+  test("a stopped instance whose record is damaged is told of by itself and hides none of the others", async () => {
+    await resetOperateDatabase(runtime);
+    for (const id of ["whole", "damaged"]) await stop(id, { stopped: "stoppedByEngine" });
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}' WHERE process_instance_id = $1", values: [Buffer.from("damaged")] });
+    const { count, named, damaged } = await readPostgresqlStoppedInstances(runtime);
+    assert.deepEqual([count, named.map(({ instance }) => instance.processInstanceId), damaged?.map(({ processInstanceId }) => processInstanceId)], [2, ["whole"], ["damaged"]]);
+  });
+
   test("each of many stopped instances is named, page by page, and one that is written again keeps its time", async () => {
     await resetOperateDatabase(runtime);
     const ids = Array.from({ length: 2 * maximumNamedStoppedInstances + 1 }, (_, index) => `stopped-${String(index).padStart(3, "0")}`);

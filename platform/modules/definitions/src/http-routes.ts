@@ -372,10 +372,11 @@ export class DefinitionHttpRoutes {
 
   async #list(request: Request, url: URL): Promise<Response> {
     requireNoQuery(request, url);
+    let unnamed = 0;
+    const definitions = await this.#deploymentService.listLatestDefinitions(() => { unnamed += 1; });
     const result = {
-      definitions: (await this.#deploymentService.listLatestDefinitions()).map(
-        toPublicDefinition,
-      ),
+      definitions: definitions.map(toPublicDefinition),
+      ...unnamed === 0 ? {} : { unnamed },
     } as const satisfies DefinitionListResponse;
     return jsonResponse(200, result);
   }
@@ -398,11 +399,12 @@ export class DefinitionHttpRoutes {
   ): Promise<Response> {
     requireNoQuery(request, url);
     const processId = decodeProcessId(rawProcessId);
-    const { versions, pending } = await this.#deploymentService.listDefinitionVersions(processId);
+    const { versions, pending, unnamed } = await this.#deploymentService.listDefinitionVersions(processId);
     const result = {
       processId,
       versions: versions.map(toPublicDefinition),
       ...pending.length === 0 ? {} : { pending },
+      ...unnamed === 0 ? {} : { unnamed },
     } as const satisfies DefinitionVersionListResponse;
     return jsonResponse(200, result);
   }

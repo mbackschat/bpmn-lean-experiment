@@ -1,7 +1,9 @@
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
-import type { NewDefinitionMetadata } from "./contracts.js";
+import { failTheList } from "./contracts.js";
+import type { NewDefinitionMetadata, PassOver } from "./contracts.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
   DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome,
@@ -97,7 +99,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
     });
   }
 
-  async list(limit: number): Promise<readonly StoredTimerStart[]> {
+  async list(limit: number, passOver: PassOver = failTheList): Promise<readonly StoredTimerStart[]> {
     const { rows } = await this.runtime.query({
       text: `
         SELECT timer.*, ${timerStartNotesSql} FROM bpmn_platform.definition_timer_starts AS timer
@@ -108,7 +110,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
       `,
       values: [limit],
     });
-    return rows.map(decodeRow);
+    return readableItems(rows, decodeRow, passOver);
   }
 }
 

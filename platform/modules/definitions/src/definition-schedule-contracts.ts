@@ -10,6 +10,7 @@ import type {
   DefinitionStartCapabilities,
   DefinitionScheduledTimerStart,
   ExactArtifactStore,
+  PassOver,
 } from "./contracts.js";
 import type {
   ProcessWorkLocatorFactory,
@@ -131,8 +132,10 @@ export interface DefinitionScheduleRepository {
   get(
     reference: DefinitionScheduleReference,
   ): Promise<DefinitionScheduleRecord | null>;
+  /** Tells why a row cannot be read to `passOver` and goes on, and fails without it. */
   listForDefinition(
     reference: DefinitionReference,
+    passOver?: PassOver,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>>;
   /**
    * The open rows by identity alone, so that one that does not decode is found and reported by itself; an identity that

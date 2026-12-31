@@ -13,6 +13,7 @@ type SchedulesApi = Pick<DefinitionScheduleApiClient, "list" | "occurrences" | "
 export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDefinitionVersion, available: boolean) {
   /** `null` until a list was answered: before that, nobody knows whether there are none. */
   const [listed, setListed] = useState<ReadonlyArray<DefinitionSchedule> | null>(null);
+  const [unnamed, setUnnamed] = useState<number | undefined>(undefined);
   /** Apart from `error`, which every other request replaces, since what the list lacks stays unknown until it is read. */
   const [listError, setListError] = useState<string | null>(null);
   const [scheduleId, setScheduleId] = useState<string>(() => globalThis.crypto.randomUUID());
@@ -46,6 +47,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     try {
       const response = await api.list(definition);
       setListed(response.schedules);
+      setUnnamed(response.unnamed);
       setListError(null);
     } catch (cause: unknown) {
       setListError(errorMessage(cause));
@@ -119,9 +121,9 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   }
 
   return {
-    schedules: listed ?? [],
+    schedules: listed ?? [], unnamed,
     /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
-    isKnownEmpty: listed?.length === 0 && listError === null && error === null && busy !== "list",
+    isKnownEmpty: listed?.length === 0 && unnamed === undefined && listError === null && error === null && busy !== "list",
     listError, scheduleId, setScheduleId, page, pageFrom,
     select: (dueAt: string) => { setPage((current) => current === null ? current : { ...current, selected: dueAt }); },
     busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,

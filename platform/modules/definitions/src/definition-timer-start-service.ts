@@ -104,11 +104,16 @@ export class DefinitionTimerStartService {
   }
 
   async list(): Promise<TimerStartListResponse> {
-    const timers = await this.options.repository.list(maximumListedTimerStarts + 1);
+    let unnamed = 0;
+    const timers = await this.options.repository.list(maximumListedTimerStarts + 1, (cause) => {
+      this.options.reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { cause }));
+      unnamed += 1;
+    });
     const nowEpochMs = this.options.now();
     return {
       timerStarts: timers.slice(0, maximumListedTimerStarts).map((timer) => toPublicTimerStart(timer, nowEpochMs)),
-      more: timers.length > maximumListedTimerStarts,
+      more: timers.length + unnamed > maximumListedTimerStarts,
+      ...unnamed === 0 ? {} : { unnamed },
     };
   }
 

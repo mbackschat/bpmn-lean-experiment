@@ -14,6 +14,7 @@ import {
 } from "./timer-start-texts.ts";
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;
@@ -168,7 +169,8 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
       {notice === null ? null : <p className={styles[notice.tone]} {...(told === undefined ? {} : { ref: told })} role={notice.tone === "error" ? "alert" : "status"} tabIndex={-1}>{notice.message}</p>}
       {unread === null ? null : <p className={styles.status} role="status">The page could not read the timers again: {unread} It shows them as they were before and goes on trying.</p>}
       {list === null && busy ? <p role="status">Reading the timers…</p> : null}
-      {list !== null && timers.length === 0 ? <p>No deployed process starts by a timer.</p> : null}
+      <UnnamedEntries count={list?.unnamed} one="timer" many="timers">What the engine was told of it stays, so it may go on starting instances.</UnnamedEntries>
+      {list !== null && timers.length === 0 && list.unnamed === undefined ? <p>No deployed process starts by a timer.</p> : null}
       {missed.length === 0 ? null : (
         <section className={styles.section} aria-label="Dates without an instance">
           <h3>Dates without an instance</h3>

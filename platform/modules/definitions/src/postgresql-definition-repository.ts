@@ -4,9 +4,10 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { NumberedProcess } from "./called-ways.js";
-import { versionKey } from "./contracts.js";
+import { failTheList, versionKey } from "./contracts.js";
 import type {
   CallRefusal,
   CallerInForce,
@@ -17,6 +18,7 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  PassOver,
   DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
@@ -194,7 +196,7 @@ export class PostgresqlDefinitionRepository implements
     })).sort(byDecisionThenProcess);
   }
 
-  async listLatest(): Promise<ReadonlyArray<DefinitionMetadata>> {
+  async listLatest(passOver: PassOver = failTheList): Promise<ReadonlyArray<DefinitionMetadata>> {
     const result = await this.#runtime.query({
       text: `
         SELECT * FROM (
@@ -207,11 +209,12 @@ export class PostgresqlDefinitionRepository implements
         ORDER BY process_id ASC
       `,
     });
-    return result.rows.map(decodeDefinitionMetadata);
+    return readableItems(result.rows, decodeDefinitionMetadata, passOver);
   }
 
   async listVersions(
     processId: string,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionMetadata>> {
     const result = await this.#runtime.query({
       text: `
@@ -221,7 +224,7 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [encodePostgresqlText(processId)],
     });
-    return result.rows.map(decodeDefinitionMetadata);
+    return readableItems(result.rows, decodeDefinitionMetadata, passOver);
   }
 
   async listPendingEngineRegistrations(

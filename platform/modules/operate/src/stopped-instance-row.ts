@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 
-import { decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
 
 import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
@@ -39,11 +39,20 @@ function cursorOf({ noticedAtEpochMs, processInstanceId }: StoppedInstancesPosit
   return `v1.${Buffer.from(JSON.stringify([noticedAtEpochMs, processInstanceId])).toString("base64url")}`;
 }
 
-/** The answer of `count` stopped instances and `rows`, which holds one more than an answer names where there is one. */
+/** The answer of `count` stopped instances and `rows`, which holds one more than an answer names where there is one. A damaged row leaves out only its own. */
 export function stoppedInstancesPage(count: number, rows: readonly StoppedInstanceRow[]): StoppedInstancesReading {
   const page = rows.slice(0, maximumNamedStoppedInstances);
   const last = page.at(-1);
-  return { count, named: page.map(storedStoppedInstance), nextCursor: last === undefined || rows.length === page.length ? null : cursorOf(last) };
+  const named: PublicStoppedInstance[] = [];
+  const damaged: DiagnosedFailure[] = [];
+  for (const row of page) {
+    try {
+      named.push(storedStoppedInstance(row));
+    } catch (cause: unknown) {
+      damaged.push(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId: row.processInstanceId, cause }));
+    }
+  }
+  return { count, named, ...damaged.length === 0 ? {} : { damaged }, nextCursor: last === undefined || rows.length === page.length ? null : cursorOf(last) };
 }
 
 function storedStoppedInstance({ identityJson, stopped, stopReason, noticedAtEpochMs }: StoppedInstanceRow): PublicStoppedInstance {

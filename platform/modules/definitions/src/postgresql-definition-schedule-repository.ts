@@ -7,7 +7,8 @@ import type {
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 import { readableItems, removeRecoveryItem } from "@bpmn-lean/platform-recovery-runtime";
 
-import type { DefinitionReference } from "./contracts.js";
+import { failTheList } from "./contracts.js";
+import type { DefinitionReference, PassOver } from "./contracts.js";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
@@ -131,6 +132,7 @@ export class PostgresqlDefinitionScheduleRepository
 
   async listForDefinition(
     reference: DefinitionReference,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
     const result = await this.#runtime.query({
       text: `
@@ -140,10 +142,10 @@ export class PostgresqlDefinitionScheduleRepository
       `,
       values: [encodePostgresqlText(reference.processId), reference.version],
     });
-    return result.rows.map((row) => {
+    return readableItems(result.rows, (row) => {
       const record = decodeRecord(row);
       return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
-    });
+    }, passOver);
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {

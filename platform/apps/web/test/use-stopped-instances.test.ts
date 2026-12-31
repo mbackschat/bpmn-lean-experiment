@@ -114,3 +114,16 @@ test("a reading that began before the person asked for older ones does not take 
   assert.deepEqual(view.named.map(({ instance }) => instance.processInstanceId), ["b", "a"]);
   page.leave();
 });
+
+test("the ones that cannot be named are counted over all pages that are shown", async () => {
+  const page = pageOf(() => useStoppedInstances({ listStoppedInstances: async (cursor?: string) =>
+    ({ count: 6, named: [], unnamed: cursor === undefined ? 1 : 2, nextCursor: cursor === undefined ? "older" : null, everyInstance: true }) as PublicStoppedInstances }));
+  for (const [name, unnamed] of [["load", 1], ["loadOlder", 3], ["loadAgain", 3]] as const) {
+    void page.result[name]();
+    await page.settle();
+    const { view } = page.result;
+    assert.ok(view !== null && view !== "unknown");
+    assert.equal(view.unnamed, unnamed, name);
+  }
+  page.leave();
+});

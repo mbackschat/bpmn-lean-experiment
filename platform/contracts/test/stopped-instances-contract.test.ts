@@ -37,3 +37,9 @@ test("the route is the collection's alone and takes the cursor of an answer, and
   const refused = { error: { code: "forbidden", message: "The stopped instances are forbidden." } };
   assert.deepEqual(decodeStoppedInstancesApiResponse(refused), refused);
 });
+
+test("those that cannot be named are counted where there are any, and never more than there are", () => {
+  const answer = { ...listed(3, named()), unnamed: 2 };
+  assert.deepEqual(decodePublicStoppedInstances(answer), answer);
+  for (const unnamed of [0, 3, -1, "2", null]) assert.throws(() => decodePublicStoppedInstances({ ...answer, unnamed }), TypeError, String(unnamed));
+});

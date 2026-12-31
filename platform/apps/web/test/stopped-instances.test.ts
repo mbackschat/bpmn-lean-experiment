@@ -53,6 +53,11 @@ test("those that are not shown yet can be loaded, and a failure to load them say
   assert.match(read("failed"), /order-1.*role="alert">[^<]*could not read.*Load more/u);
 });
 
+test("those that cannot be named are told of beside the others", () => {
+  const html = render(StoppedInstancesSection, { ...stopped(3, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }]), unnamed: 2 });
+  assert.match(html, /2 stopped instances are missing here, because their records are damaged\..*log of the platform server names.*order-1/u);
+});
+
 test("a question without an answer is told as such, and none as nothing where the platform would know of one", () => {
   assert.match(render(StoppedInstancesSection, "unknown"), /could not read it/u);
   for (const quiet of [null, stopped(0)]) assert.equal(render(StoppedInstancesSection, quiet), "");

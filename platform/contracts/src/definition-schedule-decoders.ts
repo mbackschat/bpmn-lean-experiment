@@ -6,6 +6,7 @@ import {
 import {
   readOwn,
   requireExactKeys,
+  requireListKeys,
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
@@ -104,7 +105,7 @@ export function decodeDefinitionScheduleListResponse(
   value: unknown,
 ): DefinitionScheduleListResponse {
   requireObject(value, "definition schedule list");
-  requireExactKeys(value, "definition schedule list", ["definition", "schedules"]);
+  const unnamed = requireListKeys(value, "definition schedule list", ["definition", "schedules"]);
   const definition = decodeDeployedDefinitionVersion(
     readOwn(value, "definition"),
     "definition",
@@ -120,7 +121,7 @@ export function decodeDefinitionScheduleListResponse(
     }
     return decoded;
   });
-  return { definition, schedules };
+  return { definition, schedules, ...unnamed };
 }
 
 /** Decodes the closed occurrence list of one exact deployed definition's Timer start, in strictly ascending due order. */

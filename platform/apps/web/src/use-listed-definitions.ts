@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DefinitionDeployStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDeployResult, DefinitionVersionListResponse, DeployedDefinitionVersion, TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDeployResult, DefinitionListResponse, DefinitionVersionListResponse, DeployedDefinitionVersion, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import { replaceEqualDeep } from "@tanstack/react-query";
 
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
@@ -21,14 +21,14 @@ export function useListedDefinitions(
   navigation: WorkspaceNavigation<DefinitionSearch> | undefined,
   isSeen: boolean,
 ) {
-  const [definitions, setDefinitions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
-  const [{ versions, pending }, setListed] = useState<Pick<DefinitionVersionListResponse, "versions" | "pending">>({ versions: [] });
+  const [{ definitions, unnamed: unnamedDefinitions }, setDefinitions] = useState<DefinitionListResponse>({ definitions: [] });
+  const [{ versions, pending, unnamed: unnamedVersions }, setListed] = useState<Omit<DefinitionVersionListResponse, "processId">>({ versions: [] });
   const shownVersions = useRef<readonly DeployedDefinitionVersion[]>([]);
   const shownPending = useRef<readonly number[]>([]);
-  const showVersions = useCallback((listed: ReadonlyArray<DeployedDefinitionVersion>, waiting: ReadonlyArray<number> = []) => {
+  const showVersions = useCallback((listed: ReadonlyArray<DeployedDefinitionVersion>, waiting: ReadonlyArray<number> = [], unnamed?: number) => {
     shownVersions.current = listed;
     shownPending.current = waiting;
-    setListed({ versions: listed, pending: waiting });
+    setListed({ versions: listed, pending: waiting, ...(unnamed === undefined ? {} : { unnamed }) });
   }, []);
   const [selected, setSelected] = useState<DeployedDefinitionVersion | null>(null);
   const [deployment, setDeployment] = useState<DefinitionDeployResult | null>(null);
@@ -60,7 +60,8 @@ export function useListedDefinitions(
   }, [selectDefinition]);
   /** Puts a version that was just stored into the lists, of which that of the versions is of one process. */
   const addVersion = useCallback((added: DeployedDefinitionVersion) => {
-    setDefinitions((listed) => listed.some(({ processId }) => processId === added.processId) ? listed : [...listed, added]);
+    setDefinitions((listed) => listed.definitions.some(({ processId }) => processId === added.processId) ? listed
+      : { ...listed, definitions: [...listed.definitions, added] });
     const others = shownVersions.current.filter(({ processId, version }) => processId === added.processId && version !== added.version);
     showVersions([...others, added].sort((left, right) => left.version - right.version),
       shownPending.current.filter((waiting) => others.some(({ version }) => version === waiting)));
@@ -86,7 +87,7 @@ export function useListedDefinitions(
     try {
       const response = await api.listVersions(definition.processId);
       if (!requests.current.isCurrent(generation)) return;
-      showVersions(response.versions, response.pending);
+      showVersions(response.versions, response.pending, response.unnamed);
       selectDefinition(response.versions.at(-1) ?? definition);
     } catch (cause: unknown) {
       if (requests.current.isCurrent(generation)) setError(errorMessage(cause));
@@ -99,7 +100,7 @@ export function useListedDefinitions(
   const readLists = useCallback(async (generation: number, preferred?: DeployedDefinitionVersion): Promise<boolean> => {
     const response = await api.listDefinitions();
     if (!requests.current.isCurrent(generation)) return false;
-    setDefinitions(response.definitions);
+    setDefinitions(response);
     const route = navigationRef.current;
     const exact = preferred ?? (route === undefined ? selectedDefinition.current : null);
     const requested = route?.search.process;
@@ -118,7 +119,7 @@ export function useListedDefinitions(
       else if (requested !== undefined) setError("Definition unavailable. This process is not in the published definition list.");
       return listed === null && requested === undefined;
     }
-    showVersions(listed!.versions, listed!.pending);
+    showVersions(listed!.versions, listed!.pending, listed!.unnamed);
     choose(resolved);
     return true;
   }, [api, choose, selectDefinition, showVersions]);
@@ -208,7 +209,7 @@ export function useListedDefinitions(
   }
 
   return {
-    definitions, pendingVersions: pending ?? [], deployment, timerChoice, loading, error, refresh, openDefinition, selectVersion, stopReading, deploy,
+    definitions, unnamedDefinitions, unnamedVersions, pendingVersions: pending ?? [], deployment, timerChoice, loading, error, refresh, openDefinition, selectVersion, stopReading, deploy,
     /** Since when the lists could not be read again, `null` where they could or where nothing is shown. */
     notReadSinceMs: isUnread && isFailing ? readAtMs : null,
     /** Since when they are as they are, where that is long ago and they are being read again. */

@@ -96,6 +96,8 @@ export type DefinitionSchedule =
 export type DefinitionScheduleListResponse = Readonly<{
   definition: DeployedDefinitionVersion;
   schedules: readonly DefinitionSchedule[];
+  /** How many schedules are missing because their record is damaged; absent without any. */
+  unnamed?: number;
 }>;
 
 /** One occurrence of a version's Timer start a schedule can fire. */

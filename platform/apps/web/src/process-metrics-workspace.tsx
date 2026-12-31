@@ -6,6 +6,7 @@ import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
 import { FlowNodeMetricsPanel } from "./flow-node-metrics-panel.tsx";
 import { useKeptReading } from "./kept-reading.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import styles from "./process-metrics-workspace.module.css";
 
@@ -47,6 +48,7 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
     <Button variant={ButtonVariant.Secondary} onPress={() => { definitions.readNow(); }}>Retry process list</Button>
   </div>;
   if (choices.length === 0) return <div className={styles.workspace}>
+    <UnnamedEntries count={definitions.shown.unnamed} one="process" many="processes" />
     <p>No process definitions are available yet. Prepare or add a process in Definitions first.</p>
     <Link className={styles.link} to="/definitions" search={{}}>Open Definitions</Link>
   </div>;
@@ -71,6 +73,8 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
       </label>
       {selected === undefined ? null : <Link className={styles.link} to="/definitions" search={{ process: selected.processId, version: selected.version, tab: "diagram" }}>View definition</Link>}
     </section>
+    <UnnamedEntries count={definitions.shown.unnamed} one="process" many="processes" />
+    <UnnamedEntries count={versions.shown?.unnamed} one="version of this process" many="versions of this process" />
     <OldReading sinceMs={definitions.oldSinceMs ?? versions.oldSinceMs} what="The list of processes and versions" />
     <NotReadAgain sinceMs={definitions.notReadSinceMs ?? versions.notReadSinceMs} what="The list of processes and versions" />
     {!knownProcess ? <p role="alert">This process is unavailable. Choose an available process above.</p>

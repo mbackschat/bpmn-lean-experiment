@@ -6,6 +6,7 @@ import { ScheduleCreationKind, scheduleCreation } from "./definition-schedule-cr
 import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
@@ -20,7 +21,7 @@ export function DefinitionSchedulePanel({
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
-    schedules, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
 
   return (
@@ -91,6 +92,7 @@ export function DefinitionSchedulePanel({
           Schedule <code>{removed}</code> was removed from the list. It is not known whether it started an instance.
         </p>
       )}
+      <UnnamedEntries count={unnamed} one="schedule" many="schedules">Whether it starts its instance cannot be seen here.</UnnamedEntries>
       {isKnownEmpty ? <p className={styles.empty}>No schedules exist for this exact definition version.</p> : null}
       {schedules.length === 0 ? null : (
         <ul className={styles.list} aria-label="Definition schedules">

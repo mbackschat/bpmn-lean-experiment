@@ -344,15 +344,21 @@ export class DefinitionDeploymentService {
     return { versions: await lostVersions(versions, this.#repository), unreadable };
   }
 
-  async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return (await this.#repository.listLatest()).map(cloneDefinitionMetadata);
+  /** `passOver` is told of each process whose current version cannot be read. */
+  async listLatestDefinitions(passOver: () => void = () => undefined): Promise<ReadonlyArray<DefinitionMetadata>> {
+    return (await this.#repository.listLatest((cause) => { this.#reportDamaged(cause); passOver(); })).map(cloneDefinitionMetadata);
   }
 
-  /** Every version but those that the engine refused, and the numbers of those it has not taken yet. */
-  async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[] }>> {
-    const versions = (await this.#repository.listVersions(processId)).map(cloneDefinitionMetadata);
+  /** Every version but those that the engine refused, the numbers of those it has not taken yet, and how many cannot be read. */
+  async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[]; unnamed: number }>> {
+    let unnamed = 0;
+    const versions = (await this.#repository.listVersions(processId, (cause) => { this.#reportDamaged(cause); unnamed += 1; })).map(cloneDefinitionMetadata);
     const pending = new Set((await this.#repository.listPendingEngineRegistrations(processId)).map(({ version }) => version));
-    return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []) };
+    return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []), unnamed };
+  }
+
+  #reportDamaged(cause: unknown): void {
+    this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { cause }));
   }
 
   async getDefinitionMetadata(

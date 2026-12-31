@@ -23,15 +23,15 @@ const readAtMs = Date.UTC(2026, 11, 31, 9);
 async function opened(t: TestContext, search: DefinitionSearch | undefined, stored: DeployedDefinitionVersion[], isAway = false, pending: [number, ...number[]] | null = null) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
   visibleBrowser(t);
-  const server = { isAway, held: null as Promise<void> | null, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
+  const server = { isAway, unnamed: {} as { unnamed?: number }, held: null as Promise<void> | null, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
   const answer = async <Answer>(value: Answer): Promise<Answer> => {
     await server.held;
     if (server.isAway) throw new Error("The definitions could not be read.");
     return value;
   };
   const api = {
-    listDefinitions: () => answer({ definitions: [...new Map(server.stored.map((entry) => [entry.processId, entry])).values()] }),
-    listVersions: (processId: string) => answer({ processId, versions: server.stored.filter((entry) => entry.processId === processId), ...(pending === null ? {} : { pending }) }),
+    listDefinitions: () => answer({ definitions: [...new Map(server.stored.map((entry) => [entry.processId, entry])).values()], ...server.unnamed }),
+    listVersions: (processId: string) => answer({ processId, versions: server.stored.filter((entry) => entry.processId === processId), ...(pending === null ? {} : { pending }), ...server.unnamed }),
     deploy: () => server.deploys(),
   };
   const address = { search };
@@ -190,5 +190,20 @@ test("lists that are hours old are told so from the first moment of the return, 
   resolve();
   await settle();
   assert.deepEqual([page.result.oldSinceMs, shown().notReadSinceMs, shown().selected], [null, readAtMs, "Order 1"]);
+  page.leave();
+});
+
+test("processes and versions that the lists lack are told as many as the last reading counted", async (t) => {
+  const { page, pass, server } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1)]);
+  const told = () => [page.result.unnamedDefinitions, page.result.unnamedVersions];
+  assert.deepEqual(told(), [undefined, undefined]);
+  server.unnamed = { unnamed: 2 };
+  await page.result.refresh();
+  await pass(0);
+  assert.deepEqual(told(), [2, 2]);
+  server.unnamed = {};
+  await page.result.refresh();
+  await pass(0);
+  assert.deepEqual(told(), [undefined, undefined]);
   page.leave();
 });
