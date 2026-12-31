@@ -27,7 +27,7 @@ test("an answer without a match is final only where everything was read, and nev
   for (const { sentence, reasons } of [whole, taskSearchResult("4711", { ...nothing, unread })]) assert.doesNotMatch([sentence, ...reasons].join(" "), /exist|no such/iu);
 });
 
-test("a search among the incidents counts both kinds, and one without a match leads to the search by a business key", () => {
+test("a search among the incidents counts both kinds, and says which names and keys it could not look at", () => {
   const [incident, held, hidden] = [[{}], [{}], [{}]] as unknown as [PublicIncidentSnapshot["incidents"], NonNullable<PublicIncidentSnapshot["heldSteps"]>, NonNullable<PublicIncidentSnapshot["unsupportedIncidents"]>];
   assert.deepEqual(incidentSearchResult("a", { incidents: incident, omittedIncidents: 1, heldSteps: held }), { sentence: "Found: 2 incidents and 1 held step.", reasons: [] });
   assert.equal(incidentSearchResult("a", { incidents: [], heldSteps: held }).sentence, "Found: 1 held step.");
@@ -37,9 +37,17 @@ test("a search among the incidents counts both kinds, and one without a match le
     "Found: 1 incident and 1 held step. 2 more matches stand under “Open incidents that cannot be shown here”.");
   assert.deepEqual(incidentSearchResult("4711", { incidents: [] }), {
     sentence: "No matches found in the current incidents and held steps.",
-    reasons: ["Names of steps are not searched here. Use the step ID from the BPMN model.", "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
+    reasons: ["Keys from called processes appear after the platform reads their steps.", "Instances started before the update have no searchable business key here."],
   });
+  const [names, keys] = ["Some names of steps could not be searched just now. Try again, or use the step ID from the BPMN model.", "Business keys could not be searched just now."];
+  const unsearched = { unsearchedStepNames: true, unsearchedBusinessKeys: true } as const;
+  const none = incidentSearchResult("4711", { incidents: [], ...unsearched });
+  assert.deepEqual([none.sentence, none.reasons.slice(0, 2)], ["No matches found so far.", [names, keys]]);
+  assert.equal(incidentSearchResult("a", { incidents: incident, ...unsearched }).sentence, `Found: 1 incident. ${names} ${keys}`);
   assert.equal(incidentSearchResult("4711", { incidents: [], unread }).sentence, "No matches found so far.");
+  const lost = incidentSearchResult("4711", { incidents: [], lostStepNames: true });
+  assert.deepEqual([lost.sentence, lost.reasons[0]],
+    ["No matches found so far.", "Some names of steps cannot be searched, because their BPMN file is missing, damaged or not known. Trying again does not help: use the step ID instead."]);
 });
 
 test("only a search of several words is told that all of them must match", () => {

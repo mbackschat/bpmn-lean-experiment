@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   decodeCatalogIdentity,
   decodeHumanTaskCatalogV1,
@@ -27,7 +29,8 @@ import {
   OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
-import type { EntrySearch } from "./task-business-keys.js";
+import type { EntrySearch } from "./instance-business-keys.js";
+import { searchedTask } from "./task-business-keys.js";
 import type {
   ActorVisibleSystemWorkTask,
   SystemWorkSnapshot,
@@ -51,13 +54,10 @@ export async function findWorkTasks(system: SystemWorkSnapshot, policies: WorkTa
   const visible = visibleEntries(system, policies);
   if (search === undefined) return listOf(system, visible, policies, shownTasks);
   const { matches, hasAllKeys } = await search([
-    ...visible.tasks.map(({ registration: { instance }, task }) => ({
-      hostingProcessInstanceId: instance.processInstanceId, processInstanceId: task.id.processInstanceId,
-      texts: [task.name, task.id.elementId, instance.definition.processId, instance.processInstanceId, task.id.processInstanceId, task.metadata?.assignment.candidates[0].id],
-    })),
+    ...visible.tasks.map(({ registration: { instance }, task }) => searchedTask(task, instance)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
-      texts: [entry.elementId, hostingInstance.definition.processId, hostingInstance.processInstanceId, entry.processInstanceId],
+      texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
     })),
   ]);
   return {
@@ -183,6 +183,11 @@ export function projectEngineOpenWorkTask(
       : value,
     hostingInstance,
   );
+}
+
+/** Whether both tell the same of a task. The engine and the decoder name its parts in orders of their own. */
+export function isSameTask(left: SystemWorkTask["task"], right: SystemWorkTask["task"]): boolean {
+  return isDeepStrictEqual(left, right);
 }
 
 /** Normalizes an untrusted Product 1 task into the exact public task contract. */

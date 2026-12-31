@@ -124,15 +124,18 @@ const caller = (calledElement: string): Uint8Array => callsDefinitions(`<bpmn:pr
   <bpmn:sequenceFlow id="f1" sourceRef="Start" targetRef="Call"/><bpmn:sequenceFlow id="f2" sourceRef="Call" targetRef="End"/>
 </bpmn:process>`);
 
-test("a Call only an earlier deployment's process answers is the host's restriction; one nothing answers stays missing", async () => {
+test("a file that calls a process of an earlier deployment is accepted and names it; a process nobody deployed is told as unbound", async () => {
   const deployer = gateway();
   const callee = callsDefinitions(`<bpmn:process id="Callee" isExecutable="true">
     <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
   </bpmn:process>`);
   await register(deployer, { bytes: callee, resources: [], sourceId: "callee", expectedSha256: await sha256(callee), semanticProfile: standardProfile,
     expectedProcessId: "Callee", version: 1 });
-  const codeOf = async (bytes: Uint8Array): Promise<string | undefined> => (await deployer.compileDefinition({
-    bytes, resources: [], sourceId: "caller", semanticProfile: standardProfile, expectedSha256: undefined })).diagnostics[0]?.code;
-  assert.equal(await codeOf(caller("Callee")), "host.call.crossDeployment");
-  assert.equal(await codeOf(caller("Nowhere")), "work.call.calledProcessMissing");
+  const told = async (called: string) => {
+    const result = await deployer.compileDefinition({ bytes: caller(called), resources: [], sourceId: "caller", semanticProfile: standardProfile, expectedSha256: undefined });
+    assert.ok(result.status === DefinitionCompilationStatus.Accepted);
+    return [result.processes?.called, result.processes?.unbound.map(({ code }) => code)];
+  };
+  assert.deepEqual(await told("Callee"), [["Callee"], []]);
+  assert.deepEqual(await told("Nowhere"), [["Nowhere"], ["work.call.calledProcessMissing"]]);
 });

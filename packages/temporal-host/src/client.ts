@@ -14,6 +14,7 @@ import {
   ApplicationFailure,
   WithStartWorkflowOperation,
   WorkflowExecutionAlreadyStartedError,
+  WorkflowFailedError,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
   type Client,
@@ -437,6 +438,15 @@ export class ProcessClient implements ProcessHost {
 
   result(workflowId: string): Promise<ProcessResult> {
     return this.handle(workflowId).result();
+  }
+
+  async startVerdict(workflowId: string): Promise<CommandResult | null> {
+    try {
+      return await refusedStart(this.handle(workflowId));
+    } catch (error) {
+      if (error instanceof WorkflowFailedError || error instanceof WorkflowNotFoundError) return null;
+      throw error;
+    }
   }
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {

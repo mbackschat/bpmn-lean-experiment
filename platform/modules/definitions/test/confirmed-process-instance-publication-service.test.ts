@@ -427,7 +427,7 @@ test("a request that loses the dispatch right answers from the owner's definitiv
     ).startDirect(directReservation(), failedHost),
     /integrity/u,
   );
-  assert.deepEqual(failedHost.calls, { starts: 0, describes: 0 });
+  assert.deepEqual(failedHost.calls, { starts: 0, describes: 1 }, "the engine tells whether it refused the owner's start");
 });
 
 test("a request that finds the start in another's hands waits for its outcome, and describes it once the owner gave up", async () => {
@@ -452,7 +452,8 @@ test("a request that finds a start whose sender is gone settles it by what the e
     await repository.compareAndSetState((await repository.reserveDirect(directReservation())).record, ConfirmedProcessInstanceState.Starting);
     const host = { ...countingHost(), describe: async () => ({ status }) as DirectProcessInstanceDescription };
     const answer = directPublicationService(repository, 0).startDirect(directReservation(), host);
-    if (state === "integrityFailure" || state === "addressTaken") await assert.rejects(answer, { name: "ConfirmedProcessInstanceIntegrityError" });
+    if (state === "integrityFailure") await assert.rejects(answer, { name: "ConfirmedProcessInstanceRefusedError" });
+    else if (state === "addressTaken") await assert.rejects(answer, { name: "ConfirmedProcessInstanceIntegrityError" });
     else assert.equal((await answer).state, state, status);
     assert.equal((await repository.get(publication.instance.processInstanceId))?.state, state, status);
     assert.equal(host.calls.starts, 0);

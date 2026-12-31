@@ -36,6 +36,7 @@ async function started() {
     publication: (...given) => processes.publication(...given),
     failing: (taskQueue) => processes.failing(taskQueue),
     instancesSince: (...given) => processes.instancesSince(...given),
+    startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
   };
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");

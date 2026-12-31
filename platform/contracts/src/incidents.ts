@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { PublicAgedReadings } from "./aged-readings.js";
+import type { PublicCalledProcess } from "./called-process.js";
 import { compareStrings } from "./decoder-primitives.js";
 import type { PublicListedHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
@@ -11,13 +12,14 @@ import type {
   IncidentListApiErrorResponse,
 } from "./incident-errors.js";
 import type { LaterActionMark } from "./later-action-mark.js";
+import type { ListedStepTexts } from "./listed-step-texts.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { ScriptFailure } from "./script-failures.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 import type { PublicUntakenSteps } from "./untaken-steps.js";
 
-/** Exact semantic identity of one engine-published effect occurrence. */
+/** Exact semantic identity of one engine-published effect occurrence, in the hosting instance or in one it called. */
 export type PublicEffectOccurrenceId = DeepReadonly<{
   processInstanceId: string;
   elementId: string;
@@ -34,7 +36,8 @@ export type PublicEffectIncidentId = DeepReadonly<{
  * Exact failed effect published by the engine, without a value. `withheldInputs` counts the input values its step was given,
  * a Script's variables in sight included, of which neither value nor name is told; a Retry gives the step the same ones.
  * `script` is present exactly when the step is a Script, so that a Retry calls no handler, and `scriptFailure` when the
- * engine told besides how it failed: an engine before the reasons kept none.
+ * engine told besides how it failed: an engine before the reasons kept none. `calledProcess` is present exactly when the step
+ * belongs to a called process of another file; of one of the caller's own file the engine names the instance alone.
  */
 export type PublicEffectIncident = DeepReadonly<{
   kind: "effectExecutionFailed";
@@ -44,6 +47,7 @@ export type PublicEffectIncident = DeepReadonly<{
     descriptor: { protocol: string; operation: string };
     withheldInputs: number;
   };
+  calledProcess?: PublicCalledProcess;
   script?: true;
   scriptFailure?: ScriptFailure;
 }>;
@@ -53,6 +57,7 @@ export type PublicRetryIncidentInteraction = DeepReadonly<{
   incidentId: PublicEffectIncidentId;
 }>;
 
+/** Ends the hosting instance, which `processInstanceId` names, also where the incident is in an instance it called. */
 export type PublicCancelIncidentProcessInteraction = DeepReadonly<{
   kind: "cancelIncidentProcess";
   processInstanceId: string;
@@ -81,6 +86,8 @@ export type PublicIncident = DeepReadonly<{
     | [PublicRetryIncidentInteraction, PublicCancelIncidentProcessInteraction];
 }>;
 
+export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStepTexts;
+
 /**
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
  * `heldSteps` is present exactly when an open instance has a held step.
@@ -94,10 +101,12 @@ export type PublicIncident = DeepReadonly<{
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
  * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
- * `omittedHeldSteps` count further ones, and the rest is as without it.
+ * `omittedHeldSteps` count further ones, and the rest is as without it. `unsearchedBusinessKeys` and `unsearchedStepNames` are there only,
+ * exactly when a key or the name of a step could not be read just now, so that a match by it may be missing. `lostStepNames` is there
+ * exactly when the file with the name of a step is lost, damaged or not known, so that no later search finds the step by it either.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
-  incidents: (PublicIncident & LaterActionMark)[];
+  incidents: PublicListedIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicListedHeldStep, ...PublicListedHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
@@ -107,6 +116,9 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
+  lostStepNames?: true;
+  unsearchedBusinessKeys?: true;
+  unsearchedStepNames?: true;
 }>;
 
 /**

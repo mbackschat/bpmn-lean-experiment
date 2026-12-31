@@ -36,6 +36,8 @@ import {
   type EngineStartReadiness,
   type PreparedStart,
   type StartDispatch,
+  takenVerdict,
+  type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
 
@@ -117,7 +119,11 @@ export type EnginePreparedDefinitionStart = Outcome<EngineDefinitionStartStatus.
 export type EngineStartedDefinition = Outcome<EngineDefinitionStartStatus.Started> & Readonly<{ processInstanceId: string }>;
 
 export type EngineDefinitionStartRefusal =
-  Outcome<EngineDefinitionStartStatus.Rejected | EngineDefinitionStartStatus.IntegrityFailure> & Readonly<{ failure: EngineFailure }>;
+  Outcome<EngineDefinitionStartStatus.Rejected | EngineDefinitionStartStatus.IntegrityFailure> & Readonly<{
+    failure: EngineFailure;
+    /** Only of a start that the engine took and refused (`EngineStartVerdict`); `null` where its chain does not tell the verdict. */
+    verdict?: EngineStartVerdict | null;
+  }>;
 
 export type EngineDefinitionStartPreparationResult = EnginePreparedDefinitionStart | EngineDefinitionStartRefusal;
 export type EngineDefinitionStartResult = EngineStartedDefinition | EngineDefinitionStartRefusal;
@@ -204,7 +210,7 @@ function refusedDispatch(prepared: PreparedStart, refusal: StartRefusal): Engine
   const { source, definition } = prepared.compiled.compilation;
   switch (refusal.kind) {
     case StartDispatchKind.Rejected:
-      return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: refusal.failure };
+      return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: refusal.failure, ...takenVerdict(refusal) };
     case StartDispatchKind.IntegrityFailure:
       return { status: EngineDefinitionStartStatus.IntegrityFailure, source, definition, failure: refusal.failure };
   }

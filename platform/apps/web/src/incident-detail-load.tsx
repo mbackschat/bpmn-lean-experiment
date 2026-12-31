@@ -75,7 +75,7 @@ export class IncidentDetailLoader {
 export type IncidentDetailLoadBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   api: IncidentOperationsApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   onBack: () => void;
   onCommitted: (announcement: string) => void;
   onRetentionChange?: (retained: boolean) => void;

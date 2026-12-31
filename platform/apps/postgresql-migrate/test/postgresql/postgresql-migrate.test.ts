@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   createPostgresqlRuntime,
+  platformSchemaEpoch,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRuntime,
@@ -164,7 +165,7 @@ test(
             WHERE singleton = true
           `,
         });
-        assert.deepEqual(schemaEpoch.rows, [{ epoch: 51 }]);
+        assert.deepEqual(schemaEpoch.rows, [{ epoch: platformSchemaEpoch }]);
 
         const scheduleLocatorColumns = await database.query<
           Readonly<Record<string, unknown>> & Readonly<{ column_name: string }>

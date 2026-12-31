@@ -14,7 +14,7 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryHandlerOutcome, RecoveryLoopOptions } from "@bpmn-lean/platform-recovery-runtime";
@@ -44,11 +44,8 @@ const unshowableTask = processWorkTask({
   },
 });
 const unshowableIncident = processIncident({
-  id: { processInstanceId: "called-instance", elementId: "Pay", activation: 1 }, definition: null, input: "command",
-  detail: {
-    kind: "incident", generation: 1, cancellable: true,
-    effect: { protocol: "demo", operation: "invoke", arguments: [], failures: 1, send: null },
-  },
+  id: { processInstanceId: "called-instance", elementId: "Remind", activation: 1 }, definition: null, input: "command",
+  detail: { kind: "incident", generation: 1, cancellable: true, timer: { deadlineMs: 1, recurrence: null } },
 }, shown);
 const unreadable = { status: "unreadable", cause: new TypeError("damaged") } as const;
 
@@ -175,7 +172,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 51 }]);
+    assert.deepEqual(await epoch(), [{ epoch: platformSchemaEpoch }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));

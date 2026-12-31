@@ -18,7 +18,7 @@ import { test } from "node:test";
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 import type { ValueDisagreement } from "@bpmn-lean/differential";
 import { runScenario as runKernelScenario } from "../../kernel/test/lean-paired.ts";
-import type { JsonValue } from "@bpmn-lean/temporal-host/host";
+import { Scheduling, type JsonValue } from "@bpmn-lean/temporal-host/host";
 import { createMemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
 import { runScenario, withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
@@ -77,4 +77,21 @@ test("the memory host returns the kernel's result on every discovered single-ins
   assert.equal(restricted, hostCapacityRestrictions.size, "every declared restriction names a discovered scenario");
   assert.deepEqual(disagreements, []);
   assert.ok(marks.looks.moved > compared && marks.looks.unmoved > compared, "marks that moved and marks that stood were both seen");
+});
+
+// The scenario runner starts no Activity, so the bound on a Script's request is not met above. An instance that a person
+// starts has its Scripts evaluated by the host, and there the same inputs meet it.
+test("beside nine long texts the host's own scheduling runs a Script that names one of them and refuses the step to one that names all", async () => {
+  for (const [name, answer] of [["one", ["committed", null]], ["all", ["rejected", "host.capacity.scriptRequest"]]] as const) {
+    const relativePath = `scenarios/open-rows/script-task-javascript/long-texts-${name}-named.scenario.json`;
+    const scenario = JSON.parse(await readFile(path.join(projectRoot, relativePath), "utf8")) as { bpmn: never; profile: string; stimuli: JsonValue[] };
+    const input = await scenarioKernelInput(relativePath, scenario.bpmn, scenario.profile);
+    assert.ok(input.kind !== "refused");
+    const host = createMemoryProcessHost({ taskQueue: "memory-target", now: () => 0 });
+    const [start, complete] = scenario.stimuli as [JsonValue, JsonValue];
+    const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
+    assert.equal((await host.start({ workflowId: name, program: wire(input.program), config, start })).outcome, "committed");
+    const { outcome, code } = await host.command(name, complete);
+    assert.deepEqual([outcome, code], answer, name);
+  }
 });

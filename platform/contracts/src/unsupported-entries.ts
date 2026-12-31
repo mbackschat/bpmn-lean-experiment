@@ -1,3 +1,5 @@
+import { decodeCalledProcess } from "./called-process.js";
+import type { PublicCalledProcess } from "./called-process.js";
 import {
   compareStrings,
   readOwn,
@@ -5,6 +7,8 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeListedStep } from "./listed-step-texts.js";
+import type { ListedStepTexts } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
@@ -27,7 +31,6 @@ export type UnsupportedTaskReason = typeof UnsupportedTaskReason[keyof typeof Un
 
 /** Why the incident contract cannot present an open incident the engine admits. */
 export const UnsupportedIncidentReason = {
-  CalledProcess: "calledProcess",
   Job: "job",
   OccurrenceRole: "occurrenceRole",
   Timer: "timer",
@@ -38,12 +41,14 @@ export type UnsupportedIncidentReason =
 
 /**
  * One open entry of an instance that Product 2 cannot present: the step, in the hosting instance or in one it called,
- * and the fixed reason. It carries no value of the entry, so a notice tells nobody what the entry holds.
+ * and the fixed reason. It carries no value of the entry, so a notice tells nobody what the entry holds. `calledProcess` is
+ * present exactly when the step belongs to a called process of another file.
  */
 export type UnsupportedEntry<Reason extends string> = Readonly<{
   processInstanceId: string;
   elementId: string;
   reason: Reason;
+  calledProcess?: PublicCalledProcess;
 }>;
 
 export type UnsupportedTask = UnsupportedEntry<UnsupportedTaskReason>;
@@ -56,7 +61,7 @@ export type PublicUnsupportedEntry<Entry extends UnsupportedEntry<string>> = Rea
 }>;
 
 export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTask>;
-export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident>;
+export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident> & ListedStepTexts;
 
 export function decodeUnsupportedTask(value: unknown, label = "unsupported task"): UnsupportedTask {
   return decodeEntry(value, label, UnsupportedTaskReason);
@@ -80,9 +85,9 @@ export function decodeUnsupportedEntries<Entry extends UnsupportedEntry<string>>
 }
 
 /** The notices of a public snapshot in canonical order, `null` where the snapshot carries none. */
-export function publicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
-  entries: readonly PublicUnsupportedEntry<Entry>[],
-): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] | null {
+export function publicUnsupportedEntries<Listed extends PublicUnsupportedEntry<UnsupportedEntry<string>>>(
+  entries: readonly Listed[],
+): readonly [Listed, ...Listed[]] | null {
   const [first, ...rest] = entries.toSorted(comparePublicUnsupportedEntries);
   return first === undefined ? null : [first, ...rest];
 }
@@ -98,22 +103,33 @@ export function comparePublicUnsupportedEntries(
     compareStrings(left.entry.reason, right.entry.reason);
 }
 
-/** Decodes a snapshot's notices, which the snapshot carries only when it has some. */
-export function decodePublicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
+/** Decodes the unsupported tasks of a snapshot, which it carries only when it has some. */
+export function decodePublicUnsupportedTasks(value: unknown, label: string): readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]] {
+  return decodeCanonical(value, label, publicEntry(decodeUnsupportedTask));
+}
+
+/** Decodes the unsupported incidents of a snapshot, which it carries only when it has some. */
+export function decodePublicUnsupportedIncidents(value: unknown, label: string): readonly [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]] {
+  return decodeCanonical(value, label, (item, itemLabel) => decodeListedStep(item, itemLabel, publicEntry(decodeUnsupportedIncident),
+    ({ hostingInstance, entry }) => entry.processInstanceId !== hostingInstance.processInstanceId));
+}
+
+const publicEntry = <Entry extends UnsupportedEntry<string>>(decode: (value: unknown, label: string) => Entry) => (item: unknown, label: string): PublicUnsupportedEntry<Entry> => {
+  requireObject(item, label);
+  requireExactKeys(item, label, ["entry", "hostingInstance"]);
+  return {
+    hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${label}.hostingInstance`),
+    entry: decode(readOwn(item, "entry"), `${label}.entry`),
+  };
+};
+
+function decodeCanonical<Listed extends PublicUnsupportedEntry<UnsupportedEntry<string>>>(
   value: unknown,
   label: string,
-  decode: (value: unknown, label: string) => Entry,
-): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] {
+  decode: (value: unknown, label: string) => Listed,
+): readonly [Listed, ...Listed[]] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
-  const [first, ...rest] = value.map((item, index) => {
-    const itemLabel = `${label}[${index}]`;
-    requireObject(item, itemLabel);
-    requireExactKeys(item, itemLabel, ["entry", "hostingInstance"]);
-    return {
-      hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${itemLabel}.hostingInstance`),
-      entry: decode(readOwn(item, "entry"), `${itemLabel}.entry`),
-    };
-  });
+  const [first, ...rest] = value.map((item: unknown, index) => decode(item, `${label}[${index}]`));
   if (first === undefined) throw new TypeError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {
@@ -129,12 +145,14 @@ function decodeEntry<Reason extends string>(
   reasons: Readonly<Record<string, Reason>>,
 ): UnsupportedEntry<Reason> {
   requireObject(value, label);
-  requireExactKeys(value, label, ["elementId", "processInstanceId", "reason"]);
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "elementId", "processInstanceId", "reason"]);
   const reason = Object.values(reasons).find((candidate) => candidate === readOwn(value, "reason"));
   if (reason === undefined) throw new TypeError(`${label}.reason is not a public reason`);
   return {
     processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
     elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
     reason,
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
   };
 }

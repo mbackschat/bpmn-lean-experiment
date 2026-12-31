@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 
 import {
   createPostgresqlRuntime,
+  platformSchemaEpoch,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
@@ -21,7 +22,6 @@ import {
 
 import {
   checkRecoveryWorkerReadiness,
-  RECOVERY_WORKER_SCHEMA_EPOCH,
 } from "@bpmn-lean/platform-recovery-worker";
 import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
@@ -84,7 +84,7 @@ if (connectionString === undefined) {
         WHERE singleton = true
       `,
     });
-    assert.deepEqual(epoch.rows, [{ epoch: RECOVERY_WORKER_SCHEMA_EPOCH }]);
+    assert.deepEqual(epoch.rows, [{ epoch: platformSchemaEpoch }]);
     const readinessLeases = await first.query({
       text: `
         SELECT count(*)::integer AS count
@@ -96,7 +96,7 @@ if (connectionString === undefined) {
     context.diagnostic(JSON.stringify({
       evidence: "horizon-1-recovery-bounded-readiness",
       postgresqlMajor: 18,
-      schemaEpoch: RECOVERY_WORKER_SCHEMA_EPOCH,
+      schemaEpoch: platformSchemaEpoch,
       retainedPopulation,
       workerReplicas: 1,
       batchSize: 1,
@@ -232,7 +232,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
   });
   assert.deepEqual(result.rows, [{
     postgresql_major: 18,
-    schema_epoch: RECOVERY_WORKER_SCHEMA_EPOCH,
+    schema_epoch: platformSchemaEpoch,
   }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,

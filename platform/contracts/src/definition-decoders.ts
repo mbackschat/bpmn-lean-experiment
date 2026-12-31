@@ -57,12 +57,15 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
 
 export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNoticesResponse {
   requireObject(value, "definition notices");
-  requireExactKeys(value, "definition notices", ["notices", "processId", "version"]);
+  const isRegisteredOtherwise = Object.hasOwn(value, "isRegisteredOtherwise");
+  requireExactKeys(value, "definition notices", [...(isRegisteredOtherwise ? ["isRegisteredOtherwise"] : []), "notices", "processId", "version"]);
+  if (isRegisteredOtherwise && readOwn(value, "isRegisteredOtherwise") !== true) throw new TypeError("definition notices.isRegisteredOtherwise must be true where it is present");
   const notices = readOwn(value, "notices");
   return {
     processId: requireNonemptyString(readOwn(value, "processId"), "processId"),
     version: requirePositiveSafeInteger(readOwn(value, "version"), "version"),
     notices: notices === null ? null : decodeNotices(notices),
+    ...(isRegisteredOtherwise ? { isRegisteredOtherwise: true } : {}),
   };
 }
 

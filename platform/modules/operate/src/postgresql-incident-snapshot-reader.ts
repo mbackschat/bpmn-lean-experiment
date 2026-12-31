@@ -30,8 +30,8 @@ import { decodeLaterActions, endsInstance, laterActionsByInstanceSql, laterActio
 import type { LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
-import { currentIncidentList } from "./incident-list.js";
-import type { IncidentListParts, ReadInstance } from "./incident-list.js";
+import { currentIncidentList, searchedParts } from "./incident-list.js";
+import type { IncidentListParts, IncidentSearch, ReadInstance } from "./incident-list.js";
 import { incidentAuditHeadSql, incidentKey, incidentsFinishedSinceSql, storedFinishedIncident, storedReleasedStep } from "./postgresql-finished-incidents.js";
 import { sameJson } from "./incident-values.js";
 import {
@@ -87,18 +87,18 @@ export class PostgresqlIncidentSnapshotReader {
     this.#shared = options.sharedForMs === undefined ? null : new SharedReading(async () => await this.#readAll(), options.sharedForMs);
   }
 
-  /** The list, or with `find` its matching incidents and held steps, from the same reading as everybody's. */
-  async read(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>> {
-    if (this.#shared === null) return this.#told(await this.#readAll(), find);
+  /** The list, or with `search` its matching incidents and held steps, from the same reading as everybody's. */
+  async read(search?: IncidentSearch): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+    if (this.#shared === null) return await this.#told(await this.#readAll(), search);
     const { value, isEarlier } = await this.#shared.look();
-    if (!isEarlier) return this.#told(value, find);
+    if (!isEarlier) return await this.#told(value, search);
     const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.auditHead] });
-    return this.#told(withoutEnded(value, rows) ?? await this.#shared.renew(), find);
+    return await this.#told(withoutEnded(value, rows) ?? await this.#shared.renew(), search);
   }
 
-  #told({ parts, readings, freshness }: DecodedRead, find: string | undefined): ProjectionRead<PublicIncidentSnapshot> {
+  async #told({ parts, readings, freshness }: DecodedRead, search: IncidentSearch | undefined): Promise<ProjectionRead<PublicIncidentSnapshot>> {
     try {
-      const list = currentIncidentList(withLaterActions(parts, readings), this.#options.shownEntries, find);
+      const list = currentIncidentList(await searchedParts(withLaterActions(parts, readings), search), this.#options.shownEntries);
       return { value: structuredClone(decodePublicIncidentSnapshot(list)), freshness: { ...freshness } };
     } catch (error: unknown) {
       throw new IncidentSnapshotUnavailableError(error);

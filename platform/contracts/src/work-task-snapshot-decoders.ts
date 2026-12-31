@@ -1,3 +1,4 @@
+import { decodeCalledProcess } from "./called-process.js";
 import {
   readOwn,
   requireExactKeys,
@@ -7,13 +8,12 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicAgedReadings } from "./aged-readings.js";
-import { decodeInstanceBusinessKey } from "./instance-business-keys.js";
 import { decodeListEntry } from "./later-action-mark.js";
+import { decodeEntryBusinessKeys } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
-import { decodePublicUnsupportedEntries, decodeUnsupportedTask } from "./unsupported-entries.js";
+import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
 import type {
-  PublicCalledProcess,
   PublicWorkTask,
   PublicWorkTaskId,
   PublicWorkTaskMetadata,
@@ -56,7 +56,7 @@ export function decodePublicWorkTask(
       `${label}.claimableByCurrentActor`,
     ),
     ...(hasKeys
-      ? { businessKeys: decodeBusinessKeys(
+      ? { businessKeys: decodeEntryBusinessKeys(
           readOwn(value, "businessKeys"),
           task.id.processInstanceId !== hostingInstance.processInstanceId,
           `${label}.businessKeys`,
@@ -69,15 +69,6 @@ export function decodePublicWorkTask(
         ) }
       : {}),
   };
-}
-
-function decodeBusinessKeys(value: unknown, isCalled: boolean, label: string): NonNullable<PublicWorkTask["businessKeys"]> {
-  requireObject(value, label);
-  const members = (["originalProcess", "thisProcess"] as const).filter((member) => Object.hasOwn(value, member));
-  requireExactKeys(value, label, members);
-  if (members.length === 0) throw new TypeError(`${label} must name a key`);
-  if (!isCalled && members.includes("originalProcess")) throw new TypeError(`${label} names the original process of a task that belongs to it`);
-  return Object.fromEntries(members.map((member) => [member, decodeInstanceBusinessKey(readOwn(value, member), `${label}.${member}`)]));
 }
 
 /** Decodes the Work snapshot. The order of its tasks is the server's, which alone knows how long each one waits. */
@@ -119,11 +110,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "Work task snapshot.lostRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "Work task snapshot.aged") } : {}),
     ...(hasUnsupported
-      ? { unsupportedTasks: decodePublicUnsupportedEntries(
-          readOwn(value, "unsupportedTasks"),
-          "Work task snapshot.unsupportedTasks",
-          decodeUnsupportedTask,
-        ) }
+      ? { unsupportedTasks: decodePublicUnsupportedTasks(readOwn(value, "unsupportedTasks"), "Work task snapshot.unsupportedTasks") }
       : {}),
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "Work task snapshot.unread") }
@@ -166,18 +153,6 @@ function decodeTask(value: unknown, label: string): PublicWorkTask["task"] {
       ? { metadata: decodeMetadata(readOwn(value, "metadata"), `${label}.metadata`) }
       : {}),
     ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
-  };
-}
-
-function decodeCalledProcess(value: unknown, label: string): PublicCalledProcess {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["processId", "sourceSha256", "version"]);
-  const sourceSha256 = requireWireString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`, false);
-  if (!/^[0-9a-f]{64}$/u.test(sourceSha256)) throw new TypeError(`${label}.sourceSha256 must be lowercase SHA-256`);
-  return {
-    processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
-    version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
-    sourceSha256,
   };
 }
 

@@ -18,6 +18,7 @@ import {
 import type {
   DefinitionVersionStartCommand,
   DeployedDefinitionVersion,
+  EngineRefusal,
 } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -35,6 +36,7 @@ import type {
   DefinitionRepository,
   DefinitionVersionStartResult,
   ExactArtifactStore,
+  RefusedDefinitionVersionStart,
   StartedDefinitionVersionStart,
 } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
@@ -42,6 +44,7 @@ import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { cloneSourceOverlayIdentity, equalSourceOverlayIdentity, cloneDefinitionMetadata, heldStartAddress } from "./definition-values.js";
 import {
   ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstanceRefusedError,
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
@@ -255,6 +258,7 @@ export class DefinitionStartService {
     try {
       return await this.#send(reservation, host, reference);
     } catch (error: unknown) {
+      if (error instanceof ConfirmedProcessInstanceRefusedError) return refused(definition, error.refusal);
       if (!(error instanceof DefinitionStartIntegrityError)) throw error;
       // The address turned out to be another start's, or another request stored a start of this identity after this one looked.
       const stored = await this.#confirmedInstances.find(reservation.instance.processInstanceId);
@@ -298,6 +302,8 @@ export class DefinitionStartService {
       case "missing":
         if (held.state === ConfirmedProcessInstanceState.AddressTaken) return conflict(HeldStartAddress.Gone, reference);
         if (!isOwn) return conflict(HeldStartAddress.OtherStart, reference);
+        // Its row ended as a start that nothing came of, and the engine keeps the verdict no longer.
+        if (held.state === ConfirmedProcessInstanceState.IntegrityFailure) return refused(definition, null);
         throw new DefinitionStartIntegrityError(reference);
       case "failing":
         throw new DefinitionStartFailingError(reference);
@@ -306,7 +312,7 @@ export class DefinitionStartService {
         this.#confirmedInstances.reportUndecided(own.instance.processInstanceId);
         throw new DefinitionStartUndecidedError(reference);
       case "notCommitted":
-        throw new DefinitionStartIntegrityError(reference);
+        return refused(definition, found.refusal ?? null);
       default:
         return assertNever(found.status);
     }
@@ -457,6 +463,10 @@ function startedBefore({ instance }: ConfirmedProcessInstanceRecord, contentComp
   return { status: DefinitionVersionStartStatus.Started, created: false, contentCompared, instance: structuredClone(instance) };
 }
 
+function refused(definition: DefinitionMetadata, refusal: EngineRefusal | null): RefusedDefinitionVersionStart {
+  return { status: DefinitionVersionStartStatus.Refused, definition: cloneDefinitionMetadata(definition), refusal };
+}
+
 function conflict(held: HeldStartAddress, reference: DefinitionReference): ConflictingDefinitionVersionStart {
   return { status: DefinitionVersionStartStatus.Conflict, held, reference };
 }
@@ -493,7 +503,7 @@ function directReadiness(
         case EngineDefinitionStartStatus.IntegrityFailure:
           return result.failure.code === definitionStartAddressTakenCode
             ? { status: "addressTaken" }
-            : { status: result.status, evidence: result.failure.evidence };
+            : { status: result.status, evidence: result.failure.evidence, ...(result.refusal === undefined ? {} : { refusal: result.refusal }) };
         default:
           return assertNever(result);
       }

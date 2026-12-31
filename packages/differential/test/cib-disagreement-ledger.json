@@ -546,6 +546,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/call-binding-versions/callee-first-deployed-after-caller.population-cibseven-evidence.json",
+    "firstDifference": "result.deployments[0].outcome.kind",
+    "owners": [
+      "CIB-INT-0034"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/call-binding-versions/callee-redeployed-after-caller.population-cibseven-evidence.json",
     "firstDifference": "result.processStates[0].openWaits[0].definition.deployment",
     "owners": [

@@ -34,6 +34,8 @@ import {
   EngineStartDescriptionStatus,
   type EngineStartReadiness,
   type PreparedStart,
+  takenVerdict,
+  type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
 
@@ -95,6 +97,8 @@ export type EngineDefinitionMessageStartReadinessRequest =
 type Refusal = Readonly<{
   status: EngineDefinitionMessageStartStatus.Rejected | EngineDefinitionMessageStartStatus.IntegrityFailure;
   failure: EngineFailure;
+  /** As of a direct start (`EngineDefinitionStartRefusal`). */
+  verdict?: EngineStartVerdict | null;
 }>;
 
 export type EngineDefinitionMessageStartPreparationResult =
@@ -164,7 +168,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
 function refusedDispatch(refusal: StartRefusal): Refusal {
   switch (refusal.kind) {
     case StartDispatchKind.Rejected:
-      return { status: EngineDefinitionMessageStartStatus.Rejected, failure: refusal.failure };
+      return { status: EngineDefinitionMessageStartStatus.Rejected, failure: refusal.failure, ...takenVerdict(refusal) };
     case StartDispatchKind.IntegrityFailure:
       return { status: EngineDefinitionMessageStartStatus.IntegrityFailure, failure: refusal.failure };
   }

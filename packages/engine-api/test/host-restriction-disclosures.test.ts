@@ -1,6 +1,6 @@
 /**
  * The host restrictions the Product 2 About page discloses (`model-corpus/host-restrictions.ts`) against their owners:
- * the codes against the host's refused capacity bounds, the engine API's cross-deployment code and the kernel status
+ * the codes against the host's refused capacity bounds, the engine API's codes for a Call it cannot bind and the kernel status
  * map's Host restrictions table, each limit against the host's capacity table, and each issue against the status map.
  * Product 2 cannot import the host, so this is the guard that keeps its restated values from drifting.
  */
@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
+import { EngineCallRefusalCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
   endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
@@ -108,7 +108,7 @@ async function hostCodes(): Promise<HostCodes> {
 
 test("discloses exactly the host codes the packages emit and the status map's host restrictions", async () => {
   const mapCodes = (await statusMapRows()).flatMap(({ codes }) => codes);
-  assert.ok(mapCodes.includes(engineCrossDeploymentCallCode), "the status map lists the engine API's cross-deployment code");
+  assert.ok(mapCodes.includes(EngineCallRefusalCode.Binding), "the status map lists the engine API's code for a Call to a fixed version");
   const codes = hostRestrictions.map(({ code }) => code);
   assert.equal(new Set(codes).size, codes.length, "one row per code");
   assert.deepEqual(codes.toSorted(), [...new Set([...(await hostCodes()).emitted, ...mapCodes])].sort());
@@ -118,7 +118,7 @@ test("discloses exactly the host codes the packages emit and the status map's ho
 test("every host code the packages can emit is disclosed, every disclosed one is still emitted, and none is formed", async () => {
   const { emitted, unreferenced, formed } = await hostCodes();
   assert.ok(emitted.has("host.population.registrationCapacity"), "the scan reads the population's code constants");
-  assert.ok(emitted.has(engineCrossDeploymentCallCode), "the scan reads the engine API");
+  assert.ok(emitted.has(EngineCallRefusalCode.Binding), "the scan reads the engine API");
   const disclosed = new Set(hostRestrictions.map(({ code }) => code));
   assert.deepEqual({
     undisclosed: [...emitted].filter((code) => !disclosed.has(code)).sort(),
@@ -145,12 +145,13 @@ test("every disclosed limit equals the host's capacity table", () => {
     assert.equal(limit.value, table[limit.capacity], `${code}: ${limit.table}.${limit.capacity}`);
   }
   // A refused bound's code names its key: `program` reads `programBytes`, `updates` reads `updatesPerRun`.
-  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, and `handOff`
-  // the bound of the inputs that are derived of what a step throws.
+  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, `handOff`
+  // the bound of the inputs that are derived of what a step throws, and `scriptRequest` the one of every effect's request.
   for (const bound of Object.values(CapacityBound)) {
     const limit = hostRestrictions.find(({ code }) => code === capacityCode(bound))?.limit;
     assert.ok(limit !== null && limit !== undefined, `${bound} must state its limit`);
-    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
+    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"]
+      : bound === CapacityBound.ScriptRequest ? ["effectRequestBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
     assert.ok(limit.table === HostLimitTable.Chain && keys.includes(limit.capacity),
       `${bound} must not read ${limit.table}.${limit.capacity}`);
   }
@@ -173,7 +174,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
     if (tracking !== undefined) assert.equal(issue, tracking.issue, code);
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
-  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode, calledOvertakenCode,
+  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [EngineCallRefusalCode.DeploymentLost, EngineCallRefusalCode.Options, configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode, calledOvertakenCode,
     "host.population.deploymentLost", "host.population.instanceIdentityInUse", "host.population.receiverUnanswered",
     "host.population.registrationSuperseded"].sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Configuration), [...Object.values(engineHostRefusalCodes), populationAbsentCode, populationEndedCode].sort());

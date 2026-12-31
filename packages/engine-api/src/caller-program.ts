@@ -8,22 +8,33 @@ import {
   CallBindingKind, UnboundCause, boundCalls, callAt, carriedId, openCalls, programWithCalled, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram, type UnboundCall,
 } from "@bpmn-lean/bpmn-source";
 import { elementEnvelope, elementHeader, nameWithinBound, publishedNameCharacters, publishedNames, publishedReferences, type Program } from "@bpmn-lean/kernel";
-import { CapacityBound, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
 
 import type { EngineFailure, JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 
 /**
- * The refusal of a document one of whose Calls only another registered deployment's process answers, where the engine binds no
- * such process: a host restriction ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)), not a missing process.
+ * Why a Call is not bound to the newest process of another file although there is one, or was one: what the engine cannot carry into
+ * one program, and not a missing process ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)).
  */
-export const engineCrossDeploymentCallCode = "host.call.crossDeployment";
+export const EngineCallRefusalCode = {
+  Binding: "host.call.binding",
+  Options: "host.call.options",
+  Namespace: "host.call.namespace",
+  MessageId: "host.call.messageId",
+  DeploymentLost: "host.call.deploymentLost",
+} as const;
+
+export type EngineCallRefusalCode = typeof EngineCallRefusalCode[keyof typeof EngineCallRefusalCode];
 
 /** The kernel's refusal of a Call no carried process answers: the one refusal assembly with other deployments can lift. */
 export const calledProcessMissingCode = "work.call.calledProcessMissing";
 
 /** The kernel's refusal of a program in which a called process calls the deploying one again. */
 const rootProcessCalledCode = "work.call.rootProcess";
+
+/** The kernel's refusal of a Business Rule Task in a copy, whose decision tables stay with the deployment it came from. */
+const ruleOfCopyCode = "work.rule.acrossDeployments";
 
 /** The keys of the processes that the program of a document names and does not contain, each once. */
 export const calledElsewhere = (program: JsonValue): readonly string[] => [...new Set(openCalls(program as KernelJson).map(({ key }) => key))];
@@ -73,34 +84,54 @@ function curedBy(unbound: UnboundCall): readonly string[] {
 
 /** The refusal of a Call that names no newest version: only the document can end it, whatever is deployed. */
 function fixedBinding(caller: string, { key, binding }: OpenCall): EngineFailure {
-  return { code: engineCrossDeploymentCallCode, evidence: binding === CallBindingKind.Deployment
+  return { code: EngineCallRefusalCode.Binding, evidence: binding === CallBindingKind.Deployment
     ? `\`${caller}\` calls \`${key}\` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to \`latest\`.`
     : `\`${caller}\` calls a fixed version of \`${key}\`. The engine can only call the newest one of another file. Set the binding to \`latest\`.` };
 }
 
 function unboundCall(caller: string, bound: UnboundCall, newest: number | undefined): EngineFailure {
-  const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
-  if (bound.cause === UnboundCause.Message) return failure(messageClash(caller, bound));
+  if (bound.cause === UnboundCause.Message) return { code: EngineCallRefusalCode.MessageId, evidence: messageClash(caller, bound) };
   const called = `\`${bound.call.key}\``;
   const found = bound.found === null ? called : `${called} version ${String(bound.found.version)}`;
   switch (bound.cause) {
     case UnboundCause.Missing:
       return { code: calledProcessMissingCode, evidence: `\`${caller}\` calls the process ${called}, which is not deployed. Deploy ${called} first, then \`${caller}\` again.` };
     case UnboundCause.Lost:
-      return failure(`The engine no longer has ${called} version ${String(newest)}. Deploy ${called} again, then \`${caller}\`.`);
+      return { code: EngineCallRefusalCode.DeploymentLost, evidence: `The engine no longer has ${called} version ${String(newest)}. Deploy ${called} again, then \`${caller}\`.` };
     case UnboundCause.Binding:
       return fixedBinding(caller, bound.call);
     case UnboundCause.Namespace: {
       const which = bound.found === null ? "" : ` (version ${String(bound.found.version)})`;
-      return failure(`The newest process ${called}${which} is in ${namespaceWords(bound.found?.namespace ?? null)}; ` +
-        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. Give one of them another key.`);
+      const namespace = bound.found?.namespace ?? null;
+      const byPrefix = namespace === null ? "" : `add \`xmlns:called="${namespace}"\` to the \`definitions\` of the file and write \`calledElement="called:${bound.call.key}"\`, or `;
+      return { code: EngineCallRefusalCode.Namespace, evidence: `The newest process ${called}${which} is in ${namespaceWords(namespace)}; ` +
+        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. To call this one, ${byPrefix}give both files the same \`targetNamespace\` and deploy ${called} first.` };
     }
     case UnboundCause.Options:
-      return failure(`${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.`);
+      return { code: EngineCallRefusalCode.Options, evidence: `${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.` };
   }
 }
 
 const namespaceWords = (namespace: string | null): string => namespace === null ? "no namespace" : `the namespace ${namespace}`;
+
+/** What to do about the refusal `code` of the element `id` of `own` that concerns what a Call passes or begins, or `null`. */
+export function callRemedy(own: JsonValue, code: string, id: string | null): string | null {
+  const call = id === null ? null : callAt(own as KernelJson, id);
+  const called = call === null ? "the called process" : `\`${call.key}\``;
+  switch (code) {
+    case "work.call.propagateAll":
+      return `\`variables="all"\` is not supported; name each variable that ${called} needs or returns, as in ` +
+        `\`<camunda:in source="orderId" target="orderId"/>\`, and with \`<camunda:out .../>\` for the way back`;
+    case "work.call.calledWithoutNoneStart":
+      return `${called} has no Start Event without a trigger, and a Call begins there; add one to ${called} beside the others, ` +
+        `deploy ${called} if it has a file of its own, then deploy this file again`;
+    case "expression.juel.engineContext":
+      return "`execution`, `task`, `externalTask` and `authenticatedUserId` are objects of CIB Seven that this engine does not have; use a variable that holds the value" +
+        (call === null ? "" : ". To pass a business key, start the instance with the key in a variable too, such as `orderId`, and write `<camunda:in businessKey=\"${orderId}\"/>`");
+    default:
+      return null;
+  }
+}
 
 /**
  * Why admission finds no process for the Call `element` of a document that declares a process of the called key itself: the Call names
@@ -164,6 +195,40 @@ export function identifierRefusal({ deploymentId, versions, program }: Registere
       `${String(calledIdentifierLength)}. Shorten it, deploy \`${process.key}\` again, then \`${root}\`.` };
 }
 
+/** A size in words, in whole KiB and never less than it is. */
+export const kibibytes = (bytes: number): string => String(Math.ceil(bytes / 1_024));
+
+/**
+ * What the caller and each process it calls add to a program that is too large, since the author of the caller need not know how large
+ * the others are. The parts of a copy are known by the identifiers they carry (`carriedId`); all else is the caller's own.
+ */
+export function sharesOf(registered: RegisteredProgram): string {
+  const program = registered.program as unknown as { readonly identity: { readonly processId: string }; readonly elements: readonly JsonValue[]; readonly flows: readonly JsonValue[] };
+  const root = program.identity.processId;
+  const copied = new Map<number, number>();
+  for (const part of [...program.elements, ...program.flows]) {
+    const [, from] = /@(\d+)$/u.exec(identifierOf(part)) ?? [];
+    if (from !== undefined) copied.set(Number(from), (copied.get(Number(from)) ?? 0) + canonicalBytes(part));
+  }
+  const whole = canonicalBytes(registered.program as JsonValue);
+  const own = whole - [...copied.values()].reduce((sum, bytes) => sum + bytes, 0);
+  const told = new Set<number>();
+  const shares = boundCalls(registered).flatMap(({ caller, called, within }) => {
+    if (within || told.has(called.deploymentId)) return [];
+    told.add(called.deploymentId);
+    const through = caller.deploymentId === registered.deploymentId ? "" : ` (called by \`${caller.key}\`)`;
+    return [` \`${called.key}\` version ${String(called.version)}${through}: ${kibibytes(copied.get(called.deploymentId) ?? 0)} KiB.`];
+  });
+  return `\`${root}\` and the processes it calls need ${kibibytes(whole)} KiB; the engine takes ${kibibytes(chainCapacity.programBytes)} KiB. ` +
+    `\`${root}\`: ${kibibytes(own)} KiB.${shares.join("")} Split a process, or call fewer.`;
+}
+
+/** The identifier of a flow, or of an element, which its kind stands around. */
+function identifierOf(part: JsonValue): string {
+  const [first] = Object.values(part as Readonly<Record<string, string | { readonly header: { readonly id: string } }>>);
+  return typeof first === "string" ? (part as { readonly id: string }).id : first!.header.id;
+}
+
 /**
  * What admission says of an assembled program in the names of its authors: a refusal inside a copy names the process and version it is a
  * copy of, where the kernel names the element by the program's own identifier (`carriedId`), and a called process that calls the
@@ -189,6 +254,13 @@ export function toldOfCopies<Told extends Readonly<{ code: string; element: stri
       const way = wayTo(process).map(names).reduce((path, next) => `${path}, which calls ${next}`);
       return { ...diagnostic, element: null, evidence: `\`${root}\` calls ${way}, and \`${process.key}\` calls \`${root}\`. ` +
         `The engine cannot run a process that is called again by a process it calls, also when an older version of \`${root}\` is meant. Remove one of the calls.` };
+    }
+    if (diagnostic.code === ruleOfCopyCode) {
+      const way = wayTo(process);
+      const together = new Intl.ListFormat("en").format([root, ...way.map(({ key }) => key)].map((key) => `\`${key}\``));
+      return { ...diagnostic, element: null, evidence: `\`${root}\` calls ${way.map(names).reduce((path, next) => `${path}, which calls ${next}`)}. ` +
+        `The Business Rule Task ${author} in the file of \`${process.key}\` needs a decision table, and the engine cannot use one that was deployed with another file than \`${root}\`. ` +
+        `Put ${together} into one BPMN file and deploy it with the DMN files.` };
     }
     const evidence = [...copies].reduce((text, [id, copy]) => text.replaceAll(`@${String(id)}`, ` of ${names(copy)}`), diagnostic.evidence);
     return { ...diagnostic, element: null, evidence: `In ${names(process)}, which \`${root}\` calls, element ${author}: ${evidence}` };

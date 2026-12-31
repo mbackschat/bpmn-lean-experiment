@@ -97,10 +97,10 @@ test("a task names the business keys that are known, and that of the original pr
   const named = (businessKeys: unknown, processInstanceId = "called-1") =>
     ({ tasks: [{ ...workTask, task: { ...workTask.task, id: { ...workTask.task.id, processInstanceId } }, businessKeys }] });
   const own = workTask.hostingInstance.processInstanceId;
-  for (const input of [named({ thisProcess: key, originalProcess: key }), named({ originalProcess: key }), named({ thisProcess: key }), named({ thisProcess: key }, own)]) {
+  for (const input of [named({ thisProcess: key, originalProcess: key }), named({ originalProcess: key }), named({ thisProcess: key }), named({ thisProcess: key }, own), named({ thisProcess: key, between: [key, key], originalProcess: key }), named({ between: [key] })]) {
     assert.deepEqual(decodeWorkTaskSnapshot(input), input);
   }
-  for (const wrong of [named({}), named({ originalProcess: key }, own), named({ thisProcess: { ...key, businessKey: "" } }), named({ thisProcess: { businessKey: "4711" } }), named({ caller: key }), named(null)]) {
+  for (const wrong of [named({}), named({ originalProcess: key }, own), named({ thisProcess: { ...key, businessKey: "" } }), named({ thisProcess: { businessKey: "4711" } }), named({ caller: key }), named({ between: [] }), named({ between: key }), named({ between: [key] }, own), named(null)]) {
     assert.throws(() => decodeWorkTaskSnapshot(wrong), TypeError);
   }
 });
@@ -342,7 +342,7 @@ test("decodes every closed completion result without inventing engine success", 
       taskId,
       engineResult: { kind: "notTaken" },
     },
-    ...(["taskNotOpen", "valueTooLarge", "resultNotStorable", "tooMuchData", "tooManySteps", "tooManyTimers"] as const).map((reason) => ({
+    ...(["taskNotOpen", "valueTooLarge", "resultNotStorable", "tooMuchData", "tooMuchForScript", "tooManySteps", "tooManyTimers"] as const).map((reason) => ({
       state: "rejected", actionId: "complete-7", taskId, engineResult: { kind: "semantic", outcome: "unsupported", reason },
     } as const)),
     { state: "indeterminate", actionId: "complete-4", taskId },

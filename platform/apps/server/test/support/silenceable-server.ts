@@ -94,6 +94,7 @@ function silenceable() {
   let waitMs: number | undefined;
   let nowMs = 0;
   let pages = 0;
+  let forgotten = false;
   const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
     get: (target, name) => {
       const value: unknown = Reflect.get(target, name);
@@ -104,6 +105,7 @@ function silenceable() {
           pages += 1;
           return Reflect.apply(value, target, [given[0], given[1], 1]);
         }
+        if (forgotten && name === "describe") return Promise.resolve(null);
         if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
         unanswered += 1;
         return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
@@ -119,6 +121,8 @@ function silenceable() {
     },
     /** Whether the engine has a Workflow of this ID. */
     hasWorkflow: async (workflowId: string) => await processes.describe(workflowId) !== null,
+    /** Brings what the engine's own work would, such as the attempt of an asynchronous step, which nothing starts by itself here. */
+    arrive: async (workflowId: string, stimulus: Parameters<typeof processes.arrive>[1]) => await processes.arrive(workflowId, stimulus),
     /** How long the server lets the engine read an earlier part of a publication back within one call. */
     earlierPublicationWaitMs: () => waitMs,
     /** From now on a page of a publication holds one input and takes `ms` on the clock `now`, which nothing else moves. */
@@ -135,6 +139,8 @@ function silenceable() {
       silent = null;
     },
     unanswered: () => unanswered,
+    /** From now on the engine has no Workflow of any instance, as after the retention period of ended ones. */
+    forget: () => { forgotten = true; },
   };
 }
 

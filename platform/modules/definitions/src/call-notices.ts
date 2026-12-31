@@ -14,11 +14,15 @@ export function callNotices(registered: RegisteredDefinition | null): readonly D
   return [...byCaller].map(([caller, calls]) => ({ code: "platform.calls", element: caller, detail: calledVersions(calls) }));
 }
 
-/** What the sender of a caller is told of a newer version of a called process that this one does not call, since the engine refused it for its own calls. */
-export function heldBackNotices(processId: string, called: readonly string[], pending: PendingVersions): readonly DefinitionNotice[] {
+/**
+ * What the sender of a caller is told of a newer version of a called process that this one does not call, since the engine refused it for
+ * its own calls. The engine can take such a version after `pending` was read; one that `registered` names as called is in use.
+ */
+export function heldBackNotices(processId: string, called: readonly string[], pending: PendingVersions, registered: RegisteredDefinition | null): readonly DefinitionNotice[] {
   return called.flatMap((each) => {
     const by = pending.heldBack(processId, each);
-    return by === null ? [] : [{ code: "platform.calledHeldBack", element: each, detail: heldBackWords(each, by) }];
+    const isCalled = (registered?.calls ?? []).some(({ called: { deployedAs } }) => deployedAs?.processId === by?.processId && deployedAs?.version === by?.version);
+    return by === null || isCalled ? [] : [{ code: "platform.calledHeldBack", element: each, detail: heldBackWords(each, by) }];
   });
 }
 

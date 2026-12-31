@@ -198,6 +198,11 @@ export interface ProcessHost {
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;
   /**
+   * What a start that committed nothing was answered, for a chain that has ended; `null` where the chain does not tell, as one
+   * that was terminated or that Temporal removed meanwhile. It takes no Worker, and of a chain that still runs it waits for the end.
+   */
+  startVerdict(workflowId: string): Promise<CommandResult | null>;
+  /**
    * The running chains of the engine on `taskQueue` whose step fails again and again, and beside them the population's own
    * Workflows (`failing-chains.ts`). It takes no Worker.
    */

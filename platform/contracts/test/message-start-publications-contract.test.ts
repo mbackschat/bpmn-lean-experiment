@@ -351,3 +351,13 @@ test("rejects empty, malformed, and non-segment route identities", () => {
     null,
   );
 });
+
+test("a refused publication has no instance and says why its start was refused, which no other publication does", () => {
+  const refusal = { outcome: "rejected", code: "host.capacity.pendingTimers", reason: "tooManyTimers" };
+  const refused = { ...pending, status: MessageStartPublicationStatus.Refused, refusal };
+  assert.deepEqual(decodeMessageStartPublication(refused), refused);
+  assert.deepEqual(decodeMessageStartPublication({ ...refused, refusal: null }), { ...refused, refusal: null });
+  for (const wrong of [{ ...pending, status: MessageStartPublicationStatus.Refused }, { ...refused, instance: { processInstanceId: "I", definition: pending.definition } }, { ...pending, refusal }]) {
+    assert.throws(() => decodeMessageStartPublication(wrong), TypeError);
+  }
+});

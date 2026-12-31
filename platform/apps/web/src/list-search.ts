@@ -11,6 +11,8 @@ type ListMarks = Pick<WorkTaskSnapshot, "unread" | "unrecordedInstances" | "lost
 export const unshownHeadings = { tasks: "Open tasks that cannot be shown here", incidents: "Open incidents that cannot be shown here" } as const;
 
 const keysUnsearched = "Business keys could not be searched just now.";
+const namesUnsearched = "Some names of steps could not be searched just now. Try again, or use the step ID from the BPMN model.";
+const namesLost = "Some names of steps cannot be searched, because their BPMN file is missing, damaged or not known. Trying again does not help: use the step ID instead.";
 
 /** The result of a search in the list of tasks. */
 export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): SearchResult {
@@ -29,18 +31,16 @@ export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): Sear
 
 /** The result of a search among the incidents and held steps. */
 export function incidentSearchResult(find: string, snapshot: PublicIncidentSnapshot): SearchResult {
-  const { incidents, omittedIncidents = 0, heldSteps, omittedHeldSteps = 0, unsupportedIncidents } = snapshot;
+  const { incidents, omittedIncidents = 0, heldSteps, omittedHeldSteps = 0, unsupportedIncidents, unsearchedBusinessKeys, unsearchedStepNames, lostStepNames } = snapshot;
+  const doubts = [...(unsearchedStepNames === undefined ? [] : [namesUnsearched]), ...(lostStepNames === undefined ? [] : [namesLost]), ...(unsearchedBusinessKeys === undefined ? [] : [keysUnsearched])];
   const [found, held] = [incidents.length + omittedIncidents, (heldSteps?.length ?? 0) + omittedHeldSteps];
   if (found + held > 0) {
     const [ofIncidents, ofHeld] = [counted(found, "incident"), counted(held, "held step")];
-    return { sentence: `Found: ${found === 0 ? ofHeld : held === 0 ? ofIncidents : `${ofIncidents} and ${ofHeld}`}.${moreMatches(unsupportedIncidents, unshownHeadings.incidents)}`, reasons: [] };
+    return { sentence: `Found: ${found === 0 ? ofHeld : held === 0 ? ofIncidents : `${ofIncidents} and ${ofHeld}`}.${moreMatches(unsupportedIncidents, unshownHeadings.incidents)}${doubts.map((doubt) => ` ${doubt}`).join("")}`, reasons: [] };
   }
   return nothingShown(find, snapshot, {
-    entries: "entries", among: "the current incidents and held steps", hasHidden: unsupportedIncidents !== undefined, doubts: [],
-    limits: [
-      "Names of steps are not searched here. Use the step ID from the BPMN model.",
-      "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID.",
-    ],
+    entries: "entries", among: "the current incidents and held steps", hasHidden: unsupportedIncidents !== undefined, doubts,
+    limits: missingKeyReasons,
   });
 }
 

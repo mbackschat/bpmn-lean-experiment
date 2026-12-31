@@ -7,6 +7,7 @@ import {
   CorrelatedMessageApiErrorCodes,
   definitionCorrelatedMessagePublicationPath,
   definitionCorrelatedMessagesPath,
+  isSameCorrelatedMessageAddress,
   parseWireJson,
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
@@ -15,6 +16,7 @@ import type {
   DefinitionCorrelatedMessagePublication,
   DeployedDefinitionVersion,
   PublicCorrelatedMessageCapability,
+  PublicCorrelatedMessagePayload,
   PutDefinitionCorrelatedMessagePublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 
@@ -47,7 +49,7 @@ export interface CorrelatedMessageApi {
     commandId: string,
     capabilities: DefinitionCorrelatedMessageCapabilities,
     correlatedMessage: PublicCorrelatedMessageCapability,
-    request: PutDefinitionCorrelatedMessagePublicationRequest,
+    payload: PublicCorrelatedMessagePayload,
   ): Promise<DefinitionCorrelatedMessagePublication>;
 }
 
@@ -96,19 +98,18 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
     commandId: string,
     requestedCapabilities: DefinitionCorrelatedMessageCapabilities,
     requestedMessage: PublicCorrelatedMessageCapability,
-    requestedPublication: PutDefinitionCorrelatedMessagePublicationRequest,
+    requestedPayload: PublicCorrelatedMessagePayload,
   ): Promise<DefinitionCorrelatedMessagePublication> {
     const expected = snapshotPublication(
       commandId,
       requestedCapabilities,
       requestedMessage,
-      requestedPublication,
+      requestedPayload,
     );
     const response = await this.#fetch(new URL(
       definitionCorrelatedMessagePublicationPath(
         expected.capabilities.definition.processId,
         expected.capabilities.definition.version,
-        expected.correlatedMessage.catchEventId,
         expected.commandId,
       ),
       this.#origin,
@@ -133,7 +134,7 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
         publication.definition,
         expected.capabilities.definition,
       ) ||
-      !sameCapability(publication.correlatedMessage, expected.correlatedMessage) ||
+      !isSameCorrelatedMessageAddress(publication.correlatedMessage, expected.correlatedMessage) ||
       publication.resolution.commandId !== expected.commandId
     ) {
       throw new DefinitionProtocolError(
@@ -178,18 +179,17 @@ function snapshotPublication(
   commandId: string,
   capabilities: DefinitionCorrelatedMessageCapabilities,
   correlatedMessage: PublicCorrelatedMessageCapability,
-  request: PutDefinitionCorrelatedMessagePublicationRequest,
+  payload: PublicCorrelatedMessagePayload,
 ): PublicationSnapshot {
   definitionCorrelatedMessagePublicationPath(
     capabilities.definition.processId,
     capabilities.definition.version,
-    correlatedMessage.catchEventId,
     commandId,
   );
   const snapshotCapabilities = decodeDefinitionCorrelatedMessageCapabilities(capabilities);
   const snapshotMessage = decodePublicCorrelatedMessageCapability(correlatedMessage);
   const matching = snapshotCapabilities.messages.filter((candidate) =>
-    sameCapability(candidate, snapshotMessage)
+    isSameCorrelatedMessageAddress(candidate, snapshotMessage)
   );
   if (matching.length !== 1) {
     throw new TypeError(
@@ -200,20 +200,10 @@ function snapshotPublication(
     commandId,
     capabilities: snapshotCapabilities,
     correlatedMessage: snapshotMessage,
-    request: decodePutDefinitionCorrelatedMessagePublicationRequest(request),
+    request: decodePutDefinitionCorrelatedMessagePublicationRequest({
+      channel: snapshotMessage.channel, correlationKeyId: snapshotMessage.correlationKeyId, payload,
+    }),
   };
-}
-
-function sameCapability(
-  left: PublicCorrelatedMessageCapability,
-  right: PublicCorrelatedMessageCapability,
-): boolean {
-  return left.catchEventId === right.catchEventId &&
-    left.correlationKeyId === right.correlationKeyId &&
-    left.channel.kind === right.channel.kind &&
-    left.channel.interfaceId === right.channel.interfaceId &&
-    left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
-    left.channel.messageId === right.channel.messageId;
 }
 
 async function readStrictJson(response: Response): Promise<unknown> {

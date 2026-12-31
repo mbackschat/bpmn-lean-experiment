@@ -27,7 +27,7 @@ import type {
   WorkExactTaskDetailReader,
 } from "./work-service.js";
 import { formOrFailure, unreadableTasks, WorkSnapshotUnavailableError, WorkTaskNotKnownError } from "./work-service.js";
-import { projectEngineOpenWorkTask, projectVisibleSystemWorkTask } from "./work-task-projection.js";
+import { isSameTask, projectEngineOpenWorkTask, projectVisibleSystemWorkTask } from "./work-task-projection.js";
 
 export type ExactCurrentWorkTaskGateway = Readonly<{
   readWorkDetail(request: Readonly<{
@@ -96,7 +96,7 @@ export class ExactCurrentWorkTaskReader
     const asked = item === null ? [] : namesFor(item);
     let detail = await this.#ask(candidate, taskId, asked);
     if (detail === null) return null;
-    if (item === null || !sameTask(detail.task, item.task)) {
+    if (item === null || !isSameTask(detail.task, item.task)) {
       // Nothing was stored of the task, or it has changed since: the engine's own word stands for it.
       const task = this.#currentTask(candidate, detail.task);
       item = item !== null ? { ...item, task }
@@ -106,7 +106,7 @@ export class ExactCurrentWorkTaskReader
       if (JSON.stringify(needed) !== JSON.stringify(asked)) {
         detail = await this.#ask(candidate, taskId, needed);
         if (detail === null) return null;
-        if (!sameTask(detail.task, item.task)) throw new WorkTaskNotKnownError();
+        if (!isSameTask(detail.task, item.task)) throw new WorkTaskNotKnownError();
       }
     }
     if (!includeInputVariables && detail.inputVariables.length !== 0) throw new WorkSnapshotUnavailableError();
@@ -167,13 +167,6 @@ function withoutInputVariables(
 ): ActorVisibleSystemWorkTask {
   const { inputVariables: _inputVariables, ...visible } = exact;
   return visible;
-}
-
-function sameTask(
-  left: PublicWorkTask["task"],
-  right: PublicWorkTask["task"],
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function compareStrings(left: string, right: string): number {

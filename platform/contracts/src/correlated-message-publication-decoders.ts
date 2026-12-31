@@ -1,3 +1,4 @@
+import { decodeCalledProcess } from "./called-process.js";
 import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
 import {
   readOwn,
@@ -15,7 +16,9 @@ import type {
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
   DefinitionCorrelatedMessageResolution,
+  PublicCorrelatedMessageAddress,
   PublicCorrelatedMessageCapability,
+  PublicMessageCatch,
   PutDefinitionCorrelatedMessagePublicationRequest,
 } from "./correlated-message-publications.js";
 import { decodePublicOperationMessageChannel } from "./deployed-definition-decoder.js";
@@ -26,21 +29,45 @@ export function decodePublicCorrelatedMessageCapability(
   label = "correlated Message capability",
 ): PublicCorrelatedMessageCapability {
   requireObject(value, label);
-  requireExactKeys(value, label, ["catchEventId", "channel", "correlationKeyId"]);
+  requireExactKeys(value, label, ["catches", "channel", "correlationKeyId"]);
+  const catches = readOwn(value, "catches");
+  if (!Array.isArray(catches)) throw new TypeError(`${label}.catches must be an array`);
+  const [first, ...rest] = Array.from(catches, (one: unknown, index) => decodeMessageCatch(one, `${label}.catches[${index}]`));
+  if (first === undefined || new Set([first, ...rest].map(messageCatchKey)).size !== catches.length) {
+    throw new TypeError(`${label}.catches must name each waiting element once`);
+  }
+  return { catches: [first, ...rest], ...decodeAddress(value, label) };
+}
+
+/** Tells an element from one with the same ID in another file or another version of it. */
+export function messageCatchKey({ elementId, calledProcess }: PublicMessageCatch): string {
+  return JSON.stringify([elementId, ...(calledProcess === undefined ? [] : [calledProcess.processId, calledProcess.version, calledProcess.sourceSha256])]);
+}
+
+function decodeMessageCatch(value: unknown, label: string): PublicMessageCatch {
+  requireObject(value, label);
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "elementId"]);
   return {
-    catchEventId: requireNonemptyString(
-      readOwn(value, "catchEventId"),
-      `${label}.catchEventId`,
-    ),
-    channel: decodePublicOperationMessageChannel(
-      readOwn(value, "channel"),
-      `${label}.channel`,
-    ),
-    correlationKeyId: requireNonemptyString(
-      readOwn(value, "correlationKeyId"),
-      `${label}.correlationKeyId`,
-    ),
+    elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
   };
+}
+
+function decodeAddress(value: object, label: string): PublicCorrelatedMessageAddress {
+  return {
+    channel: decodePublicOperationMessageChannel(readOwn(value, "channel"), `${label}.channel`),
+    correlationKeyId: requireNonemptyString(readOwn(value, "correlationKeyId"), `${label}.correlationKeyId`),
+  };
+}
+
+/** Whether a publication on one reaches exactly the waits that one on the other does. */
+export function isSameCorrelatedMessageAddress(left: PublicCorrelatedMessageAddress, right: PublicCorrelatedMessageAddress): boolean {
+  return left.correlationKeyId === right.correlationKeyId &&
+    left.channel.kind === right.channel.kind &&
+    left.channel.interfaceId === right.channel.interfaceId &&
+    left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
+    left.channel.messageId === right.channel.messageId;
 }
 
 /** Decodes all target-free Message capabilities for one exact definition version. */
@@ -59,12 +86,8 @@ export function decodeDefinitionCorrelatedMessageCapabilities(
       `messages[${index}] correlated Message capability`,
     )
   );
-  const seenCatchEventIds = new Set<string>();
-  for (const message of messages) {
-    if (seenCatchEventIds.has(message.catchEventId)) {
-      throw new TypeError("messages must not repeat catchEventId");
-    }
-    seenCatchEventIds.add(message.catchEventId);
+  if (messages.some((message, index) => messages.slice(0, index).some((earlier) => isSameCorrelatedMessageAddress(earlier, message)))) {
+    throw new TypeError("messages must not repeat a channel with one correlation key");
   }
   return {
     definition: decodeDeployedDefinitionVersion(
@@ -80,7 +103,7 @@ export function decodePutDefinitionCorrelatedMessagePublicationRequest(
   value: unknown,
 ): PutDefinitionCorrelatedMessagePublicationRequest {
   requireObject(value, "correlated Message publication request");
-  requireExactKeys(value, "correlated Message publication request", ["payload"]);
+  requireExactKeys(value, "correlated Message publication request", ["channel", "correlationKeyId", "payload"]);
   const payload = readOwn(value, "payload");
   requireObject(payload, "payload");
   requireExactKeys(payload, "payload", ["kind", "value"]);
@@ -89,6 +112,7 @@ export function decodePutDefinitionCorrelatedMessagePublicationRequest(
     throw new TypeError("payload.kind must be string");
   }
   return {
+    ...decodeAddress(value, "correlated Message publication request"),
     payload: {
       kind,
       value: requireNonemptyString(readOwn(payload, "value"), "payload.value"),

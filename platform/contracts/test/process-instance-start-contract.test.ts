@@ -219,11 +219,22 @@ test("rejects malformed opaque failures and unknown result discriminants", () =>
     },
     {
       value: { status: "pending", definition },
-      message: /status must be started or rejected/u,
+      message: /status must be started, rejected or refused/u,
     },
   ];
 
   for (const { value, message } of malformedValues) {
     assert.throws(() => decodeProcessInstanceStartResult(value), message);
+  }
+});
+
+test("decodes a start that the engine refused, with its reason or once nobody knows it any more, and nothing beside", () => {
+  const refused = (refusal: unknown) => decodeProcessInstanceStartResult({ status: ProcessInstanceStartStatus.Refused, definition, refusal });
+  for (const refusal of [null, { outcome: "rolledBack", code: "multiInstance.negativeCount" }, { outcome: "rejected", code: null, reason: "tooManyTimers" }]) {
+    assert.deepEqual(refused(refusal), { status: "refused", definition, refusal });
+  }
+  for (const refusal of [undefined, "why", { outcome: "committed", code: null }, { outcome: "rejected", code: null, reason: "taskNotOpen" },
+    { outcome: "rejected", code: null, reason: "entriesExpected" }, { outcome: "rejected", code: null, reason: undefined }, { outcome: "rejected", code: "" }, { outcome: "rejected" }]) {
+    assert.throws(() => refused(refusal), TypeError);
   }
 });

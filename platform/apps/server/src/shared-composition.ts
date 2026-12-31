@@ -27,6 +27,7 @@ import {
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleService,
   DefinitionStartService,
+  DefinitionStepNameService,
   DefinitionTimerStartHttpRoutes,
   DefinitionTimerStartService,
   DefinitionUserTaskService,
@@ -78,6 +79,7 @@ import {
   HistoryLossesHttpRoutes,
   StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
+  IncidentTexts,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
@@ -112,6 +114,7 @@ import {
   PostgresqlWorkSnapshotReader,
   PostgresqlWorkSnapshotService,
   PostgresqlWorkTaskLookup,
+  InstanceBusinessKeys,
   TaskBusinessKeys,
   WorkAuditService,
   WorkHttpRoutes,
@@ -447,6 +450,7 @@ function composeSharedPlatformServer(
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
   });
 
+  const reportIncidentTexts = (error: unknown): void => { reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }); };
   const routes = createSharedRoutes({
     config,
     staticAssets,
@@ -479,6 +483,8 @@ function composeSharedPlatformServer(
     workDetails,
     workMutations,
     readingWishes,
+    stepNames: new DefinitionStepNameService({ repository: definitions, artifacts, reportFailure: reportIncidentTexts }),
+    reportIncidentTexts,
     reportInternalFailure,
   });
   const server = createPlatformHttpServerFromValidatedOrigin({
@@ -514,6 +520,8 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   correlatedMessageService: DefinitionCorrelatedMessageService;
   processInstances: ProcessInstanceSearchService;
   processRepository: PostgresqlProcessInstanceRepository;
+  stepNames: DefinitionStepNameService;
+  reportIncidentTexts(error: unknown): void;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
   incidentAggregation: PostgresqlIncidentMutationAggregation;
   incidentMutations: IncidentMutationService;
@@ -641,11 +649,19 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     },
     reportInternalFailure,
   });
+  const incidentTexts = new IncidentTexts({
+    names: dependencies.stepNames,
+    keys: new InstanceBusinessKeys({ reader: dependencies.processRepository, callersWithin: instanceCallersWithin, reportFailure: dependencies.reportIncidentTexts }),
+  });
   const incidentRoutes = new IncidentHttpRoutes({
     actors,
     authorization: operationsAuthorization,
     aggregation: {
-      currentSnapshot: async (find) => await dependencies.incidentSnapshot.currentSnapshot(find),
+      currentSnapshot: async (find) => {
+        const texts = incidentTexts.forAnswer(find);
+        const { value, freshness } = await dependencies.incidentSnapshot.currentSnapshot(texts.search);
+        return { value: await texts.addTo(value), freshness };
+      },
       findIncident: async (incidentId) => await dependencies.incidentAggregation.findIncident(incidentId),
     },
     mutations: dependencies.incidentMutations,
@@ -668,7 +684,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     tasks: {
       listTasks: async (find) => {
         const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find));
-        return { value: await taskKeys.addTo(value), freshness };
+        return { value: await taskKeys.addTo(value, find), freshness };
       },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>

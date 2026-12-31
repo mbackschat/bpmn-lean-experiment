@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, Client, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter } from "@temporalio/client";
+import { ApplicationFailure, Client, WorkflowFailedError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter } from "@temporalio/client";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as typeof import("../src/client.ts");
 const { textPage } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
@@ -105,6 +105,13 @@ test("a start that did not commit answers the verdict of the Run the SDK's clien
   } } as never });
   assert.deepEqual(await new ProcessClient(client, "queue").start(request), { outcome: "rejected", code: "kernel-refusal", revision: null });
   assert.deepEqual(asked, [began]);
+});
+
+test("a chain that Temporal ended or removed tells no verdict, and one that could not be asked is no such chain", async () => {
+  const verdict = (failure: Error) => new ProcessClient({ workflow: { getHandle: () => ({ result: () => Promise.reject(failure) }) } } as unknown as Client, "queue").startVerdict("W");
+  assert.equal(await verdict(new WorkflowNotFoundError("workflow not found", "W", undefined)), null);
+  assert.equal(await verdict(new WorkflowFailedError("Workflow execution terminated", undefined, "NON_RETRYABLE_FAILURE")), null);
+  await assert.rejects(verdict(new Error("connection refused")), /connection refused/u);
 });
 
 test("a start that did not commit answers the chain's own verdict without a Query", async () => {

@@ -1,3 +1,7 @@
+import { decodeCalledProcess } from "./called-process.js";
+import type { PublicCalledProcess } from "./called-process.js";
+import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
+import type { DeployedDefinitionVersion } from "./definitions.js";
 import {
   readOwn,
   requireArray,
@@ -105,6 +109,26 @@ export function definitionCallsPath(processId: string, version: number): string 
 /** Public endpoint of all callers in force of the processes of one version's file, from `cursor` on. */
 export function definitionCallersPath(processId: string, version: number, cursor: string | null = null): string {
   return `${definitionCallsPath(processId, version)}/callers-in-force${cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`}`;
+}
+
+/** The version whose file brought `called` into the program of another one, `null` where the platform does not have that file. */
+export type CalledDefinitionResponse = Readonly<{ called: PublicCalledProcess; definition: DeployedDefinitionVersion | null }>;
+
+/** Public endpoint of the version whose file brought `called`, which the engine names with a step, into the program of the version `processId`, `version`. */
+export function calledDefinitionPath(processId: string, version: number, called: PublicCalledProcess): string {
+  const { processId: calledId, version: number, sourceSha256 } = decodeCalledProcess(called, "called process");
+  return `${definitionCallsPath(processId, version)}/${encodeURIComponent(calledId)}/${String(number)}/${sourceSha256}`;
+}
+
+export function decodeCalledDefinitionResponse(value: unknown): CalledDefinitionResponse {
+  const label = "called definition";
+  requireObject(value, label);
+  requireExactKeys(value, label, ["called", "definition"]);
+  const called = decodeCalledProcess(readOwn(value, "called"), `${label}.called`);
+  const stored = readOwn(value, "definition");
+  const definition = stored === null ? null : decodeDeployedDefinitionVersion(stored, `${label}.definition`);
+  if (definition !== null && definition.source.sha256 !== called.sourceSha256) throw new TypeError(`${label}.definition must have the file of the called process`);
+  return { called, definition };
 }
 
 const opaqueCursor = /^v1\.[A-Za-z0-9_-]+$/u;

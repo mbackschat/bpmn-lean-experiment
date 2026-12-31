@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import type { Ref } from "react";
 
-import type { LaterActionMark, PublicIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicIncident, PublicListedIncident } from "@bpmn-lean/platform-contracts";
 import {
   Button,
   ButtonVariant,
@@ -14,18 +14,19 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
 import { scriptFailureText } from "./script-end-texts.ts";
+import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
   /** What the table holds, as its name. */
   label?: string;
-  incidents: readonly (PublicIncident & LaterActionMark)[];
+  incidents: readonly PublicListedIncident[];
   onSelect: (incident: PublicIncident) => void;
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
 }>;
 
 /** Shown only where there is a Script among the incidents: of any other step the engine tells no reason. */
-const scriptReasonColumn: DataTableColumn<PublicIncident & LaterActionMark> = {
+const scriptReasonColumn: DataTableColumn<PublicListedIncident> = {
   id: "reason",
   header: "Reason",
   responsiveLabel: "Reason",
@@ -40,7 +41,7 @@ export function IncidentCollection({
   onSelect,
   rowRef,
 }: IncidentCollectionProps) {
-  const columns: readonly DataTableColumn<PublicIncident & LaterActionMark>[] = [{
+  const columns: readonly DataTableColumn<PublicListedIncident>[] = [{
     id: "processId",
     header: "Process ID",
     responsiveLabel: "Process ID",
@@ -58,12 +59,18 @@ export function IncidentCollection({
     id: "hostingInstance",
     header: "Hosting Process instance",
     responsiveLabel: "Hosting Process instance",
-    cell: (row) => <code>{row.hostingInstance.processInstanceId}</code>,
+    cell: (row) => <><code>{row.hostingInstance.processInstanceId}</code><BusinessKeyLines keys={row.businessKeys} /></>,
   }, {
     id: "element",
     header: "Step",
     responsiveLabel: "Step",
-    cell: (row) => <><code>{row.incident.id.effectId.elementId}</code><EntryMark mayBeOver={row.mayBeOver}>This incident may no longer be open.</EntryMark></>,
+    cell: ({ hostingInstance, incident: { id: { effectId }, calledProcess }, stepName, mayBeOver }) => (
+      <>
+        <ListedStep elementId={effectId.elementId} stepName={stepName} />
+        <CalledInstance hosting={hostingInstance.processInstanceId} own={effectId.processInstanceId} calledProcess={calledProcess} />
+        <EntryMark mayBeOver={mayBeOver}>This incident may no longer be open.</EntryMark>
+      </>
+    ),
   }, {
     id: "activation",
     header: "Activation",

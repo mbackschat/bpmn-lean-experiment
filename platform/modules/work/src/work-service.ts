@@ -33,7 +33,7 @@ import {
   readBoundHumanTaskDefinitionByIdentity,
   readHumanTaskDefinition,
 } from "./human-task-catalog-reader.js";
-import type { EntrySearch } from "./task-business-keys.js";
+import type { EntrySearch } from "./instance-business-keys.js";
 import type {
   KnownInstanceEnds,
   WorkClaimSnapshot,

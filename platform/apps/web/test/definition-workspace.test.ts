@@ -235,6 +235,17 @@ test("a retry cycle at a Manual Task is told with what holds instead and where a
     /<li>Manual Task <code>Prepare<\/code>: its retry cycle <code>R1\/PT1M<\/code> is ignored, by CIB Seven and by this engine\. [^<]*three times[^<]*<\/li>/u);
 });
 
+test("a retry cycle at a step that is not asynchronous is told with what holds instead and what makes it count", () => {
+  assert.match(deployedWorkspace([{ code: "reader.retryCycleNotAsynchronous", element: "Pay", detail: "R5/PT10M" }]),
+    /<li>Step <code>Pay<\/code>: the retry cycle <code>R5\/PT10M<\/code> is ignored, by CIB Seven and by this engine[^<]*three times[^<]*<code>camunda:asyncBefore=&quot;true&quot;<\/code>[^<]*<\/li>/u);
+});
+
+test("a retry cycle at a Sub-Process or Call Activity is told with where it counts, and never with a mark that would not help", () => {
+  const html = deployedWorkspace([{ code: "reader.retryCycleNotInside", element: "Billing", detail: "R5/PT10M" }]);
+  assert.match(html, /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> is ignored, by CIB Seven and by this engine\. It does not count for the steps inside or in the called Process\. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
+  assert.doesNotMatch(html, /three times/u);
+});
+
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
@@ -242,6 +253,15 @@ test("a list that no repetition fills is told with what is stored instead, how t
   assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself\. Give the step an input parameter for its result, such as <code>one<\/code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>\$\{all\.concat\(one\)\}<\/code>\. All results together can have 8,192 plain letters\. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers\.<\/li>/u);
   // The step may be the one that fills the list, which the notice cannot tell.
   assert.match(html, /<li>Step <code>Report<\/code> names the list <code>Results<\/code>, which the repeated step does not fill\. If <code>Report<\/code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it\.<\/li>/u);
+});
+
+test("a version that the engine keeps as it read it earlier says that its notices may not hold and what to do before a new start", () => {
+  const shown = (notices: DefinitionNoticesResponse["notices"], over: Partial<DefinitionNoticesResponse> = { isRegisteredOtherwise: true }): string =>
+    renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices, ...over } })).replaceAll("<!-- -->", "");
+  const cycle = [{ code: "reader.retryCycleIgnored", element: "Prepare", detail: "R1/PT1M" }];
+  assert.match(shown(cycle), /still follow the earlier reading, so what the notices say may not hold for them\. You cannot start this version here any more: deploy the file again and start the new version\.[\s\S]*its retry cycle/u);
+  assert.match(shown([]), /still follow the earlier reading\. You cannot start/u);
+  assert.doesNotMatch(shown(cycle, {}), /earlier reading/u);
 });
 
 test("a version opened later shows its notices, none where it has none, and says when nobody can tell them", () => {
@@ -446,13 +466,13 @@ test("a process says first how many still use an older version and what that mea
   });
   assert.match(text, /^Calls between processes\nProcesses that call it\n1 process still uses an older version of Check\.\nCheck version 3 is deployed\. Order version 4 still calls Check version 2, even for instances started tomorrow\. Deploy a new version of Order to use version 3\. Existing instances of Order, and starts that name version 4, keep version 2\.\nDeploying Order again would change now:\nCheck: version 3 instead of version 2\n/u);
   assert.match(text, /This process calls the newest version:\nReturn version 1 →calls Check version 3\n/u);
-  assert.match(text, /Older versions that call it\nOnly starts that name one of these versions use it\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
+  assert.match(text, /Older versions that call it\nInstances of these versions that still run use it, and so do starts that name one of them\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
   assert.match(text, /Instances that wait inside a calling process are not reached from here\. Open the calling process\./u);
 });
 
 test("a version that the engine cannot take says why, what ends it and who waits for it", () => {
   const evidence = "`Score` version 1 was deployed with other profile options than `Check` has now. Deploy `Score` again with the profile of `Check`, then `Check`.";
-  const text = callsText({ state: "pending", numbers: [], refusal: { code: "host.call.crossDeployment", evidence }, pendingCallers: { listed: [{ processId: "Order", version: 2 }, { processId: "Shop", version: 1 }], more: 3 } });
+  const text = callsText({ state: "pending", numbers: [], refusal: { code: "host.call.options", evidence }, pendingCallers: { listed: [{ processId: "Order", version: 2 }, { processId: "Shop", version: 1 }], more: 3 } });
   assert.match(text, /cannot be started or called\. It cannot be taken with the processes it calls as they are now\.\n`Score` version 1 was deployed with other profile options/u);
   assert.match(text, /This version need not be sent again: once the reason is gone, the platform takes it by itself, which can take five minutes\. To give it up, deploy a later version of Check, which takes its place\.\n/u);
   assert.match(text, /Other versions wait for this one: Order version 2 and Shop version 1 and 3 more\.\n/u);
@@ -509,7 +529,7 @@ test("a chain is told as its present way, with what is available and the files t
 test("an older version gives no advice, a waiting one says for what it waits, and an unknown called version says so", () => {
   const calls = { ...all({ caller: process("Check", 3), path: [{ processId: "Score", version: 1, upload: null }], available: 2 }), changes: all({ processId: "Score", from: [1], to: [2] }), steps: steps(step("Check")) };
   const older = callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }], calls });
-  assert.match(older, /A newer version of Check is deployed\. Only starts that name version 3 use this one/u);
+  assert.match(older, /A newer version of Check is deployed\. Only instances of version 3 that still run and starts that name it use this one/u);
   assert.match(older, /Score version 1 \(this platform does not know this version\)/u);
   assert.doesNotMatch(older, /Deploy/u);
   assert.doesNotMatch(callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }, { processId: "Util", version: 1, newest: 1 }], calls }), /Deploy/u, "a neighbour in force changes nothing");

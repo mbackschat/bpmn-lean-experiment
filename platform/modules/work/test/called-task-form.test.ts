@@ -122,6 +122,13 @@ for (const way of ["local", "shared"] as const) {
     if (way === "local") assert.equal((await local.listTasks()).tasks[0]?.catalogPresentation?.worklistPriority, 30);
   });
 
+  test(`${way}: the field that the called model itself declares is shown, in whichever order the engine names the parts of a task`, async (t) => {
+    const { id, name, state: open, metadata } = task();
+    const withField = { id: { ...id, elementId: "Plain" }, name, state: open, calledProcess, metadata: { ...metadata!, form: { fields: [{ key: "note", type: "string" }] } } } as const;
+    const { ways: { [way]: { details } } } = await platform(t, { open: withField });
+    assert.deepEqual((await details.getTaskDetail(withField.id))?.form?.fields, [{ key: "note", type: "string", currentValue: { kind: "string", value: "first" }, compatibility: "compatible" }]);
+  });
+
   test(`${way}: a completion keeps the called version, so that a repeat finds it again and a changed value stops it`, async (t) => {
     const { ways: { [way]: { details, service } }, state, sent, repository } = await platform(t, {});
     assert.equal((await service.claimTask(task().id, { actionId: "claim-1", expectedGeneration: 0 })).kind, "claimed");

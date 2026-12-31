@@ -1,7 +1,8 @@
 /**
- * The parts of an installation as an operator runs them, for a restore of either database: a Temporal server that keeps its state in
+ * The parts of an installation as an operator runs them, whose databases a test can put back or change: a Temporal server that keeps its state in
  * a file, one engine Worker, and the migration, the platform's server and its recovery Worker as processes of their own over PostgreSQL.
  */
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
@@ -10,12 +11,14 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
-import { enginePopulationPath, instanceSearchPath } from "@bpmn-lean/platform-contracts";
+import { createEngineHostRuntime, engineProcessLocatorForCanonicalProcess, engineProcessWorkflowId, setEngineProcessVariables } from "@bpmn-lean/engine-api";
+import { decodeWorkClaimResult, decodeWorkCompletionResult, enginePopulationPath, instanceSearchPath, workTaskClaimPath, workTaskCompletionPath } from "@bpmn-lean/platform-contracts";
+import type { PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
 import { createCachedLocalEnvironment, environmentNamespace, noEffects, ShowcaseWorker, withDeadline } from "../../src/host-worker.ts";
+import type { EffectRegistration } from "../../src/host-worker.ts";
 
 const root = new URL("../../../../", import.meta.url);
 const taskQueue = "bpmn-semantic";
@@ -28,25 +31,27 @@ const grpcNotFound = 5;
 export type Temporal = Readonly<{
   address: string;
   namespace: string;
-  /** Starts the engine Worker, which sets the engine up where there is none. */
-  serve: () => Promise<void>;
+  /** Starts the engine Worker, which sets the engine up where there is none, with the handlers `effects`, by default none. */
+  serve: (effects?: readonly EffectRegistration[]) => Promise<void>;
   /** Deletes the running instance and waits until the server holds nothing of it. One that has ended can take the server a minute. */
   forget: (processInstanceId: string) => Promise<void>;
+  /** Changes a variable of the instance until its chain goes on in a new Run, at most `changes` times, and tells how often it did. */
+  rollOver: (processInstanceId: string, changes: number) => Promise<number>;
   stop: () => Promise<void>;
 }>;
 
-/** Temporal with its state in `file`, which is empty where there is no such file. */
-export async function startTemporal(file: string): Promise<Temporal> {
+/** Temporal with its state in `file`, which is empty where there is no such file, and with further arguments of its server. */
+export async function startTemporal(file: string, serverArguments: readonly string[] = []): Promise<Temporal> {
   const environment = await withDeadline(createCachedLocalEnvironment({
     identity: "bpmn-restore-server", downloadDirectory: fileURLToPath(new URL(".cache/temporal-cli/", root)), // Readers of such a file, the backup among them, never keep the server from writing.
-    serverArguments: ["--db-filename", file, "--sqlite-pragma", "journal_mode=WAL"],
+    serverArguments: ["--db-filename", file, "--sqlite-pragma", "journal_mode=WAL", ...serverArguments],
   }), startMs, "the start of Temporal");
   const namespace = environmentNamespace(environment);
   let worker: ShowcaseWorker | null = null;
   return {
     address: environment.address, namespace,
-    serve: async () => {
-      worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects: noEffects }), startMs, "the start of the engine Worker");
+    serve: async (effects = noEffects) => {
+      worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects }), startMs, "the start of the engine Worker");
     },
     forget: async (processInstanceId) => {
       const request = { namespace, workflowExecution: { workflowId: engineProcessWorkflowId(taskQueue, processInstanceId) } };
@@ -63,6 +68,27 @@ export async function startTemporal(file: string): Promise<Temporal> {
       for (const endsAt = Date.now() + waitMs; !await isGone(); await delay(100)) {
         if (Date.now() > endsAt) throw new Error("Temporal still holds the deleted instance");
       }
+    },
+    rollOver: async (processInstanceId, changes) => {
+      const chain = environment.client.workflow.getHandle(engineProcessWorkflowId(taskQueue, processInstanceId));
+      const firstRun = (await chain.describe()).runId;
+      const runtime = createEngineHostRuntime({
+        address: environment.address, tls: null, namespace, taskQueue, connectTimeoutMs: 5_000, reportFailure: (error) => { console.error(error); },
+        served: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
+      });
+      try {
+        for (let change = 1; change <= changes; change += 1) {
+          const changed = await setEngineProcessVariables({
+            host: runtime.host, locator: engineProcessLocatorForCanonicalProcess(taskQueue, processInstanceId), hostingProcessInstanceId: processInstanceId,
+            commandId: `change-${String(change)}`, subject: { processInstanceId }, values: [{ name: "change", value: { kind: "string", value: String(change) } }],
+          }, Date.now() + waitMs);
+          if ((await chain.describe()).runId !== firstRun) return change;
+          if (changed.kind !== "semantic" || changed.outcome !== "committed") throw new Error(JSON.stringify(changed));
+        }
+      } finally {
+        await runtime.close();
+      }
+      throw new Error(`the instance kept its first Run after ${String(changes)} changes`);
     },
     stop: async () => {
       try {
@@ -165,6 +191,52 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   } finally {
     await Promise.all(parts.map(async ({ stop }) => { await stop(); }));
   }
+}
+
+/** Copies the database `from` of the server at `base`, to which nobody may be connected; a connection can end a moment later than its process. */
+export async function copyDatabase(base: string, from: string, to: string): Promise<void> {
+  await withDatabase(base, async (sql) => {
+    for (let left = 20; ; left -= 1) {
+      try {
+        await sql(`CREATE DATABASE ${to} TEMPLATE ${from}`);
+        return;
+      } catch (error: unknown) {
+        if (left === 0) throw error;
+        await delay(250);
+      }
+    }
+  });
+}
+
+/**
+ * Lets ten minutes pass for the search as soon as it rests: every time that it keeps moves back, how far it searched with the others,
+ * since no round begins before that is ten minutes old. An instance that a caller began just before is taken up only in the second one.
+ */
+export async function letTenMinutesPass(database: string): Promise<void> {
+  await withDatabase(database, async (sql) => await sql(`
+    WITH passed AS (
+      UPDATE bpmn_platform.operate_instance_search
+      SET rests_until_epoch_ms = rests_until_epoch_ms - 600000, searched_to_epoch_ms = searched_to_epoch_ms - 600000, revision = revision + 1
+      WHERE rests_until_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)
+      RETURNING 1
+    )
+    UPDATE bpmn_platform.operate_unrecorded_instances SET asks_at_epoch_ms = greatest(0, asks_at_epoch_ms - 600000) WHERE EXISTS (SELECT 1 FROM passed)
+  `));
+}
+
+/** Claims and completes a task that nobody claimed before; an answer that is not final yet is asked for again under the same identity. */
+export async function completeTask({ ask }: Platform, taskId: PublicWorkTaskId, action: string, submittedValues: readonly object[]): Promise<void> {
+  const json = (value: object) => ({ type: "application/json", content: JSON.stringify(value) });
+  const claimed = await ask("PUT", workTaskClaimPath(taskId), json({ actionId: `claim-${action}`, expectedGeneration: 0 }));
+  assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+  const completion = json({ taskId, expectedClaimGeneration: decodeWorkClaimResult(claimed.body).claim.generation, submittedValues });
+  let completed = await ask("PUT", workTaskCompletionPath(action), completion);
+  for (let left = 40; completed.status === 202 && left > 0; left -= 1) {
+    await delay(250);
+    completed = await ask("PUT", workTaskCompletionPath(action), completion);
+  }
+  assert.equal(completed.status, 200, JSON.stringify(completed.body));
+  assert.equal(decodeWorkCompletionResult(completed.body).state, "committed");
 }
 
 /** How far the search for instances came, for whoever reads a red run: its rows, and what the platform tells of it and of the engine. */

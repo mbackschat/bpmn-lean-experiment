@@ -4,14 +4,7 @@
  */
 import {
   completeWork,
-  engineComputedValueCodes,
   engineProcessLocatorForCanonicalProcess,
-  engineEntriesExpectedCode,
-  engineTaskNotOpenCode,
-  engineTooManyStepsCodes,
-  engineTooManyTimersCode,
-  engineTooMuchDataCodes,
-  engineValueTooLargeCodes,
   observeOpenWork,
   parseEngineProcessLocator,
   readWorkDetail,
@@ -25,12 +18,12 @@ import {
   type EngineOpenWorkResult,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
-import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
-import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
+import type { CompletionRefusalReason, PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
-import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
+import { calledProcessOf, unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
+import { codeWord, refusalReason } from "./refusal-reason.js";
 
 export const ProcessWorkObservationStatus = EngineOpenWorkStatus;
 export const ProcessWorkDetailStatus = EngineWorkDetailStatus;
@@ -115,7 +108,7 @@ const toldRefusals = 1_000;
 export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | UnsupportedTask {
   const { detail } = wait;
   const reason = unsupportedTaskReason(detail);
-  if (reason !== null) return unsupportedEntry(wait.id, reason);
+  if (reason !== null) return unsupportedEntry(wait, reason);
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
   const id = occurrenceId(wait.id);
@@ -142,12 +135,6 @@ export function processOpenWork(result: EngineOpenWorkResult): ProcessWorkObserv
     else openUserTasks.push(task);
   }
   return { status: result.status, openUserTasks, unsupportedTasks };
-}
-
-/** The called process that another file brought. One of the caller's own file has neither a version nor a file of its own. */
-function calledProcessOf({ definition }: EngineUserTaskWait): Pick<ProcessWorkTask, "calledProcess"> {
-  if (definition === null || definition.version === null || definition.sourceSha256 === null) return {};
-  return { calledProcess: { processId: definition.key, version: definition.version, sourceSha256: definition.sourceSha256 } };
 }
 
 export class BpmnProcessWorkGateway {
@@ -224,21 +211,4 @@ export class BpmnProcessWorkGateway {
       // The answer must not depend on whether its report succeeds.
     }
   }
-}
-
-/** The word a code begins with, since what follows it, as in `malformed-stimulus: …`, can quote a submitted value. */
-function codeWord(code: string): string {
-  const word = /^[\w.-]{0,100}/u.exec(code)?.[0] ?? "";
-  return word === code ? code : `${word}…`;
-}
-
-function refusalReason(code: string | null): CompletionRefusalReason | null {
-  if (code === null) return null;
-  if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
-  if (code === engineEntriesExpectedCode) return CompletionRefusalReason.EntriesExpected;
-  if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
-  if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
-  if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;
-  if (engineTooManyStepsCodes.includes(code)) return CompletionRefusalReason.TooManySteps;
-  return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }

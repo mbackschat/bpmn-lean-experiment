@@ -9,12 +9,12 @@
  * free by every admission (`holdReserveBytes`). The view follows from the state alone, so the next Run finds the same places;
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
-import { canonicalBytes, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
+import { canonicalBytes, CapacityBound, capacityCode, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
 import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt, type ToldHeldStep } from "./host-contract.js";
 import type { Line } from "./effect-slots.js";
 import { ArrivalKind, assertNever, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
 import { canonicalJson, jsonText } from "./canonical-json.js";
-import { EffectResultKind, type HostView, type JsonValue, type KernelPort, type ScriptResult, type WaitView } from "./port.js";
+import { EffectResultKind, type HostView, type JsonValue, type KernelPort, type ScriptResult, type StepRefusal, type WaitView } from "./port.js";
 import { scriptHoldCause } from "./script-ends.js";
 
 /** Why a step is held, and what its attempt had brought. */
@@ -33,6 +33,8 @@ export interface Holds {
 
 export const noHolds: Holds = { issued: 0, open: [] };
 
+const scriptRequestCode = capacityCode(CapacityBound.ScriptRequest);
+
 /** The host's code of the way a Script ended without a result, `null` where `result` has none. */
 function scriptEnd(result: ScriptResult): string | null {
   if (result.kind === EffectResultKind.Unsupported) return result.code;
@@ -40,17 +42,19 @@ function scriptEnd(result: ScriptResult): string | null {
 }
 
 /**
- * The cause that `arrival` leaves when it does not commit: a bound of the chain refused it (`capacity`), or the kernel did. A
+ * The cause that `arrival` leaves when it does not commit: a bound of the chain refused it (`refusal.capacity`), or the kernel did. A
  * Script's (`ofScript`) is the way it ended, if it gave no result; a handler may write the same code and means nothing by it.
  */
-export function arrivalCause(arrival: InputArrival, capacity: boolean, ofScript: boolean): HoldCause {
+export function arrivalCause(arrival: InputArrival, refusal: Pick<StepRefusal, "capacity" | "code">, ofScript: boolean): HoldCause {
+  const { capacity } = refusal;
+  const overBound = refusal.code === scriptRequestCode ? HoldReason.TooMuchForScript : HoldReason.LimitReached;
   switch (arrival.kind) {
     case ArrivalKind.Timer:
-      return { reason: capacity ? HoldReason.LimitReached : HoldReason.StepFailed, received: HoldReceived.None };
+      return { reason: capacity ? overBound : HoldReason.StepFailed, received: HoldReceived.None };
     case ArrivalKind.Effect: {
       const code = ofScript && !capacity ? scriptEnd(arrival.result) : null;
       const ended = code === null ? null : scriptHoldCause(code);
-      return ended ?? { reason: capacity ? HoldReason.LimitReached : HoldReason.AnswerRefused,
+      return ended ?? { reason: capacity ? overBound : HoldReason.AnswerRefused,
         received: arrival.result.kind === EffectResultKind.TechnicalFailure ? HoldReceived.Failure : HoldReceived.Answer };
     }
   }

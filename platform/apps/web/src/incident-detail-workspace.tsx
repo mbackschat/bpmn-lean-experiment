@@ -24,6 +24,7 @@ import {
   unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
 import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
+import { CalledDiagram } from "./called-diagram.tsx";
 import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
 import { IncidentAuditPanel } from "./incident-audit-panel.tsx";
@@ -39,7 +40,7 @@ import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-s
 export type IncidentDetailWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   api: IncidentOperationsApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   incident: PublicIncident;
   onBack: () => void;
   onCommitted: (announcement: string) => void;
@@ -235,7 +236,7 @@ export type IncidentDetailPageProps = Readonly<{
   actionNotice: ActionNotice | null;
   api: IncidentOperationsApi;
   busy: boolean;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   headingRef?: RefObject<HTMLHeadingElement | null>;
   incident: PublicIncident;
   onBack: () => void;
@@ -326,16 +327,7 @@ export function IncidentDetailPage({
         }, {
           id: "diagram",
           label: "Diagram",
-          content: (
-            <DefinitionDiagram
-              api={definitionApi}
-              definition={incident.hostingInstance.definition}
-              highlight={{
-                elementId: incident.incident.effect.id.elementId,
-                markerKind: BpmnDiagramMarkerKind.Incident,
-              }}
-            />
-          ),
+          content: <IncidentDiagram api={definitionApi} incident={incident} />,
         }, {
           id: "audit",
           label: "Audit",
@@ -350,6 +342,16 @@ export function IncidentDetailPage({
       />
     </section>
   );
+}
+
+/** The step in the diagram of the file it came with. Another file's can have a step with the same ID. */
+function IncidentDiagram({ api, incident: { hostingInstance: { definition }, incident: { calledProcess, id: { effectId: { elementId } } } } }: Readonly<{
+  api: IncidentDetailPageProps["definitionApi"];
+  incident: PublicIncident;
+}>) {
+  const highlight = { elementId, markerKind: BpmnDiagramMarkerKind.Incident };
+  return calledProcess === undefined ? <DefinitionDiagram api={api} definition={definition} highlight={highlight} />
+    : <CalledDiagram api={api} hosting={definition} called={calledProcess} highlight={highlight} />;
 }
 
 const repeatedRetryWarningId = "incident-repeated-retry-warning";
@@ -399,7 +401,8 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { id: { effectId, generation }, effect: { withheldInputs }, script, scriptFailure } = incident.incident;
+  const { id: { effectId, generation }, effect: { withheldInputs }, calledProcess, script, scriptFailure } = incident.incident;
+  const isCalled = effectId.processInstanceId !== incident.hostingInstance.processInstanceId;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -410,7 +413,8 @@ function IncidentOverview({
       ) : (
         <>
           <dl className={styles.facts}>
-            <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
+            <div><dt>{isCalled ? "Called Process instance" : "Process instance"}</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
+            {calledProcess === undefined ? null : <div><dt>Called Process</dt><dd><code>{calledProcess.processId}</code>, version {calledProcess.version}</dd></div>}
             <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
             <div><dt>Step</dt><dd><code>{effectId.elementId}</code></dd></div>
             <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
@@ -430,6 +434,12 @@ function IncidentOverview({
             </>
           )}
           {repeatedRetry ? <RepeatedRetryWarning /> : null}
+          {isCalled && actionsOffered && !checking ? (
+            <p className={styles.note}>
+              This step is in a called Process. Retry repeats this step alone. Cancelling ends the whole instance
+              of <code>{incident.hostingInstance.definition.processId}</code> with every instance it called.
+            </p>
+          ) : null}
           <div className={styles.actions}>
             {offers("retryIncident") ? (
               <Button isDisabled={busy} onPress={onRetry} {...(repeatedRetry ? describedByRepeatedRetryWarning : {})}>Retry</Button>

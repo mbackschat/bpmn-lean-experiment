@@ -83,12 +83,15 @@ export type DeploymentNotice = Readonly<{
 /**
  * The notices about the model of one exact version, read again from its files. What a deployment tells of the platform and
  * its engine at that moment is not among them. `null` when the engine cannot read the files as it is set up now, which asking again
- * does not change; whatever passes is an error answer.
+ * does not change; whatever passes is an error answer. `isRegisteredOtherwise` is there only where the engine is known to hold the
+ * version with another program than it now reads from the files, as after an update: what the notices say need not hold for its
+ * instances, and the version takes no new start from here.
  */
 export type DefinitionNoticesResponse = Readonly<{
   processId: string;
   version: number;
   notices: readonly DeploymentNotice[] | null;
+  isRegisteredOtherwise?: true;
 }>;
 
 export type DeployedDefinitionResult = Readonly<{

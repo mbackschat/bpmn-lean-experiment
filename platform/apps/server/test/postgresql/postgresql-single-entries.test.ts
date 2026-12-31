@@ -3,11 +3,14 @@
  * shared server: neither many open instances nor an old or damaged reading takes a list or an entry from anybody.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
+import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { incidentActionPath, incidentDetailPath, incidentsPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { IncidentActionRequest, PublicIncidentSnapshot, PublicWorkTask, WorkClaimResult, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
+import { PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import {
   decodeOperateRecoveryCandidateKey,
@@ -42,6 +45,8 @@ if (baseUrl === undefined) {
   before(async () => {
     await database.create();
     await database.migrate();
+    await new PostgresqlExactArtifactStore(runtime).put({ sha256: definition.source.sha256, bytes: file });
+    assert.equal((await new PostgresqlDefinitionRepository(runtime).allocateNext(definition, null, [])).version, definition.version);
   });
   after(async () => { await database.drop(); });
 
@@ -58,8 +63,8 @@ if (baseUrl === undefined) {
     const withEntries = [...tasks.keys(), ...incidents.keys(), ...holds.keys()];
     const others = Array.from({ length: 101 - withEntries.length }, (_, index) => `other-${index}`);
     for (const id of [...others, ...withEntries]) {
-      await operate.recordConfirmed(processPublication(id));
-      await work.recordConfirmedProcessInstance(processPublication(id));
+      await operate.recordConfirmed(publication(id));
+      await work.recordConfirmedProcessInstance(publication(id));
     }
     await readBothLists();
 
@@ -104,8 +109,8 @@ if (baseUrl === undefined) {
     for (const id of ids) {
       tasks.set(id, reviewTask(id));
       incidents.set(id, failedEffect(id));
-      await operate.recordConfirmed({ ...processPublication(id), ...(id === "many-500" ? { businessKey: "Order 4711" } : {}) });
-      await work.recordConfirmedProcessInstance(processPublication(id));
+      await operate.recordConfirmed({ ...publication(id), ...(id === "many-500" ? { businessKey: "Order 4711" } : {}) });
+      await work.recordConfirmedProcessInstance(publication(id));
     }
     await readBothLists(ids.length);
     await runtime.query({ text: `
@@ -132,7 +137,9 @@ if (baseUrl === undefined) {
       const byName = await requestJson(ann!, workTasksPath("review many"), 200) as WorkTaskSnapshot;
       assert.deepEqual([byName.tasks.length, byName.omittedTasks], [500, 1]);
       const incident = await requestJson(otto!, incidentsPath("many-501"), 200) as PublicIncidentSnapshot;
-      assert.deepEqual(incident.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["many-501"]);
+      assert.deepEqual(incident.incidents.map(({ hostingInstance, stepName }) => [hostingInstance.processInstanceId, stepName]), [["many-501", "Charge the card"]]);
+      const byStep = await requestJson(otto!, incidentsPath("charge many"), 200) as PublicIncidentSnapshot;
+      assert.deepEqual([byStep.incidents.length, byStep.omittedIncidents, byStep.unsearchedStepNames], [500, 1, undefined]);
     } finally {
       await Promise.all(servers.map(async (server) => { await server.close(); }));
     }
@@ -243,6 +250,19 @@ if (baseUrl === undefined) {
     return Number(row?.work);
   }
 }
+
+/** The file that every instance here came with. */
+const file = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_Operate" targetNamespace="urn:test">
+  <bpmn:process id="Process_Operate" isExecutable="true">
+    <bpmn:userTask id="Review" name="Review" />
+    <bpmn:serviceTask id="Pay" name="Charge the card" />
+    <bpmn:serviceTask id="Send" name="Send the letter" />
+  </bpmn:process>
+</bpmn:definitions>`);
+const published = processPublication("").instance.definition;
+const definition = { ...published, source: { ...published.source, sha256: createHash("sha256").update(file).digest("hex"), byteLength: file.byteLength } };
+const publication = (processInstanceId: string) => ({ ...processPublication(processInstanceId), instance: { processInstanceId, definition } });
 
 function put(body: unknown): RequestInit {
   return { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };

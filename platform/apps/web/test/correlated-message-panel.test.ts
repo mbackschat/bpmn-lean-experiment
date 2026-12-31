@@ -14,6 +14,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessagePublication,
+  PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
 
 const dependencies = [
@@ -64,11 +65,12 @@ const panelModule = await import(
   CorrelatedMessagePublicationResult: ComponentType<Readonly<{
     publication: DefinitionCorrelatedMessagePublication;
   }>>;
+  CorrelatedMessageCapability: ComponentType<Readonly<{ capability: PublicCorrelatedMessageCapability; selected: boolean }>>;
   CorrelatedMessageFailureNotice: ComponentType<Readonly<{
     failure: Readonly<{ kind: "unavailable" | "error"; message: string }>;
   }>>;
 }>;
-const { CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
+const { CorrelatedMessageCapability, CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
 
 const base = {
   definition: {
@@ -87,7 +89,7 @@ const base = {
     startCapabilities: { messageStarts: [], timerStarts: [] },
   },
   correlatedMessage: {
-    catchEventId: "Catch_Settlement",
+    catches: [{ elementId: "Catch_Settlement" }],
     channel: {
       kind: "operationMessage",
       interfaceId: "SettlementInterface",
@@ -97,6 +99,22 @@ const base = {
     correlationKeyId: "SettlementCorrelationKey",
   },
 } as const;
+
+test("one element ID in two called processes is two places, each with its process", () => {
+  const calledProcess = (processId: string, version: number) => ({ processId, version, sourceSha256: "b".repeat(64) });
+  const html = renderToStaticMarkup(createElement(CorrelatedMessageCapability, { selected: true, capability: { ...base.correlatedMessage, catches: [
+    { elementId: "Wait" }, { elementId: "Wait", calledProcess: calledProcess("Payment", 1) }, { elementId: "Wait", calledProcess: calledProcess("Payment", 2) },
+  ] } }));
+  assert.match(html, /<dd><span><code>Wait<\/code><\/span><span>, <code>Wait<\/code> in called Process <code>Payment<\/code>, version 1<\/span><span>, <code>Wait<\/code> in called Process <code>Payment<\/code>, version 2<\/span><\/dd>/u);
+});
+
+test("a Message that several waits would take says that the page cannot choose, and what is left to do", () => {
+  const html = renderToStaticMarkup(createElement(CorrelatedMessagePublicationResult,
+    { publication: semantic({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous }) }));
+  assert.match(html, /More than one step waits for this value, in one instance or in several, and this page cannot choose between them\./u);
+  assert.match(html, /Once only one of them still waits, send it again with “New command”/u);
+  assert.match(html, /A program can add the business key of the instance through the engine&#x27;s API, where the instances have different ones\./u);
+});
 
 test("renders unique, zero, and ambiguous outcomes as distinct user-visible states", () => {
   const cases = [

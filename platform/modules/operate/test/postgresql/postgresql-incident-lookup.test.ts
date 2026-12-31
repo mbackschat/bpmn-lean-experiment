@@ -34,7 +34,7 @@ if (connectionString === undefined) {
           observeIncidents: async ({ hostingProcessInstanceId: id }) => {
             if (silent.has(id)) return { status: "unavailable" };
             const from = id === "caller" ? "called \"\\ü" : id;
-            return { status: "observed", incidents: from === id ? [failedEffect(id)] : [], heldSteps: [heldStep(from, 1), heldStep(from, 12)], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
+            return { status: "observed", incidents: [failedEffect(from)], heldSteps: [heldStep(from, 1), heldStep(from, 12)], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
           },
         },
       });
@@ -66,6 +66,7 @@ if (connectionString === undefined) {
     const everyStored = async () => {
       assert.deepEqual([await hosting(retry("host-50")), await hosting(release("host-50", 12))], ["host-50", "host-50"]);
       assert.deepEqual([await hosting(release("called \"\\ü")), await hosting(release("caller"))], ["caller", null]);
+      assert.deepEqual([await hosting(retry("called \"\\ü")), await hosting(retry("caller"))], ["caller", null]);
       assert.deepEqual(await Promise.all(absentOnes.map(hosting)), [null, null, null]);
     };
     await everyStored();

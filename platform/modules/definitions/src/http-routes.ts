@@ -7,6 +7,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   AdmissionDiagnostic,
+  CalledDefinitionResponse,
   DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
@@ -76,6 +77,7 @@ const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/
 const decisionFilesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/decision-files(?:\/([^/]*))?$/u;
 const noticesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/notices$/u;
 const callsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/calls(\/callers-in-force)?$/u;
+const calledDefinitionRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/calls\/([^/]*)\/([^/]*)\/([0-9a-f]{64})$/u;
 const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\/([^/]*)$/u;
 
 const DefinitionRouteKind = {
@@ -89,6 +91,7 @@ const DefinitionRouteKind = {
   Notices: "notices",
   Calls: "calls",
   CallersInForce: "callersInForce",
+  CalledDefinition: "calledDefinition",
   Start: "start",
 } as const;
 
@@ -117,6 +120,14 @@ type DefinitionRoute =
       kind: typeof DefinitionRouteKind.Notices | typeof DefinitionRouteKind.Calls | typeof DefinitionRouteKind.CallersInForce;
       rawProcessId: string;
       rawVersion: string;
+    }>
+  | Readonly<{
+      kind: typeof DefinitionRouteKind.CalledDefinition;
+      rawProcessId: string;
+      rawVersion: string;
+      rawCalledId: string;
+      rawCalledVersion: string;
+      sourceSha256: string;
     }>
   | Readonly<{
       kind: typeof DefinitionRouteKind.DecisionFile;
@@ -306,6 +317,11 @@ export class DefinitionHttpRoutes {
           return methodNotAllowed("GET");
         }
         return await this.#getCallersInForce(route.rawProcessId, route.rawVersion, url);
+      case DefinitionRouteKind.CalledDefinition:
+        if (request.method !== "GET") {
+          return methodNotAllowed("GET");
+        }
+        return await this.#getCalledDefinition(route, request, url);
       case DefinitionRouteKind.Start:
         if (request.method !== "PUT") {
           return methodNotAllowed("PUT");
@@ -443,13 +459,21 @@ export class DefinitionHttpRoutes {
     const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
     const told = await this.#deploymentService.getNotices(reference);
     if (told === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
-    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null } satisfies DefinitionNoticesResponse);
+    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) } satisfies DefinitionNoticesResponse);
   }
 
   async #getCalls(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {
     requireNoQuery(request, url);
     const calls = await this.#deploymentService.getCalls({ processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) });
     return calls === null ? errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.") : jsonResponse(200, calls);
+  }
+
+  async #getCalledDefinition(route: Extract<DefinitionRoute, Readonly<{ kind: typeof DefinitionRouteKind.CalledDefinition }>>, request: Request, url: URL): Promise<Response> {
+    requireNoQuery(request, url);
+    const called = { processId: decodeProcessId(route.rawCalledId), version: parsePositiveVersion(route.rawCalledVersion), sourceSha256: route.sourceSha256 };
+    const definition = await this.#deploymentService.getCalledDefinition({ processId: decodeProcessId(route.rawProcessId), version: parsePositiveVersion(route.rawVersion) }, called);
+    if (definition === undefined) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
+    return jsonResponse(200, { called, definition: definition === null ? null : toPublicDefinition(definition) } satisfies CalledDefinitionResponse);
   }
 
   async #getCallersInForce(rawProcessId: string, rawVersion: string, url: URL): Promise<Response> {
@@ -506,6 +530,7 @@ export class DefinitionHttpRoutes {
       case DefinitionVersionStartStatus.Started:
         return jsonResponse(result.created ? 201 : 200, toPublicStartResult(result));
       case DefinitionVersionStartStatus.Rejected:
+      case DefinitionVersionStartStatus.Refused:
         return jsonResponse(422, toPublicStartResult(result));
       case DefinitionVersionStartStatus.NotFound:
         return errorResponse(
@@ -591,6 +616,11 @@ function matchRoute(pathname: string): DefinitionRoute | null {
   if (callsMatch !== null) {
     return { kind: callsMatch[3] === undefined ? DefinitionRouteKind.Calls : DefinitionRouteKind.CallersInForce, rawProcessId: callsMatch[1] ?? "", rawVersion: callsMatch[2] ?? "" };
   }
+  const calledMatch = calledDefinitionRoute.exec(pathname);
+  if (calledMatch !== null) {
+    const [, rawProcessId = "", rawVersion = "", rawCalledId = "", rawCalledVersion = "", sourceSha256 = ""] = calledMatch;
+    return { kind: DefinitionRouteKind.CalledDefinition, rawProcessId, rawVersion, rawCalledId, rawCalledVersion, sourceSha256 };
+  }
   const versionsMatch = versionsRoute.exec(pathname);
   if (versionsMatch !== null) {
     return {
@@ -664,6 +694,8 @@ function toPublicStartResult(
         definition: toPublicDefinition(result.definition),
         failure: { ...result.failure },
       };
+    case DefinitionVersionStartStatus.Refused:
+      return { status: ProcessInstanceStartStatus.Refused, definition: toPublicDefinition(result.definition), refusal: result.refusal };
     default:
       return assertNever(result);
   }

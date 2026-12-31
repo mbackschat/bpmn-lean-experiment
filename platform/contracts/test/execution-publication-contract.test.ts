@@ -527,6 +527,8 @@ test("refuses malformed variables, scopes and open waits", () => {
     [{ ...wait, id: { ...wait.id, role: "element" } }, /role must be one of \["multiInstanceBody","job","errorExit"\]/u],
     [{ ...wait, id: wait.id.elementId }, /must be an object/u],
     [{ ...wait, definition: "Called" }, /must be an object/u],
+    [{ ...wait, definition: { version: 3 } }, /missing required field key/u],
+    [{ ...wait, definition: { key: "" } }, /key must not be empty/u],
     [{ ...wait, input: "" }, /must not be empty/u],
     [{ ...wait, input: 7 }, /must be a string/u],
     [{ ...wait, detail: {} }, /missing required field kind/u],

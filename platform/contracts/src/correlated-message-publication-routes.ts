@@ -14,7 +14,7 @@ export const CorrelatedMessageApiErrorCodes = [
 const correlatedMessagesRoute =
   /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/correlated-messages$/u;
 const correlatedMessagePublicationRoute =
-  /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/correlated-messages\/([^/]*)\/publications\/([^/]*)$/u;
+  /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/correlated-messages\/publications\/([^/]*)$/u;
 const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 
 export type DefinitionCorrelatedMessagesPathMatch = Readonly<{
@@ -25,7 +25,6 @@ export type DefinitionCorrelatedMessagesPathMatch = Readonly<{
 export type DefinitionCorrelatedMessagePublicationPathMatch = Readonly<{
   processId: string;
   version: number;
-  catchEventId: string;
   commandId: string;
 }>;
 
@@ -37,18 +36,14 @@ export function definitionCorrelatedMessagesPath(
   return `${definitionVersionPath(processId, version)}/correlated-messages`;
 }
 
-/** Public command endpoint for one definition-scoped correlated Message capability. */
+/** Public command endpoint for the correlated Messages of one exact definition version. */
 export function definitionCorrelatedMessagePublicationPath(
   processId: string,
   version: number,
-  catchEventId: string,
   commandId: string,
 ): string {
-  requireWellFormedNonempty(catchEventId, "catchEventId");
   requireWellFormedNonempty(commandId, "commandId");
-  return `${definitionCorrelatedMessagesPath(processId, version)}/${
-    encodeURIComponent(catchEventId)
-  }/publications/${encodeURIComponent(commandId)}`;
+  return `${definitionCorrelatedMessagesPath(processId, version)}/publications/${encodeURIComponent(commandId)}`;
 }
 
 /** Matches only the exact definition-scoped capability route. */
@@ -64,7 +59,7 @@ export function matchDefinitionCorrelatedMessagesPath(
       };
 }
 
-/** Matches only the exact route-selected correlated Message publication command. */
+/** Matches only the exact correlated Message publication command. */
 export function matchDefinitionCorrelatedMessagePublicationPath(
   pathname: string,
 ): DefinitionCorrelatedMessagePublicationPathMatch | null {
@@ -74,8 +69,7 @@ export function matchDefinitionCorrelatedMessagePublicationPath(
     : {
         processId: decodeSegment(match[1] ?? "", "processId"),
         version: decodeVersionSegment(match[2] ?? ""),
-        catchEventId: decodeSegment(match[3] ?? "", "catchEventId"),
-        commandId: withinIdentifierLimit(decodeSegment(match[4] ?? "", "commandId"), "commandId"),
+        commandId: withinIdentifierLimit(decodeSegment(match[3] ?? "", "commandId"), "commandId"),
       };
 }
 

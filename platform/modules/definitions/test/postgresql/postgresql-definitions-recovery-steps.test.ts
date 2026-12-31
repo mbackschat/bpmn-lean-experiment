@@ -555,7 +555,7 @@ if (baseUrl === undefined) {
             return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [{ processId: first.processId, version: 1 }], calls: [] } };
           }
           if (secondAnswer === "unavailable") throw new Error("engine transport unavailable");
-          if (secondAnswer === "unfit") return { status: DefinitionRegistrationStatus.CalledUnfit, failure: { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." } };
+          if (secondAnswer === "unfit") return { status: DefinitionRegistrationStatus.CalledUnfit, failure: { code: "host.call.options", evidence: "Deploy `Check` again." } };
           return secondAnswer === "undecided"
             ? { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } }
             : { status: DefinitionRegistrationStatus.Refused, failure: { code: "definition-host-unsupported", evidence: "refused" } };
@@ -586,7 +586,7 @@ if (baseUrl === undefined) {
       assert.equal(kept.cause?.error instanceof DiagnosedFailure ? kept.cause.error.diagnosis : null, isNews ? FailureDiagnosis.EngineCallsUnfit : null);
       await runtime.transaction(kept.apply);
       assert.deepEqual((await definitions.pendingProcesses()).map(({ version, refusal }) => [version, refusal]),
-        [[2, { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." }]]);
+        [[2, { code: "host.call.options", evidence: "Deploy `Check` again." }]]);
     }
 
     secondAnswer = "refused";

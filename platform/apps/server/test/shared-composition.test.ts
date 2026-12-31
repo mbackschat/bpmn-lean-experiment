@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   createPlatformServer,
   createSharedPlatformServer,
@@ -203,7 +204,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 51,
+          schema_epoch: platformSchemaEpoch,
         } as unknown as Row],
         rowCount: 1,
       };

@@ -182,7 +182,7 @@ test("a refused completion is told by a reason of the platform's own, and a code
   const stimulus = { kind: "completeUserTaskInstance", commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, submittedValues: [] } as const;
   for (const [code, reason] of [
     ["host.capacity.stimulus", "valueTooLarge"], ["host.capacity.state", "tooMuchData"], ["host.capacity.publicationBatch", "tooManySteps"], ["closure-bound", "tooManySteps"],
-    ["host.capacity.continuation", "tooMuchData"], ["host.capacity.effectRequest", "tooMuchData"], ["host.capacity.handOff", "tooMuchData"], ["host.capacity.pendingTimers", "tooManyTimers"],
+    ["host.capacity.continuation", "tooMuchData"], ["host.capacity.effectRequest", "tooMuchData"], ["host.capacity.scriptRequest", "tooMuchForScript"], ["host.capacity.handOff", "tooMuchData"], ["host.capacity.pendingTimers", "tooManyTimers"],
     ["host.capacity.handlerKey", null], ["exclusive-gateway-no-outgoing-flow", null],
   ] as const) {
     const refusing = { ...host, processes: { command: async () => ({ outcome: "unsupported", code, revision: null }) } } as unknown as MemoryEngineHost;
@@ -324,8 +324,8 @@ test("a correlated Message is described from the definition and delivered to the
   const { bytes, definition } = await storedCorrelated(host);
   const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
   const described = await gateway.describe({ bytes, resources: [], definition });
-  const message = { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
-    correlationKeyId: "CorrelationKey_SettlementReference" };
+  const message = { catches: [{ elementId: "MessageCatch_CorrelatedSettlement" }], channel: settlementChannel,
+    correlationKeyId: "CorrelationKey_SettlementReference" } as const;
   assert.deepEqual(described, { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
 
   const started = await new BpmnEngineGateway({ ...limits, host, profileRelations }).startDefinitionVersion({
@@ -372,7 +372,7 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
   assert.equal(described.status === DefinitionCorrelatedMessageCapabilityStatus.Unavailable && described.code, "host.messages");
   const published = await gateway.publish({
     bytes, resources: [], definition, commandId: "message-1", payload: { kind: "string", value: "ref-1" },
-    message: { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
+    message: { catches: [{ elementId: "MessageCatch_CorrelatedSettlement" }], channel: settlementChannel,
       correlationKeyId: "CorrelationKey_SettlementReference" },
   });
   assert.equal(published.status === DefinitionCorrelatedMessagePublicationStatus.Unavailable && published.code, "host.messages");

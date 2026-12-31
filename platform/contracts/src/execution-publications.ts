@@ -128,7 +128,8 @@ export type StateVariableBinding = Readonly<{
  */
 export type StateOpenWait = Readonly<{
   id: StateOccurrenceId;
-  definition: PublicJsonObject | null;
+  /** The process of a called instance (`canonical-result.schema.json#/$defs/definitionRef`), `null` in the instance itself. */
+  definition: ({ key: string } & PublicJsonObject) | null;
   input: string | null;
   detail: { kind: string } & PublicJsonObject;
 }>;

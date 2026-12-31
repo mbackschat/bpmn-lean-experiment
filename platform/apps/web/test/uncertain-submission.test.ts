@@ -65,6 +65,12 @@ test("a start keeps its identity until its instance is known, and the next one g
   assert.deepEqual(sent, ["start-1", "start-1", "start-1", "start-2"]);
 });
 
+test("a start that the engine refused has used its identity up, so the same values start anew under another", async () => {
+  const { sent, start } = page({ status: "refused", definition, refusal: null }, rejected, started);
+  assert.deepEqual([await start("a"), await start("a"), await start("a")], ["refused", "rejected", "started"]);
+  assert.deepEqual(sent, ["start-1", "start-2", "start-2"]);
+});
+
 test("a start the engine keeps failing at is never to be started anew, and starting it again here repeats it", async () => {
   const failing = new DefinitionStartAttempts(() => "start-1").start(answering(503, "startFailing"), definition, valued("a")).then(() => null, messageOf);
   assert.equal(await failing, `The server's message. ${keepFailingStart("start-1")}`);

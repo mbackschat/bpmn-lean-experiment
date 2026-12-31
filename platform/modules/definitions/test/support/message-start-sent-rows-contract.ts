@@ -134,7 +134,7 @@ type Fixture = Readonly<{
   host: ScriptedHost;
   /** A platform process over the store; its reads and identities may differ from the first one's. */
   reader: (changed?: Partial<MessageStartRowReader>) => MessageStartRowReader;
-  put: (reader?: MessageStartRowReader, version?: number) => Promise<unknown>;
+  put: (reader?: MessageStartRowReader, version?: number) => ReturnType<MessageStartPublicationService["put"]>;
   get: (reader?: MessageStartRowReader) => Promise<Awaited<ReturnType<MessageStartPublicationService["get"]>>>;
   recover: (reader?: MessageStartRowReader) => Promise<void>;
   state: () => Promise<MessageStartPublicationState | undefined>;
@@ -230,7 +230,8 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   scenario("a failed row says what the engine tells of its address, and conflicts only then", async (fixture) => {
     await fixture.leaveIn(IntegrityFailure);
     fixture.host.description = "missing";
-    await assert.rejects(fixture.put(), MessageStartPublicationIntegrityError);
+    const { publication } = await fixture.put();
+    assert.ok(publication.status === "refused" && publication.refusal === null, "nothing was started, and nobody can tell why any more");
     assert.equal(await fixture.state(), IntegrityFailure);
     fixture.host.description = "divergent";
     await assert.rejects(fixture.put(), MessageStartPublicationConflictError);

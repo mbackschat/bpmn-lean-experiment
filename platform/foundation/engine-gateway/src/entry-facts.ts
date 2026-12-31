@@ -7,12 +7,13 @@
  * The tables name every member of the engine's published details (`canonical-result.schema.json`); a test holds them to the
  * schema, so a new member needs an entry here before it can reach a list.
  */
-import type { EngineIncidentDetail, EngineOccurrenceId, EngineUserTaskDetail } from "@bpmn-lean/engine-api";
+import type { EngineIncidentDetail, EngineIncidentWait, EngineOccurrenceId, EngineUserTaskDetail, EngineUserTaskWait } from "@bpmn-lean/engine-api";
 import {
   isWorkCandidateGroup,
   isWorkMetadataIdentity,
   UnsupportedIncidentReason,
   UnsupportedTaskReason,
+  type PublicCalledProcess,
   type UnsupportedEntry,
 } from "@bpmn-lean/platform-contracts";
 
@@ -81,21 +82,20 @@ export function unsupportedTaskReason(detail: EngineUserTaskDetail): Unsupported
   return unsupportedBy(userTaskFacts, detail);
 }
 
-/** Why Product 2 cannot present the incident of `id` in the instance `hostingProcessInstanceId`, `null` when it can. */
-export function unsupportedIncidentReason(
-  id: EngineOccurrenceId,
-  detail: EngineIncidentDetail,
-  hostingProcessInstanceId: string,
-): UnsupportedIncidentReason | null {
-  const reason = unsupportedBy(incidentFacts, detail);
-  if (reason !== null) return reason;
+/** Why Product 2 cannot present the incident of `id`, `null` when it can. */
+export function unsupportedIncidentReason(id: EngineOccurrenceId, detail: EngineIncidentDetail): UnsupportedIncidentReason | null {
   // The public identity names no counter, so a Multi-Instance body's effect would take its first instance's identity.
-  if (id.role !== undefined) return UnsupportedIncidentReason.OccurrenceRole;
-  return id.processInstanceId === hostingProcessInstanceId ? null : UnsupportedIncidentReason.CalledProcess;
+  return unsupportedBy(incidentFacts, detail) ?? (id.role === undefined ? null : UnsupportedIncidentReason.OccurrenceRole);
 }
 
-export function unsupportedEntry<Reason extends string>(id: EngineOccurrenceId, reason: Reason): UnsupportedEntry<Reason> {
-  return { processInstanceId: id.processInstanceId, elementId: id.elementId, reason };
+export function unsupportedEntry<Reason extends string>(wait: EngineIncidentWait | EngineUserTaskWait, reason: Reason): UnsupportedEntry<Reason> {
+  return { processInstanceId: wait.id.processInstanceId, elementId: wait.id.elementId, reason, ...calledProcessOf(wait) };
+}
+
+/** The called process that another file brought. One of the caller's own file has neither a version nor a file of its own. */
+export function calledProcessOf({ definition }: Pick<EngineIncidentWait | EngineUserTaskWait, "definition">): Readonly<{ calledProcess?: PublicCalledProcess }> {
+  if (definition === null || definition.version === null || definition.sourceSha256 === null) return {};
+  return { calledProcess: { processId: definition.key, version: definition.version, sourceSha256: definition.sourceSha256 } };
 }
 
 /** The reason of the first fact, in the table's order, that cannot be presented. */

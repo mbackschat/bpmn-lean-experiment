@@ -14,6 +14,7 @@ import { startBesideTimerText } from "./timer-start-texts.ts";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
+import { refusedStartMessage } from "./start-refusal.ts";
 import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
@@ -191,6 +192,15 @@ export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartR
           <span>{result.definition.processId}, version {result.definition.version}</span>
           <code>{result.failure.code}</code>
           <p>{result.failure.evidence}</p>
+        </div>
+      );
+    case ProcessInstanceStartStatus.Refused:
+      return (
+        <div className={`${styles.result} ${styles.rejected}`} aria-live="polite">
+          <strong>Process instance not started</strong>
+          <span>{result.definition.processId}, version {result.definition.version}</span>
+          {result.refusal?.code == null ? null : <code>{result.refusal.code}</code>}
+          <p>{refusedStartMessage(result.refusal, "values")}</p>
         </div>
       );
     default:

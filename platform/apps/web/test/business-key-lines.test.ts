@@ -19,6 +19,13 @@ test("a task directly in the started instance has one line, and equal keys are s
   assert.deepEqual(businessKeyLines({ thisProcess: { ...credit, businessKey: "4711" }, originalProcess: order }), ["This process · Check credit · 4711"]);
 });
 
+test("a key of a process in between stands between the two, even where the other two are equal", () => {
+  const payment = { processId: "Payment", businessKey: "PAY-22" };
+  assert.deepEqual(businessKeyLines({ thisProcess: credit, between: [payment], originalProcess: order }),
+    ["This process · Check credit · K-88", "Process in between · Payment · PAY-22", "Original process · Order · 4711"]);
+  assert.deepEqual(businessKeyLines({ between: [payment] }), ["Process in between · Payment · PAY-22"]);
+});
+
 test("a task whose instances have no known key shows nothing of it", () => {
   assert.deepEqual(businessKeyLines(undefined), []);
 });

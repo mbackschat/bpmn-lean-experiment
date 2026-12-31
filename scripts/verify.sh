@@ -162,7 +162,8 @@ verify_temporal_capacity() {
 
 # What Temporal repeats for good, a Run that fails its Workflow Task, and how the host tells it: these wait for Temporal's own
 # repeats. Split from the host's other suites: together they held the job at 645 s of its 15 minutes, 182 s of them these
-# (Verify run 52341077402).
+# (Verify run 52341077402). A release that refuses the program of a running instance belongs here too: until a Worker that takes
+# it gets the Task, the attempt before must run out.
 verify_temporal_failing() {
   ./scripts/pnpm.sh run test:temporal-failing:hosted:built
 }

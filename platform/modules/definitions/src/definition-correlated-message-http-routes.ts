@@ -87,9 +87,8 @@ export class DefinitionCorrelatedMessageHttpRoutes {
           processId: publicationMatch.processId,
           version: publicationMatch.version,
         },
-        catchEventId: publicationMatch.catchEventId,
         commandId: publicationMatch.commandId,
-        payload: { ...input.payload },
+        ...input,
       });
       switch (result.status) {
         case DefinitionCorrelatedMessagePublishStatus.Resolved:

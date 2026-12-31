@@ -226,6 +226,25 @@ test("reads what a version calls and who calls it only as that version's", async
   await assert.rejects(client.getCallers(definition, "v1.a"), DefinitionProtocolError);
 });
 
+test("reads the version whose file brought a called process only as the answer to that question", async () => {
+  const { definition } = deployedResult(encoder.encode("<definitions/>"));
+  const called = { processId: "Inner step/1", version: 7, sourceSha256: definition.source.sha256 };
+  let sent: unknown = { called, definition };
+  const requested: string[] = [];
+  const client = new DefinitionApiClient("https://platform.test/", async (url) => { requested.push(String(url)); return jsonResponse(200, sent); });
+  assert.deepEqual(await client.getCalledDefinition({ processId: "Order", version: 3 }, called), definition);
+  assert.equal(requested[0], `https://platform.test/api/v1/definitions/Order/versions/3/calls/Inner%20step%2F1/7/${called.sourceSha256}`);
+  sent = { called, definition: null };
+  assert.equal(await client.getCalledDefinition({ processId: "Order", version: 3 }, called), null);
+  for (const wrong of [
+    { called: { ...called, version: 8 }, definition }, { called: { ...called, processId: "Other" }, definition: null },
+    { called, definition: { ...definition, source: { ...definition.source, sha256: "e".repeat(64) } } }, { called }, { called, definition, file: 1 },
+  ]) {
+    sent = wrong;
+    await assert.rejects(client.getCalledDefinition({ processId: "Order", version: 3 }, called), DefinitionProtocolError);
+  }
+});
+
 for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"], ["paired CRLF", "literal\r\nID"]] as const) {
   test(`serialized deployment preserves an overlay ID containing ${name}`, async () => {
     const bytes = encoder.encode("<definitions>literal\r\nID</definitions>");

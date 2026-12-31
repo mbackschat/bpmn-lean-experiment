@@ -26,6 +26,7 @@ import { chainCapacity } from "./capacity.js";
 import { isCount, isRecord } from "./population-attempt.js";
 import type { HandlerRequest } from "./handler-contract.js";
 import { Scheduling, type HeldStep } from "./host-contract.js";
+import { scriptRequest } from "./script-variables.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest extends HandlerRequest {
@@ -43,12 +44,15 @@ export function attemptRecord(found: unknown): AttemptRecord | null {
   return isRecord(found) && isCount(found["handlerErrors"]) ? found as Readonly<Record<string, unknown>> & AttemptRecord : null;
 }
 
+/** A variable as a Script is handed it. `unnamed` stands for the value of one that its source does not name (`script-variables.ts`). */
+export type ScriptVariable = Binding | { readonly name: string; readonly unnamed: true };
+
 /** One Script evaluation: the Script Task's source over the effect's arguments, read-only. */
 export interface ScriptRequest {
   readonly key: string;
   readonly occurrence: OccurrenceId;
   readonly script: ScriptSource;
-  readonly context: readonly Binding[];
+  readonly context: readonly ScriptVariable[];
 }
 
 export interface TimerArm {
@@ -134,7 +138,7 @@ export type EffectRun =
 export function effectRun(wait: WaitView, { key, effect }: Extract<HostWork, { readonly kind: WorkKind.Effect }>,
   scriptOf: (wait: WaitView) => ScriptSource | null): EffectRun {
   const script = scriptOf(wait);
-  if (script !== null) return { activity: "evaluateScript", request: { key, occurrence: wait.id, script, context: effect.arguments } };
+  if (script !== null) return { activity: "evaluateScript", request: scriptRequest({ key, occurrence: wait.id, script }, effect.arguments) };
   const { protocol, operation, failures } = effect;
   return { activity: "executeEffect", request: { key, occurrence: wait.id, protocol, operation, arguments: effect.arguments, failures } };
 }

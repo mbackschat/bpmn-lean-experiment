@@ -15,6 +15,7 @@ import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import type { JsonValue } from "../src/port.ts";
 import { completeTask, instanceId } from "./fixtures/capacity-journey.ts";
+import { until } from "./fixtures/live-instance.ts";
 import { flows, model, user } from "./fixtures/service-tasks.ts";
 
 const { stoppingScriptMs } = await import(new URL("../dist/script-activity.js", import.meta.url).href) as typeof import("../src/script-activity.ts");
@@ -96,5 +97,33 @@ test("a Script that takes long holds up no other instance, and a Worker told to 
     await run.stop();
     const tookMs = performance.now() - begun;
     assert.ok(tookMs < stoppingScriptMs + 15_000, `stopping took ${String(Math.round(tookMs))} ms`);
+  }
+});
+
+test("beside more text than one request takes, a Script that writes out what it reads runs, and one that does not is held and told so", bounded, async () => {
+  const run = await serving(1_000);
+  const script = (id: string, source: string): string => `<bpmn:scriptTask id="${id}" scriptFormat="javascript" camunda:resultVariable="result"><bpmn:script><![CDATA[${source}]]></bpmn:script></bpmn:scriptTask>`;
+  const texts = (from: number, to: number): JsonValue[] => Array.from({ length: to - from }, (_, index) =>
+    ({ name: `t${String(from + index)}`, value: { kind: "string", value: "x".repeat(8_000) } }));
+  const reached = async (source: string): Promise<string> => {
+    const id = `script-variables-${randomUUID()}`;
+    const program = await model(user("U"), script("S", source), script("Checks", "if (result !== 12) throw new Error('another result'); result"), user("V"),
+      flows(["Start", "U"], ["U", "S"], ["S", "Checks"], ["Checks", "V"], ["V", "End"]));
+    const variables = [{ name: "price", value: { kind: "integer", value: 6 } }, ...texts(1, 6)];
+    assert.equal((await run.client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
+      start: { kind: "start", commandId: "start", instanceId, variables } })).outcome, "committed");
+    assert.equal((await run.client.command(id, completeTask("complete-U", "U", 1, texts(6, 10)))).outcome, "committed", source);
+    return id;
+  };
+  try {
+    const named = await reached("price * 2");
+    await until("the User Task after both Scripts", () => run.opens(named), (open) => open.includes("V"));
+    const unnamed = await reached("Object.prototype.__defineGetter__('g', Object.prototype.valueOf); g['t' + '1'].length");
+    const { holds } = await until("the step held", () => run.client.hostView(unnamed), (view) => view.holds.length > 0);
+    assert.deepEqual(holds.map(({ reason, received, occurrence, script: isScript }) => [reason, received, occurrence.elementId, isScript]),
+      [["scriptVarUnnamed", "none", "S", true]]);
+    assert.equal(run.worker.getState(), "RUNNING");
+  } finally {
+    await run.stop();
   }
 });

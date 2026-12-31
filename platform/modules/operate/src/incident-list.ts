@@ -1,4 +1,4 @@
-import { comparePublicIncidents, findTextMatcher, publicHeldSteps, publicUnreadInstances, publicUnsupportedEntries, publicUntakenSteps } from "@bpmn-lean/platform-contracts";
+import { comparePublicIncidents, publicHeldSteps, publicUnreadInstances, publicUnsupportedEntries, publicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import type {
   HeldStep,
   LaterActionMark,
@@ -30,16 +30,26 @@ export type IncidentListParts = Readonly<{
   /** How many instances the list of open tasks has no registration of any more. */
   lostTaskRecords?: number;
   aged: PublicAgedReadings | null;
+  /** What a search could not look at everywhere. */
+  unsearched?: Pick<PublicIncidentSnapshot, "lostStepNames" | "unsearchedBusinessKeys" | "unsearchedStepNames">;
 }>;
+
+type ListedStep = PublicIncident["incident"]["id"]["effectId"] | UnsupportedIncident | HeldStep["id"]["occurrence"];
+
+/** Tells which steps of `read` match, by the very objects in it, whether each key that was needed could be read, and whether a name that was needed is missing for now or lost. */
+export type IncidentSearch = (read: readonly ReadInstance[]) => Promise<Readonly<{
+  isMatch(step: ListedStep): boolean;
+  hasAllKeys: boolean;
+  isMissingNames: boolean;
+  hasLostNames: boolean;
+}>>;
 
 /**
  * The public list, of both storage modes. It shows `shownEntries` incidents and as many held steps, those of the instances
  * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
- * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines. With `find` it has
- * only the incidents and held steps that match, among all there are, and everything else as without it.
+ * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
  */
-export function currentIncidentList({ read: all, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged }: IncidentListParts, shownEntries: number, find?: string): PublicIncidentSnapshot {
-  const read = find === undefined ? all : matching(all, find);
+export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged, unsearched }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
   const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents).map((incident) => ({ ...incident, ...markOf(instance) })));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
@@ -58,22 +68,24 @@ export function currentIncidentList({ read: all, unread, unnamedSinceEpochMs, lo
     ...(lostRecords === 0 ? {} : { lostRecords }),
     ...(lostTaskRecords === 0 ? {} : { lostTaskRecords }),
     ...(aged === null ? {} : { aged }),
+    ...unsearched,
   };
 }
 
-function matching(read: readonly ReadInstance[], find: string): readonly ReadInstance[] {
-  const matches = findTextMatcher(find);
-  return read.map((instance) => {
-    const { processInstanceId, definition } = instance.hostingInstance;
-    const isMatch = (step: Readonly<{ processInstanceId: string; elementId: string }>) =>
-      matches([definition.processId, processInstanceId, step.processInstanceId, step.elementId]);
-    return {
+/** The parts with only the incidents and held steps that match, among all there are, and everything else as it was. */
+export async function searchedParts(parts: IncidentListParts, search: IncidentSearch | undefined): Promise<IncidentListParts> {
+  if (search === undefined) return parts;
+  const { isMatch, hasAllKeys, isMissingNames, hasLostNames } = await search(parts.read);
+  return {
+    ...parts,
+    read: parts.read.map((instance) => ({
       ...instance,
       incidents: instance.incidents.filter(({ incident }) => isMatch(incident.id.effectId)),
       unsupportedIncidents: instance.unsupportedIncidents.filter(isMatch),
       heldSteps: instance.heldSteps.filter(({ id }) => isMatch(id.occurrence)),
-    };
-  });
+    })),
+    unsearched: { ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }), ...(isMissingNames ? { unsearchedStepNames: true } : {}), ...(hasLostNames ? { lostStepNames: true } : {}) },
+  };
 }
 
 function markOf({ mayBeOver }: ReadInstance): LaterActionMark {

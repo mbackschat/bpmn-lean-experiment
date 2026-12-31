@@ -1,4 +1,5 @@
 import {
+  decodeCalledProcess,
   decodeHeldSteps,
   decodePublicHeldStepId,
   decodeScriptFailure,
@@ -164,7 +165,7 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
     }
     return { ...bound, interaction };
   }
-  const incident = snapshotBoundIncident(incidentValue, publication.instance.processInstanceId);
+  const incident = snapshotBoundIncident(incidentValue);
   requireInteractionMatches(interaction, incident.id, publication.instance.processInstanceId);
   return { ...bound, incident, interaction };
 }
@@ -260,14 +261,11 @@ export function snapshotAuditEvent(value: IncidentAuditEvent): IncidentAuditEven
   const actionKind = requireActionKind(value.actionKind);
   const outcome = requireAuditOutcome(value.outcome);
   if (actionKind === "cancelInstance") return { ...recorded, actionId, actionKind, outcome };
-  // A held step may stand in an instance the hosting one called, so its occurrence names that instance.
+  // The step may stand in an instance the hosting one called, so its occurrence names that instance.
   if (actionKind === "releaseHeldStep") {
     return { ...recorded, heldStepId: decodePublicHeldStepId(named.heldStepId), actionId, actionKind, outcome };
   }
   const incidentId = snapshotIncidentId(named.incidentId);
-  if (recorded.hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
-    throw new TypeError("incident audit Process identities disagree");
-  }
   return { ...recorded, incidentId, actionId, actionKind, outcome };
 }
 
@@ -402,7 +400,7 @@ function snapshotPublishedOperations(
   if (!isRecord(value) || !hasOnlyKeys(value, ["incident", "interactions"]) || !Array.isArray(value.interactions)) {
     throw new TypeError("published incident operations are malformed");
   }
-  const incident = snapshotEffectIncident(value.incident, hostingProcessInstanceId);
+  const incident = snapshotEffectIncident(value.incident);
   if (value.interactions.length !== 1 && value.interactions.length !== 2) {
     throw new TypeError("published incident action set is unsupported");
   }
@@ -417,31 +415,32 @@ function snapshotPublishedOperations(
   return { incident, interactions: [retry, cancel] };
 }
 
-/** What an action on `incident` keeps of it: neither how many inputs there were nor that the step is a Script. */
-export function boundIncident({ effect: { id, descriptor }, script: _script, ...incident }: EffectIncident): BoundIncident {
+/** What an action on `incident` keeps of it: neither how many inputs there were nor that the step is a Script nor its process. */
+export function boundIncident({ effect: { id, descriptor }, calledProcess: _calledProcess, script: _script, ...incident }: EffectIncident): BoundIncident {
   return { ...incident, effect: { id, descriptor, arguments: [] } };
 }
 
-function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string): EffectIncident {
+function snapshotEffectIncident(value: unknown): EffectIncident {
   if (!isRecord(value)) throw new TypeError("effect incident is malformed or unsupported");
   const isScript = Object.hasOwn(value, "script");
-  const { script, ...parts } = value;
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  const { calledProcess, script, ...parts } = value;
   if (isScript ? script !== true : Object.hasOwn(value, "scriptFailure")) throw new TypeError("effect incident does not say whether its step is a Script");
-  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(parts, hostingProcessInstanceId, "withheldInputs");
+  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(parts, "withheldInputs");
   if (typeof inputs !== "number" || !Number.isSafeInteger(inputs) || inputs < 0) {
     throw new TypeError("effect incident does not count its withheld inputs");
   }
-  return { ...incident, effect: { ...effect, withheldInputs: inputs }, ...(isScript ? { script: true } : {}), ...scriptFailure };
+  return { ...incident, effect: { ...effect, withheldInputs: inputs }, ...(isCalled ? { calledProcess: decodeCalledProcess(calledProcess, "effect incident.calledProcess") } : {}), ...(isScript ? { script: true } : {}), ...scriptFailure };
 }
 
-function snapshotBoundIncident(value: unknown, hostingProcessInstanceId: string): BoundIncident {
-  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(value, hostingProcessInstanceId, "arguments");
+function snapshotBoundIncident(value: unknown): BoundIncident {
+  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(value, "arguments");
   if (!Array.isArray(inputs) || inputs.length !== 0) throw new TypeError("incident of an action holds input values");
   return { ...incident, effect: { ...effect, arguments: [] }, ...scriptFailure };
 }
 
 /** The parts of an incident in the order of its canonical text; `inputs` is the unread member that tells of the inputs. */
-function snapshotIncidentParts(value: unknown, hostingProcessInstanceId: string, inputsKey: "arguments" | "withheldInputs") {
+function snapshotIncidentParts(value: unknown, inputsKey: "arguments" | "withheldInputs") {
   const failed = isRecord(value) && Object.hasOwn(value, "scriptFailure");
   if (!isRecord(value) || !hasOnlyKeys(value, ["kind", "id", "effect", ...(failed ? ["scriptFailure"] : [])]) ||
       value.kind !== "effectExecutionFailed" || !isRecord(value.effect) ||
@@ -452,7 +451,7 @@ function snapshotIncidentParts(value: unknown, hostingProcessInstanceId: string,
   }
   const id = snapshotIncidentId(value.id);
   const effectId = snapshotOccurrenceId(value.effect.id);
-  if (!sameJson(id.effectId, effectId) || effectId.processInstanceId !== hostingProcessInstanceId) {
+  if (!sameJson(id.effectId, effectId)) {
     throw new TypeError("effect incident identities disagree");
   }
   return {
@@ -497,7 +496,6 @@ function requireInteractionMatches(
   hostingProcessInstanceId: string,
 ): void {
   if (!sameJson(interaction.incidentId, incidentId) ||
-      incidentId.effectId.processInstanceId !== hostingProcessInstanceId ||
       (interaction.kind === "cancelIncidentProcess" && interaction.processInstanceId !== hostingProcessInstanceId)) {
     throw new TypeError("incident interaction identities disagree");
   }

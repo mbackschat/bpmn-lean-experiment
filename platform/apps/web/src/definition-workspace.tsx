@@ -350,9 +350,23 @@ export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
   );
 }
 
-export function NoticesOfVersion({ answer: { notices } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
-  if (notices !== null) return <DeploymentNotices notices={notices} />;
+export function NoticesOfVersion({ answer: { notices, isRegisteredOtherwise } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
+  if (notices !== null) {
+    return <>{isRegisteredOtherwise === undefined ? null : <EarlierReading hasNotices={notices.length > 0} />}<DeploymentNotices notices={notices} /></>;
+  }
   return <div className={styles.notices}><p>The engine cannot read this version&apos;s files as it is set up now, so nobody can tell what of the model it ignores. Asking again does not change that. To read why, deploy the files again.</p></div>;
+}
+
+/** Of a version whose start by hand is refused as `host.deployment.programChanged`, before anybody tries it. */
+function EarlierReading({ hasNotices }: Readonly<{ hasNotices: boolean }>) {
+  return (
+    <div className={styles.notices}>
+      <p>
+        The engine keeps this version as it read the file earlier, and it reads the file differently now. Instances that run already, and those that a timer or another process starts, still follow the earlier reading
+        {hasNotices ? ", so what the notices say may not hold for them" : ""}. You cannot start this version here any more: deploy the file again and start the new version.
+      </p>
+    </div>
+  );
 }
 
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
@@ -422,6 +436,10 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code> names the list <code>{detail}</code>, which the repeated step does not fill. If <code>{element}</code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it.</>;
     case "reader.retryCycleIgnored":
       return <>Manual Task <code>{element}</code>: its retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. A job of this step that fails is run three times in all, without the pauses of the cycle, and is then shown as an incident. For a cycle that counts, draw the step as a task without a type instead: it does the same, and its cycle is read if it is asynchronous.</>;
+    case "reader.retryCycleNotAsynchronous":
+      return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine, because the step, or the loop where the cycle stands, is not asynchronous. Work of this step that fails is run three times in all, without the pauses of the cycle, and is then shown as an incident. For the cycle to count, write <code>camunda:asyncBefore="true"</code> at the step or the loop, where the cycle stands.</>;
+    case "reader.retryCycleNotInside":
+      return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. It does not count for the steps inside or in the called Process. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore="true"</code>.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }

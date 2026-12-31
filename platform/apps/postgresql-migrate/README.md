@@ -4,6 +4,35 @@
 
 API and recovery-worker processes never import or run migrations. The migration credential is not accepted as a runtime fallback, and failure output never includes it.
 
+## What an update replaces
+
+**Until the first release, an update replaces everything that is stored.** The new version begins with a new engine, in an empty Temporal Namespace or on a Task Queue that no engine used before, and with an empty database of Product 2, in local mode an empty data directory. No version promises to read what another one stored in Temporal, and [what has to be decided before that changes](../../../docs/PROJECT-DESIGN.md#pre-release-evolution-policy) is still open.
+
+**The two go together.** From its first registered version on a database [belongs to its engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment), so a kept database beside a new engine is no working installation. This command sets up the empty database. On a database that is in use it changes the tables and loses no row, but those rows help only somebody who also goes on with the engine they belong to, [without support](#if-you-go-on-all-the-same).
+
+**What you lose:** the running instances with their open tasks, incidents and waits, the deployed versions with their numbers, the histories, the audit, what was decided for each timer, and the starts that a program planned for a date. Keep your BPMN and DMN files, since you deploy them again and their versions begin at 1. Export the histories that you need before.
+
+### Before you update
+
+1. Hold the timers under Operations, Timers, and send no new starts. A hold does not stop a start that a program planned for a date: delete it, and plan it again in the new installation.
+2. Let the running instances end, or end them with [**Cancel Process**](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#cancelling-an-instance).
+3. If you cannot wait for them, run both versions side by side until the last one has ended.
+
+### Two versions side by side
+
+Set the new version up as a second installation and let the first one finish **with its own version**:
+
+- Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
+- Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
+- **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
+- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage.
+
+### If you go on all the same
+
+No test covers running instances across an update, and nobody repairs what it breaks. Single instances can stand still for good, because the new engine works out a step otherwise than their history holds it. Such an instance answers nobody, takes no completion and no Message, and Product 2 cannot cancel it. It shows on the Incidents page under ["Steps the engine fails to carry out"](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), with the reason that its release could not continue what an earlier one began. Others go on beside it. The [backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says how to copy both stores before.
+
+Everything below about stored rows, versions deployed earlier and running instances is only for this case.
+
 ## Before a migration
 
 Stop every shared server and every recovery Worker of the earlier epoch before the command runs, and start only those of the new epoch afterwards. Each process checks the epoch when it is composed, and a recovery Worker again only after something of its work failed, so a replica that already runs may not notice the migration and goes on working by its earlier rules. Across migration 0017 that harms users: an earlier server lets a user give a claim back while the engine may still take that claim's completion, so the task of the next user could be completed with the earlier user's values.
@@ -103,7 +132,7 @@ After a Retry, a Cancel, the release of a held step or the completion of a task 
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.
 
-- **Begin with a fresh population and empty storage, as for every release until now.** Deployments that an earlier trial installation registered do not say which version they are. If you go on with one all the same, they stay runnable, but each deployment answers that nobody can read them, and one of them that the platform loses cannot be told or restored. What a Timer, a Signal, a condition or a Message of another instance starts in such a version is taken up only if the platform had already remembered the engine's number of that version. Otherwise these instances run on in the engine and stand in no list; the page names them by the engine's number. A new deployment of the file as a new version ends that for the instances begun from then on.
+- **If you [go on all the same](#if-you-go-on-all-the-same):** deployments that an earlier trial installation registered do not say which version they are. They stay runnable, but each deployment answers that nobody can read them, and one of them that the platform loses cannot be told or restored. What a Timer, a Signal, a condition or a Message of another instance starts in such a version is taken up only if the platform had already remembered the engine's number of that version. Otherwise these instances run on in the engine and stand in no list; the page names them by the engine's number. A new deployment of the file as a new version ends that for the instances begun from then on.
 - `POST /api/v1/definitions` asks the engine first. Without its answer it is 503 `engineVersionsUnavailable`, and nothing is stored; until now the version was stored and registered later.
 - `POST /api/v1/definitions` takes `asVersion`, the number of a lost version to restore, and answers 409 `versionNotRestorable` where the engine has no such version of these files. A Message start name that another process has is 409 `conflict` and no longer 500.
 - `GET /api/v1/definitions/lost-versions` is new. The numbers of a process can have gaps.
@@ -187,7 +216,10 @@ The incident of a step that was given input values now has [Retry and Cancel](..
 The lists of tasks, incidents and held steps have [a search](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). No migration belongs to it.
 
 - `GET /api/v1/work-tasks` and `GET /api/v1/incidents` take the new optional parameter `find`. An answer without it is what it was.
-- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read.
+- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read, and `businessKeys` has the new optional member `between`.
+- In `GET /api/v1/incidents`, with or without a search, an incident, a held step and a notice have the new optional field `stepName`. In the answer to a search they can have `businessKeys`, and the list `unsearchedBusinessKeys`, `unsearchedStepNames` and `lostStepNames`, always `true`. A strict reader of the former answer refuses the new one.
+- A look at the incidents can take up to two seconds longer, because the server reads the names of the steps from the stored BPMN files. That happens at the first look after a server started, and again while the store of the files does not answer. After a wait in vain no look waits for the next ten seconds, so names can be missing that long after the store is back.
+- The operator log has the new line `StepNamesUnreadable`.
 
 ### Calls to processes of other files
 
@@ -200,12 +232,48 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Correlated Messages of a version
+
+A version offers each Message once, for its channel and correlation key, however many elements wait for it. This concerns every program that publishes one through Product 2, also after an update that replaced everything. No migration belongs to it.
+
+- **The address** is `PUT /api/v1/definitions/{processId}/versions/{version}/correlated-messages/publications/{commandId}`. The former one, with the ID of an element before `publications`, is answered 404.
+- **The body** needs `channel` and `correlationKeyId` beside `payload`, as `GET …/correlated-messages` gives them for the Message.
+- **In the answers** the list `catches` takes the place of `catchEventId`. Each entry has the `elementId`, and `calledProcess` where another file brought the element.
+- **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
+
+### Incidents in called processes
+
+A service task or Script that failed inside a called process now has [Retry and Cancel](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-in-called-processes). It was a notice without an action before. No migration of its own belongs to this; replace all servers and all recovery Workers together, as migration 0051 asks anyway.
+
+- An instance with such a notice is told as one that could not be read until the recovery Workers have read it again, which begins at once. The log of the server names it once with "The Process instance has incidents that cannot be read". Nothing is lost and nothing has to be done.
+- In the answers of `GET /api/v1/incidents` and of a single incident an incident and a notice, and in `GET /api/v1/work-tasks` a notice, have the new optional field `calledProcess`, and the notice reason `calledProcess` is gone. `hostingInstance.processInstanceId` and `incident.id.effectId.processInstanceId` can now differ. A strict reader of the former answer refuses the new one.
+- Actions taken before are finished and recognized as before.
+- The pages of an incident and of a Process instance ask the new route `GET /api/v1/definitions/{processId}/versions/{version}/calls/{calledProcessId}/{calledVersion}/{sourceSha256}` for the file of a called process. A server from before does not have it, and the page then says that the file could not be read.
+
 ### Retry cycles of Manual Tasks
 
 The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its loop, [as CIB does](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0219--cib-reads-no-retry-cycle-at-a-manual-task). No migration belongs to it.
 
-- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version names the cycle but does not say that it has to be deployed again.
-- Its running instances go on with the cycle, as do its Timer starts and Message starts and the callers deployed before.
+If you [go on all the same](#if-you-go-on-all-the-same):
+
+- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version says so too, as of every version that the engine keeps otherwise than it now reads its file, unless the engine does not answer the page within a second.
+- Its running instances go on with the cycle, as do its Timer starts and the callers deployed before. A Message start sent through Product 2 is refused like any other start, and an accepted one that is repeated keeps its answer.
+- `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `isRegisteredOtherwise`, always `true`, for such a version.
+
+### Scripts in instances with much text
+
+A Script whose variables are together longer than 64 KiB [is given those whose names are written out in it](../../../docs/CIB-SEVEN-MIGRATION-GUIDE.md), where the step that leads to it was refused before. No migration belongs to it.
+
+If you [go on all the same](#if-you-go-on-all-the-same), look for these instances before the update and use **Cancel Process** for them. The new engine would go on where the earlier one refused, which contradicts the history of the instance, so it cannot continue that instance.
+
+- **Held steps:** look on the Incidents page for steps that are held because going on would have passed a limit of the engine. It concerns those that a Script follows. Allowing one more attempt before the update does not help, since the refusal stays in the history until the instance begins its next Run.
+- **Signals:** an instance that refused the Signal of another one is not held. The Incidents page names it under "Signals that failed at their receiver" for 30 days, with too much data as the reason. That list keeps the newest eight causes and of each the last receiver, so it can miss some.
+- **Messages:** an instance that refused a Message is not held either, and no list names it. Only the sender was told, by the answer `infrastructureIndeterminate` with the phase `targetDelivery`, which names the instance and gives no reason.
+- Instances whose task was refused to the person who completed it are not affected: that left nothing in their history.
+
+For every update:
+
+- A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
 ## Tests
 

@@ -16,24 +16,24 @@ import { PopulationClient, ProcessClient, ResultKind, Scheduling, type JsonValue
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import { completeTask, instanceId } from "./fixtures/capacity-journey.ts";
-import { hasUserTask, servedBy, until } from "./fixtures/live-instance.ts";
-import { meshed } from "./fixtures/programs.ts";
-import { flows, model, user } from "./fixtures/service-tasks.ts";
+import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
+import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { meshed } from "../fixtures/programs.ts";
+import { flows, model, user } from "../fixtures/service-tasks.ts";
 
-const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { recordedAnswerQuery } = await load("protocol") as typeof import("../src/protocol.ts");
-const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
-const { createPopulation } = await load("population-creation") as typeof import("../src/population-creation.ts");
-const { readPages } = await load("capacity") as typeof import("../src/capacity.ts");
-const { programAdmission } = await load("admission-service") as typeof import("../src/admission-service.ts");
+const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
+const { recordedAnswerQuery } = await load("protocol") as typeof import("../../src/protocol.ts");
+const { inputUpdateId } = await load("population-address") as typeof import("../../src/population-address.ts");
+const { createPopulation } = await load("population-creation") as typeof import("../../src/population-creation.ts");
+const { readPages } = await load("capacity") as typeof import("../../src/capacity.ts");
+const { programAdmission } = await load("admission-service") as typeof import("../../src/admission-service.ts");
 const noVerdict = "host.admission.noVerdict";
 
 let environment: TestWorkflowEnvironment;
 
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "run-verdict",
-    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
+    downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
@@ -54,7 +54,7 @@ const undecodableProgram = (): Promise<JsonValue> => changed((program) => { prog
 
 /** The Worker of the release that takes them (`admitting-workflows.ts`). */
 async function admittingWorker(queue: string): Promise<Worker> {
-  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/admitting-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/admitting-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
   return Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
 }
 

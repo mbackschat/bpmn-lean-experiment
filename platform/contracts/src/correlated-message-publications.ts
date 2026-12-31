@@ -1,13 +1,21 @@
+import type { PublicCalledProcess } from "./called-process.js";
 import type {
   DeployedDefinitionVersion,
   PublicOperationMessageChannel,
 } from "./definitions.js";
 
-/** Definition-scoped Message capability published without a Process target. */
-export type PublicCorrelatedMessageCapability = Readonly<{
-  catchEventId: string;
+/** What a publication names: the engine delivers to whichever wait has this channel and key, so nothing finer can be asked for. */
+export type PublicCorrelatedMessageAddress = Readonly<{
   channel: PublicOperationMessageChannel;
   correlationKeyId: string;
+}>;
+
+/** An element that waits for a Message: an element ID is unique in one file only, so one of a file that is called names its process. */
+export type PublicMessageCatch = Readonly<{ elementId: string; calledProcess?: PublicCalledProcess }>;
+
+/** Definition-scoped Message capability published without a Process target, one for each channel and key, with the elements that wait. */
+export type PublicCorrelatedMessageCapability = PublicCorrelatedMessageAddress & Readonly<{
+  catches: readonly [PublicMessageCatch, ...PublicMessageCatch[]];
 }>;
 
 /** Correlated Message capabilities reconstructed from one exact definition version. */
@@ -22,8 +30,8 @@ export type PublicCorrelatedMessagePayload = Readonly<{
   value: string;
 }>;
 
-/** Target-free publication request for one route-selected Message capability. */
-export type PutDefinitionCorrelatedMessagePublicationRequest = Readonly<{
+/** Target-free publication request for one Message capability of the version. */
+export type PutDefinitionCorrelatedMessagePublicationRequest = PublicCorrelatedMessageAddress & Readonly<{
   payload: PublicCorrelatedMessagePayload;
 }>;
 

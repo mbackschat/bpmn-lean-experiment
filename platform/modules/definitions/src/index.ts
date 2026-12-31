@@ -64,6 +64,7 @@ export type {
   DefinitionCorrelatedMessagePublishResult,
   DefinitionCorrelatedMessageServiceDependencies,
 } from "./definition-correlated-message-contracts.js";
+export { DefinitionStepNameService } from "./definition-step-name-service.js";
 export { DefinitionUserTaskService } from "./definition-user-task-service.js";
 export {
   DefinitionCorrelatedMessageService,
@@ -73,6 +74,7 @@ export {
 } from "./definition-correlated-message-http-routes.js";
 export {
   ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstanceRefusedError,
   ConfirmedProcessInstanceState,
   ConfirmedProcessInstanceStoredValueError,
 } from "./confirmed-process-instance-contracts.js";

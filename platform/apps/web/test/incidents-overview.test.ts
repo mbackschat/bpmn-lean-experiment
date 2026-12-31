@@ -120,7 +120,7 @@ test("an incident says that it may be over only where something was done in its 
   assert.doesNotMatch(render({ incidents: [incident] }), /may no longer/u);
 });
 
-test("the list tells why a Script stopped, and of one in a called process what is left instead of where it is", () => {
+test("the list tells why a Script stopped, and of one that cannot be repeated what is left", () => {
   const script = { ...incident, incident: { ...incident.incident, script: true, scriptFailure: "scriptMemory" } };
   const why = "The script needed more memory than a script may use.";
   assert.doesNotMatch(render({ incidents: [incident] }), /Reason/u);
@@ -129,13 +129,43 @@ test("the list tells why a Script stopped, and of one in a called process what i
   const unknown = render({ incidents: [{ ...incident, incident: { ...incident.incident, script: true } }] });
   assert.ok(unknown.includes("The script failed, and the reason is not known"));
   assert.doesNotMatch(unknown, /handler/u);
-  const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "calledProcess" };
+  const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "occurrenceRole" };
   const notice = (rest: object) => render({ unsupported: [{ hostingInstance: instance, entry: { ...entry, ...rest } }] });
-  assert.match(notice({}), /It is in a called Process/u);
+  assert.match(notice({}), /It belongs to a Multi-Instance Activity as a whole/u);
   const told = notice({ scriptFailure: "scriptMemory" });
   assert.ok(told.includes(why));
-  assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again\./u);
-  assert.doesNotMatch(told, /called Process|Retry/u);
+  assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model and deploy it, then every process of another file that calls it, and start again\./u);
+  assert.doesNotMatch(told, /Multi-Instance|Retry/u);
+});
+
+test("a step in a called instance is told with that instance, and with the process and its version where another file brought it", () => {
+  const effectId = { processInstanceId: "called-1", elementId: "Charge", activation: 1 };
+  const calledProcess = { processId: "Payment", version: 4, sourceSha256: "a".repeat(64) };
+  const [plain, full] = ["in called instance <code>called-1</code>", "in called instance <code>called-1</code> of process <code>Payment</code>, version 4"];
+  const listed = (more: object) => render({ incidents: [{ ...incident, incident: { ...incident.incident, id: { generation: 1, effectId }, ...more } }] });
+  const notice = (more: object) => render({ unsupported: [{ hostingInstance: instance, entry: { processInstanceId: "called-1", elementId: "Wait", reason: "timer", ...more } }] });
+  for (const shown of [listed, notice]) {
+    assert.ok(shown({ calledProcess }).includes(full));
+    const own = shown({});
+    assert.ok(own.includes(plain) && !own.includes("of process"));
+  }
+  assert.doesNotMatch(render({ incidents: [incident] }), /in called instance/u);
+});
+
+test("a step stands by its name and its ID, and a key is named below its instance where it is why the search found it", () => {
+  const texts = { stepName: "Charge the <card>", businessKeys: { thisProcess: { processId: "Order", businessKey: "4711" } } };
+  const between = { stepName: "Book", businessKeys: { between: [{ processId: "Payment", businessKey: "PAY-22" }] } };
+  const html = render({
+    incidents: [{ ...incident, ...texts }],
+    held: [{ hostingInstance: instance, heldStep: { id: { life: "life-1", number: 1, occurrence: { processInstanceId: "called-1", elementId: "Ship", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }, ...between }],
+    unsupported: [{ hostingInstance: instance, entry: { processInstanceId: "called-1", elementId: "Sum", reason: "timer" }, ...between, stepName: "Add up" }],
+  });
+  assert.match(html, />Charge the &lt;card&gt;<\/span><code>Charge<\/code>/u);
+  assert.match(html, /<code>order-1<\/code><span[^>]*>This process · Order · 4711<\/span>/u);
+  assert.match(html, />Book<\/span><code>Ship<\/code> in called instance/u);
+  assert.match(html, />Add up<\/span><code>Sum<\/code> in called instance/u);
+  assert.equal(html.split("Process in between · Payment · PAY-22").length, 3);
+  assert.doesNotMatch(render({ incidents: [incident] }), /This process|<span[^>]*><\/span><code>Charge/u);
 });
 
 test("a list that could not be read again says since when, and shows what it had", () => {

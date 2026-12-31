@@ -16,7 +16,7 @@ import type {
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -55,7 +55,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
-import { readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
+import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
 import { callNotices, heldBackNotices } from "./call-notices.js";
 import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
@@ -154,7 +154,7 @@ export class DefinitionDeploymentService {
       expectedSha256,
       sourceOverlay,
       resources,
-    });
+    }, asVersion === null);
 
     switch (compilation.status) {
       case DefinitionCompilationStatus.Accepted: {
@@ -254,7 +254,7 @@ export class DefinitionDeploymentService {
           source,
           diagnostics: [],
           notices: [...modelNotices(compilation), ...numberNotices(processId, definition.version, plan, unreadable),
-            ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending)],
+            ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending, registered)],
           timerStart: followedTimer,
           callersBehind: await this.#callersBehind(processId, registered),
           definition: cloneDefinitionMetadata(definition),
@@ -275,9 +275,10 @@ export class DefinitionDeploymentService {
   /**
    * Compiles a file with the processes it calls. The pending versions of those are asked for once more before it is bound without them or
    * waits for them: since the last question a deployment can have ended what kept them back. `pending` is what is left of them then, and
-   * `failures` tells by process why one was not taken.
+   * `failures` tells by process why one was not taken. Without `asksAgain` nothing is asked: a lost version that comes back under its number
+   * has its calls already, and after a restore a pending version may come into use only once the lost ones are back.
    */
-  async #compileWithCalled(request: Parameters<DefinitionCompiler["compileDefinition"]>[0]): Promise<Readonly<{
+  async #compileWithCalled(request: Parameters<DefinitionCompiler["compileDefinition"]>[0], asksAgain: boolean): Promise<Readonly<{
     compilation: DefinitionCompilationResult; pending: PendingVersions; failures: ReadonlyMap<string, unknown>;
   }>> {
     // The compiler gets bytes of its own each time.
@@ -289,11 +290,11 @@ export class DefinitionDeploymentService {
     const compilation = await compile();
     const called = compilation.status === DefinitionCompilationStatus.Accepted ? compilation.processes?.called ?? [] : [];
     const held = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
-    const asked = compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
+    const asked = asksAgain && compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
     if (asked.length === 0) return { compilation, pending: held, failures: new Map() };
     const failures = await this.#askAgain(asked, Date.now() + engineAskedMs);
     const pending = new PendingVersions(await this.#repository.pendingProcesses());
-    return { compilation: asked.some(({ processId, version }) => !pending.has(processId, version)) ? await compile() : compilation, pending, failures };
+    return { compilation: held.hasEnded(asked.map(({ processId }) => processId), pending) ? await compile() : compilation, pending, failures };
   }
 
   /** Asks the engine for each of `versions` in turn until `untilEpochMs`; one whose answer comes later is recorded all the same. The recovery tells the operator of the failures. */
@@ -375,6 +376,13 @@ export class DefinitionDeploymentService {
     return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier));
   }
 
+  /** The version whose file brought `called` into the program of `hosting`, `null` where the store does not have it; `undefined` for a `hosting` not stored. */
+  async getCalledDefinition(hosting: DefinitionReference, called: PublicCalledProcess): Promise<DefinitionMetadata | null | undefined> {
+    if (await this.#repository.get(hosting) === null) return undefined;
+    const file = await readCalledDefinition(this.#repository, hosting, called);
+    return file === null ? null : await this.getDefinitionMetadata(file);
+  }
+
   /** The callers in force of the processes of a stored version's file after `cursor`; `null` for a version not stored. */
   async getCallers(reference: DefinitionReference, cursor: string | null): Promise<DefinitionCallersResponse | null> {
     return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier));
@@ -392,24 +400,25 @@ export class DefinitionDeploymentService {
   /**
    * The notices about the model of a stored version, from its retained files, so a version tells them however long ago it
    * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
-   * the version is not asked. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
+   * the version is not asked. `isRegisteredOtherwise` says that the engine holds it with another program than the files give now, so
+   * that its instances need not do what the notices say. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
    * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
    */
-  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; isRegisteredOtherwise?: true }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
-    const reading = await this.#readRetained(definition);
+    const reading = await this.#readRetained(definition, definition.version);
     if (reading === null) return { notices: null };
-    return { notices: modelNotices(reading) };
+    return { notices: modelNotices(reading), ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) };
   }
 
   /** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */
-  async #readRetained(definition: DefinitionMetadata): Promise<DefinitionNoticesReading | null> {
+  async #readRetained(definition: DefinitionMetadata, asRegistered?: number): Promise<DefinitionNoticesReading | null> {
     const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
     const { semanticProfile, source } = definition;
     return await this.#compiler.readDefinitionNotices({
       bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
-    });
+    }, asRegistered);
   }
 
   /** The processes of the file of a stored version, from the file itself. */

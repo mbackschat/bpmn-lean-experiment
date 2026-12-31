@@ -14,6 +14,7 @@ import {
   readDefinitionNotices,
   readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
+  registeredOtherwise,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
   type EngineDefinitionCompilationRequest,
@@ -21,7 +22,6 @@ import {
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
   type EngineDefinitionNotice,
-  type EngineDeployableCompilation,
   type EngineDeploymentScope,
   type EngineDiagnostic,
   type EngineHost,
@@ -62,6 +62,7 @@ import {
   type HeldDefinition,
   type ProfileRelations,
 } from "./gateway-context.js";
+import { describedRefusal, refusedStart, type RefusedStart } from "./refused-start.js";
 import { registeredDefinition } from "./registered-definition.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
 import {
@@ -151,19 +152,24 @@ export type DefinitionCompilationResult =
       definition: undefined;
     }>;
 
+/** How long the notices of a version wait for how the engine holds it. */
+const registrationAskedMs = 1_000;
+
 /** The notices of a source and its User Tasks, as an accepted compilation holds them. */
 export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
   /** The processes of the source, its own first. */
   declared: readonly string[];
+  /** There where the engine holds the version with another program than its files give now. */
+  isRegisteredOtherwise?: true;
 }>;
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
 type PlatformStart<R> = R extends Readonly<{ definition: unknown }>
-  ? Omit<R, "definition" | "locator" | "source"> &
+  ? Omit<R, "definition" | "locator" | "source" | "verdict"> &
     Readonly<{ source: ExactPublicSourceIdentity; definition: DefinitionIdentity }>
   : never;
 
-export type DefinitionStartResult = PlatformStart<EngineDefinitionStartResult>;
+export type DefinitionStartResult = PlatformStart<EngineDefinitionStartResult> & RefusedStart;
 
 export type DefinitionStartPreparationResult =
   | (PlatformStart<Extract<EngineDefinitionStartPreparationResult, { status: EngineDefinitionStartStatus.Admitted }>> &
@@ -179,7 +185,7 @@ export type DefinitionStartDescriptionResult = Readonly<{
   status: EngineStartDescriptionStatus;
   /** Told with `divergent` alone, when the start that holds the address retained its definition. */
   held?: HeldDefinition;
-}>;
+}> & RefusedStart;
 
 export type DefinitionCompilationRequest = Readonly<{
   bytes: Uint8Array;
@@ -235,8 +241,9 @@ export const definitionMessageNameTakenCode = "deployment.messageStartName";
 /** The code of a registration in whose reading of the called processes another file was deployed each time. */
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
+export { engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
+
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
-export { engineCallersWithin as instanceCallersWithin } from "@bpmn-lean/engine-api";
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
 
 /** The code of an undecided registration whose population another version of the project made. */
@@ -282,9 +289,10 @@ export interface DefinitionCompiler {
   compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult>;
   /**
    * What the engine tells the author of a source, without checking whether it accepts it, so no busy or slow check keeps it back.
-   * `null` where it cannot read the source under its profile and limits, which asking again does not change.
+   * `null` where it cannot read the source under its profile and limits, which asking again does not change. Of a stored `version` it
+   * also tells whether the engine holds it otherwise, unless the engine does not say so within a second.
    */
-  readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null>;
+  readDefinitionNotices(request: DefinitionCompilationRequest, version?: number): Promise<DefinitionNoticesReading | null>;
 }
 
 export interface DefinitionVersionStarter {
@@ -327,19 +335,27 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
         { code: unknownProfileCode, element: null, evidence: `The profile catalog does not hold ${request.semanticProfile}.` });
     }
     // Product 2 compiles a source to deploy it, so the population's registered deployments classify a Call refusal.
-    return platformCompilationResult(await this.compileForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
+    return platformCompilationResult(await compileDefinitionForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
   }
 
-  /** The one question that the double of `@bpmn-lean/platform-engine-gateway/testing` answers otherwise. */
-  protected async compileForDeployment(request: Parameters<typeof compileDefinitionForDeployment>[0]): Promise<EngineDeployableCompilation> {
-    return await compileDefinitionForDeployment(request);
-  }
-
-  async readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null> {
+  async readDefinitionNotices(request: DefinitionCompilationRequest, version?: number): Promise<DefinitionNoticesReading | null> {
     const profile = resolveProfile(this.#context, request.semanticProfile);
     if (profile === null) return null;
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
-    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses } : null;
+    if (!("notices" in read)) return null;
+    const isOtherwise = version !== undefined && await this.#isRegisteredOtherwise(read.compiled, version);
+    return { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
+  }
+
+  /** `false` also where the engine does not say it in time: the notices are not kept back for it. */
+  async #isRegisteredOtherwise(compiled: Parameters<typeof registeredOtherwise>[1], version: number): Promise<boolean> {
+    const { promise: late, resolve } = Promise.withResolvers<null>();
+    const timer = setTimeout(resolve, registrationAskedMs, null);
+    try {
+      return await Promise.race([registeredOtherwise(this.#context.host, compiled, version).catch(() => null), late]) === true;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {
@@ -364,7 +380,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   }
 
   async startDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartResult> {
-    return platformStart(await startBpmnDefinitionVersion(this.#engineRequest(request)));
+    return startResult(await startBpmnDefinitionVersion(this.#engineRequest(request)));
   }
 
   async prepareDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartPreparationResult> {
@@ -386,7 +402,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       deployment: request.deployment,
     });
     return readiness.status === EngineStartReadinessStatus.Ready
-      ? { status: readiness.status, send: async () => platformStart(await readiness.send()) }
+      ? { status: readiness.status, send: async () => startResult(await readiness.send()) }
       : readiness;
   }
 
@@ -395,7 +411,8 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   ): Promise<DefinitionStartDescriptionResult> {
     const { host } = this.#context;
     const status = await describeBpmnDefinitionVersionStart({ host, processInstanceId: request.processInstanceId, expectedIntent: request.expectedIntent });
-    return await withHolder(host, status, engineProcessWorkflowId(host.population.population, request.processInstanceId));
+    const workflowId = engineProcessWorkflowId(host.population.population, request.processInstanceId);
+    return { ...await withHolder(host, status, workflowId), ...await describedRefusal(host, status, workflowId) };
   }
 
   #compilationRequest(request: DefinitionCompilationRequest, profile: EngineProfile): EngineDefinitionCompilationRequest {
@@ -428,6 +445,12 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       limits: this.#context.limits,
     };
   }
+}
+
+function startResult(result: EngineDefinitionStartResult): DefinitionStartResult {
+  if (!("verdict" in result)) return platformStart(result);
+  const { verdict, ...refused } = result;
+  return { ...platformStart(refused), ...refusedStart({ verdict }) };
 }
 
 function platformStart<R extends EngineDefinitionStartResult | EngineDefinitionStartPreparationResult>(

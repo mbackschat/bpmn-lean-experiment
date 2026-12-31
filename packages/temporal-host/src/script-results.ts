@@ -5,8 +5,8 @@
  *
  * The run follows the kernel runner's rule: an input that commits opens the next, a rejected one that is not last is
  * passed over, and any other outcome ends it. After each committed input, every open Script effect the scenario has
- * not yet been answered for (by occurrence, failure count and retries left) is evaluated over its committed arguments,
- * and its result becomes an `effectResult` input right after, named
+ * not yet been answered for (by occurrence, failure count and retries left) is evaluated over what the host hands it of
+ * its committed arguments (`script-variables.ts`), and its result becomes an `effectResult` input right after, named
  * `script-result:<element>:<activation>:<failures>:<retries>`, so a result opening another Script, or a failed run
  * leaving the Script for its next run, is answered in turn. Inputs after the run ends are kept as written.
  */
@@ -18,6 +18,7 @@ import { kernelPort } from "./kernel-port.js";
 import { EffectResultKind, type JsonValue, type ScriptResult } from "./port.js";
 import type { ScriptOptions } from "./script-handler.js";
 import type { RecordedOrder } from "./script-results-thread.js";
+import { scriptRequest } from "./script-variables.js";
 
 type Stimulus = { readonly [key: string]: JsonValue };
 
@@ -85,7 +86,7 @@ export function withScriptResults(programJson: JsonValue, scenarioJson: JsonValu
       const key = JSON.stringify([wait.id.processInstanceId, commandId]);
       if (answered.has(key)) continue;
       answered.add(key);
-      const result = evaluated({ key: commandId, occurrence: wait.id, script, context: effect.arguments }, options);
+      const result = evaluated(scriptRequest({ key: commandId, occurrence: wait.id, script }, effect.arguments), options);
       results.push({
         kind: "effectResult", commandId,
         occurrence: { processInstanceId: wait.id.processInstanceId, elementId: wait.id.elementId, activation: wait.id.activation },

@@ -85,8 +85,8 @@ export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailed
 /** Bounds what everything an engine operation asks may still send, for a caller that gives up at a known time. */
 export { sendingBefore } from "@bpmn-lean/temporal-host/host";
 export {
-  EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, engineStartAddressHolder, engineStartAddressTakenCode,
-  type EngineStartReadiness,
+  EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, engineStartAddressHolder, engineStartAddressTakenCode, engineStartVerdict,
+  type EngineStartReadiness, type EngineStartVerdict,
 } from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,
@@ -126,7 +126,7 @@ export {
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
 } from "./definition-message-start.js";
-export { engineCrossDeploymentCallCode, type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall } from "./caller-program.js";
+export { EngineCallRefusalCode, type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall } from "./caller-program.js";
 export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
@@ -141,11 +141,14 @@ export {
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
+  registeredCorrelatedChannels,
+  registeredOtherwise,
   type EngineDeployableCompilation,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
   type EngineDeploymentScope,
   type EngineDeployedVersion,
+  type EngineProcessCorrelatedChannels,
 } from "./definition-deployment.js";
 export {
   EnginePopulationCommandStatus,
@@ -234,7 +237,7 @@ export {
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
-  engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
+  engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
 export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {
@@ -252,7 +255,7 @@ export {
   type EngineWorkDetailRequest,
   type EngineWorkDetailResult,
 } from "./process-work.js";
-export { engineCallersWithin } from "./instance-callers.js";
+export { engineCallersWithin, engineCallsWithin } from "./instance-callers.js";
 export { EngineSignalFailureReason, type EngineFailedSignal } from "./failed-signals.js";
 export {
   EngineIncidentObservationStatus,

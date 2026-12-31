@@ -3,11 +3,12 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import type { CurrentCommittedExecution, StateOpenWait } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithEsbuild } from "vite";
 
+import { pageOf } from "./hook-page.ts";
 import { openWaitKey } from "../src/process-instance-position-identity.ts";
 
 const diagramSource = await readFile(
@@ -30,13 +31,15 @@ const runnableDiagramSource = diagramSource
        return capturedHighlight;
      }`,
   )
+  .replace('import { CalledDiagram } from "./called-diagram.tsx";', "export function CalledDiagram() { return null; }")
   .replace(
     'import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";',
     'const BpmnDiagramMarkerKind = { Current: "current" };',
   )
   .replace(
-    /import \{\s*displayOccurrence,\s*openWaitKey,\s*\} from "\.\/process-instance-position-identity\.ts";/u,
-    `const displayOccurrence = (id) => JSON.stringify(id);
+    /import \{\s*calledPositions,\s*displayOccurrence,\s*openWaitKey,\s*\} from "\.\/process-instance-position-identity\.ts";/u,
+    `import { calledPositions } from ${JSON.stringify(new URL("../src/process-instance-position-identity.ts", import.meta.url).href)};
+     const displayOccurrence = (id) => JSON.stringify(id);
      const openWaitKey = (wait) => JSON.stringify(wait);`,
   )
   .replace(
@@ -51,21 +54,23 @@ const transformedDiagram = await transformWithEsbuild(
 const diagramModule = await import(
   `data:text/javascript;base64,${Buffer.from(transformedDiagram.code
     .replaceAll('"react/jsx-runtime"', JSON.stringify(import.meta.resolve("react/jsx-runtime")))
+    .replaceAll('"@bpmn-lean/platform-ui-kit"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-ui-kit")))
     .replaceAll('"react"', JSON.stringify(import.meta.resolve("react"))))
     .toString("base64")}`
 ) as Readonly<{
   ProcessInstanceExecutionDiagram: ComponentType<Readonly<{
-    api: { getPresentation(): Promise<never> };
+    api: { getCalledDefinition(): Promise<never>; getPresentation(): Promise<never> };
     current: CurrentCommittedExecution;
     definition: never;
   }>>;
+  CalledDiagram: ComponentType;
   readCapturedHighlight(): Readonly<{
     elementIds: readonly string[];
     markerKind: "current";
   }> | undefined;
 }>;
 
-const diagramApi = { async getPresentation(): Promise<never> { throw new Error("unused"); } };
+const diagramApi = { async getCalledDefinition(): Promise<never> { throw new Error("unused"); }, async getPresentation(): Promise<never> { throw new Error("unused"); } };
 const diagramDefinition = {} as never;
 
 test("open-wait React keys stay collision-free when identity components contain delimiters", () => {
@@ -112,12 +117,55 @@ test("says of an instance that stopped that its waits are those of its last stat
   assert.doesNotMatch(markup(running), /last state|last read/u);
 });
 
+test("marks a wait in a called process of the same file on this diagram, which has its step too", () => {
+  const current = executionCurrent([
+    openWait({ processInstanceId: "Instance_Order", elementId: "Pack" }, "userTask"),
+    { ...openWait({ processInstanceId: "Instance_Called", elementId: "Collect" }, "userTask"), definition: calledDefinition("Payment", null, null) },
+  ]);
+  const markup = renderToStaticMarkup(createElement(diagramModule.ProcessInstanceExecutionDiagram, { api: diagramApi, current, definition: diagramDefinition }));
+  assert.deepEqual(diagramModule.readCapturedHighlight()?.elementIds, ["Pack", "Collect"]);
+  assert.doesNotMatch(markup, /<button/u);
+});
+
+test("shows a wait in a process of another file in the diagram of that file alone, one file at a time, also under an ID that both files have", () => {
+  const [first, newer, credit] = ["a", "b", "c"].map((digit) => digit.repeat(64)) as [string, string, string];
+  const at = (own: string, elementId: string, definition: StateOpenWait["definition"]): StateOpenWait => ({ ...openWait({ processInstanceId: own, elementId }, "userTask"), definition });
+  const current = executionCurrent([
+    at("Instance_Order", "Pack", null),
+    at("called-1", "Send", calledDefinition("Payment", 1, first)), at("called-2", "Send", calledDefinition("Payment", 1, first)), at("called-2", "Check", calledDefinition("Payment", 1, first)),
+    at("called-3", "Send", calledDefinition("Payment", 2, newer)), at("called-4", "Send", calledDefinition("Credit", 1, credit)),
+  ]);
+  const props = { api: diagramApi, current, definition: { processId: "Order", version: 3 } as never };
+  const markup = renderToStaticMarkup(createElement(diagramModule.ProcessInstanceExecutionDiagram, props)).replaceAll("<!-- -->", "");
+  assert.deepEqual(diagramModule.readCapturedHighlight()?.elementIds, ["Pack"], "never the shape that has the same ID here");
+  assert.match(markup, /<code>Send<\/code> in the called Process <code>Payment<\/code>, version 2, kind/u);
+
+  const section = pageOf(() => (diagramModule.ProcessInstanceExecutionDiagram as (own: typeof props) => ReactElement)(props));
+  const part = elementsOf(section.result).find(({ type }) => typeof type === "function" && type.name === "CalledPositions")!;
+  const page = pageOf(() => (part.type as (own: unknown) => ReactElement)(part.props));
+  const buttons = () => elementsOf(page.result).filter(({ props: { onPress } }) => onPress !== undefined);
+  const labels = () => buttons().map(({ props: { children } }) => (children as readonly unknown[]).flat().map(String).reduce((text, piece) => text + piece));
+  const drawn = () => elementsOf(page.result).filter(({ type }) => type === diagramModule.CalledDiagram)
+    .map(({ props: { called, highlight, hosting } }) => [called, highlight, hosting]);
+  const press = (index: number) => { (buttons()[index]!.props["onPress"] as () => void)(); page.draw(); };
+  assert.deepEqual([labels(), drawn()], [["Show the diagram of Payment, version 1", "Show the diagram of Payment, version 2", "Show the diagram of Credit, version 1"], []]);
+  press(0);
+  assert.deepEqual(drawn(), [[{ processId: "Payment", version: 1, sourceSha256: first }, { elementIds: ["Send", "Check"], markerKind: "current" }, props.definition]]);
+  press(2);
+  assert.deepEqual(drawn(), [[{ processId: "Credit", version: 1, sourceSha256: credit }, { elementIds: ["Send"], markerKind: "current" }, props.definition]]);
+  assert.equal(labels()[2], "Hide the diagram of Credit, version 1");
+  press(2);
+  assert.deepEqual(drawn(), []);
+  page.leave();
+  section.leave();
+});
+
 test("lists a called-instance open wait without drawing it on this diagram", () => {
   const current = executionCurrent([
     openWait({ processInstanceId: "Instance_Order", elementId: "BoundaryTimer_Fulfilment" }, "timer"),
     {
       ...openWait({ processInstanceId: "Instance_Called", elementId: "CalledTask" }, "userTask"),
-      definition: { definitionKey: "Fulfilment", version: 1 },
+      definition: calledDefinition("Fulfilment", 1, "d".repeat(64)),
     },
   ]);
 
@@ -131,7 +179,7 @@ test("lists a called-instance open wait without drawing it on this diagram", () 
     elementIds: ["BoundaryTimer_Fulfilment"],
     markerKind: "current",
   });
-  assert.match(markup, /CalledTask/u);
+  assert.match(markup, /<code>CalledTask<\/code> in the called Process <code>Fulfilment<\/code>, version 1, kind/u);
   assert.match(markup, /called instance/iu);
 });
 
@@ -173,6 +221,19 @@ test("styles only the exact marked BPMN element visual, never descendant element
   assert.match(selectedRules, /var\(--ui-color-accent\)/u);
   assert.doesNotMatch(selectedRules, /fill: var\(--ui-color-accent-soft\)/u);
 });
+
+type Drawn = ReactElement<Readonly<Record<string, unknown>>>;
+
+/** Every element in what a component drew, itself included. */
+function elementsOf(node: unknown): readonly Drawn[] {
+  if (Array.isArray(node)) return node.flatMap(elementsOf);
+  if (!isValidElement(node)) return [];
+  const element = node as Drawn;
+  return [element, ...elementsOf(element.props["children"])];
+}
+
+const calledDefinition = (key: string, version: number | null, sourceSha256: string | null) =>
+  ({ key, version, versionTag: null, deployment: 1, tenant: null, sourceSha256 });
 
 function openWait(
   { processInstanceId, elementId }: Readonly<{ processInstanceId: string; elementId: string }>,

@@ -1,9 +1,10 @@
 import { UnsupportedIncidentReason, UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask, UnsupportedEntry, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { ListedStepTexts, PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask, UnsupportedEntry, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { unshownHeadings } from "./list-search.ts";
+import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import { scriptEndText, scriptWithoutAttemptText } from "./script-end-texts.ts";
 import styles from "./unsupported-entries.module.css";
 
@@ -23,7 +24,6 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
 const taskRemedy = "Nobody can claim or complete them here. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances. For the instances to come, tell whoever maintains the process model what stands under Reason.";
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
-  [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
   [UnsupportedIncidentReason.Job]: "An asynchronous step failed",
   [UnsupportedIncidentReason.OccurrenceRole]: "It belongs to a Multi-Instance Activity as a whole",
   [UnsupportedIncidentReason.Timer]: "A Timer failed",
@@ -38,14 +38,15 @@ export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly Publi
 }
 
 export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly PublicUnsupportedIncident[] }>) {
-  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone." />;
+  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone. You can cancel the Process instance under Operations, Process instances." />;
 }
 
-type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Entry> }>;
+type Notice<Entry extends UnsupportedEntry<string>> = PublicUnsupportedEntry<Entry> & ListedStepTexts;
+type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: Notice<Entry> }>;
 
 /** Two equal notices are two open entries of one step, so a row is named by its place. */
 function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, reasonOf, heading, remedy }: Readonly<{
-  entries: readonly PublicUnsupportedEntry<Entry>[];
+  entries: readonly Notice<Entry>[];
   reasonOf: (entry: Entry) => string;
   heading: string;
   remedy: string;
@@ -55,13 +56,13 @@ function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, r
     cell: ({ notice }) => <code>{notice.hostingInstance.definition.processId}</code>,
   }, {
     id: "hostingInstance", header: "Hosting Process instance", responsiveLabel: "Hosting Process instance",
-    cell: ({ notice }) => <code>{notice.hostingInstance.processInstanceId}</code>,
+    cell: ({ notice }) => <><code>{notice.hostingInstance.processInstanceId}</code><BusinessKeyLines keys={notice.businessKeys} /></>,
   }, {
     id: "element", header: "Step", responsiveLabel: "Step",
-    cell: ({ notice: { hostingInstance, entry } }) => (
+    cell: ({ notice: { hostingInstance, entry, stepName } }) => (
       <>
-        <code>{entry.elementId}</code>
-        {entry.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{entry.processInstanceId}</code></>}
+        <ListedStep elementId={entry.elementId} stepName={stepName} />
+        <CalledInstance hosting={hostingInstance.processInstanceId} own={entry.processInstanceId} calledProcess={entry.calledProcess} />
       </>
     ),
   }, {

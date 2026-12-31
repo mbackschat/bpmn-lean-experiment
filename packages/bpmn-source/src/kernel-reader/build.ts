@@ -43,14 +43,26 @@ export function jobSettings(ctx: ReadContext, element: ElementRecord, activity =
  */
 const retryCycleIgnored = (activity: ElementRecord): boolean => activity.$type === "bpmn:ManualTask";
 
-/** A notice for each Manual Task that states a retry cycle, or whose loop does: the first one that says anything. */
+const activity = /^bpmn:(?:.*Task|.*SubProcess|CallActivity|Transaction)$/u;
+const task = /Task$/u;
+
+/**
+ * A notice for each Activity whose own retry cycle or whose loop's counts for nothing: the first one that says anything. At a
+ * Manual Task none counts; elsewhere the Activity's own needs its own asynchronous mark and the loop's the loop's
+ * (`DefaultFailedJobParseListener.java:161-179`, the kernel's `retryCycleOf`), and the program holds the cycle all the same. A
+ * Sub-Process or Call Activity gets a code of its own, since a mark there would not make the cycle count for the steps inside.
+ */
 export const retryCycleNotices = (ctx: ReadContext): ReaderNotice[] =>
   [...ctx.nodes.values()].flatMap(({ element }) => {
-    if (!retryCycleIgnored(element)) return [];
+    if (typeof element.$type !== "string" || !activity.test(element.$type)) return [];
+    const code = retryCycleIgnored(element) ? "reader.retryCycleIgnored"
+      : task.test(element.$type) ? "reader.retryCycleNotAsynchronous" : "reader.retryCycleNotInside";
     const loop = asElement(element.loopCharacteristics);
-    const stated = [element, ...loop === undefined ? [] : [loop]]
-      .flatMap((holder) => ctx.extensions(holder, "failedJobRetryTimeCycle").map((cycle) => cycleText(cycle).trim())).find((text) => text !== "");
-    return stated === undefined ? [] : [{ code: "reader.retryCycleIgnored" as const, element: requireId(element), detail: shortened(stated) }];
+    const stated = [element, ...loop === undefined ? [] : [loop]].filter((holder) => {
+      const { asyncBefore, asyncAfter } = asyncContinuations(ctx, holder);
+      return retryCycleIgnored(element) || !asyncBefore && !asyncAfter;
+    }).flatMap((holder) => ctx.extensions(holder, "failedJobRetryTimeCycle").map((cycle) => cycleText(cycle).trim())).find((text) => text !== "");
+    return stated === undefined ? [] : [{ code, element: requireId(element), detail: shortened(stated) }];
   });
 
 const cycleText = (cycle: ElementRecord): string => typeof cycle.$body === "string" ? cycle.$body : "";

@@ -112,6 +112,7 @@ export {
   WorkAuditForbiddenError,
   WorkAuditService,
 } from "./work-audit-service.js";
+export { InstanceBusinessKeys } from "./instance-business-keys.js";
+export type { BusinessKeyReader, EntrySearch } from "./instance-business-keys.js";
 export { TaskBusinessKeys } from "./task-business-keys.js";
-export type { BusinessKeyReader, EntrySearch } from "./task-business-keys.js";
 export { WorkHttpRoutes } from "./work-http-routes.js";

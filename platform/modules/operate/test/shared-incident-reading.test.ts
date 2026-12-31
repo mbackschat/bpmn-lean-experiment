@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { IncidentTexts, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 
 import { incidentAudit, incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -172,8 +172,12 @@ test("a failed reading reaches only those who waited for it", async () => {
 
 test("a search looks into the shared reading and takes nothing from what others get of it", async () => {
   const { state, reader } = store();
+  const texts = new IncidentTexts({
+    names: { forAnswer: () => ({ stepNames: async (steps) => steps.map(() => ({ name: null })) }) },
+    keys: { searchFor: () => async (entries) => ({ matches: entries.map(() => false), hasAllKeys: true }), reasonsFor: async (_, entries) => entries.map(() => undefined) },
+  });
   const found = async (find?: string) => {
-    const { incidents, heldSteps, untakenSteps, unread } = (await reader.read(find)).value;
+    const { incidents, heldSteps, untakenSteps, unread } = (await reader.read(texts.forAnswer(find).search)).value;
     return [incidents.length, heldSteps?.length ?? 0, untakenSteps?.handlers.length, unread?.causes.length];
   };
   assert.deepEqual([await found("ship read"), await found(effectId.elementId), await found("silent"), await found()], [[0, 2, 1, 1], [1, 0, 1, 1], [0, 0, 1, 1], [1, 2, 1, 1]]);
