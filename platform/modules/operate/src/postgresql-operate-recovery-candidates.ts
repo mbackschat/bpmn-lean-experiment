@@ -20,6 +20,20 @@ const auditStreamKey = new TextEncoder().encode("stream");
 const enginePopulationKey = new TextEncoder().encode("population");
 const instanceSearchKey = new TextEncoder().encode("search");
 
+/**
+ * The actions that are not decided. One goes to the engine only once its request is in the action history, where the family of the audit
+ * brings it a moment later. Offered before, it would find nothing to do, and wait the pause of one that the engine did not answer.
+ */
+const sendableActionsSql = `
+  SELECT action.action_id AS candidate_key
+  FROM bpmn_platform.operate_incident_actions AS action
+  WHERE action.state IN ('reserved', 'submitting', 'indeterminate')
+    AND NOT EXISTS (
+      SELECT 1 FROM bpmn_platform.operate_incident_action_audit_outbox AS audit
+      WHERE audit.action_id = action.action_id AND audit.action_outcome = 'reserved' AND NOT audit.delivered
+    )
+`;
+
 export enum OperatePostgresqlRecoveryFamily {
   IncidentAction = "operate.incident-action",
   IncidentAudit = "operate.incident-audit",
@@ -51,11 +65,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
       case OperatePostgresqlRecoveryFamily.IncidentAction:
         return await this.#pager.page(this.runtime, {
           family,
-          text: `
-            SELECT action_id AS candidate_key
-            FROM bpmn_platform.operate_incident_actions
-            WHERE state IN ('reserved', 'submitting', 'indeterminate')
-          `,
+          text: sendableActionsSql,
           key: columnKey("candidate_key"),
         }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentAudit:
