@@ -164,7 +164,7 @@ function workspaceAfter(deployment: unknown, over: object = {}): string {
   const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
   const workspace = createElement(DefinitionWorkspace, {
     api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
-    definitions: [], versions: [], pendingVersions: [], selected: null, error: null, loading: false,
+    definitions: [], versions: [], pendingVersions: [], selected: null, error: null, loading: false, notReadSinceMs: null,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
     deployment, ...over,
   } as never);

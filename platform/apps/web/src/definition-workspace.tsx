@@ -28,6 +28,7 @@ import { MessageStartPublicationPanel } from "./message-start-publication-panel"
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
+import { NotReadAgain } from "./unread-instances.tsx";
 import { choiceText, notStartedAsChosenText, sourceText, stateText, zonedDate } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
 
@@ -41,6 +42,8 @@ export type DefinitionWorkspaceProps = Readonly<{
   timerChoice: TimerStartWish | null;
   error: string | null;
   loading: boolean;
+  /** Since when the lists could not be read again, `null` where that is not to be told. */
+  notReadSinceMs: number | null;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   onDeploy: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onOpenDefinition: (definition: DeployedDefinitionVersion) => Promise<void>;
@@ -62,6 +65,7 @@ export function DefinitionWorkspace({
   timerChoice,
   error,
   loading,
+  notReadSinceMs,
   messageStartPublicationApi,
   onDeploy,
   onOpenDefinition,
@@ -177,6 +181,7 @@ export function DefinitionWorkspace({
         </form>
       </ModalDialog>
       {error === null || deployOpen ? null : <p className={styles.error} role="alert">{error}</p>}
+      <NotReadAgain sinceMs={notReadSinceMs} what="The list of definitions and versions"> Later versions may be missing.</NotReadAgain>
       {!loading ? null
         : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>
           : <RefreshNote>Refreshing definitions…</RefreshNote>}

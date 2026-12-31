@@ -225,6 +225,25 @@ test("start results stay with the exact version that was started", async ({ page
   await expect(page.getByRole("button", { name: "Start version 8" })).toBeEnabled();
 });
 
+test("a deployment that succeeded closes its form and shows its version while the lists cannot be read", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  await openDefinitions(page);
+  await page.route("**/api/v1/definitions", (route) => route.abort());
+  await page.route("**/api/v1/definitions?*", (route) => route.fulfill({ status: 201, json: { status: "deployed", definition: { ...definition, version: 8 }, notices: [], timerStart: null } }));
+  await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add BPMN definition", exact: true });
+  await dialog.getByLabel("BPMN XML file").setInputFiles({ name: "review.bpmn", mimeType: "application/xml", buffer: Buffer.from("<definitions/>") });
+  await dialog.getByLabel("Semantic profile ID").fill(definition.semanticProfile);
+  await dialog.getByRole("button", { name: "Deploy definition", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Admitted and deployed", { exact: true })).toBeVisible();
+  const versions = page.getByRole("combobox", { name: "Version", exact: true });
+  await expect(versions).toHaveValue("8");
+  await expect(versions.getByRole("option", { name: "Version 7", exact: true })).toHaveCount(1);
+  await expect(page.locator('[data-ui="not-read-again"]')).toContainText("The list of definitions and versions could not be read again since", { timeout: 15_000 });
+  await expect(versions).toHaveValue("8");
+});
+
 test("deployment keeps its exact returned version when a newer version is listed", async ({ page }) => {
   await installPublicApiFixtures(page);
   const newer = { ...definition, version: 8 };
