@@ -120,6 +120,10 @@ test("a web root that is missing or no directory ends the start once, before any
   }
 });
 
+/** Stands in the names of a process, of a planned start and of an instance, by which the operator finds the row. */
+const name = "row-1";
+const [namedProcess, namedStart, namedInstance] = [`process-${name}`, `start-${name}`, `instance-${name}`];
+
 /** A stored JSON text that nobody can read, and that a parser's message quotes. */
 const unreadable = `{"${marker}":?}`;
 
@@ -168,10 +172,10 @@ for (const [file, table, thrownIn] of [
   });
 }
 
-test("a stored value of a row the start passes over stays out of the log that tells of it", async () => {
+test("of a row the start passes over, the log tells the names and no other stored value", async () => {
   const sha256 = "a".repeat(64);
   const definition = {
-    process_id: marker, version: 1, source_kind: "bpmnSource", source_id: marker, source_sha256: sha256, source_byte_length: 1,
+    process_id: namedProcess, version: 1, source_kind: "bpmnSource", source_id: marker, source_sha256: sha256, source_byte_length: 1,
     semantic_profile: marker, start_capabilities_json: unreadable,
   };
   const instance = { public_instance_json: unreadable, work_locator: marker, operate_pending: 0, work_pending: 0 };
@@ -179,15 +183,15 @@ test("a stored value of a row the start passes over stays out of the log that te
   await withLocalData((insert) => {
     insert("definitions.sqlite", "definition_versions", definition);
     insert("definitions.sqlite", "definition_schedules", {
-      ...definition, schedule_id: marker, timer_start_event_id: marker, timer_duration_ms: 1, due_at: marker,
-      process_instance_id: marker, host_schedule_id: marker, state: "creating", cleanup_complete: 0,
+      ...definition, schedule_id: namedStart, timer_start_event_id: marker, timer_duration_ms: 1, due_at: marker,
+      process_instance_id: namedInstance, host_schedule_id: marker, state: "creating", cleanup_complete: 0,
     });
     insert("definitions.sqlite", "message_start_publications", {
       ...definition, publication_id: marker, message_start_event_id: marker, message_interface_id: marker, message_interface_operation_id: marker,
       message_id: marker, process_instance_id: marker, command_id: marker, workflow_id: marker, intent_protocol: marker, intent_sha256: sha256, state: "reserved",
     });
-    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: marker, state: "confirmed" });
-    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: `${marker}-reserved`, state: "reserved", direct_intent_json: unreadable, direct_start_command: Buffer.from(marker) });
+    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: namedInstance, state: "confirmed" });
+    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: `${namedInstance}-reserved`, state: "reserved", direct_intent_json: unreadable, direct_start_command: Buffer.from(marker) });
     insert("process-instances.sqlite", "incident_actions", {
       action_id: marker, actor_id: marker, hosting_process_instance_id: marker, incident_process_instance_id: marker, incident_element_id: marker,
       incident_activation: 1, incident_generation: 1, action_kind: "retryIncident", binding_json: unreadable, state: "submitting",
@@ -208,6 +212,9 @@ test("a stored value of a row the start passes over stays out of the log that te
     "definitionScheduleRecovery", "messageStartPublicationRecovery", "workCompletionRecovery",
   ]);
   for (const line of lines) assert.equal(line.includes(marker), false, line);
+  const entries = lines.filter((line) => line.includes('"entry"'));
+  assert.equal(entries.length, 1);
+  assert.ok(entries[0]!.includes(`"entry":${JSON.stringify({ kind: "definitionVersion", processId: namedProcess, version: 1 })}`), "the operator finds the row by it");
 });
 
 for (const [file, epoch] of [
