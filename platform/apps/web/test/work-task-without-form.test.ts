@@ -166,6 +166,7 @@ test("a refusal never asks a person who entered nothing for other entries, and n
   assert.match(semantic("rejected", "entriesExpected"), /^The engine expects a value at this point that this page has no field for\. Nothing was changed, and the task stays open\..* can cancel the Process instance .*\. Release the task, .* and tell whoever maintains the process model\. Name action/u);
   assert.match(semantic("rejected", "taskNotOpen"), /^This task is no longer open/u);
   assert.match(semantic("rolledBack"), /because a later step failed/u);
+  assert.match(messageOf({ kind: "processClosed" }), /Your completion was not taken\. Ask an operator if the work is still needed\.$/u);
 });
 
 test("an open task with a form key says why it is not here and what can be done with it", () => {
