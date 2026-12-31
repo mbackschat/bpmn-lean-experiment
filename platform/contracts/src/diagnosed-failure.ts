@@ -36,6 +36,8 @@ export const FailureDiagnosis = {
   InstanceSearchDamaged: "This release cannot read what the search for instances without a record stored of a Process instance, so that instance is not taken up and the lists go on saying that instances are missing; the search goes on with all others; this line comes once for each instance since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   InstanceStartDamaged: "The confirmed start of a Process instance cannot be read, or contradicts its records for the operations and for the tasks, which agree with each other; the instance is shown and used by these records as before, unless another line names it too; check the disk; with the local databases, stop the server and copy the whole data directory",
   LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
+  LocalFileDamaged: "A file of the local data directory is damaged or is no database, so whatever needs the damaged part of it fails, or the server does not start; stop the server, the Worker and Temporal, replace or delete no single file, check the disk, and do what the backup and restore guide says under \"If a file of the local mode is damaged or missing\"",
+  LocalFileMissing: "A file of the local data directory is missing or empty while others hold data, so the server does not start: they belong together, and beside a new one the others would refuse what people do; put back a copy of the whole directory, or without one keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory; the backup and restore guide says under \"If a file of the local mode is damaged or missing\" what is lost then",
   LocalIncidentAuditSchema: "The local incident audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalOperateSchema: "The local Operate database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalWorkAuditSchema: "The local Work audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
@@ -63,6 +65,16 @@ export const FailureDiagnosis = {
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];
 
+/** The files of a local data directory. The log may name one, since its name is fixed and quotes nothing. */
+export const LocalStoreFile = {
+  Definitions: "definitions.sqlite",
+  ProcessInstances: "process-instances.sqlite",
+  Work: "work.sqlite",
+  Audit: "audit.sqlite",
+  IncidentAudit: "incident-audit.sqlite",
+} as const;
+export type LocalStoreFile = typeof LocalStoreFile[keyof typeof LocalStoreFile];
+
 export const DamagedEntryKind = {
   DefinitionVersion: "definitionVersion",
   /** What the platform keeps of a version's calls into other files. */
@@ -80,20 +92,22 @@ export type DamagedEntryKind = typeof DamagedEntryKind[keyof typeof DamagedEntry
 /** Which stored entry cannot be read, by its identity alone; a part of it that cannot be read itself is absent. */
 export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string; releaseId?: string; ordinal?: number }>;
 
-/** A failure whose message the operator log shows, with the Process instance or the stored entry it concerns. */
+/** A failure whose message the operator log shows, with the Process instance, the stored entry or the local file it concerns. */
 export class DiagnosedFailure extends Error {
   readonly diagnosis: FailureDiagnosis;
   readonly processInstanceId: string | undefined;
   readonly entry: DamagedEntry | undefined;
+  readonly file: LocalStoreFile | undefined;
 
   constructor(
     diagnosis: FailureDiagnosis,
-    options: Readonly<{ processInstanceId?: string; entry?: DamagedEntry; cause?: unknown }> = {},
+    options: Readonly<{ processInstanceId?: string; entry?: DamagedEntry; file?: LocalStoreFile; cause?: unknown }> = {},
   ) {
     super(diagnosis, Object.hasOwn(options, "cause") ? { cause: options.cause } : undefined);
     this.name = "DiagnosedFailure";
     this.diagnosis = diagnosis;
     this.processInstanceId = options.processInstanceId;
     this.entry = options.entry;
+    this.file = options.file;
   }
 }

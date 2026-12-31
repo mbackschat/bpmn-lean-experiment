@@ -5,13 +5,14 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { LocalStoreFile } from "../platform/contracts/src/diagnosed-failure.ts";
 import { damagedRecordsQuery, everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, inLocalMode, printedBlocks } from "./backup-guide-commands.ts";
 
 const read = (file: string): Promise<string> => readFile(new URL(`../${file}`, import.meta.url), "utf8");
@@ -26,7 +27,7 @@ const guideRunners: readonly Runner[] = [
   { file: "platform/modules/definitions/test/support/single-record-repair-contract.ts", headings: headingsOfDefinitionRepairs },
   { file: "platform/modules/operate/test/support/instance-search-anew-contract.ts", headings: ["Beginning the search for instances anew"] },
   { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
-  { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode"] },
+  { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode", "If a file of the local mode is damaged or missing"] },
 ];
 const quickStartRunners: readonly Runner[] = [
   { file: "scripts/local-mode-quick-start.ts", headings: [
@@ -59,9 +60,9 @@ test("every printed block of the guide and the quick start is run by a test or e
 
 test("every local file that the guide names is one that the server opens", async () => {
   const named = new Set((await readFile(guide, "utf8")).match(/[\w-]+\.sqlite\b/gu));
-  const server = await read("platform/apps/server/src/composition.ts");
+  const opened: ReadonlySet<string> = new Set(Object.values(LocalStoreFile));
   assert.ok(named.size > 0);
-  assert.deepEqual([...named].filter((file) => !server.includes(`"${file}"`)), []);
+  assert.deepEqual([...named].filter((file) => !opened.has(file)), []);
 });
 
 test("the two files with the query for damaged records ask the same, and each kind of installation has its own", async () => {
@@ -116,6 +117,48 @@ test("the local command goes on after a refused statement, stops at what is none
 test("no block of the guide deletes a database", async () => {
   const deleting = (await everyPrintedBlock(guide)).filter(({ text }) => /\bdropdb\b|\bDROP\b|--volumes|\bprune\b|(?<![-\w])rm +/iu.test(text));
   assert.deepEqual(deleting.map(({ heading }) => heading), []);
+});
+
+test("the guide's check of the local files finds each that is damaged, empty or missing, and an index that disagrees is made anew", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bpmn-lean-local-check-"));
+  try {
+    const data = path.join(folder, ".data", "platform");
+    await mkdir(data, { recursive: true });
+    await symlink(fileURLToPath(new URL(".", import.meta.url)), path.join(folder, "scripts"));
+    const [check, ...others] = await printedBlocks(guide, "If a file of the local mode is damaged or missing");
+    assert.equal(others.length, 0);
+    const run = (command: string, input = "") => {
+      const { stdout, stderr } = spawnSync("bash", ["-c", command], { cwd: folder, encoding: "utf8", input });
+      assert.equal(stderr, "");
+      return stdout;
+    };
+    const named = (found: string) => [...found.matchAll(/^\.data\/platform\/(\S+):$/gmu)].map(([, name]) => name);
+    const names = Object.values(LocalStoreFile);
+    assert.deepEqual(named(run(check!)), names);
+    const change = (name: string, sql: string) => {
+      const database = new DatabaseSync(path.join(data, name));
+      database.enableDefensive(false);
+      database.exec(sql);
+      database.close();
+    };
+    for (const name of names) change(name, "CREATE TABLE one (a TEXT); CREATE TABLE two (a TEXT); CREATE INDEX of_one ON one (a); CREATE INDEX of_two ON two (a); INSERT INTO one VALUES ('x'), ('y')");
+    assert.equal(run(check!), "All five files are sound.\n");
+
+    const [indexed, broken, empty] = names;
+    // Each index gets the pages of the other.
+    change(indexed!, "PRAGMA writable_schema = ON; UPDATE sqlite_schema SET rootpage = (SELECT sum(rootpage) FROM sqlite_schema WHERE type = 'index') - rootpage WHERE type = 'index'");
+    await writeFile(path.join(data, broken!), "no database at all ".repeat(99));
+    await writeFile(path.join(data, empty!), "");
+    const found = run(check!);
+    assert.deepEqual(named(found), [indexed, broken, empty]);
+    assert.doesNotMatch(found, /sound/u);
+    for (const words of [/^integrity_check \| row 1 missing from index of_one$/mu, /file is not a database/u, /^it is missing or empty$/mu]) assert.match(found, words);
+
+    assert.match(run(`node scripts/local-database.ts .data/platform/${indexed!}`, "REINDEX;\n"), /^REINDEX/mu);
+    assert.deepEqual(named(run(check!)), [broken, empty]);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("the copy of the local mode comes back whole, beside what was there", async () => {

@@ -137,12 +137,12 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the planned start, the release or the number of an audit event, as far as they can be read, or in `processInstanceId`. A page only counts them.
 
-**In local mode, `errcode` 11 or 26 in a line of the log means that the file itself is damaged:** [put back the whole data directory](#local-mode).
+**In local mode, a line of the log can say that a file is damaged, with its name in `file`,** and has `errcode` 11 or 26 beside it. Then go on [there](#if-a-file-of-the-local-mode-is-damaged-or-missing) and not here.
 
 A failing disk can be the reason, and a mistake in a new release as well. From inside the two mostly look the same, so keep to this order. Only where the line says that the record may be sound, a mistake is the likely reason: then repair nothing and put nothing back, as the table says.
 
 1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
-2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too.
+2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too. An administrator of PostgreSQL can look for more damage in all tables and indexes with [`pg_amcheck`](https://www.postgresql.org/docs/18/app-pgamcheck.html), which repairs nothing: `pg_amcheck --install-missing --heapallindexed` with the name of the database.
 3. **Repair the one record,** as the table says. Begin with [what comes before every repair](#before-every-repair), also where the table only says to deploy a file again: it can be all that is needed. The statements run in `psql -X --dbname="$DATABASE"`, with Compose in `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. Write the names from the log line in place of those here.
 4. **[Put back Product 2's database](#putting-back-product-2s-database)** only where many records are damaged. This is for the whole database and loses what the backup lacks.
 
@@ -1107,3 +1107,33 @@ If there is no `.data` any more, leave that block out. Then put the copy in its 
 If this one stops halfway, repeat both.
 
 **Never replace a single file of it:** the files belong together, and with one that is older or missing the server may refuse to start or refuse every claim of a task. Make such a copy before every update too, although an update [replaces everything that is stored](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces): a new version may change the files when it opens them, and the version before then refuses them. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query of the timers](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#what-local-mode-does-not-promise) there, with or without a restore.
+
+### If a file of the local mode is damaged or missing
+
+The server names the file in its log, in `file`. If one is missing or empty while others hold data, it does not start, since a new one does not fit the others: it would refuse what people do with tasks or incidents.
+
+1. **Stop the server, the Worker and Temporal, and check the disk.** Replace or delete no single file.
+2. **Copy `.data` as it is now,** with the first block [above](#local-mode).
+3. **Check all five files,** in the root directory of the checkout. This changes nothing in them:
+
+```sh
+(
+  sound=yes
+  for name in definitions.sqlite process-instances.sqlite work.sqlite audit.sqlite incident-audit.sqlite; do
+    file=".data/platform/$name"
+    found="it is missing or empty"
+    if [ -s "$file" ]; then found="$(echo "PRAGMA integrity_check;" | node scripts/local-database.ts "$file" 2>&1)"; fi
+    case "$found" in
+      *"integrity_check | ok"*) ;;
+      *) sound=no; printf '%s:\n%s\n' "$file" "$found" ;;
+    esac
+  done
+  if [ "$sound" = yes ]; then echo "All five files are sound."; fi
+)
+```
+
+4. **If all are sound,** start the three again. If the line comes back, report it.
+5. **If each line about a file speaks of an index,** as `row 3 missing from index` or `wrong # of entries in index` do, its records are whole. Run `node scripts/local-database.ts` with the name of that file, type `REINDEX;`, then press Enter and Ctrl-D. Then check again.
+6. **Otherwise put back the whole of `.data`** from a copy that is sound, with the two other blocks [above](#local-mode). What happened since is lost.
+
+**Without such a copy the other files cannot go on either.** Then move `.data/platform` out of the checkout, keep it, and leave `.data/temporal.db` where it is. Start the three again: the server makes a new directory, and the running instances go on in the engine. Lost are the versions, which can be deployed again, who had claimed which task, the action history, the list of the planned starts, and the history of the instances that Temporal has deleted. Go on with step 6 of [putting back Product 2's database](#putting-back-product-2s-database), as after a backup that had nothing in it. The files of the versions are in the directory that you kept, as `artifacts/sha256/` and their checksum.

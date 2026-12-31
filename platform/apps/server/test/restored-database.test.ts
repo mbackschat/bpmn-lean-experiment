@@ -87,6 +87,30 @@ const signalStarted = `<?xml version="1.0" encoding="UTF-8"?>
   </process>
 </definitions>`;
 
+test("a new, empty data directory beside the engine of before gets its running instances back with their files, as the guide says", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-emptied-directory-"));
+  const clock = { now: Date.now() };
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
+  try {
+    await withPlatform(memory, join(directory, "lost"), clock, async ({ deploy, start }) => {
+      await deploy(source);
+      await start(1, "before", "one");
+    });
+    clock.now += 700_000;
+    await withPlatform(memory, join(directory, "new"), clock, async (platform) => {
+      assert.deepEqual((await platform.searched()).versions.map(({ version, state, instances }) => [version, state, instances]), [[1, "missing", 1]]);
+      await platform.deploy(source);
+    });
+    clock.now += 700_000;
+    await withPlatform(memory, join(directory, "new"), clock, async (platform) => {
+      assert.equal((await platform.searched()).takenUp, 1);
+      assert.deepEqual((await platform.listed()).instances.map(({ definition }) => definition.version), [1]);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("an instance that the engine began by itself gets into the lists with its User Task, unmarked, and a lost version of it is told with its file", async () => {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-engine-started-"));
   const clock = { now: Date.now() };

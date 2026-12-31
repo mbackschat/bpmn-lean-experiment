@@ -9,17 +9,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SqliteAuditRepository, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import {
-  SqliteConfirmedProcessInstanceRepository,
-  SqliteDefinitionRepository,
-  SqliteDefinitionScheduleRepository,
-  SqliteMessageStartPublicationRepository,
-} from "@bpmn-lean/platform-definitions";
 import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
-import { SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import {
   createPlatformServer,
   createStderrInternalFailureReporter,
@@ -28,7 +20,8 @@ import {
   runPlatformServer,
 } from "@bpmn-lean/platform-server";
 import type { PlatformServerLifecycle } from "@bpmn-lean/platform-server";
-import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
+
+import { makeLocalStores } from "./support/local-stores.ts";
 
 const marker = "PRIVATE204";
 const engineDeployment = {
@@ -138,13 +131,7 @@ async function withLocalData(
 ): Promise<void> {
   const dataDirectory = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));
   try {
-    const definitions = join(dataDirectory, "definitions.sqlite");
-    new SqliteDefinitionRepository(definitions).close();
-    new SqliteConfirmedProcessInstanceRepository(definitions).close();
-    new SqliteDefinitionScheduleRepository(definitions).close();
-    new SqliteMessageStartPublicationRepository(definitions).close();
-    new SqliteIncidentActionRepository(join(dataDirectory, "process-instances.sqlite")).close();
-    await new SqliteWorkRepository(join(dataDirectory, "work.sqlite")).close();
+    await makeLocalStores(dataDirectory);
     damage((file, table, row) => {
       const database = new DatabaseSync(join(dataDirectory, file));
       const columns = Object.keys(row);
@@ -199,8 +186,6 @@ test("a stored value that ends the start stays out of what the process writes, a
     await withLocalData((insert) => {
       insert(file, outbox, { event_id: "event-1", action_id: "action-1", action_outcome: outcome, event_json: JSON.stringify(event), delivered: 0 });
     }, async (dataDirectory) => {
-      new SqliteAuditRepository(join(dataDirectory, "audit.sqlite")).close();
-      new SqliteIncidentAuditRepository(join(dataDirectory, "incident-audit.sqlite")).close();
       const database = new DatabaseSync(join(dataDirectory, historyFile));
       const columns = Object.keys(damaged);
       database.prepare(`INSERT INTO ${history}_events (${columns.join()}) VALUES (${columns.map(() => "?").join()})`).run(...Object.values(damaged));
@@ -274,9 +259,6 @@ for (const [file, epoch] of [
 ] as const) {
   test(`a start refused for the epoch of ${file} leaves an earlier release's whole directory as it was`, async () => {
     await withLocalData(() => undefined, async (dataDirectory) => {
-      new SqliteAuditRepository(join(dataDirectory, "audit.sqlite")).close();
-      // The first release that wrote these stores had no incident audit yet, so only its own case has the file.
-      if (file === "incident-audit.sqlite") new SqliteIncidentAuditRepository(join(dataDirectory, file)).close();
       const execute = (name: string, sql: string): void => {
         const database = new DatabaseSync(join(dataDirectory, name));
         database.exec(sql);

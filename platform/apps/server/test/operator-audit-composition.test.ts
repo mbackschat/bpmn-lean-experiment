@@ -29,11 +29,14 @@ import {
   SqliteWorkRepository,
 } from "@bpmn-lean/platform-work";
 
+import { makeLocalStores } from "./support/local-stores.ts";
+
 test("exports both pending audit streams exactly once and converges across restart", () => sendingOnce(async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-operator-audit-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const config = platformConfig(origin, port, dataDirectory);
+  await makeLocalStores(dataDirectory);
   await seedConfirmedInstance(dataDirectory);
   let runtime = await createPlatformServer(config);
   try {

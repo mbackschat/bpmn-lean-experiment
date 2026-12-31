@@ -42,6 +42,7 @@ const stepOnlySchemaEpoch = 5;
 /** What this release can open of an earlier incident audit store, and how it refuses another. */
 export const incidentAuditSqliteStore = Object.freeze({
   readableEpochs: Object.freeze([incidentOnlySchemaEpoch, stepOnlySchemaEpoch, schemaEpoch]),
+  filledWhenMade: Object.freeze(["incident_audit_sink_head"]),
   resetRequired: () => new IncidentAuditSchemaResetRequiredError(),
 });
 const defaultBusyTimeoutMs = 5_000;
