@@ -118,6 +118,17 @@ CREATE TABLE bpmn_platform.operate_open_incidents (
   PRIMARY KEY (process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation)
 );
 
+-- The open instances of which a module has a registration and the last reading nothing for its list. A start writes the two registrations
+-- one after the other, and a lost one may come back later, so a reading can have come between them.
+CREATE VIEW bpmn_platform.open_instances_without_part (process_instance_id) AS
+  SELECT process.process_instance_id FROM bpmn_platform.operate_process_instances AS process
+  LEFT JOIN bpmn_platform.operate_instance_readings AS part ON part.process_instance_id = process.process_instance_id
+  WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL
+  UNION ALL
+  SELECT process.process_instance_id FROM bpmn_platform.work_processes AS process
+  LEFT JOIN bpmn_platform.work_instance_readings AS part ON part.process_instance_id = process.process_instance_id
+  WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL;
+
 -- Whose action an audit event tells of. Every open instance is asked for the actions committed since it was read, and one that was not read
 -- for long must not have all the later actions of all instances read for it. An index finds those of one instance behind one number. A committed action
 -- without an instance would never be found, so none can be stored; NOT VALID, since an event without its action was never found before either.

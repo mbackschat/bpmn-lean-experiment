@@ -226,6 +226,7 @@ The recovery Workers read an open instance again when something new is told of i
 | The instance is read | Because |
 |---|---|
 | as soon as it is registered | nothing is stored of it |
+| as soon as the second of its two registrations is there | a start writes them one after the other, and a reading between the two has nothing for one of the lists |
 | when Temporal's list shows another [mark](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-mark-of-each-step) than the last reading had | it made a step |
 | when a whole look at the list does not find it | it may have ended; only the engine's own answer says so, and until then the instance stays |
 | after an action that the engine committed for it | [the reading is out of date](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) |

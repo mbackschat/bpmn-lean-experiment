@@ -45,10 +45,17 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
       return written;
     },
     read: async (processInstanceId: string, at: number, mark: string | null, { lookAgainAt, work = 0, operate = 0, incomplete = false, found: before }: Reading = {}) => {
-      return await recordReading(session, {
+      const isStored = await recordReading(session, {
         processInstanceId, readAtEpochMs: at * second, mark, listedMark: (before ?? await found(processInstanceId)).listedMark,
         lookAgainAtEpochMs: lookAgainAt === undefined ? null : lookAgainAt * second, incomplete, actionHeads: { work, operate },
       });
+      // What the one module that has a registration here stores of its list. Without it the instance stays due.
+      if (isStored) await session.query({
+        text: `INSERT INTO bpmn_platform.operate_instance_readings (process_instance_id, unsupported_incidents_json, held_steps_json, untaken_steps_json)
+          VALUES ($1, '[]', '[]', '{}') ON CONFLICT DO NOTHING`,
+        values: [Buffer.from(processInstanceId)],
+      });
+      return isStored;
     },
     /** Since when the stored reading is behind, in seconds. */
     behindSince: async (processInstanceId: string) => {

@@ -244,6 +244,7 @@ export function dueReadingsSql(now: string = nowSql): string {
         reading.listed_mark IS DISTINCT FROM reading.answered_mark
         OR reading.read_again_at_epoch_ms <= ${now} OR reading.read_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
       ))
+      OR open.process_instance_id IN (SELECT process_instance_id FROM bpmn_platform.open_instances_without_part)
       OR reading.look_again_at_epoch_ms <= ${now}
       OR reading.schema_epoch <> ${String(platformSchemaEpoch)}
       OR reading.read_at_epoch_ms < (SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)

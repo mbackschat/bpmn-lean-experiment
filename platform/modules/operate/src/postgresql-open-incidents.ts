@@ -43,6 +43,16 @@ export class PostgresqlOpenIncidents {
     }
   }
 
+  /** The part of an instance that this module has no registration of. What an earlier reading stored of it goes, or it would pass for new once the registration is there. */
+  unregistered(processInstanceId: string): InstancePart {
+    return {
+      cause: null, isWhole: true, lock: async () => true,
+      store: async (session) => {
+        await session.query({ text: "DELETE FROM bpmn_platform.operate_instance_readings WHERE process_instance_id = $1", values: [encodePostgresqlByteText(processInstanceId)] });
+      },
+    };
+  }
+
   /** `answer` is what the engine tells of the incidents of the instance (`ProcessReading.incidents` of the engine gateway). */
   prepare(registration: OperateProcessRegistration, answer: unknown): InstancePart {
     const { prepared, cause } = this.#prepared(registration, answer);

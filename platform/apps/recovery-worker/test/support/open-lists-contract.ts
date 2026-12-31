@@ -137,6 +137,24 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.ok(!JSON.stringify(await work.read()).includes("secret"));
   },
 
+  "an instance that one module had no registration of when it was read is read again as soon as it has": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents, work] = p.lists();
+    await p.start("both");
+    await p.operate.recordConfirmed(processPublication("late-task"));
+    await p.work.recordConfirmedProcessInstance(processPublication("late-incident"));
+    await p.turn();
+    await p.look();
+    await p.turn();
+    assert.deepEqual([(await seen(incidents)).told, (await seen(work)).told], [["both", "late-task"], ["both", "late-incident"]]);
+    assert.deepEqual(await p.turn(), [], "what is not registered makes nothing due");
+    await p.start("late-task", "late-incident");
+    for (const list of [incidents, work]) assert.deepEqual((await seen(list)).unread, { notReadYet: 1 }, list.name);
+    assert.deepEqual(await p.turn(), ["late-incident", "late-task"]);
+    await bothSeen([incidents, work], ["both", "late-incident", "late-task"], {});
+    assert.deepEqual(await p.turn(), []);
+  },
+
   "stored rows that are damaged are told as one unreadable instance, whose other list goes on, until they are repaired": async (runtime) => {
     const p = openLists(runtime);
     await p.start("a", "b", "c");
@@ -327,7 +345,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await p.round(), ["a", "b", "lost"]);
     assert.deepEqual([(await work.read()).told, (await incidents.read()).told], [["a", "b"], ["a", "b", "lost"]]);
     await p.work.recordConfirmedProcessInstance(processPublication("lost"));
-    await p.round();
+    assert.deepEqual(await p.turn(), ["lost"], "it is due by itself once it is recorded again");
     assert.deepEqual((await work.read()).told, ["a", "b", "lost"]);
   },
 };

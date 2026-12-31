@@ -89,9 +89,12 @@ export class InstanceReading {
 
     const parts: InstancePart[] = [];
     if (openIncidents !== null) parts.push(incidents.prepare(openIncidents, answer.incidents));
+    else if (operate === null) parts.push(incidents.unregistered(processInstanceId));
     if (openTasks !== null) {
       // Operate closes a registration only when the engine told the end or when an operator released the instance.
       parts.push(await tasks.prepare(openTasks, answeredTasks, operate !== null && "observation" in operate && operate.observation === "closed"));
+    } else if (work === null) {
+      parts.push(tasks.unregistered(processInstanceId));
     }
     const isWhole = damage === null && parts.every((part) => part.isWhole);
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";

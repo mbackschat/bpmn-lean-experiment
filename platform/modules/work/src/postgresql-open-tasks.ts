@@ -47,6 +47,16 @@ export class PostgresqlOpenTasks {
     }
   }
 
+  /** The part of an instance that this module has no registration of. What an earlier reading stored of it goes, or it would pass for new once the registration is there. */
+  unregistered(processInstanceId: string): InstancePart {
+    return {
+      cause: null, isWhole: true, lock: async () => true,
+      store: async (session) => {
+        await session.query({ text: "DELETE FROM bpmn_platform.work_instance_readings WHERE process_instance_id = $1", values: [id(processInstanceId)] });
+      },
+    };
+  }
+
   /** `isKnownEnd` says that the instance is known to be over without the engine, which an engine that does not know it can not tell. */
   async prepare(registration: WorkProcessRegistration, answer: OpenWorkAnswer, isKnownEnd: boolean): Promise<InstancePart> {
     const { prepared, cause } = await this.#prepared(registration, answer, isKnownEnd);
