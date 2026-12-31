@@ -728,8 +728,8 @@ async function createLocalPlatformServer(
     });
     const workRoutes = new WorkHttpRoutes({
       tasks: {
-        listTasks: async () => ({
-          value: await taskKeys.addTo(await workService.listTasks()),
+        listTasks: async (find) => ({
+          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find))),
           freshness: null,
         }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),

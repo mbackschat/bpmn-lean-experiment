@@ -592,3 +592,15 @@ function humanTaskCatalog(tasks: readonly ReturnType<typeof humanTaskDefinition>
     tasks: [...tasks],
   };
 }
+
+test("a search among one hundred and one open instances says that one is not read yet, and the next one finds its task", async () => {
+  const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+  const service = createService({}, {
+    registrations: ids.map((id) => registration(id)), limits: { maxProcesses: 100, maxTasks: 500 },
+    observe: async (id) => ({ status: "open", openUserTasks: [{ ...openTask("Review", "reviewers", 1), id: { processInstanceId: id, elementId: "Review", activation: 1 } }] }),
+  });
+  const search = async () => await service.listTasks(async (entries) => ({ matches: entries.map(({ processInstanceId }) => processInstanceId === "host-100"), hasAllKeys: true }));
+  const { tasks, unread } = await search();
+  assert.deepEqual([tasks, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])], [[], [["notReadYet", 1]]]);
+  assert.equal((await search()).tasks.length, 1);
+});

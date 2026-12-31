@@ -1,5 +1,6 @@
 import { decodeAuditOrder } from "./audit-cursor.js";
 import { withinIdentifierLimit } from "./caller-identifier.js";
+import { decodeFindText } from "./find-text.js";
 import {
   decodeOpaqueWorkAuditCursor,
   decodePublicWorkTaskId,
@@ -35,9 +36,9 @@ export type MatchedWorkReleaseRoute = Readonly<{
   request: WorkReleaseRequest;
 }>;
 
-/** Public current-actor inbox route. */
-export function workTasksPath(): string {
-  return workTasksBasePath;
+/** Public current-actor inbox route, with `find` only for the tasks that match it. */
+export function workTasksPath(find?: string): string {
+  return find === undefined ? workTasksBasePath : `${workTasksBasePath}?find=${encodeURIComponent(decodeFindText(find))}`;
 }
 
 /** Public detail route for one complete engine-published occurrence. */
@@ -77,14 +78,14 @@ export function workAuditPath(request: WorkAuditRequest = {}): string {
   return appendOptionalNumber(path, "limit", decoded.limit);
 }
 
-/** Matches the exact inbox collection and rejects query or fragment drift. */
-export function matchWorkTasksPath(pathAndQuery: string): boolean {
+/** Matches the exact inbox collection, with one search at most, and rejects any other query and a fragment. */
+export function matchWorkTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "Work task collection");
-  if (pathname !== workTasksBasePath) {
-    return false;
-  }
-  requireNoQuery(query, "Work task collection");
-  return true;
+  if (pathname !== workTasksBasePath) return null;
+  if (query === null) return {};
+  const fields = parseUniqueQuery(query, "Work task collection");
+  if (fields.size !== 1 || !fields.has("find")) throw new TypeError("Work task collection query must contain find alone");
+  return { find: decodeFindText(fields.get("find")) };
 }
 
 /** Matches one exact task detail route. */

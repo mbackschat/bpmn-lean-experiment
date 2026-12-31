@@ -25,6 +25,7 @@ import {
   OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
+import type { EntrySearch } from "./task-business-keys.js";
 import type {
   ActorVisibleSystemWorkTask,
   SystemWorkSnapshot,
@@ -37,6 +38,35 @@ export type WorkTaskPolicies = Readonly<{
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
 }>;
 
+/** What a search looks at of the list, `tasks` in its order and before the cut. */
+type ListedEntries = Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
+
+/**
+ * The list of those entries that `search` finds, or of all without one. It gets the entries that the actor may see and no other, so
+ * that nothing in the answer comes from a hidden one, and all of these, however many the list shows.
+ */
+export async function findWorkTasks(system: SystemWorkSnapshot, policies: WorkTaskPolicies, shownTasks: number, search?: EntrySearch): Promise<WorkTaskSnapshot> {
+  const visible = visibleEntries(system, policies);
+  if (search === undefined) return listOf(system, visible, policies, shownTasks);
+  const { matches, hasAllKeys } = await search([
+    ...visible.tasks.map(({ registration: { instance }, task }) => ({
+      hostingProcessInstanceId: instance.processInstanceId, processInstanceId: task.id.processInstanceId,
+      texts: [task.name, task.id.elementId, instance.definition.processId, instance.processInstanceId, task.id.processInstanceId, task.metadata?.assignment.candidates[0].id],
+    })),
+    ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
+      hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
+      texts: [entry.elementId, hostingInstance.definition.processId, hostingInstance.processInstanceId, entry.processInstanceId],
+    })),
+  ]);
+  return {
+    ...listOf(system, {
+      tasks: visible.tasks.filter((_, index) => matches[index]),
+      unsupportedTasks: visible.unsupportedTasks.filter((_, index) => matches[visible.tasks.length + index]),
+    }, policies, shownTasks),
+    ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }),
+  };
+}
+
 /**
  * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
  * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
@@ -45,11 +75,8 @@ export type WorkTaskPolicies = Readonly<{
  * instances as they were registered. A new instance's task therefore takes the place of none that waits with the same
  * priority; by an identity, which is random, it would push shown tasks out of the list that nobody has worked on.
  */
-export function projectWorkTaskSnapshot(
-  system: SystemWorkSnapshot,
-  { actors, authorization, operationsAuthorization }: WorkTaskPolicies,
-  shownTasks: number,
-): WorkTaskSnapshot {
+function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
+  const { actors, authorization } = policies;
   const { id: actorId } = actors.resolveActor();
   const isOwn = ({ claim }: SystemWorkTask) => claim.claim?.actorId === actorId;
   const places = new Map<string, number>();
@@ -61,9 +88,16 @@ export function projectWorkTaskSnapshot(
     .filter((item) => isTaskVisible(decideTask(item, actors, authorization)))
     .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) ||
       priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right));
-  const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
-  const permitted = operations === OperationsAuthorizationDecision.Permitted;
-  const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
+  return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
+}
+
+function isOperator({ actors, operationsAuthorization }: WorkTaskPolicies): boolean {
+  return operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks) === OperationsAuthorizationDecision.Permitted;
+}
+
+function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }: ListedEntries, policies: WorkTaskPolicies, shownTasks: number): WorkTaskSnapshot {
+  const { actors, authorization } = policies;
+  const unsupportedTasks = publicUnsupportedEntries(entries);
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
   return {
     tasks: tasks.slice(0, shownTasks).map((item) => ({
@@ -73,7 +107,7 @@ export function projectWorkTaskSnapshot(
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
-    ...(unread === null ? {} : { unread: permitted ? unread : { causes: unread.causes } }),
+    ...(unread === null ? {} : { unread: isOperator(policies) ? unread : { causes: unread.causes } }),
   };
 }
 
