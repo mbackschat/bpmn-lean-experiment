@@ -55,7 +55,7 @@
  *   Event only once it closed. An operator may fail it whatever they say, and once its Run closed it is not tried again.
  *   One with a time in all fails when that is over, whatever its attempt is at (`scheduleToCloseTimeout`).
  *
- * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
+ * A Run can be replayed (`replay`). It models no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
  * The hosted tests (`*.temporal-test.ts`) meet the server's own behavior.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -73,6 +73,7 @@ import { currentTransmissions, runIsClosing } from "@bpmn-lean/temporal-host/tra
 
 import type { ProgramVerdict } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
+import { milliseconds, pauseAfter, type Timed } from "./fixtures/activity-attempts.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 export * from "@temporalio/workflow";
@@ -187,8 +188,21 @@ interface Job {
   readonly apply: () => void;
 }
 
+/** A completed Workflow Task: when it was, how to bring a replay's Run the same, and what the Run sent. */
+interface PastTask {
+  readonly now: number;
+  readonly info: RunInfo;
+  readonly brought: ((temporal: TemporalStandIn, run: Run) => void)[];
+  readonly sent: string[];
+}
+
 /** One Workflow Run. */
 export interface Run {
+  /** Its Workflow Tasks, the one under way last, without those that history tells nothing of: they only refused Updates. */
+  readonly past: PastTask[];
+  /** How many timers and Activities it asked for, and in a replay, which begins none, what ends each. */
+  asked: number;
+  readonly awaited: Map<number, readonly [resolve: (value: never) => void, reject: (error: Error) => void]> | null;
   readonly info: RunInfo;
   readonly type: string;
   readonly args: unknown;
@@ -333,32 +347,6 @@ export interface StandInOptions {
   readonly clock?: () => number;
   /** Told what every request brought, by its label without a number, before its answer can be lost. */
   readonly heard?: (request: string, value: unknown) => void;
-}
-
-type Span = number | `${number}${"ms" | "s" | "m"}`;
-const milliseconds = (span: Span): number => {
-  if (typeof span === "number") return span;
-  const [, count, unit] = /^(\d+)(ms|s|m)$/u.exec(span) ?? [];
-  if (unit === undefined) throw new Error(`the stand-in reads no time ${span}`);
-  return Number(count) * { ms: 1, s: 1_000, m: 60_000 }[unit as "ms" | "s" | "m"];
-};
-type Retry = Readonly<{ initialInterval?: Span; backoffCoefficient?: number; maximumInterval?: Span; maximumAttempts?: number; nonRetryableErrorTypes?: readonly string[] }>;
-type Timed = Readonly<{ startToCloseTimeout: Span; scheduleToCloseTimeout?: Span; scheduleToStartTimeout?: Span; taskQueue?: string; retry?: Retry }>;
-
-/**
- * The pause after the attempt `attempt` failed with `error`, `null` for an answer that was lost, or why there is no next one.
- * The server decides that; SDK 1.27.0 states the same rule for the attempts it decides itself (`@temporalio/core-bridge`,
- * `sdk-core/crates/sdk-core/src/retry_logic.rs`, `should_retry`), and what it makes of an error that is no
- * `ApplicationFailure` (`@temporalio/common` `failure.js`, `ensureApplicationFailure`).
- */
-function pauseAfter(attempt: number, error: unknown, { initialInterval = "1s", backoffCoefficient = 2, maximumInterval, maximumAttempts = 0, nonRetryableErrorTypes = [] }: Retry): number | "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED" {
-  if (maximumAttempts > 0 && attempt >= maximumAttempts) return "MAXIMUM_ATTEMPTS_REACHED";
-  const failure = error instanceof ApplicationFailure ? error : null;
-  const type = failure === null ? (error as Error | null)?.constructor.name : failure.type;
-  if (failure?.nonRetryable === true || nonRetryableErrorTypes.some((named) => named.toLowerCase() === type?.toLowerCase())) return "NON_RETRYABLE_FAILURE";
-  if (failure?.nextRetryDelay != null) return milliseconds(failure.nextRetryDelay as Span);
-  const first = milliseconds(initialInterval);
-  return Math.min(maximumInterval === undefined ? 100 * first : milliseconds(maximumInterval), first * backoffCoefficient ** (attempt - 1));
 }
 
 /** How often one Workflow Task may wake its Run or make it wait anew; one that goes on for ever fails with this in its error. */
@@ -638,6 +626,7 @@ export class TemporalStandIn {
     run.signaled.push(recorded);
     this.enqueue(run, { kind: "signal", apply: () => {
       run.finished.push(() => { recorded.heard = true; });
+      run.past.at(-1)!.brought.push((temporal, other) => { temporal.signal(other, name, given); });
       const handler = run.handlers.get(name);
       if (handler === undefined) run.signals.push([name, given]);
       else handler.run(...given);
@@ -702,6 +691,7 @@ export class TemporalStandIn {
   cancel(workflowId: string): void {
     const run = this.known(workflowId);
     this.enqueue(run, { kind: "other", apply: () => {
+      run.past.at(-1)!.brought.push((temporal) => { temporal.cancel(workflowId); });
       const cancels = run.cancels ?? new Set();
       run.cancels = null;
       for (const cancel of cancels) cancel();
@@ -821,7 +811,7 @@ export class TemporalStandIn {
     return `${what}-${String(this.ordinal)}`;
   }
 
-  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null, taskQueue: string, first: string | null = null): Run {
+  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null, taskQueue: string, first: string | null = null, replays = false): Run {
     const runs = this.executions.get(workflowId) ?? [];
     this.executions.set(workflowId, runs);
     this.ordinal += 1;
@@ -830,7 +820,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], signaled: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
+      past: [], asked: 0, awaited: replays ? new Map() : null, begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
     };
     runs.push(run);
     this.schedule(run);
@@ -902,7 +892,7 @@ export class TemporalStandIn {
     };
     const within = <T>(call: () => T): T => acting.run({ ...inWorkflow(), update: { id: update.id, name: update.name } }, call);
     try {
-      within(() => handler.validator?.(...copy(update.args)));
+      if (run.awaited === null) within(() => handler.validator?.(...copy(update.args)));
     } catch (error) {
       const failure = error instanceof TemporalFailure ? error : ApplicationFailure.create({ message: String(error), cause: error as Error });
       run.finished.push(() => {
@@ -911,6 +901,9 @@ export class TemporalStandIn {
       });
       return;
     }
+    run.past.at(-1)!.brought.push((temporal, other) => {
+      temporal.enqueue(other, { kind: "update", apply: () => { temporal.handle(other, { ...update, accepted: false, answer: () => undefined }); } });
+    });
     run.checks = true;
     run.stepped = true;
     run.running += 1;
@@ -918,6 +911,7 @@ export class TemporalStandIn {
     record(run, 2, sizeOf(update.args));
     void within(async () => handler.run(...copy(update.args))).then((value) => (): void => {
       record(run, 0, sizeOf(value));
+      run.past.at(-1)!.sent.push(`answer to ${update.name} ${JSON.stringify(value)}`);
       update.answer({ value: copy(value) });
     }, failed)
       .then((finish) => {
@@ -926,8 +920,20 @@ export class TemporalStandIn {
       });
   }
 
+  /** What `run` sent in each of its Workflow Tasks, and what a Worker that lost it makes the Workflow function send on the same history. */
+  async replay({ info: { workflowId, taskQueue }, type, args, memo, past }: Run): Promise<Readonly<Record<"sent" | "again", readonly (readonly string[])[]>>> {
+    const worker = new TemporalStandIn(this.options);
+    const run = worker.open(workflowId, type, args, memo, null, taskQueue, null, true);
+    for (const task of past) {
+      for (const brings of task.brought) brings(worker, run);
+      await worker.activate(run, undefined, task);
+      if (run.taskFailure !== null) throw run.taskFailure;
+    }
+    return { sent: past.map(({ sent }) => sent), again: run.past.map(({ sent }) => sent) };
+  }
+
   /** One Workflow Task: every job that waits, then whatever they make possible, then what the Run sends. */
-  private async activate(run: Run, task?: Move): Promise<void> {
+  private async activate(run: Run, task?: Move, again?: PastTask): Promise<void> {
     const broken = this.broken.get(run.info.workflowId);
     if (broken !== undefined) {
       run.taskFailure = broken;
@@ -940,6 +946,8 @@ export class TemporalStandIn {
     record(run, 3, 0);
     run.info.continueAsNewSuggested ||= run.updates.size >= suggested.updates || run.info.historyLength >= suggested.events ||
       run.info.historySize >= suggested.bytes;
+    if (again !== undefined) Object.assign(run, { now: again.now, info: { ...again.info } });
+    run.past.push({ now: run.now, info: { ...run.info }, brought: [], sent: [] });
     run.checks = jobs.some(({ kind }) => kind !== "update");
     run.stepped = !run.begun || run.checks;
     acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, () => {
@@ -992,6 +1000,7 @@ export class TemporalStandIn {
   private complete(run: Run): void {
     const failure = run.taskFailure;
     if (failure !== null) {
+      run.past.pop();
       // The server repeats a failed Workflow Task, which fails again: the Run never answers anyone.
       this.history.push(`  failing Workflow Task of ${this.name(run.info.workflowId)}: ${failure instanceof Error ? failure.stack ?? failure.message : String(failure)}`);
       return;
@@ -1004,6 +1013,9 @@ export class TemporalStandIn {
     }
     for (const finish of run.finished.splice(0)) finish();
     for (const command of run.commands.splice(0)) command();
+    const { brought, sent } = run.past.at(-1)!;
+    if (run.end.continued !== null) sent.push(`continue as new ${JSON.stringify(run.end.continued.args)}`);
+    if (run.awaited === null && brought.length + sent.length === 0 && run.past.length > 1) run.past.pop();
     if (run.closed === null && run.end.continued === null) {
       if (!run.stepped || run.type !== "runProcess") return;
       run.mark = run.info.historyLength;
@@ -1225,11 +1237,21 @@ export class CancellationScope {
   }
 }
 /** What `start` begins once the Workflow Task completes, failed when the scope around it is cancelled. */
-function cancellable<T>(start: (run: Run, temporal: TemporalStandIn, resolve: (value: T) => void, reject: (error: Error) => void) => (() => void) | void): Promise<T> {
+function cancellable<T>(what: string, start: (run: Run, temporal: TemporalStandIn, resolve: (value: T) => void, reject: (error: Error) => void) => (() => void) | void): Promise<T> {
   const { temporal, run, scope } = inWorkflow();
   return new Promise<T>((resolve, reject) => {
     let stop: (() => void) | void;
-    const withdraw = temporal.command(run, () => { stop = start(run, temporal, resolve, reject); });
+    run.asked += 1;
+    const { asked } = run;
+    const ends = (settle: (ends: readonly [(value: never) => void, (error: Error) => void]) => void): void => {
+      run.past.at(-1)!.brought.push((worker, other) => { worker.enqueue(other, { kind: "other", apply: () => { settle(other.awaited!.get(asked)!); } }); });
+      settle([resolve, reject]);
+    };
+    const withdraw = temporal.command(run, () => {
+      run.past.at(-1)!.sent.push(what);
+      if (run.awaited !== null) run.awaited.set(asked, [resolve, reject]);
+      else stop = start(run, temporal, (value) => { ends(([resolves]) => { resolves(value as never); }); }, (error) => { ends(([, rejects]) => { rejects(error); }); });
+    });
     const cancel = (): void => {
       withdraw();
       stop?.();
@@ -1240,7 +1262,7 @@ function cancellable<T>(start: (run: Run, temporal: TemporalStandIn, resolve: (v
     scope?.own(cancel);
   });
 }
-export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temporal, resolve) => {
+export const sleep = (ms: number): Promise<void> => cancellable<void>(`timer of ${String(ms)} ms`, (run, temporal, resolve) => {
   const actor = `timer of ${temporal.name(run.info.workflowId)}`;
   record(run, 1, 0);
   return temporal.after(ms, actor, actor, () => {
@@ -1250,7 +1272,7 @@ export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temp
 });
 export const scheduleActivity = (name: string, args: readonly unknown[], options: Timed): Promise<unknown> => {
   const given = copy(args);
-  return cancellable<unknown>((run, temporal, resolve, reject) => temporal.perform(run, name, given, options, resolve, reject));
+  return cancellable<unknown>(`${name} ${JSON.stringify(given)}`, (run, temporal, resolve, reject) => temporal.perform(run, name, given, options, resolve, reject));
 };
 export const proxyActivities = (options: Timed): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
   new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args, options) });
