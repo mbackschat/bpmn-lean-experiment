@@ -115,7 +115,7 @@ test("an incident that goes because its instance stopped is followed by the stop
   await page.pass(30_000);
   assert.deepEqual([page.props().incidents, page.props().stopped], [[], page.state.stopped]);
   const stopped: PublicStoppedInstances = { count: 1, nextCursor: null, everyInstance: true, named: [{
-    instance: { processInstanceId: "order-1", definition: { processId: "Order", version: 1, sourceSha256: "a".repeat(64) } },
+    instance: { processInstanceId: "order-1", definition: { processId: "Order", version: 1 } } as unknown as PublicStoppedInstances["named"][number]["instance"],
     stopped: "stoppedByEngine", stopReason: "waitingInstancesFull", noticedAt: "2026-12-28T12:00:20.000Z",
   }] };
   page.state.stopped = stopped;
