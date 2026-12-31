@@ -302,7 +302,7 @@ test("a handler that never answers gives its step back once its Activity is old 
     assert.equal((await processes.command(id, completeTask("complete-V", "V", 1))).outcome, "committed");
     assert.equal((await processes.result(id)).kind, ResultKind.Ended);
   }));
-  const histories = await chainHistories(environment.client, id);
+  const histories = (await chainHistories(environment.client, id)).toReversed();
   const events = histories.flatMap((history) => history.events);
   const effects = events.flatMap(({ activityTaskScheduledEventAttributes: scheduled }) => scheduled?.activityType?.name === "executeEffect" ? [scheduled.input?.payloads ?? []] : []);
   assert.deepEqual(effects.map(([, errors]) => JSON.parse(Buffer.from(errors!.data!).toString()) as unknown), [0, 1], "two Activities, the second with the count");
