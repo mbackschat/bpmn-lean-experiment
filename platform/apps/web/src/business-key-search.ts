@@ -24,7 +24,10 @@ export const businessKeySearchHelpText = "Enter the full key. Uppercase and lowe
 
 /** What stands in the place of an empty list, and why a search by a key may miss an instance that is there. */
 export function nothingFound({ businessKey, processInstanceId, processId, version, sourceSha256 }: ProcessInstanceSearchRequest): Readonly<{ sentences: readonly string[]; reasons: readonly string[] }> {
-  if (businessKey === undefined) return { sentences: ["No process instances match these filters."], reasons: [] };
+  if (businessKey === undefined) {
+    return { sentences: ["No process instances match these filters.",
+      ...(processId === undefined ? [] : ["An instance that another process called is listed under the process that was started."])], reasons: [] };
+  }
   const others = [processInstanceId, processId, version, sourceSha256].some((filter) => filter !== undefined);
   return {
     sentences: [
