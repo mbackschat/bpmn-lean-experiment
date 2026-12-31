@@ -1,0 +1,206 @@
+/**
+ * The decisions of `hosted-start.ts`, fed with data: nothing here asks GitHub, reads this checkout's history, pushes or
+ * starts anything. The private-looking strings are assembled from parts, so that this file passes the check it tests.
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  COMPILE_JOB,
+  COMPILE_STEP,
+  GITHUB_ONLY,
+  LANES,
+  RULE_TESTS,
+  compiled,
+  cureGaps,
+  githubRemote,
+  isTestFile,
+  measureRefusal,
+  parseArguments,
+  parseCommits,
+  privateFindings,
+  ruleProcesses,
+  startRefusal,
+  unansweredRuns,
+  unprovenTests,
+  type Run,
+  type StartState,
+} from "./hosted-start.ts";
+
+const read = (file: string): string => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+const at = (...parts: string[]): string => ["", ...parts].join("/");
+const author = ["dev", "mail.de"].join("@");
+
+const commit = (changes: Partial<ReturnType<typeof parseCommits>[number]> = {}) =>
+  ({ sha: "a".repeat(40), authorEmail: author, committerEmail: author, message: "feat: x", addedLines: [], ...changes });
+
+test("a change holds no other author's address, local path or key", () => {
+  assert.deepEqual(privateFindings([commit({ addedLines: [{ file: "a.ts", line: "const p = \"/opt/x\";" }] })], at("Users", "dev")), []);
+  const found = (changes: Parameters<typeof commit>[0]) => privateFindings([commit(changes)], at("data", "people", "dev")).length;
+  const line = (text: string) => ({ addedLines: [{ file: "a.md", line: text }] });
+  assert.equal(found({ authorEmail: "dev@example.com" }), 1);
+  assert.equal(found({ committerEmail: "dev@example.com" }), 1);
+  for (const text of [
+    at("Users", "dev", "x"), at("private", "tmp", "claude"), at("var", "folders", "x"), `C:\\${"Users"}\\dev`, at("data", "people", "dev", "x"),
+    ["-----BEGIN", "RSA PRIVATE", "KEY-----"].join(" "), ["-----BEGIN", "CERTIFICATE-----"].join(" "), `gh${"p_"}${"a1".repeat(18)}`,
+    `mail ${author}`,
+  ]) assert.equal(found(line(text)), 1, text);
+  assert.equal(found({ message: `fix: x\n\nseen in ${at("home", "dev", "x")}` }), 1);
+  // A path under a container's home directory is part of a Dockerfile, not of the computer that wrote it.
+  assert.equal(found(line(at("home", "node", "app"))), 0);
+  assert.equal(privateFindings([commit(line(`gh${"p_"}${"a1".repeat(18)}`))], "/root").join().includes("a1a1"), false, "a finding never repeats the key");
+});
+
+test("the commits of a patch log keep their message and the lines that each file gained", () => {
+  const log = `\u0001${"b".repeat(40)}\u0000a@x\u0000c@x\u0000fix: y\n\nbody\n\u0000\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-old\n+new\n++++more\ndiff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+z\n`
+    + `\u0001${"c".repeat(40)}\u0000a@x\u0000c@x\u0000empty\n\u0000\n`;
+  assert.deepEqual(parseCommits(log), [
+    { sha: "b".repeat(40), authorEmail: "a@x", committerEmail: "c@x", message: "fix: y\n\nbody\n", addedLines: [{ file: "x", line: "new" }, { file: "x", line: "+++more" }, { file: "y", line: "z" }] },
+    { sha: "c".repeat(40), authorEmail: "a@x", committerEmail: "c@x", message: "empty\n", addedLines: [] },
+  ]);
+});
+
+/** A history `1 - 2 - 3 - 4` with a side commit `9` that HEAD does not contain. */
+const contained = new Set(["1", "2", "3", "4"]);
+const isAncestor = (a: string, b: string): boolean => a === b || (a !== "9" && b !== "9" && Number(a) < Number(b));
+const run = (databaseId: number, headSha: string, conclusion: string, changes: Partial<Run> = {}): Run =>
+  ({ databaseId, headSha, conclusion, status: "completed", workflowName: "Verify", headBranch: "x", event: "workflow_dispatch", createdAt: `2026-01-01T00:${String(databaseId).padStart(2, "0")}:00Z`, ...changes });
+
+test("a red run of a contained commit is open until a later green run of its workflow answers it", () => {
+  const open = (runs: readonly Run[]) => unansweredRuns(runs, contained, isAncestor).map(({ databaseId }) => databaseId);
+  assert.deepEqual(open([run(1, "2", "failure"), run(2, "3", "success")]), []);
+  assert.deepEqual(open([run(1, "2", "failure"), run(2, "2", "success")]), []);
+  assert.deepEqual(open([run(2, "3", "failure"), run(1, "4", "success")]), [2], "an earlier green answers nothing");
+  assert.deepEqual(open([run(1, "3", "failure"), run(2, "2", "success")]), [1], "a green of an older commit answers nothing");
+  assert.deepEqual(open([run(1, "2", "failure"), run(2, "3", "success", { workflowName: "Other" })]), [1]);
+  assert.deepEqual(open([run(1, "2", "failure"), run(2, "9", "success")]), [1], "a green that HEAD does not contain answers nothing");
+  assert.deepEqual(open([run(1, "2", "failure"), run(2, "3", "success", { event: "pull_request" })]), [1], "a pull request's run may skip jobs");
+  assert.deepEqual(open([run(1, "9", "failure")]), []);
+  assert.deepEqual(open([run(1, "2", "cancelled"), run(2, "2", "timed_out"), run(3, "2", "skipped"), run(4, "2", "", { status: "in_progress" })]), [1, 2]);
+});
+
+test("a red run is cured only by one contained later commit for each failed job", () => {
+  const gaps = (cures: readonly string[], jobs: number) => cureGaps(run(1, "2", "failure"), cures, jobs, contained, isAncestor);
+  assert.equal(gaps(["3"], 1), null);
+  assert.equal(gaps(["3", "4"], 2), null);
+  assert.equal(gaps(["3", "3"], 2), null);
+  assert.match(gaps(["3"], 2) ?? "", /2 failed job/u);
+  assert.match(gaps([], 0) ?? "", /cure/u, "a run that names no failed job still needs one cure");
+  assert.match(gaps(["9"], 1) ?? "", /not contained/u);
+  assert.match(gaps(["1"], 1) ?? "", /already part/u);
+  assert.match(gaps(["2"], 1) ?? "", /already part/u);
+});
+
+test("a changed test counts only when it ran green in this content, here or hosted, or only GitHub can run it", () => {
+  const blobs: Record<string, string> = { "4:packages/a/test/a.test.ts": "new", "3:packages/a/test/a.test.ts": "new", "2:packages/a/test/a.test.ts": "old" };
+  const blobAt = (commitId: string, file: string): string | null => blobs[`${commitId}:${file}`] ?? (commitId === "4" ? "head" : null);
+  const prove = (changed: readonly string[], records: readonly { commit: string; blob: string; file: string }[] = [], hosted: Record<string, string[]> = {}) =>
+    unprovenTests({ changed, head: "4", contained, blobAt, records, hosted: new Map(Object.entries(hosted)), githubOnly: new Map([["packages/a/test/built.test.ts", "needs built files"]]) });
+  const file = "packages/a/test/a.test.ts";
+  assert.deepEqual(prove([file]).missing, [file]);
+  assert.deepEqual(prove([file], [{ commit: "3", blob: "new", file }]).missing, []);
+  assert.deepEqual(prove([file], [{ commit: "2", blob: "old", file }]).missing, [file]);
+  assert.deepEqual(prove([file], [{ commit: "9", blob: "new", file }]).missing, [file]);
+  assert.deepEqual(prove([file], [], { "verify.yml": ["3"] }).missing, []);
+  assert.deepEqual(prove([file], [], { "verify.yml": ["2", "9"] }).missing, [file]);
+  assert.deepEqual(prove([file], [], { "platform-quality.yml": ["3"] }).missing, [file], "that workflow does not run it");
+  for (const [other, workflow] of [["platform/a/test/b.test.ts", "platform-quality.yml"], ["scripts/b.platform-test.ts", "platform-quality.yml"], ["scripts/b.test.ts", "verify.yml"]] as const) {
+    assert.deepEqual(prove([other], [], { [workflow]: ["4"] }).missing, [], other);
+  }
+  const hostedOnly = [
+    "packages/a/test/a.temporal-test.ts", "packages/a/test/a.hosted-test.ts", "platform/a/test/postgresql/a.test.ts", "showcase/a/test/b.test.ts",
+    "showcase/a/e2e/b.spec.ts", "packages/a/test/built.test.ts",
+  ];
+  assert.deepEqual(prove(hostedOnly).missing, []);
+  assert.equal(prove(hostedOnly).githubOnly.length, hostedOnly.length);
+  assert.deepEqual(["a/test/x.test.ts", "a/x.spec.ts", "a/x.temporal-serial-test.ts", "a/x.test.tsx"].filter((path) => !isTestFile(path)), []);
+  assert.deepEqual(["a/test/support.ts", "a/test-pipeline.ts", "adoption/x/a.test.ts"].filter(isTestFile), []);
+});
+
+test("the rule tests run five files a process, and a named file that does not exist is an error", () => {
+  assert.deepEqual(ruleProcesses(["a", "b", "c", "d", "e", "f"], () => true), [["a", "b", "c", "d", "e"], ["f"]]);
+  assert.throws(() => ruleProcesses(["a", "gone"], (file) => file !== "gone"), /gone/u);
+  const real = (file: string): boolean => existsSync(fileURLToPath(new URL(`../${file}`, import.meta.url)));
+  assert.doesNotThrow(() => ruleProcesses(RULE_TESTS, real));
+  assert.deepEqual([...GITHUB_ONLY.keys()].filter((file) => !real(file)), []);
+  assert.equal(new Set(RULE_TESTS).size, RULE_TESTS.length);
+});
+
+const ready: StartState = {
+  lanes: ["showcase"], branch: "integrate/next-1", receipt: true, compileGreen: false, compilesEverything: true, started: new Set(), running: new Set(),
+};
+
+test("a lane starts only for a checked commit on a branch of its own, the compile lane first and each once", () => {
+  assert.equal(startRefusal(ready), null);
+  assert.equal(startRefusal({ ...ready, lanes: ["verify", "platform"], compileGreen: true }), null);
+  const refuses = (changes: Partial<StartState>, pattern: RegExp) => assert.match(startRefusal({ ...ready, ...changes }) ?? "", pattern, JSON.stringify(changes));
+  refuses({ receipt: false }, /receipt/u);
+  refuses({ lanes: [] }, /names no lane/u);
+  refuses({ lanes: ["nope"] }, /unknown lane/u);
+  refuses({ lanes: ["verify", "verify"], compileGreen: true }, /twice/u);
+  refuses({ lanes: ["verify"] }, /compile lane .* not green/u);
+  refuses({ lanes: ["showcase", "verify"] }, /alone/u);
+  refuses({ lanes: ["showcase", "verify"], compileGreen: true }, /alone/u);
+  refuses({ compilesEverything: false }, /check:all-types/u);
+  refuses({ branch: null }, /named branch/u);
+  refuses({ branch: "main" }, /main/u);
+  refuses({ branch: "tracks-c" }, /track branch/u);
+  refuses({ started: new Set(["showcase"]) }, /already/u);
+  refuses({ running: new Set([LANES.get("showcase")!.workflow]) }, /already/u);
+  refuses({ compileGreen: true }, /already/u);
+});
+
+test("the measuring mode starts one workflow on a measuring branch and nowhere else", () => {
+  for (const branch of ["measure/a", "trial/a", "probe/a"]) assert.equal(measureRefusal(branch, ["x.yml"]), null);
+  assert.equal(measureRefusal("probe/a", ["verify"]), null);
+  for (const branch of [null, "main", "tracks-c", "integrate/next-1", "measured/a", "x/probe/a"]) assert.match(measureRefusal(branch, ["verify"]) ?? "", /measure\/\*/u);
+  assert.match(measureRefusal("probe/a", []) ?? "", /one workflow/u);
+  assert.match(measureRefusal("probe/a", ["verify", "platform"]) ?? "", /one workflow/u);
+  assert.match(measureRefusal("probe/a", ["nope"]) ?? "", /unknown/u);
+});
+
+test("the compile stage is green only when its compile step itself succeeded", () => {
+  const jobs = (conclusion: string, step = COMPILE_STEP) => [{ name: COMPILE_JOB, conclusion: "success", steps: [{ name: step, conclusion }] }];
+  assert.equal(compiled(jobs("success")), true);
+  // The shutdown qualification is a green run of the same workflow that skips the compile step.
+  assert.equal(compiled(jobs("skipped")), false);
+  assert.equal(compiled(jobs("success", "something else")), false);
+  assert.equal(compiled([]), false);
+  const workflow = read(`.github/workflows/${LANES.get("showcase")!.workflow}`);
+  assert.ok(workflow.includes(`    name: ${COMPILE_JOB}\n`));
+  assert.ok(workflow.includes(`- name: ${COMPILE_STEP}\n`));
+});
+
+test("every lane names a workflow of the repository and only inputs that it declares", () => {
+  for (const [name, { workflow, inputs }] of LANES) {
+    const source = read(`.github/workflows/${workflow}`);
+    assert.match(source, /^  workflow_dispatch:/mu, name);
+    for (const input of inputs) assert.match(source, new RegExp(`^      ${input.split("=")[0]}:$`, "mu"), name);
+  }
+});
+
+test("the GitHub remote of the checkout is the only one that is ever pushed to or asked", () => {
+  const listing = (...remotes: string[][]) => remotes.flatMap(([name, url]) => [`${name}\t${url} (fetch)`, `${name}\t${url} (push)`]).join("\n");
+  const archive = ["arch", at("backup", "a.git")];
+  for (const url of ["https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r", "https://github.com/o/r/"]) {
+    assert.deepEqual(githubRemote(listing(archive, ["hub", url])), { name: "hub", slug: "o/r" }, url);
+  }
+  assert.deepEqual(githubRemote(listing(["fork", "git@github.com:f/r.git"], ["origin", "git@github.com:o/r.git"])), { name: "origin", slug: "o/r" });
+  assert.throws(() => githubRemote(listing(archive)), /no remote on GitHub/u);
+  assert.throws(() => githubRemote(listing(["a", "git@github.com:a/r.git"], ["b", "git@github.com:b/r.git"])), /more than one/u);
+  assert.throws(() => githubRemote(listing(["a", "https://notgithub.com/a/r.git"])), /no remote on GitHub/u);
+});
+
+test("the command line is refused unless every word of it is understood", () => {
+  assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc"]), { command: "check", cures: new Map([[12, ["abc", "def"]], [13, ["abc"]]]), withoutRules: false });
+  assert.deepEqual(parseArguments(["check", "--without-rules"]), { command: "check", cures: new Map(), withoutRules: true });
+  assert.deepEqual(parseArguments(["test", "a.test.ts"]), { command: "test", files: ["a.test.ts"] });
+  assert.deepEqual(parseArguments(["start", "verify", "platform"]), { command: "start", lanes: ["verify", "platform"] });
+  assert.deepEqual(parseArguments(["start", "--measure", "x.yml", "-f", "a=1"]), { command: "measure", lanes: ["x.yml"], inputs: ["a=1"] });
+  for (const words of [
+    [], ["push"], ["check", "--force"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="],
+    ["test"], ["test", "a", "b", "c", "d", "e", "f"], ["test", "-x"], ["start", "--force", "verify"], ["start", "verify", "-f", "a=1"], ["start", "--measure", "x.yml", "-f"],
+  ]) assert.throws(() => parseArguments(words), JSON.stringify(words));
+});
