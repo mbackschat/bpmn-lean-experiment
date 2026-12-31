@@ -10,14 +10,17 @@ import {
   EngineDefinitionStartIntegrityCode,
   EngineDefinitionStartStatus,
   EngineFailingReason,
+  EnginePublicationStatus,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionVersionStart,
   engineDefinitionMessageStartWorkflowId,
   engineDirectStartProtocol,
   engineInstanceIdentityReservedCode,
+  engineProcessLocatorForCanonicalProcess,
   engineProcessWorkflowId,
   engineStartAddressHolder,
   engineStartAddressTakenCode,
+  observeEngineProcessFlowNodeOccurrences,
   prepareBpmnDefinitionVersionStart,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
@@ -76,6 +79,38 @@ test("the prepared start runs once; a retried dispatch is the same start; recove
   assert.equal(await describeBpmnDefinitionVersionStart({
     host, processInstanceId: "instance-1", expectedIntent: { ...prepared.intent, intentSha256: "0".repeat(64) } }),
     EngineStartDescriptionStatus.Divergent);
+});
+
+// A platform compares a repeated start by this digest, so a start without a key keeps the one it had before a start could name one.
+// The digest also covers the compiled program: where only that changed, the literal is taken anew.
+test("a start without a business key keeps the intent it had before a start could name one, and a key makes another start", async () => {
+  const host = testHost();
+  const intentOf = async (added: Partial<EngineDefinitionStartRequest>) => {
+    const prepared = await prepareBpmnDefinitionVersionStart({ ...await request(host), ...added });
+    if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
+    return prepared.intent.intentSha256;
+  };
+  const without = await intentOf({});
+  assert.equal(without, "7f4bac8898637c1a3d109a78dfdccdc3e2fa4d289a29fe718f0759afc2e64c1b");
+  assert.equal(await intentOf({ businessKey: null }), without);
+  const named = await intentOf({ businessKey: "4711" });
+  assert.notEqual(named, without);
+  assert.equal(await intentOf({ businessKey: "4711" }), named);
+  assert.notEqual(await intentOf({ businessKey: "4712" }), named);
+  await assert.rejects(intentOf({ businessKey: "" }), TypeError);
+});
+
+test("the instance publishes the business key its start named, and two instances may have the same one", async () => {
+  const host = testHost();
+  for (const processInstanceId of ["instance-1", "instance-2"]) {
+    const started = await startBpmnDefinitionVersion({ ...await request(host, processInstanceId), businessKey: "4711" });
+    if (started.status !== EngineDefinitionStartStatus.Started) throw new Error("not started");
+    const page = await observeEngineProcessFlowNodeOccurrences({
+      host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, processInstanceId), definition: started.definition, processInstanceId, afterRevision: 0 });
+    if (page.status !== EnginePublicationStatus.Available) throw new Error("not published");
+    assert.deepEqual(page.batches.flatMap(({ transitions }) => transitions).flatMap(({ instances }) => instances ?? []),
+      [{ processInstanceId, definition: null, businessKey: "4711", caller: null }]);
+  }
 });
 
 for (const verdict of ["commits", "refuses"] as const) {
