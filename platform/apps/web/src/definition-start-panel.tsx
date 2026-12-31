@@ -29,7 +29,7 @@ export type DefinitionStartPanelProps = Readonly<{
 }>;
 
 /** Who sees the key belongs beside the field, since nobody can take a key back from an instance. */
-const businessKeyHelpText = "What your business calls this instance, such as an order number. Everybody who sees a task of the instance sees the key too, so enter nothing confidential. Several instances may have the same key, and it cannot be changed later.";
+const businessKeyHelpText = "What your business calls this instance, such as an order number. Everybody who sees a task of the instance, or of a process it calls, sees the key too, so enter nothing confidential. Several instances may have the same key, and it cannot be changed later.";
 
 export function DefinitionStartPanel({
   api,
