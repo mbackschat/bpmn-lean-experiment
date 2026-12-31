@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 import type { PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { ReactElement } from "react";
 
+import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { loadIncidentsPage } from "./incidents-page.ts";
 
@@ -169,13 +170,50 @@ test("a release that is refused looks for its hold in the whole list and not amo
   page.leave();
 });
 
+test("a list that is hours old is told so while it is read, and as not read again from the first failure", async (t) => {
+  const page = await open(t, { incidents: [incident] });
+  page.browser.look(false);
+  await page.pass(3 * 60 * 60_000);
+  const answer = page.answerLater();
+  page.state.isAway = true;
+  page.browser.look(true);
+  await page.pass(0);
+  assert.deepEqual([page.props().oldSinceMs, page.props().notReadSinceMs, page.props().incidents], [opened, null, [incident]]);
+  answer();
+  await page.pass(0);
+  assert.deepEqual([page.props().oldSinceMs, page.props().notReadSinceMs, page.props().incidents], [null, opened, [incident]]);
+  assert.equal(page.props().failing, "unknown", "a part of the page that is as old says so with it");
+  page.leave();
+});
+
+test("a refused list goes with its reason, and is asked for again only when the person comes back", async (t) => {
+  const page = await open(t, { incidents: [incident], heldSteps: [{}], lostRecords: 1 });
+  page.state.refusal = new IncidentOperationsApiError(403, "forbidden", "The incidents are forbidden.");
+  await page.pass(30_000);
+  const refused = ["The incidents are forbidden.", [], [], null, false, null];
+  const shown = () => [page.props().error, page.props().incidents, page.props().held, page.props().lostRecords, page.props().shown, page.props().notReadSinceMs];
+  assert.deepEqual(shown(), refused);
+  await page.pass(600_000);
+  assert.deepEqual([page.state.lists, shown()], [2, refused]);
+  page.state.refusal = null;
+  page.state.isAway = true;
+  page.browser.look(false);
+  page.browser.look(true);
+  await page.pass(0);
+  assert.deepEqual([page.state.lists, shown()], [3, refused]);
+  page.state.isAway = false;
+  await page.pass(30_000);
+  assert.deepEqual([page.state.lists, page.props().error, page.props().incidents], [4, null, [incident]], "a return that got no answer is followed by others");
+  page.leave();
+});
+
 /** The page just opened, whose list the server has as `snapshot`. */
 async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway = false) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const browser = visibleBrowser(t);
   const stopped: PublicStoppedInstances = { count: 0, named: [], nextCursor: null, everyInstance: true };
-  const state = { snapshot, isAway, sought: [] as (string | undefined)[], lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
+  const state = { snapshot, isAway, refusal: null as Error | null, sought: [] as (string | undefined)[], lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
   let pending: Promise<void> | null = null;
   const answered = async <Answer>(answer: () => Answer): Promise<Answer> => {
     await pending;
@@ -183,7 +221,7 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
     return answer();
   };
   const api = {
-    listIncidents: async (find?: string) => { state.lists += 1; state.sought.push(find); return await answered(() => structuredClone(state.snapshot)); },
+    listIncidents: async (find?: string) => { state.lists += 1; state.sought.push(find); if (state.refusal !== null) throw state.refusal; return await answered(() => structuredClone(state.snapshot)); },
     submitAction: async (actionId: string, interaction: object) => ({ state: "rejected", actionId, interaction, engineResult: { kind: "heldStepOver" } }),
     listFailingInstances: async () => { state.parts += 1; return await answered(() => state.part); },
     listStoppedInstances: async () => { state.stoppedReadings += 1; return await answered(() => state.stopped); },

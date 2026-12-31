@@ -22,7 +22,7 @@ import {
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NotReadAgain } from "./unread-instances.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import styles from "./flow-node-metrics-panel.module.css";
 
 export type FlowNodeMetricsPanelProps = Readonly<{
@@ -38,7 +38,7 @@ export function FlowNodeMetricsPanel({
   definitionApi,
   metricsApi,
 }: FlowNodeMetricsPanelProps) {
-  const { shown, failure, isRefreshing, notReadSinceMs, readNow } = useFlowNodeMetrics(metricsApi, definition, active);
+  const { shown, failure, isRefused, isRefreshing, oldSinceMs, notReadSinceMs, readNow } = useFlowNodeMetrics(metricsApi, definition, active);
   const heading = useRef<HTMLHeadingElement>(null);
   const unavailableAlert = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState<FlowNodeMetricMode>(FlowNodeMetricMode.Frequency);
@@ -48,6 +48,7 @@ export function FlowNodeMetricsPanel({
   const loadState = shown !== null ? "available" : failure === null ? "loading" : "unavailable";
   const projection = useMemo(() => shown === null ? null : projectFlowNodeMetrics(shown, mode), [shown, mode]);
   const missingSteps = useId();
+  const refusal = useId();
   const missingStepsNotice = shown === null ? null : missingStepsText(shown);
 
   useEffect(() => {
@@ -86,6 +87,7 @@ export function FlowNodeMetricsPanel({
       </header>
 
       {isRefreshing ? <RefreshNote>Loading later metrics…</RefreshNote> : null}
+      <OldReading sinceMs={oldSinceMs} what="This set of metrics" />
       <NotReadAgain sinceMs={notReadSinceMs} what="This set of metrics" />
 
       {loadState === "loading" ? (
@@ -94,9 +96,10 @@ export function FlowNodeMetricsPanel({
 
       {loadState === "unavailable" ? (
         <div className={styles.unavailable}>
-          <p ref={unavailableAlert} tabIndex={-1} role="alert">
+          <p ref={unavailableAlert} tabIndex={-1} role="alert" {...(isRefused ? { "aria-describedby": refusal } : {})}>
             Process metrics are unavailable.
           </p>
+          {isRefused ? <p id={refusal}>{failure?.message}</p> : null}
           <Button variant={ButtonVariant.Secondary} onPress={readNow}>Retry</Button>
         </div>
       ) : null}

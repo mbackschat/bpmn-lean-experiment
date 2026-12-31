@@ -4,6 +4,7 @@ import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-le
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
+import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./unsupported-entries.module.css";
 
 /** Those of a reading that failed; an instance that is new or was just changed is no failure and has its own line. */
@@ -106,6 +107,11 @@ export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly
       <p role="status">{what} could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.{children}</p>
     </div>
   );
+}
+
+/** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */
+export function OldReading({ sinceMs, what = "This list" }: Readonly<{ sinceMs: number | null; what?: string }>) {
+  return sinceMs === null ? null : <RefreshNote>{what} is from <Since epochMs={sinceMs} />. It is being read again…</RefreshNote>;
 }
 
 /**

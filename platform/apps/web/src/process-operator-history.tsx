@@ -21,7 +21,7 @@ import {
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import styles from "./process-operator-history.module.css";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NotReadAgain } from "./unread-instances.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import { useOperatorHistory } from "./use-operator-history.ts";
 
 export type ProcessOperatorHistoryProps = Readonly<{
@@ -33,7 +33,7 @@ export type ProcessOperatorHistoryProps = Readonly<{
 
 /** Instance-local platform action history, independent from semantic execution publication. */
 export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOperatorHistoryProps) {
-  const { shown, failure, isRefreshing, notReadSinceMs } = useOperatorHistory(api, instance, isActive);
+  const { shown, failure, isRefreshing, oldSinceMs, notReadSinceMs } = useOperatorHistory(api, instance, isActive);
   const alert = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -58,6 +58,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
         )}
       </div>
       {isRefreshing ? <RefreshNote>Loading later actions…</RefreshNote> : null}
+      <OldReading sinceMs={oldSinceMs} what="The operator history" />
       <NotReadAgain sinceMs={notReadSinceMs} what="The operator history" />
       {shown !== null ? <OperatorAuditCollections value={shown.value} />
         : failure === null ? <p className={styles.status} role="status">Loading the complete operator audit…</p>

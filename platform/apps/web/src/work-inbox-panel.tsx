@@ -46,7 +46,7 @@ import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 import { WhyMissing } from "./why-missing.ts";
 
@@ -98,10 +98,12 @@ export function WorkInboxPanel({
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const { isFailing, readNow } = useReadAgain({
-    isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+  const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
+    isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
     read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
   });
+  // The page's own first reading is not one of the clock, which so does not count its failure.
+  const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
   const routeTask = navigation?.search.task;
   const listed = navigation === undefined ? localSelected
     : routeTask === undefined ? null
@@ -397,7 +399,8 @@ export function WorkInboxPanel({
         ? tasks.isPending ? <p role="status">Loading current tasks…</p> : null
         : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
       {result === null ? null : <WhyMissing reasons={result.reasons} />}
-      <NotReadAgain sinceMs={isFailing && tasks.data !== undefined ? tasks.dataUpdatedAt : null} />
+      <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
+      <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
       <AgedReadings aged={tasks.data?.aged} />
       <OmittedEntries entries={[{ name: find === undefined ? "tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
         Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. {find === undefined

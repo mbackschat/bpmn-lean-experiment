@@ -24,8 +24,10 @@ export function useListedDefinitions(
   const [definitions, setDefinitions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
   const [{ versions, pending }, setListed] = useState<Pick<DefinitionVersionListResponse, "versions" | "pending">>({ versions: [] });
   const shownVersions = useRef<readonly DeployedDefinitionVersion[]>([]);
+  const shownPending = useRef<readonly number[]>([]);
   const showVersions = useCallback((listed: ReadonlyArray<DeployedDefinitionVersion>, waiting: ReadonlyArray<number> = []) => {
     shownVersions.current = listed;
+    shownPending.current = waiting;
     setListed({ versions: listed, pending: waiting });
   }, []);
   const [selected, setSelected] = useState<DeployedDefinitionVersion | null>(null);
@@ -60,7 +62,8 @@ export function useListedDefinitions(
   const addVersion = useCallback((added: DeployedDefinitionVersion) => {
     setDefinitions((listed) => listed.some(({ processId }) => processId === added.processId) ? listed : [...listed, added]);
     const others = shownVersions.current.filter(({ processId, version }) => processId === added.processId && version !== added.version);
-    showVersions([...others, added].sort((left, right) => left.version - right.version));
+    showVersions([...others, added].sort((left, right) => left.version - right.version),
+      shownPending.current.filter((waiting) => others.some(({ version }) => version === waiting)));
   }, [showVersions]);
 
   const openDefinition = useCallback(async (definition: DeployedDefinitionVersion) => {
@@ -147,8 +150,8 @@ export function useListedDefinitions(
     }
   }, [addVersion, choose, readLists, selectDefinition, showVersions]);
 
-  const { isFailing } = useReadAgain({
-    isOn: isSeen && isUnread && !loading, afterMs: readAgainAfterMs.waiting, readAtMs, failuresBefore: 1,
+  const { isFailing, isReadingOld } = useReadAgain({
+    isReading: loading, isOn: isSeen && isUnread && !loading, afterMs: readAgainAfterMs.waiting, readAtMs, failuresBefore: 1,
     read: useCallback(async () => { await readLists(requests.current.begin()); }, [readLists]),
   });
 
@@ -208,6 +211,8 @@ export function useListedDefinitions(
     definitions, pendingVersions: pending ?? [], deployment, timerChoice, loading, error, refresh, openDefinition, selectVersion, stopReading, deploy,
     /** Since when the lists could not be read again, `null` where they could or where nothing is shown. */
     notReadSinceMs: isUnread && isFailing ? readAtMs : null,
+    /** Since when they are as they are, where that is long ago and they are being read again. */
+    oldSinceMs: isReadingOld && !isUnread && selected !== null ? readAtMs : null,
     // The address changes before the answer for it comes, and what is shown until then belongs to the former one.
     versions: versions.filter(({ processId }) => routeProcess === undefined || processId === routeProcess),
     selected: selected !== null && isNamedBy({ process: routeProcess, version: routeVersion }, selected) ? selected : null,

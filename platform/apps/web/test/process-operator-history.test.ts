@@ -27,7 +27,7 @@ let runnable = transformed.code
     "const styles = new Proxy({}, { get: (_target, key) => String(key) });",
   )
   .replace(/import \{ RefreshNote \} from "\.\/refresh-note\.tsx";/u, "const RefreshNote = () => null;")
-  .replace(/import \{ NotReadAgain \} from "\.\/unread-instances\.tsx";/u, "const NotReadAgain = () => null;")
+  .replace(/import \{ NotReadAgain, OldReading \} from "\.\/unread-instances\.tsx";/u, "const NotReadAgain = () => null, OldReading = NotReadAgain;")
   .replaceAll(
     JSON.stringify("./incident-action-operation.ts"),
     JSON.stringify(import.meta.resolve("../src/incident-action-operation.ts")),

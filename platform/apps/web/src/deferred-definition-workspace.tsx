@@ -92,6 +92,7 @@ export function DeferredDefinitionWorkspace({
       error={listed.error}
       loading={listed.loading}
       notReadSinceMs={listed.notReadSinceMs}
+      oldSinceMs={listed.oldSinceMs}
       messageStartPublicationApi={messageStartPublicationApi}
       onDeploy={(event) => {
         event.preventDefault();

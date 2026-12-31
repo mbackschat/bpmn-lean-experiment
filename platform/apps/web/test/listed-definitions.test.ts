@@ -20,17 +20,18 @@ const input = async (): Promise<DefinitionDeploymentInput> => ({ bytes: new Uint
 const readAtMs = Date.UTC(2026, 11, 31, 9);
 
 /** The page at the address `search`, over a server that holds `stored` and answers no reading while `isAway`. */
-async function opened(t: TestContext, search: DefinitionSearch | undefined, stored: DeployedDefinitionVersion[], isAway = false) {
+async function opened(t: TestContext, search: DefinitionSearch | undefined, stored: DeployedDefinitionVersion[], isAway = false, pending: [number, ...number[]] | null = null) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
   visibleBrowser(t);
-  const server = { isAway, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
+  const server = { isAway, held: null as Promise<void> | null, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
   const answer = async <Answer>(value: Answer): Promise<Answer> => {
+    await server.held;
     if (server.isAway) throw new Error("The definitions could not be read.");
     return value;
   };
   const api = {
     listDefinitions: () => answer({ definitions: [...new Map(server.stored.map((entry) => [entry.processId, entry])).values()] }),
-    listVersions: (processId: string) => answer({ processId, versions: server.stored.filter((entry) => entry.processId === processId) }),
+    listVersions: (processId: string) => answer({ processId, versions: server.stored.filter((entry) => entry.processId === processId), ...(pending === null ? {} : { pending }) }),
     deploy: () => server.deploys(),
   };
   const address = { search };
@@ -158,5 +159,36 @@ test("a page whose lists never came shows what was deployed, and says that they 
   await settle();
   await pass(5_000);
   assert.deepEqual(shown(), { selected: "Order 3", versions: [3], error: null, notReadSinceMs: readAtMs + 60_000 });
+  page.leave();
+});
+
+test("a version that is not in use yet stays told so when the lists do not come after a deployment", async (t) => {
+  const { page, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1), definition("Order", 2)], false, [2]);
+  assert.deepEqual(page.result.pendingVersions, [2]);
+  server.isAway = true;
+  server.deploys = async () => deployed(definition("Order", 3));
+  assert.equal(await page.result.deploy(input), true);
+  await settle();
+  assert.deepEqual([shown().versions, page.result.pendingVersions], [[1, 2, 3], [2]]);
+  server.deploys = async () => deployed(definition("Order", 2));
+  await page.result.deploy(input);
+  await settle();
+  assert.deepEqual(page.result.pendingVersions, [], "one that is deployed is in use");
+  page.leave();
+});
+
+test("lists that are hours old are told so from the first moment of the return, and as not read again from the first failure", async (t) => {
+  const { page, pass, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1)]);
+  assert.equal(page.result.oldSinceMs, null);
+  await pass(3 * 60 * 60_000);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  server.held = promise;
+  server.isAway = true;
+  void page.result.refresh();
+  await settle();
+  assert.deepEqual([page.result.oldSinceMs, shown().notReadSinceMs, shown().selected], [readAtMs, null, "Order 1"]);
+  resolve();
+  await settle();
+  assert.deepEqual([page.result.oldSinceMs, shown().notReadSinceMs, shown().selected], [null, readAtMs, "Order 1"]);
   page.leave();
 });

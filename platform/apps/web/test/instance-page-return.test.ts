@@ -7,6 +7,7 @@ import { createElement } from "react";
 
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
+import { OperatorAuditApiError } from "../src/operator-audit-api.ts";
 import type { OperatorAuditDownload } from "../src/operator-audit-api.ts";
 import type { ExecutionPublicationDownload } from "../src/process-execution-api.ts";
 import { useExecutionDownload } from "../src/use-execution-download.ts";
@@ -61,7 +62,7 @@ test("the operator history is read anew at each return, with the last one in its
   const settle = async (ms = 0) => { t.mock.timers.tick(ms); for (let turn = 0; turn < 3; turn += 1) { await page.settle(); t.mock.timers.tick(0); } };
   const look = async (next: boolean) => { isActive = next; page.draw(); await settle(); };
   const shown = () => { const { readNow: _readNow, ...rest } = page.result; return rest; };
-  const nothing = { shown: null, failure: null, isRefreshing: false, notReadSinceMs: null };
+  const nothing = { shown: null, failure: null, isRefused: false, isRefreshing: false, oldSinceMs: null, notReadSinceMs: null };
   const [first, second, other] = ["first", "second", "other"].map((filename) => ({ filename })) as unknown as readonly [OperatorAuditDownload, OperatorAuditDownload, OperatorAuditDownload];
   await settle();
   assert.deepEqual(shown(), nothing);
@@ -103,5 +104,13 @@ test("the operator history is read anew at each return, with the last one in its
   asked[6]!.resolve(other);
   await settle();
   assert.deepEqual(shown(), { ...nothing, shown: other });
+
+  await look(false);
+  await look(true);
+  const refusal = new OperatorAuditApiError(403, "forbidden", "The operator history is forbidden.");
+  asked[7]!.reject(refusal);
+  await settle();
+  await settle(60_000);
+  assert.deepEqual([asked.length, shown()], [8, { ...nothing, failure: refusal, isRefused: true }], "a refusal is an answer, and the page does not ask again by itself");
   page.leave();
 });

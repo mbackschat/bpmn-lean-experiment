@@ -8,15 +8,17 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import type { TestContext } from "node:test";
 
+import { FlowNodeMetricsApiClient, FlowNodeMetricsApiError } from "../src/flow-node-metrics-api.ts";
 import { useFlowNodeMetrics } from "../src/flow-node-metrics-load.ts";
 import { createQueryClient } from "../src/query-client.ts";
+import { isRefusedReading } from "../src/refused-reading.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 const first = definition("Order", 1, "a");
 const second = definition("Order", 2, "b");
 const unavailable: FlowNodeMetricsResult = { kind: FlowNodeMetricsResultKind.Unavailable, reason: "flowNodeMetricsUnavailable" };
 const readAtMs = Date.UTC(2026, 11, 31, 9);
-const nothing = { shown: null, failure: undefined, isRefreshing: false, notReadSinceMs: null };
+const nothing = { shown: null, failure: undefined, isRefused: false, isRefreshing: false, oldSinceMs: null, notReadSinceMs: null };
 
 function opened(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
@@ -110,6 +112,68 @@ test("metrics that never came tell so, and are read once more for whoever asks",
   await settle();
   assert.deepEqual(shown(), { ...nothing, shown: available(first).snapshot });
   leave();
+});
+
+test("what is minutes old is told so from the first moment of its reading, and as not read again from the first failure", async (t) => {
+  const { asked, settle, shown, look, leave } = opened(t);
+  await settle();
+  asked[0]!.resolve(available(first));
+  await settle();
+  const read = { ...nothing, shown: available(first).snapshot };
+  look(false);
+  await settle(4 * 60_000);
+  look(true);
+  await settle();
+  assert.deepEqual(shown(), { ...read, oldSinceMs: readAtMs });
+  asked[1]!.reject(new Error("away"));
+  await settle();
+  assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs });
+  await settle(5_000);
+  assert.equal(asked.length, 3);
+  assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs }, "the line stays while it is read once more");
+  asked[2]!.resolve(available(first, 2));
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: available(first, 2).snapshot });
+  leave();
+});
+
+test("a refusal takes the metrics away with its reason and is asked about again only at the next return", async (t) => {
+  for (const [status, code] of [[403, "forbidden"], [404, "notFound"]] as const) {
+    await t.test(code, async (inner) => {
+      const { asked, settle, shown, look, leave } = opened(inner);
+      await settle();
+      asked[0]!.resolve(available(first));
+      await settle();
+      look(false);
+      look(true);
+      await settle();
+      asked[1]!.reject(new FlowNodeMetricsApiError(status, code, "The reason."));
+      await settle();
+      const refused = { ...nothing, failure: "The reason.", isRefused: true };
+      assert.deepEqual(shown(), refused);
+      await settle(60_000);
+      assert.deepEqual([asked.length, shown()], [2, refused], "the page does not ask again by itself");
+      look(false);
+      look(true);
+      await settle();
+      asked[2]!.reject(new Error("away"));
+      await settle();
+      await settle(5_000);
+      assert.deepEqual([asked.length, shown()], [4, refused], "a server that does not answer says nothing about the refusal");
+      asked[3]!.resolve(available(first));
+      await settle();
+      assert.deepEqual(shown(), { ...nothing, shown: available(first).snapshot });
+      leave();
+    });
+  }
+});
+
+test("a 404 is a refusal only with the platform's own code", async () => {
+  const answered = async (body: string, type: string): Promise<unknown> => await new FlowNodeMetricsApiClient("https://platform.test", async () =>
+    new Response(body, { status: 404, headers: { "content-type": type } })).get(first).catch((cause: unknown) => cause);
+  assert.equal(isRefusedReading(await answered(JSON.stringify({ error: { code: "notFound", message: "Not found." } }), "application/json")), true);
+  assert.equal(isRefusedReading(await answered("<html>404</html>", "text/html")), false);
+  assert.equal(isRefusedReading(await answered(JSON.stringify({ message: "no Route matched" }), "application/json")), false);
 });
 
 function definition(

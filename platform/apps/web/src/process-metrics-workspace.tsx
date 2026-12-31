@@ -6,7 +6,7 @@ import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
 import { FlowNodeMetricsPanel } from "./flow-node-metrics-panel.tsx";
 import { useKeptReading } from "./kept-reading.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-import { NotReadAgain } from "./unread-instances.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import styles from "./process-metrics-workspace.module.css";
 
 type Props = Readonly<{
@@ -71,6 +71,7 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
       </label>
       {selected === undefined ? null : <Link className={styles.link} to="/definitions" search={{ process: selected.processId, version: selected.version, tab: "diagram" }}>View definition</Link>}
     </section>
+    <OldReading sinceMs={definitions.oldSinceMs ?? versions.oldSinceMs} what="The list of processes and versions" />
     <NotReadAgain sinceMs={definitions.notReadSinceMs ?? versions.notReadSinceMs} what="The list of processes and versions" />
     {!knownProcess ? <p role="alert">This process is unavailable. Choose an available process above.</p>
       : versions.shown === null && versions.failure === null ? <p role="status">Loading process versions…</p>

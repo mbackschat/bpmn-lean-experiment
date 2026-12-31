@@ -14,7 +14,7 @@ import type { DefinitionWorkspaceProps, VersionNoticesReading } from "../src/def
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { build } from "vite";
 
-const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-router"] as const;
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-query", "@tanstack/react-router"] as const;
 
 async function bundled(source: string): Promise<unknown> {
   const built = await build({
@@ -164,7 +164,7 @@ function workspaceAfter(deployment: unknown, over: object = {}): string {
   const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
   const workspace = createElement(DefinitionWorkspace, {
     api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
-    definitions: [], versions: [], pendingVersions: [], selected: null, error: null, loading: false, notReadSinceMs: null,
+    definitions: [], versions: [], pendingVersions: [], selected: null, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
     deployment, ...over,
   } as never);
@@ -248,7 +248,7 @@ test("a retry cycle at a Sub-Process or Call Activity is told with where it coun
 
 test("a retry cycle that counts for a Sub-Process's own job alone is told with what CIB Seven does and where to write it", () => {
   assert.match(deployedWorkspace([{ code: "reader.retryCycleOwnJobOnly", element: "Billing", detail: "R5/PT10M" }]),
-    /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> counts here only for entering or leaving the step, not for work inside it or in the called Process\. In CIB Seven it also counts [^<]*\. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
+    /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> counts here only for entering or leaving the step, not for work inside it or in the called Process\. In CIB Seven it also counts for a step inside that runs before the next wait, if the outer step has an asynchronous start\. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
 });
 
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {

@@ -28,7 +28,7 @@ import { MessageStartPublicationPanel } from "./message-start-publication-panel"
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NotReadAgain } from "./unread-instances.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import { choiceText, notStartedAsChosenText, sourceText, stateText, zonedDate } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
 
@@ -44,6 +44,8 @@ export type DefinitionWorkspaceProps = Readonly<{
   loading: boolean;
   /** Since when the lists could not be read again, `null` where that is not to be told. */
   notReadSinceMs: number | null;
+  /** Since when they are as they are, where that is long ago and they are being read again. */
+  oldSinceMs: number | null;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   onDeploy: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onOpenDefinition: (definition: DeployedDefinitionVersion) => Promise<void>;
@@ -66,6 +68,7 @@ export function DefinitionWorkspace({
   error,
   loading,
   notReadSinceMs,
+  oldSinceMs,
   messageStartPublicationApi,
   onDeploy,
   onOpenDefinition,
@@ -184,7 +187,8 @@ export function DefinitionWorkspace({
       <NotReadAgain sinceMs={notReadSinceMs} what="The list of definitions and versions"> Later versions may be missing.</NotReadAgain>
       {!loading ? null
         : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>
-          : <RefreshNote>Refreshing definitions…</RefreshNote>}
+          : oldSinceMs === null ? <RefreshNote>Refreshing definitions…</RefreshNote>
+            : <OldReading sinceMs={oldSinceMs} what="The list of definitions and versions" />}
       {deployOpen ? null : <DeploymentResult result={deployment} timerChoice={timerChoice} />}
       {selected === null ? (
         <section className={styles.empty}>

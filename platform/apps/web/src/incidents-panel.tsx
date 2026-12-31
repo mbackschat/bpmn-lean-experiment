@@ -27,6 +27,7 @@ import { incidentSearchResult } from "./list-search.ts";
 import type { SearchResult } from "./list-search.ts";
 import { WhyMissing } from "./why-missing.ts";
 import { RefreshNote } from "./refresh-note.tsx";
+import { isRefusedReading } from "./refused-reading.ts";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
 import { CutSignalsSection, WaitingRoomSection, scarceWaitingRoom } from "./engine-limits.tsx";
@@ -41,7 +42,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, awaitsReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
+import { AgedReadings, awaitsReadings, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -79,6 +80,7 @@ export function IncidentsPanel({
   /** When the list that is shown came, `null` before the first one. */
   const [readAtMs, setReadAtMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isRefused, setIsRefused] = useState(false);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const requests = useRef(new LatestRequest());
   const detailLoader = useRef(new IncidentDetailLoader());
@@ -105,6 +107,7 @@ export function IncidentsPanel({
 
   const show = useCallback((snapshot: PublicIncidentSnapshot, sought: string | undefined) => {
     setReadAtMs(Date.now());
+    setIsRefused(false);
     setAnswered(sought === undefined ? null : { find: sought, result: incidentSearchResult(sought, snapshot) });
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
@@ -116,6 +119,14 @@ export function IncidentsPanel({
     setLostTaskRecords(snapshot.lostTaskRecords ?? null);
     setOmitted({ incidents: snapshot.omittedIncidents, heldSteps: snapshot.omittedHeldSteps });
   }, []);
+
+  /** Shows why the list may not be read, in the place of all that was shown of it. */
+  const refuse = useCallback((refusal: Error) => {
+    show({ incidents: [] }, undefined);
+    setReadAtMs(null);
+    setIsRefused(true);
+    setError(collectionErrorMessage(refusal));
+  }, [show]);
 
   /** The snapshot as it is shown now, or `null` when none came or a later reading took its place. */
   const loadCollection = useCallback(async (focusHeading = false): Promise<PublicIncidentSnapshot | null> => {
@@ -136,12 +147,18 @@ export function IncidentsPanel({
       if (focusHeading && active.current) queueFocus(heading.current);
       return snapshot;
     } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) setError(collectionErrorMessage(cause));
+      if (requests.current.isCurrent(generation)) {
+        if (isRefusedReading(cause)) refuse(cause);
+        else {
+          setIsRefused(false);
+          setError(collectionErrorMessage(cause));
+        }
+      }
       return null;
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, show]);
+  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, refuse, show]);
   // The matches of a search do not tell whether a hold still stands, so a release that ends in doubt looks at the whole list.
   const releases = useHeldStepReleases(api, useCallback(async () => {
     const snapshot = await loadCollection();
@@ -189,8 +206,8 @@ export function IncidentsPanel({
   // While the page stands open, its list and its other parts are read again. The unknown instances are not: a person chooses among
   // them, and what was chosen must not change meanwhile.
   const isOpen = isActive && !loading && detailSelection === null && !(routed && routeIncident !== undefined);
-  const { isFailing } = useReadAgain({
-    isOn: isOpen, readAtMs, afterMs: awaitsReadings(unread) || aged !== null ? readAgainAfterMs.waiting : readAgainAfterMs.quiet,
+  const { isFailing, isReadingOld } = useReadAgain({
+    isReading: loading, isOn: isOpen, readAtMs, afterMs: isRefused ? null : awaitsReadings(unread) || aged !== null ? readAgainAfterMs.waiting : readAgainAfterMs.quiet,
     read: useCallback(async () => {
       const generation = requests.current.begin();
       try {
@@ -199,11 +216,17 @@ export function IncidentsPanel({
         if (!requests.current.isCurrent(generation)) return;
         show(snapshot, sought);
         setError(null);
+      } catch (cause: unknown) {
+        if (!isRefusedReading(cause)) {
+          setIsRefused(false);
+          throw cause;
+        }
+        if (requests.current.isCurrent(generation)) refuse(cause);
       } finally {
         // An instance that stops takes its entries out of the list, so they are not to be gone without a word.
         await loadStoppedAgain();
       }
-    }, [api, loadStoppedAgain, show]),
+    }, [api, loadStoppedAgain, refuse, show]),
   });
   useReadAgain({
     isOn: isOpen, readAtMs: null, afterMs: readAgainAfterMs.quiet,
@@ -325,7 +348,7 @@ export function IncidentsPanel({
     <IncidentsOverview
       find={find} onFind={seek} result={isAnswered ? answered?.result ?? null : null}
       incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
-      loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
+      loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} oldSinceMs={isReadingOld && (!isFailing || loading) && error === null && isAnswered ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
         if (navigation === undefined) void openIncident(incident);
@@ -376,6 +399,8 @@ type IncidentsOverviewProps = Readonly<{
   shown: boolean;
   /** Since when the list could not be read again, `null` where it could. */
   notReadSinceMs: number | null;
+  /** Since when the list is as it is, where that is long ago and it is being read again. */
+  oldSinceMs: number | null;
   error: string | null;
   announcement: string | null;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -387,7 +412,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, oldSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -412,7 +437,8 @@ export function IncidentsOverview({
       {find === undefined ? null : <p role="status">{result !== null ? result.sentence : loading ? "Searching…" : ""}</p>}
       {result === null ? null : <WhyMissing reasons={result.reasons} />}
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
-      {!loading ? null
+      {oldSinceMs !== null ? <OldReading sinceMs={oldSinceMs} />
+        : !loading ? null
         : shown ? <RefreshNote>Loading current incidents…</RefreshNote>
           : find !== undefined ? null : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}

@@ -138,6 +138,7 @@ for (const failure of [
     const alert = page.getByRole("alert");
     await expect(alert).toHaveText("Process metrics are unavailable.");
     await expect(alert).toBeFocused();
+    await expect(page.getByText("The exact definition was not found.", { exact: true })).toHaveCount(failure === FlowNodeMetricsFixtureFailure.NotFound ? 1 : 0);
     await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
     await expect(page.locator(".bpmn-platform-metric-badge")).toHaveCount(0);
   });

@@ -4,15 +4,17 @@ import { test } from "node:test";
 
 import type { PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 
+import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { useStoppedInstances } from "../src/use-stopped-instances.ts";
 import { pageOf } from "./hook-page.ts";
 
 /** The hook over a server that names two on a page, and what it was asked for. */
 function mounted(...stored: readonly string[]) {
-  const server = { ids: stored, isAway: false, asked: [] as (string | null)[] };
+  const server = { ids: stored, isAway: false, refusal: null as Error | null, asked: [] as (string | null)[] };
   const api = { listStoppedInstances: async (cursor?: string): Promise<PublicStoppedInstances> => {
     server.asked.push(cursor ?? null);
     const { ids, isAway } = server;
+    if (server.refusal !== null) throw server.refusal;
     if (isAway) throw new TypeError("network unavailable");
     const from = cursor === undefined ? 0 : ids.indexOf(cursor) + 1;
     const named = ids.slice(from, from + 2);
@@ -74,6 +76,21 @@ test("however often a later reading fails, what the person loaded stays and is t
   server.isAway = false;
   await act("loadAgain");
   assert.deepEqual([shown(), page.result.isAged], [[5, "edcb", "b"], false]);
+  page.leave();
+});
+
+test("a failure after hours is told at once, and a refusal leaves nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 28, 12) });
+  const { act, server, shown, page } = mounted("e", "d", "c", "b", "a");
+  await act("load");
+  await act("loadOlder");
+  t.mock.timers.setTime(Date.UTC(2026, 11, 28, 15));
+  server.isAway = true;
+  await act("loadAgain");
+  assert.deepEqual([shown(), page.result.isAged], [[5, "edcb", "b"], true]);
+  server.refusal = new IncidentOperationsApiError(403, "forbidden", "The stopped instances are forbidden.");
+  await act("loadAgain");
+  assert.deepEqual([shown(), page.result.isAged], ["unknown", false]);
   page.leave();
 });
 
