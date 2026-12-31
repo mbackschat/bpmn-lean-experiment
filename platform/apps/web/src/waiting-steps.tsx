@@ -87,6 +87,7 @@ export function WhatItWaitsFor({ cause, own, hosting, standstillPage }: Readonly
       return (
         <>
           It goes on by itself once the Signals that this instance sent earlier are delivered.
+          {" "}That usually takes a moment, but after a new start of the engine Workers it can take half an hour or more.
           {" "}If that takes long, look whether an engine Worker runs and whether {standstillPage} says “Messages and new starts stand still”.
         </>
       );
@@ -126,7 +127,7 @@ function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; 
 }
 
 /** Of a date of this year the year is left out, as it is where people tell a date. */
-export function dueText(dueAt: string): string {
+function dueText(dueAt: string): string {
   const due = new Date(dueAt);
   const year = due.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" } as const;
   return `${due.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${due.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;

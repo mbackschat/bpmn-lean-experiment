@@ -28,7 +28,7 @@ export const WaitingCause = {
   Calls: "calls",
   /** A Timer waits behind another that is due before it. */
   EarlierDates: "earlierDates",
-  /** The Signals that the instance sent earlier are delivered first. The engine tells it once the step is more than a minute late. */
+  /** The Signals that the instance sent earlier are delivered first. */
   EarlierSignals: "earlierSignals",
 } as const;
 export type WaitingCause = typeof WaitingCause[keyof typeof WaitingCause];

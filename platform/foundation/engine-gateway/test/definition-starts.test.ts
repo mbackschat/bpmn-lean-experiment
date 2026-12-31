@@ -178,6 +178,24 @@ test("occurrences carry the engine's instance identity; another instant is refus
   assert.deepEqual(host.schedules.created, []);
 });
 
+test("a planned start on a date that has no public form is not listed", async () => {
+  // PnD with eight digits is what one writes for never: from now it is beyond the year 275760, which JavaScript cannot name.
+  for (const now of [1_000, Date.parse("2026-01-01T00:00:00.000Z")]) {
+    const host = createMemoryEngineHost({ taskQueue: "gateway-test", now: () => now });
+    const never = Buffer.from(Buffer.from(await scenarioBytes("timer-start-event/process.bpmn")).toString("utf8").replace(">PT1S<", ">P99999999D<"), "utf8");
+    const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
+    const compiled = await gateway.compileDefinition({ bytes: never, resources: [], sourceId: "never", semanticProfile: standardProfile, expectedSha256: await sha256(never) });
+    if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled));
+    await register(gateway, { bytes: never, resources: [], sourceId: "never", expectedSha256: compiled.source.sha256, semanticProfile: standardProfile, expectedProcessId: compiled.definition.processId, version: 1 });
+    const { startCapabilities } = compiled;
+    const [timerStart] = startCapabilities.timerStarts;
+    assert.ok(timerStart !== undefined);
+    const definition = { processId: compiled.definition.processId, version: 1, source: { id: "never", sha256: compiled.source.sha256, byteLength: compiled.source.byteLength }, semanticProfile: standardProfile, startCapabilities };
+    assert.deepEqual(await new BpmnDefinitionScheduleGateway(testContext(host)).occurrences({ bytes: never, resources: [], definition, timerStart, from: new Date(0).toISOString(), limit: 5 }),
+      { kind: "listed", occurrences: [] });
+  }
+});
+
 test("a fired Schedule reports the started instance under the occurrence's identity", async () => {
   let now = 1_000;
   const host = createMemoryEngineHost({ taskQueue: "gateway-test", now: () => now });

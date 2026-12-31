@@ -45,7 +45,7 @@ test("a waiting step is told with its name, its date, what it waits for and what
 
 test("a step that waits for the instance's earlier Signals is told so, with what to look at where that takes long", () => {
   const text = words(render({ instances: [signals()] }));
-  assert.ok(text.includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. It goes on by itself once the Signals that this instance sent earlier are delivered. If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”."), text);
+  assert.ok(text.includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. It goes on by itself once the Signals that this instance sent earlier are delivered. That usually takes a moment, but after a new start of the engine Workers it can take half an hour or more. If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”."), text);
   assert.ok(text.includes("Process Order version 3, instance order-1"), text);
   // A cancellation gets no answer while that part of the engine stands, so it is no way out here, and no call is waited for.
   assert.doesNotMatch(text, /Cancel Process|has done very much|finished|timer|temporal|workflow|activity|incident|answer/iu);

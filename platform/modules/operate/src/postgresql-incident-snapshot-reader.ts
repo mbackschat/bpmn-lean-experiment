@@ -111,7 +111,8 @@ export class PostgresqlIncidentSnapshotReader {
   async waitingStepsOf(processInstanceId: string): Promise<PublicInstanceWaitingSteps | null> {
     const { rows: [row] } = await this.#options.runtime.query<InstanceWaitingRow>({ text: instanceWaitingSql, values: [Buffer.from(processInstanceId, "utf8")] });
     if (row === undefined) return null;
-    if (row.read_at_epoch_ms === null) return { readAt: null, waitingSteps: null };
+    // Without a part the instance was read before its incidents were asked for, which the list calls not read yet.
+    if (row.read_at_epoch_ms === null || row.held_steps_json === null) return { readAt: null, waitingSteps: null };
     const readAt = new Date(safeCount(row.read_at_epoch_ms)).toISOString();
     if (row.unread_cause !== null) return { readAt, waitingSteps: waitingStepsNotKnown };
     const waitingSteps = readAlone<InstanceWaitingSteps | null>(
@@ -204,20 +205,20 @@ const incidentSnapshotReadSql = `
     image.incident_generation ASC
 `;
 
-/**
- * The instances that have ended since a reading of the list with the action numbers `$1` and `$2`, and the actions committed since. There
- * is an empty row where nothing did.
- */
-type InstanceWaitingRow = Readonly<{ read_at_epoch_ms: unknown; unread_cause: unknown; waiting_steps_json: unknown }>;
+type InstanceWaitingRow = Readonly<{ read_at_epoch_ms: unknown; unread_cause: unknown; held_steps_json: unknown; waiting_steps_json: unknown }>;
 
 const instanceWaitingSql = `
-  SELECT reading.read_at_epoch_ms, part.unread_cause, part.waiting_steps_json
+  SELECT reading.read_at_epoch_ms, part.unread_cause, part.held_steps_json, part.waiting_steps_json
   FROM bpmn_platform.operate_process_instances AS registered
   LEFT JOIN bpmn_platform.instance_readings AS reading USING (process_instance_id)
   LEFT JOIN bpmn_platform.operate_instance_readings AS part USING (process_instance_id)
   WHERE registered.process_instance_id = $1
 `;
 
+/**
+ * The instances that have ended since a reading of the list with the action numbers `$1` and `$2`, and the actions committed since. There
+ * is an empty row where nothing did.
+ */
 const changesSql = `
   SELECT (SELECT deleted_readings FROM bpmn_platform.instance_look) AS deleted_readings, changed.*
   FROM (SELECT 1) AS always

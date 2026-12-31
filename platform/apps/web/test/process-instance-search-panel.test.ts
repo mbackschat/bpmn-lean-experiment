@@ -54,6 +54,7 @@ const runnablePanel = transformedPanel.code
   .replaceAll('"./definitions-api.ts"', JSON.stringify(new URL("../src/definitions-api.ts", import.meta.url).href))
   .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts")))
   .replaceAll('"./process-stop-label.ts"', JSON.stringify(new URL("../src/process-stop-label.ts", import.meta.url).href))
+  .replaceAll('"./read-again.ts"', JSON.stringify(new URL("../src/read-again.ts", import.meta.url).href))
   .replaceAll('"./latest-request.ts"', JSON.stringify(new URL("../src/latest-request.ts", import.meta.url).href));
 const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnablePanel).toString("base64")}`

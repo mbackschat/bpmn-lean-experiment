@@ -56,12 +56,14 @@ test("shared mode tells the stored waiting steps with when the engine was asked,
     });
     return { told: await reader.waitingStepsOf("order/1"), reported: reported.length };
   };
-  const row = { read_at_epoch_ms: "1000", unread_cause: null, waiting_steps_json: JSON.stringify(reading) };
+  const row = { read_at_epoch_ms: "1000", unread_cause: null, held_steps_json: "[]", waiting_steps_json: JSON.stringify(reading) };
   const readAt = "1970-01-01T00:00:01.000Z";
   assert.deepEqual(await stored(row), { told: { readAt, waitingSteps: reading }, reported: 0 });
   assert.deepEqual(await stored({ ...row, waiting_steps_json: null }), { told: { readAt, waitingSteps: null }, reported: 0 });
   assert.deepEqual(await stored({ ...row, waiting_steps_json: null, unread_cause: "unanswered" }), { told: { readAt, waitingSteps: waitingStepsNotKnown }, reported: 0 });
   assert.deepEqual(await stored({ ...row, waiting_steps_json: "{}" }), { told: { readAt, waitingSteps: waitingStepsNotKnown }, reported: 1 });
-  assert.deepEqual(await stored({ read_at_epoch_ms: null, unread_cause: null, waiting_steps_json: null }), { told: { readAt: null, waitingSteps: null }, reported: 0 });
+  assert.deepEqual(await stored({ read_at_epoch_ms: null, unread_cause: null, held_steps_json: null, waiting_steps_json: null }), { told: { readAt: null, waitingSteps: null }, reported: 0 });
+  // Read before its incidents were asked for: the list calls it not read yet.
+  assert.deepEqual(await stored({ ...row, held_steps_json: null, waiting_steps_json: null }), { told: { readAt: null, waitingSteps: null }, reported: 0 });
   assert.deepEqual(await stored(null), { told: null, reported: 0 });
 });
