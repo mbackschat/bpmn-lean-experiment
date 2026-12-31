@@ -50,7 +50,7 @@ test("a held step shows its Process, step, time, reason and what had arrived, wi
 });
 
 test("a held step says that it may be over only where something was done in its instance since", () => {
-  const line = "Something was done in this Process instance since this was read, so this may be over.";
+  const line = "This step may no longer be held.";
   const html = render([held, { ...heldStep(2), mayBeOver: true }]);
   assert.equal(html.split(line).length, 2);
   assert.ok(html.indexOf(line) > html.lastIndexOf("Charge</code>"));

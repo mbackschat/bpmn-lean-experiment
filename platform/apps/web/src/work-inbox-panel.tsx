@@ -218,7 +218,7 @@ export function WorkInboxPanel({
     id: "task",
     header: "Task",
     responsiveLabel: "Task",
-    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}<EntryMark mayBeOver={row.mayBeOver} /></span>,
+    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}<EntryMark mayBeOver={row.mayBeOver}>{`This task may no longer be open. The platform checks that when you select ${row.claim === null ? "Claim" : "Edit task"}.`}</EntryMark></span>,
   }, {
     cardWidth: DataTableCardWidth.Full,
     id: "process",

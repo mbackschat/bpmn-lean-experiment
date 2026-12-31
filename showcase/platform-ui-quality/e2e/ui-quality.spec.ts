@@ -307,7 +307,7 @@ test("a task beside one that was just answered says that it may be over, and sta
   await openFixture(page, { work: FixtureWorkState.Reviewed });
   const tasks = page.getByRole("table", { name: "Current tasks" });
   // The row's filter looks for the mark inside the row, so the mark must not be sought in the table.
-  const mark = page.getByText("Something was done in this Process instance since this was read, so this may be over.");
+  const mark = page.getByText("This task may no longer be open. The platform checks that when you select Edit task.");
   await expect(mark).toHaveCount(1);
   await expect(tasks.getByRole("row").filter({ has: mark })).toContainText(fixtureLabels.task);
   await expect(tasks.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();

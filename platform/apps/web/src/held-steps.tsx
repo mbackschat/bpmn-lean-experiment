@@ -148,7 +148,7 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
       <>
         <code>{occurrence.elementId}</code>
         {occurrence.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{occurrence.processInstanceId}</code></>}
-        <EntryMark mayBeOver={mayBeOver} />
+        <EntryMark mayBeOver={mayBeOver}>This step may no longer be held.</EntryMark>
       </>
     ),
   }, {

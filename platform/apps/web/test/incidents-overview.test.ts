@@ -105,9 +105,9 @@ test("instances whose reading is to come keep the page from calling itself empty
 });
 
 test("an incident says that it may be over only where something was done in its instance since", () => {
-  const line = "Something was done in this Process instance since this was read, so this may be over.";
+  const line = "This incident may no longer be open.";
   assert.ok(render({ incidents: [{ ...incident, mayBeOver: true }] }).includes(line));
-  assert.doesNotMatch(render({ incidents: [incident] }), /may be over/u);
+  assert.doesNotMatch(render({ incidents: [incident] }), /may no longer/u);
 });
 
 test("a list that could not be read again says since when, and shows what it had", () => {
