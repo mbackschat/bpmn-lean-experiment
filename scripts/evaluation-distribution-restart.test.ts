@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { backupGuideCommands, blocksMissingFrom, everyPrintedBlock, guide, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
-import { proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
+import { hangCommands, hangCompose, proveMessageOutlastsHang, proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -180,6 +181,52 @@ test("both stacks restart from what they already have, and never build or pull",
     ["deploy/evaluation/demo", "start"],
   ]);
   assert.throws(() => restartCommands("published"), /launcher/u);
+});
+
+test("a Message sent while the Worker hangs is sent again until the engine took it, and a refusal ends the proof at once", async () => {
+  const messageStart = { startEventId: "Start" };
+  for (const [last, pending] of [["accepted", 3], ["refused", 0]] as const) {
+    const events: string[] = [];
+    let left: number = pending;
+    const { host: proof } = host(new FakePlatform("keepsWork"), { fetch: async (input, init) => {
+      const { pathname } = new URL(String(input));
+      const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status });
+      if (pathname === "/api/v1/definitions") return json(201, { status: "deployed", definition: { processId: "P", version: 2, startCapabilities: { messageStarts: [messageStart], timerStarts: [] } } });
+      assert.equal(pathname, "/api/v1/message-start-publications/hang-proof-t");
+      assert.deepEqual(JSON.parse(String(init?.body)), { definition: { processId: "P", version: 2 }, messageStart });
+      events.push("sent");
+      left -= 1;
+      return left === 0 ? json(503, { error: { code: "startUndecided" } }) : left > 0 ? json(202, { status: "pending" }) : json(last === "refused" ? 422 : 201, { status: last });
+    } });
+    const sent = proveMessageOutlastsHang(proof, new Uint8Array(), async () => { events.push("hangs"); });
+    if (last === "refused") await assert.rejects(sent, /"status":"refused"/u);
+    else assert.equal(await sent, 3_000);
+    assert.deepEqual(events, ["hangs", ...Array.from({ length: pending + 1 }, () => "sent")]);
+  }
+});
+
+test("the file that makes a Worker hang does so in the Worker's program alone, once, and a shell can read the commands of the proof", async () => {
+  const [, option] = /NODE_OPTIONS: "([^"]+)"/u.exec(hangCompose)!;
+  assert.doesNotMatch(option!, /[\s$]/u, "Node splits at blanks and Compose replaces what follows a dollar");
+  const folder = await mkdtemp(path.join(os.tmpdir(), "hang-hook-"));
+  try {
+    const hangs = path.join(folder, "hang");
+    const hook = option!.replaceAll(encodeURIComponent("/tmp/hang"), encodeURIComponent(hangs));
+    // The Worker's program under its name stands once the file is there, which it takes away first; any other goes on to its end.
+    for (const [name, stands] of [["other.js", false], ["evaluation-worker-main.js", true]] as const) {
+      await writeFile(path.join(folder, name), "setTimeout(() => process.exit(0), 1_000);");
+      await writeFile(hangs, "");
+      const { status, signal } = spawnSync(process.execPath, [hook, path.join(folder, name)], { timeout: 5_000, killSignal: "SIGKILL" });
+      assert.deepEqual([status, signal], stands ? [null, "SIGKILL"] : [0, null], name);
+      assert.equal(existsSync(hangs), !stands, name);
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+  for (const command of Object.values(hangCommands("/tmp/a folder/hang.compose.yaml"))) {
+    const { status, stderr } = spawnSync(command[0]!, ["-n", "-c", command.at(-1)!], { encoding: "utf8" });
+    assert.deepEqual([status, stderr], [0, ""], command.at(-1));
+  }
 });
 
 // The lanes that run the guide's commands start seldom or late, so what can be known of them without a server is held here.

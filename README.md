@@ -23,7 +23,7 @@ docker compose up --no-build --wait
 
 `docker compose logs` shows what the services wrote. Each keeps its last 50 MB, in five files of at most 10 MB, and Docker drops what is older. The limit stands in [compose.yaml](compose.yaml) because Docker alone [keeps everything](https://docs.docker.com/engine/logging/configure/) until the disk is full. An installation of your own needs a limit too, set where its processes run: the platform writes to standard output and standard error and removes nothing itself.
 
-If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few minutes while `temporal` is `healthy`, it may [hang](docs/ARCHITECTURE.md#an-engine-worker-that-hangs): run `docker compose restart bpmn-worker`.
+If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few minutes while `temporal` is `healthy`, run `docker compose restart bpmn-worker`. One that [hangs](docs/ARCHITECTURE.md#an-engine-worker-that-hangs) ends itself after a minute and is started again.
 
 ## Try the release candidate with Docker or Rancher Desktop
 

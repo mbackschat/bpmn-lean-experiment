@@ -10,6 +10,18 @@ import { fileURLToPath } from "node:url";
 const living = new Set<ChildProcess>();
 process.on("exit", () => { for (const child of living) child.kill("SIGKILL"); });
 
+/**
+ * Their process IDs, for a thread that ends this process while its main thread hangs (`hang-watch-thread.ts`); 0 is a free place.
+ * There are more places than helpers: four for Scripts and three for admissions. One without a place ends by itself, once its work has.
+ */
+export const helperPids = new Int32Array(new SharedArrayBuffer(16 * Int32Array.BYTES_PER_ELEMENT));
+
+/** Notes the process `pid` in place of `noted`. */
+function note(noted: number, pid: number): void {
+  const at = helperPids.indexOf(noted);
+  if (at >= 0) Atomics.store(helperPids, at, pid);
+}
+
 /** The signals by which a process ends itself, V8's own end at the heap limit (`SIGABRT`) among them. */
 const ownEnds: ReadonlySet<string | null> = new Set([null, "SIGABRT", "SIGTRAP", "SIGILL", "SIGSEGV", "SIGBUS", "SIGFPE"]);
 
@@ -49,9 +61,13 @@ export class HelperProcess {
     });
     this.child = child;
     living.add(child);
+    if (child.pid !== undefined) note(0, child.pid);
     child.stderr?.on("data", (text: Buffer) => { this.#told = (this.#told + text.toString()).slice(-65_536); });
     child.on("error", () => { if (child.pid === undefined) living.delete(child); });
-    child.on("exit", () => { living.delete(child); });
+    child.on("exit", () => {
+      living.delete(child);
+      note(child.pid!, 0);
+    });
   }
 
   /** What its `close` event, which comes once its error output is read as well, says with `signal`. */

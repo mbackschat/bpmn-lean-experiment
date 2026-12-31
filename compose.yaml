@@ -75,6 +75,9 @@ services:
     build:
       <<: *project-build
       target: bpmn-worker
+    # A Worker that hangs ends itself (docs/ARCHITECTURE.md, An engine Worker that hangs), which the first process of a container
+    # cannot. So Docker's own small init is the first, which hands on the signal to stop.
+    init: true
     environment:
       # The development server above offers no TLS; it is reached on this project's own network alone.
       # Whoever replaces the address replaces the word below it too: "on" for a server with TLS (docs/ARCHITECTURE.md, The connection to Temporal).
