@@ -76,6 +76,7 @@ test("an instance that the engine waits for is named with the way to its page, h
     '<time dateTime="2026-12-28T00:00:00.000Z">', "First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do.", "goes on by itself", "at least ten minutes and later if there are many, or sooner if it gave another one up within the last hour",
     "If a Signal asks an instance that only waits to be rebuilt after a restart of the engine Worker, this can take about an hour, and longer if very many wait.", "ten minutes at most for each silent instance and so longer if there are many",
     "Until the instance answers, Cancel Process on its page gets no answer either.", "is refused once the engine gives one up: send it again as a new one once the instance answers.", "a Signal that an instance sent",
+    "If this page still names the same instance alone after an hour, the platform’s backup and restore guide says what helps.",
     "If the present release cannot continue the instance, the log of the engine Worker says so.", "which is not supported. Only then go back to the release before", "first stop all engine Workers of the present one"]) assert.ok(one.includes(text), text);
   assert.ok(one.indexOf("First wait") < one.indexOf("go back to the release"), "nobody changes a release before they waited");
   assert.doesNotMatch(one, /at least \d+ more|15 minutes/u);

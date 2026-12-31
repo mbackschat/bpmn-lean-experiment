@@ -6,10 +6,11 @@
  * (`service/matching/matching_engine.go` 1126-1127). Whoever repeats such a Query waits without end. What an operator
  * terminates is just such a chain, so the server's own records are asked then, which take no Worker: the argument the last
  * Run was handed, which holds all that earlier Runs committed, what that Run answered each Update, and what it asked of its
- * Activities.
+ * Activities. Of a chain that still runs they tell the Signals it threw alone (`thrownBy`).
  */
 import {
-  QueryNotRegisteredError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type Client, type QueryRejectedError, type WorkflowHandle,
+  QueryNotRegisteredError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type Client, type QueryRejectedError, type WorkflowExecutionDescription,
+  type WorkflowHandle,
 } from "@temporalio/client";
 
 import { ResultKind, type KeptStart, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
@@ -103,24 +104,30 @@ export type Taken =
   /** It accepted it, so its handler ran and may have committed, but no answer was recorded. */
   | { readonly kind: "unanswered" };
 
-/** The last Run of a chain that closed for good, by the server's records alone. */
-export interface ClosedRun {
+/** The last Run of a chain, by what its history tells of the Signals it threw. */
+export interface ThrowingRun {
   /** What it was handed. Its first Event keeps that for as long as Temporal retains the Run. */
   readonly args: RunProcessArgs;
   /** Whether it completed a Workflow Task; one that did not took nothing. */
   readonly tasked: boolean;
-  readonly taken: (updateId: string) => Promise<Taken>;
-  /**
-   * What the population start did that its first Workflow Task took and nobody had asked for by then: the request of its
-   * registration tells it, or the Run's result when the start committed nothing; `undefined` when neither does.
-   */
-  readonly startOutcome: () => Promise<ReachOutcome | undefined>;
+  /** Whether it may still go on. */
+  readonly open: boolean;
   /**
    * What it records of the Signals thrown by the commit at `revision`: `settled` once the ingress said that it dealt with them,
    * else those that an offer told, `undefined` for neither. A settlement comes after the offer, so the later of the two decides,
    * and it stands near the Run's end as a rule: the history is read from there.
    */
   readonly handOff: (revision: number, places: ReadPlaces) => Promise<HeldIntents | "settled" | undefined>;
+}
+
+/** The last Run of a chain that closed for good, by the server's records alone. */
+export interface ClosedRun extends ThrowingRun {
+  readonly taken: (updateId: string) => Promise<Taken>;
+  /**
+   * What the population start did that its first Workflow Task took and nobody had asked for by then: the request of its
+   * registration tells it, or the Run's result when the start committed nothing; `undefined` when neither does.
+   */
+  readonly startOutcome: () => Promise<ReachOutcome | undefined>;
 }
 
 /**
@@ -142,15 +149,78 @@ export async function committedBy<T>(client: Client, workflowId: string, ask: ()
   }
 }
 
+/** Whose Signals are asked for: `askedMs`, when they first were, by the server's clock; `reading`, whether an earlier attempt that got no answer already reads the history. */
+interface ThrownAsk {
+  readonly workflowId: string;
+  readonly askedMs: number;
+  readonly reading: boolean;
+}
+
 /**
- * The chain's last Run when it closed for good, else `null`. It reads forward to the first completed Workflow Task and
- * leaves no place for another attempt: few Events stand there, but that bounds their count and not the time they take,
- * so an attempt that cannot read them within its own begins again at the first, however often it is made (`keptStart` too).
+ * What `ask` reads by a Query of the Signals that a chain threw. When that fails, what `recorded` finds in the history of its
+ * last Run, open or closed: a commit's Signals never change, and they are offered only once they stand there, so the chain itself
+ * says nothing else. `undefined` is no answer, as for `committedBy`. A Query that nobody answers takes half an
+ * attempt, so one that goes on `reading` puts it only once the history told nothing. `unanswered` is told why the history is read.
  */
+export async function thrownBy<T>(client: Client, { workflowId, askedMs, reading }: ThrownAsk, ask: () => Promise<T>,
+  recorded: (run: ThrowingRun) => Promise<T | undefined>, unanswered: (error: unknown) => void): Promise<T> {
+  if (reading) {
+    const run = await lastRunThrowing(client, workflowId, askedMs);
+    const found = run === null ? undefined : await recorded(run);
+    return found === undefined ? ask() : found;
+  }
+  try {
+    return await ask();
+  } catch (error) {
+    const run = await lastRunThrowing(client, workflowId, askedMs);
+    if (run === null) throw error;
+    unanswered(error);
+    const found = await recorded(run);
+    if (found === undefined) throw error;
+    return found;
+  }
+}
+
+/** The chain's last Run, `null` where its history may not yet tell all that the Run was sent before `askedMs`. */
+async function lastRunThrowing(client: Client, workflowId: string, askedMs: number): Promise<ThrowingRun | null> {
+  const { runId, status, raw } = await client.workflow.getHandle(workflowId).describe();
+  if (closedForGood[status.code]) return recordsOf(client, workflowId, runId, false);
+  if (status.name !== "RUNNING" && status.name !== "PAUSED") return null;
+  return inTaskSince(raw.pendingWorkflowTask, askedMs) ? null : recordsOf(client, workflowId, runId, true);
+}
+
+/** `temporal.api.enums.v1.PendingWorkflowTaskState`, a Workflow Task that a Worker has. */
+const taskStarted = 2;
+
+/**
+ * Whether a Worker has had `task` since `askedMs` or longer. The server keeps a Signal that comes meanwhile out of the
+ * history until that Task ends (Server 1.31.2, `service/history/workflow/mutable_state_impl.go`, `closeTransactionPrepareEvents`),
+ * at the latest by its timeout, so the word that Signals are dealt with may be missing there, and they would act twice.
+ */
+function inTaskSince(task: WorkflowExecutionDescription["raw"]["pendingWorkflowTask"], askedMs: number): boolean {
+  if (task?.state !== taskStarted) return false;
+  const { seconds, nanos } = task.startedTime ?? {};
+  return seconds == null || seconds.toNumber() * 1_000 + Math.floor((nanos ?? 0) / 1_000_000) <= askedMs;
+}
+
+/** The chain's last Run when it closed for good, else `null`. */
 async function lastRunClosed(client: Client, workflowId: string): Promise<ClosedRun | null> {
   // One Run is judged and read: a Reset may give the chain another meanwhile, whose argument says nothing of what it took.
   const { runId, status } = await client.workflow.getHandle(workflowId).describe();
   if (!closedForGood[status.code]) return null;
+  const run = await recordsOf(client, workflowId, runId, false);
+  return { ...run,
+    taken: async (updateId) => run.tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" },
+    startOutcome: async () => run.tasked ? keptStart(client, workflowId, runId) : undefined,
+  };
+}
+
+/**
+ * The Run `runId`, read forward to the first completed Workflow Task. It leaves no place for another attempt: few Events
+ * stand there, but that bounds their count and not the time they take, so an attempt that cannot read them within its own
+ * begins again at the first, however often it is made (`keptStart` too).
+ */
+async function recordsOf(client: Client, workflowId: string, runId: string, open: boolean): Promise<ThrowingRun> {
   let started: RunHistoryEvent | undefined;
   let tasked = false;
   for await (const event of runHistoryEvents(client, workflowId, runId)) {
@@ -160,12 +230,7 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
   }
   const args = await workflowInput<RunProcessArgs>(client, workflowId, started);
   if (args === undefined) throw new TypeError(`the Run ${runId} of ${workflowId} holds no argument`);
-  return {
-    args, tasked,
-    taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" },
-    startOutcome: async () => tasked ? keptStart(client, workflowId, runId) : undefined,
-    handOff: (revision, places) => handOffOf(client, workflowId, runId, revision, places),
-  };
+  return { args, tasked, open, handOff: (revision, places) => handOffOf(client, workflowId, runId, revision, places) };
 }
 
 /**
@@ -192,7 +257,7 @@ async function keptStart(client: Client, workflowId: string, runId: string): Pro
   return undefined;
 }
 
-/** What `ClosedRun.handOff` finds in the Run `runId`. */
+/** What `ThrowingRun.handOff` finds in the Run `runId`. */
 async function handOffOf(client: Client, workflowId: string, runId: string, revision: number, places: ReadPlaces): Promise<HeldIntents | "settled" | undefined> {
   for await (const event of runHistoryBackwards(client, workflowId, runId, places)) {
     if (await settles(client, workflowId, event, revision)) return "settled";

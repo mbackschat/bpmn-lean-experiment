@@ -140,6 +140,7 @@ test("a refusal the ingress tells after a newer registration stands halts nobody
   const world = await hosted(forked);
   const { temporal, publish, deliver, answer, holds } = world;
   const updates = () => [...temporal.run(R)!.updates.values()].map(({ name }) => name);
+  const heard = () => temporal.run(R)!.signaled.some(({ name }) => name === "registrationRefused");
   let [caller, refused] = [false, false];
   refusesOnce(world);
   // The caller's input commits in the Workflow Task that takes the delivery, so the chain itself registers only what is due after both.
@@ -153,11 +154,11 @@ test("a refusal the ingress tells after a newer registration stands halts nobody
   assert.ok(await temporal.settle(() => world.atShard.at(-1)?.[3].kind === "refused", { patient: false }));
   refused = true;
   assert.equal((await answer(second)).outcome, "committed");
-  assert.deepEqual([sent.answer, updates().includes("registrationRefused"), toldOf(world).at(-1)], [undefined, false, 2], "the newer registration stands before the refusal is told");
+  assert.deepEqual([sent.answer, heard(), toldOf(world).at(-1)], [undefined, false, 2], "the newer registration stands before the refusal is told");
   holds(() => false);
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", undefined]);
   await lets(world);
-  assert.deepEqual([updates().includes("registrationRefused"), haltOf(world)], [true, null]);
+  assert.deepEqual([heard(), haltOf(world)], [true, null]);
   assert.deepEqual(reached(await answer(publish("third", "Q2"))), ["committed", "R", undefined]);
 });
 

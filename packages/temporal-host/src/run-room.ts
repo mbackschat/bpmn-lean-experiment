@@ -20,8 +20,6 @@ export enum WayIn {
   Delivery = "delivery",
   /** The population's question what its start did. */
   StartQuestion = "startQuestion",
-  /** That the ingress was refused a registration that this Run handed over. */
-  RefusedRegistration = "refusedRegistration",
   /** The ingress hands deferred emits back. */
   Wake = "wake",
   /** The firing of a model's Timer or automatic step that the Run set before it passed its first mark. */
@@ -89,10 +87,8 @@ export const runRoom = {
   // Not judged for whether it frees the Run: a service step let go on is one more Activity that the Run waits for.
   [WayIn.HoldRelease]: (use: RoomUse) => past(updateFence(use.updates, use.inFlight) ?? historyFence(use.taken, use), Room.RefuseForNow),
   [WayIn.Delivery]: (use: RoomUse) => past(deliveryFence(use.taken, use), Room.TakeIfItFrees),
-  // Both take the places that are left past the population's mark: the one is asked once by an identifier of its own, the
-  // other comes once at most for each delivery that the Run took.
+  // It takes a place that is left past the population's mark, since it is asked once, by an identifier of its own.
   [WayIn.StartQuestion]: (_use: RoomUse) => taken,
-  [WayIn.RefusedRegistration]: (_use: RoomUse) => taken,
   // At the number of Updates alone. The Run offers again by itself, but in a spent history only once a day (`offerPauseMs`),
   // so a wake refused at the history's mark would delay the Signals of the instance by up to a day.
   [WayIn.Wake]: ({ updates }: RoomUse) => past(populationFence(updates), Room.RefuseForGood),

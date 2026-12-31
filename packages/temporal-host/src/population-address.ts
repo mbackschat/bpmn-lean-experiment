@@ -100,11 +100,6 @@ export function deliveryUpdateId(deliveryId: string): string {
  */
 export const startUpdateId = "population-start";
 
-/** The Update ID by which the ingress tells a chain that its registration at `revision` was refused, which halts it unless a later one was handed over or stands. */
-export function refusedUpdateId(revision: number): string {
-  return `refused:${String(revision)}`;
-}
-
 /**
  * An emit offer's Update ID. Temporal answers a repeated Update ID with its first result within a Run, so an offer made
  * after Run `handedBack` handed the emit back carries that Run in its ID: were that Run still continuing as new, it would

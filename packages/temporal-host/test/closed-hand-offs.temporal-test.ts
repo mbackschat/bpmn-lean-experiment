@@ -31,6 +31,8 @@ before(async () => {
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
+/** The time the ingress gives an attempt; the mock's own is a second, which a slow runner may need for one Query. */
+const startToCloseTimeoutMs = 60_000;
 const workflowId = (label: string): string => `closed-hand-offs-${label}-${randomUUID()}`;
 const withoutEffects = () => createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
 /** The host's Workflows and `activities` on `queue` and on the queue of those that wait for the ingress, for as long as some work runs. */
@@ -59,7 +61,7 @@ test("the Signals of a terminated chain whose replay fails are read from the off
   const processes = new ProcessClient(environment.client, queue);
   const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
   const population = createPopulationActivities();
-  const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(population.readPopulationIntents, { workflowId: id, revision });
+  const owed = (revision: number) => new MockActivityEnvironment({ startToCloseTimeoutMs }, { client: workersClient }).run(population.readPopulationIntents, { workflowId: id, revision });
   const { revision, held } = await worker.runUntil(async () => {
     assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
       population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
@@ -98,7 +100,7 @@ test("a chain that was told that its Signals are settled and closed before it to
   const processes = new ProcessClient(environment.client, queue);
   const population = createPopulationActivities();
   const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
-  const inActivity = () => new MockActivityEnvironment({ taskQueue: queue }, { client: workersClient });
+  const inActivity = () => new MockActivityEnvironment({ taskQueue: queue, startToCloseTimeoutMs }, { client: workersClient });
   const revision = await (await workerOf(queue, activities)).runUntil(async () => {
     assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
       population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");

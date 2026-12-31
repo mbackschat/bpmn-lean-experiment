@@ -83,7 +83,7 @@ import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./popu
 import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { decodedPayload, runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
-import { isLook, silentIn } from "./silent-places.js";
+import { asksInstances, silentIn } from "./silent-places.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
@@ -636,7 +636,7 @@ export class PopulationClient implements PopulationHost {
     const { pendingActivities } = await workflowService.describeWorkflowExecution({ namespace, execution: { workflowId: populationIngressWorkflowId(this.population) } });
     for (const { activityType, heartbeatDetails } of pendingActivities ?? []) {
       const [payload] = heartbeatDetails?.payloads ?? [];
-      if (payload === undefined || !isLook(activityType?.name)) continue;
+      if (payload === undefined || !asksInstances(activityType?.name)) continue;
       const left = await decodedPayload<unknown>(this.client, { type: "activity", namespace, isLocal: false }, payload);
       const found = silentIn(activityType.name, left, Date.now());
       if (found === null) continue;

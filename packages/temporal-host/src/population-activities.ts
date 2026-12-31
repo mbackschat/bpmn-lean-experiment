@@ -21,7 +21,7 @@ import type { QueryDefinition } from "@temporalio/workflow";
 
 import { invalidRequestType } from "./activity-retry.js";
 import { programAdmission } from "./admission-service.js";
-import { closedForGood, committedBy, settledUnheard, type ClosedRun } from "./closed-chain.js";
+import { closedForGood, committedBy, settledUnheard, thrownBy, type ClosedRun, type ThrowingRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
@@ -37,7 +37,6 @@ import {
   keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
-  refusedUpdateId,
   registrationUpdateId,
   registryShardWorkflowId,
   settledRecordWorkflowId,
@@ -92,7 +91,7 @@ import { populationPort, readFailure } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import { awaitsRebuild } from "./rebuild-gate.js";
-import type { ReadPlaces } from "./run-history.js";
+import type { HistoryPlace, ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
 import { updatesSpent } from "./transmissions.js";
@@ -119,7 +118,7 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
-  registrationRefusedUpdate,
+  registrationRefusedSignal,
   registrationUnknown,
   registrationVerdictUpdate,
   recordedAnswerQuery,
@@ -601,6 +600,11 @@ const queryReplaced = (workflowId: string) => (error: unknown): void => {
   Context.current().log.warn("a closed chain answered no Query; the server's records of its last Run answer in its place", { workflowId, error });
 };
 
+/** The same of the Signals an instance threw, which its history tells whether it runs or not. */
+const historyRead = (workflowId: string) => (error: unknown): void => {
+  Context.current().log.warn("an instance does not say which Signals it threw; its history is read for them", { workflowId, error });
+};
+
 /** What the delivery `deliveryId` did, `null` when no Run took it. */
 async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string): Promise<ReachOutcome | null | undefined> {
   const earlier = args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
@@ -629,14 +633,15 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
 
 /**
  * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
- * holds them. Without one, as when a refused delivery told the ingress of them first (`DeliveryRefusal.OwesEarlier`), only a replay tells.
+ * holds them. An earlier Run ended only once each of its offers was answered, so what it still owed stands in the argument. Without
+ * either, as when a refused delivery told the ingress of them first (`DeliveryRefusal.OwesEarlier`), only a replay tells.
  */
-async function intentsRecorded({ args, tasked, handOff }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+async function intentsRecorded({ args, tasked, open, handOff }: ThrowingRun, revision: number, places: ReadPlaces): Promise<HeldIntents | null | undefined> {
   const carried = args.kind === RunKind.Continue ? args.carry.emits.find((owed) => owed.revision === revision) : undefined;
   if (args.kind === RunKind.Continue && carried === undefined && revision <= args.cursor.revision) return null;
-  const last = await handOff(revision, heartbeats());
+  const last = await handOff(revision, places);
   if (last === "settled") return null;
-  return last ?? carried?.held ?? (tasked ? undefined : null);
+  return last ?? carried?.held ?? (tasked || open ? undefined : null);
 }
 
 /** How long an attempt goes on without a word: a Worker that is lost takes at most the work since with it. */
@@ -645,12 +650,18 @@ const heartbeatMs = 5_000;
 /** The type of the failure by which an attempt hands its page on, which an operator sees on a page that takes long. */
 export const pageContinues = "PageContinues";
 
+/** Whether the attempt that began at `begun` has only half its time left, of which its next step may take all (`askedTogether`). */
+const halfGone = (clock: () => number, begun: number): boolean => clock() - begun >= Context.current().info.startToCloseTimeoutMs / 2;
+
+/** Ends an attempt whose place the next one goes on from. BENIGN keeps it out of the Worker's warnings and failure metrics. */
+const goesOnInNext = (): ApplicationFailure => ApplicationFailure.create({
+  message: "No fault: the page takes longer than one attempt and goes on in the next where this one stands.",
+  type: pageContinues, category: "BENIGN", nextRetryDelay: "100ms" });
+
 /**
- * What `read` answers for a page, over as many attempts as it takes. An attempt ends itself once half its time is gone:
- * a step may take the other half (`askedTogether`). One that a question's failure ends leaves its place too. A failure carries the last heartbeat to the server however shortly
+ * What `read` answers for a page, over as many attempts as it takes. An attempt ends itself once half its time is gone. One that a question's failure ends leaves its place too. A failure carries the last heartbeat to the server however shortly
  * before it another was sent (`fail_activity_task` in the Core of SDK 1.27.0, `last_heartbeat_details`), while the
- * details of an attempt that times out are those last sent, half a minute old at most. BENIGN keeps it out of the
- * Worker's warnings and failure metrics.
+ * details of an attempt that times out are those last sent, half a minute old at most.
  */
 async function continued<Place, Answer>(clock: () => number, readable: (left: unknown) => left is Place,
   read: (attempt: NotingAttempt<Place>) => Promise<Answer>): Promise<Answer> {
@@ -667,14 +678,12 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
       stood = place;
       unlessCancelled();
       const now = clock();
-      const ends = now - begun >= context.info.startToCloseTimeoutMs / 2;
+      const ends = halfGone(clock, begun);
       if (ends || now - told >= heartbeatMs) {
         context.heartbeat(place);
         told = now;
       }
-      if (!ends) return;
-      throw ApplicationFailure.create({ message: "No fault: the page takes longer than one attempt and goes on in the next where this one stands.",
-        type: pageContinues, category: "BENIGN", nextRetryDelay: "100ms" });
+      if (ends) throw goesOnInNext();
     } });
   } catch (error) {
     // A place of the right shape that this version cannot go on from would end every later attempt the same way.
@@ -684,12 +693,21 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
   }
 }
 
-/** The places an Activity's attempts leave for the next one in their heartbeats, which the server keeps. */
-function heartbeats(): ReadPlaces {
+/** How far the history of an instance was read for the Signals it threw, and the instance once neither it nor its history told them, for whoever looks from outside (`silent-places.ts`). */
+type IntentsPlace = Partial<HistoryPlace> & { readonly workflowId?: string; readonly seenMs?: number };
+
+/** The places the attempts of `readPopulationIntents` leave for the next one in their heartbeats, which the server keeps. Each ends itself as a page's does (`continued`). */
+function intentsPlaces(clock: () => number): ReadPlaces & { readonly left: IntentsPlace; readonly unanswered: (workflowId: string) => void } {
   const context = Context.current();
-  return { left: context.info.heartbeatDetails, leave: (place) => {
-    context.heartbeat(place);
+  const begun = clock();
+  const { heartbeatDetails, currentAttemptScheduledTimestampMs: seenMs } = context.info;
+  const left: IntentsPlace = isRecord(heartbeatDetails) ? heartbeatDetails : {};
+  let place = left;
+  const note = (more: IntentsPlace): void => { context.heartbeat(place = { ...place, ...more }); };
+  return { left, unanswered: (workflowId) => { note({ workflowId, seenMs }); }, leave: (read) => {
+    note(read);
     unlessCancelled();
+    if (halfGone(clock, begun)) throw goesOnInNext();
   } };
 }
 
@@ -897,14 +915,32 @@ export function createPopulationActivities(clock: () => number = () => performan
       return ofClosed(await recordedStart(client, workflowId) ?? { kind: "identityInUse" });
     },
     readPopulationIntents: async (request) => {
-      const { client } = Context.current();
-      const handle = client.workflow.getHandle(request.workflowId);
-      return unlessAbsent(client, request.workflowId, async () => {
-        const held = await committedBy(client, request.workflowId,
-          async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-          (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId));
-        return held === null || await settledSinceClosed(client, request) ? null : held;
-      });
+      const { client, info, log, cancellationSignal } = Context.current();
+      const { workflowId, revision } = request;
+      const handle = client.workflow.getHandle(workflowId);
+      const places = intentsPlaces(clock);
+      let silence: unknown;
+      try {
+        const told = await unlessAbsent(client, workflowId, async () => {
+          const held = await thrownBy(client, { workflowId, askedMs: info.scheduledTimestampMs, reading: places.left.runId !== undefined },
+            async () => {
+              try {
+                return await readPages((from) => handle.query(pendingIntentsQuery, revision, from)) as HeldIntents | null;
+              } catch (error) {
+                silence = error;
+                throw error;
+              }
+            }, (run) => intentsRecorded(run, revision, places), historyRead(workflowId));
+          return { owed: held === null || await settledSinceClosed(client, request) ? null : held };
+        });
+        // Nobody can read them any more, and whoever threw them went on long ago, so only this line tells of it.
+        if (told === null) log.warn("Temporal holds an instance no more whose Signals were to be delivered; any not delivered before are lost", { workflowId, revision });
+        return told?.owed ?? null;
+      } catch (error) {
+        // The Query's own failure is thrown only where the history did not tell the Signals either (`thrownBy`), so the instance alone can.
+        if (error === silence && !cancellationSignal.aborted) places.unanswered(workflowId);
+        throw error;
+      }
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();
@@ -946,8 +982,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     },
     refuseRegistration: async (request) => {
       const { client } = Context.current();
-      await unlessGone(client, request.workflowId, () => unlessSpent("registrationRefused", () => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) })));
+      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId).signal(registrationRefusedSignal, request.refusal));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.

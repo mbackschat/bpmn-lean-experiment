@@ -177,8 +177,12 @@ export const populationMessageQuery = defineQuery<PackedMessageScan, [publicatio
 /** The `HeldIntents` of the commit that reached `revision`, `null` once settled or never held. */
 export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<Told<ReachOutcome>, [PopulationDelivery]>("populationDeliver");
-/** That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does, unless a later one was handed over or stands. */
-export const registrationRefusedUpdate = defineUpdate<void, [RefusedRegistration]>("registrationRefused");
+/**
+ * That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does, unless a
+ * later one was handed over or stands. A Signal for the reasons of `emitSettledSignal`. The server puts it before every Update and
+ * Query sent later, so whoever comes next finds the chain halted.
+ */
+export const registrationRefusedSignal = defineSignal<[RefusedRegistration]>("registrationRefused");
 /**
  * The ingress dealt with every Signal of the chain's commit at `revision`. A Signal, since the server records one without a Worker
  * and outside the count of a Run's Updates: a chain that takes no Update any more, or that no Worker can run, keeps nobody waiting
@@ -242,8 +246,6 @@ export const populationUpdates = {
   populationStart: OnceSpent.Recorded,
   /** The chain's own Timer has its hand-offs offered again. */
   emitWake: OnceSpent.LeftOut,
-  /** The chain's own registration of the same waits is told the same refusal. */
-  registrationRefused: OnceSpent.LeftOut,
 } as const;
 export type PopulationUpdate = keyof typeof populationUpdates;
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
