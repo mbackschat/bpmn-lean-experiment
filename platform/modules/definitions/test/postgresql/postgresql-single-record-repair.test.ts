@@ -32,6 +32,12 @@ if (baseUrl === undefined) {
       definitions: new PostgresqlDefinitionRepository(runtime),
       timers: new PostgresqlDefinitionTimerStartRepository(runtime),
       schedules: new PostgresqlDefinitionScheduleRepository(runtime),
+      hideProcess: async (processId) => {
+        await runtime.transaction(async (session) => {
+          await session.query({ text: "SET LOCAL session_replication_role = replica" });
+          await session.query({ text: "UPDATE bpmn_platform.definition_versions SET process_id = decode('ff', 'hex') WHERE process_id = $1 AND version = 1", values: [Buffer.from(processId)] });
+        });
+      },
       run: async (statement) => (await runtime.query({ text: statement })).rows,
       round: async ({ timers, engine }, reportFailure) => {
         for (const [family, step] of [

@@ -22,6 +22,14 @@ registerSingleRecordRepairContract("the local store", async () => {
       put: async ({ sha256, bytes }) => { content.set(sha256, Uint8Array.from(bytes)); return { status: "stored" }; },
       get: async (sha256) => content.get(sha256)?.slice() ?? null,
     },
+    hideProcess: async (processId) => {
+      const database = new DatabaseSync(file, { enableForeignKeyConstraints: false });
+      try {
+        database.prepare("UPDATE definition_versions SET process_id = CAST(X'ff' AS TEXT) WHERE process_id = ? AND version = 1").run(processId);
+      } finally {
+        database.close();
+      }
+    },
     run: async (statement) => {
       const database = new DatabaseSync(file);
       try {

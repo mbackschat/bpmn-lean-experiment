@@ -145,7 +145,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | The log line names | What does not go on meanwhile | What to do |
 |---|---|---|
 | `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. Its timer goes on as the engine had it. Where the engine cannot be asked about the damaged version, the new timer is held: release it under Operations, Timers, if it should run. |
-| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. Where not even the name of the process can be read, no waiting version of any process comes into use, nor does a file deployed meanwhile, which is stored and waits. A repair by its name is not possible: report the line. | [Bring the version on](#bringing-a-waiting-version-on). |
+| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. Where the entry does not name the process, no waiting version of any process comes into use, nor does a file deployed meanwhile, which is stored and waits. That lasts until the version has its process back. In local mode a new file of that process is refused with an internal error until then. | With the process in the entry, [bring the version on](#bringing-a-waiting-version-on). Without it, [give the version its process back](#giving-a-waiting-version-its-process-back). |
 | `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. | [Have the timer read anew](#having-a-timer-read-anew). |
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
@@ -158,7 +158,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')` and `0` for `false`.
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')`, `lower(hex(process_id))` for `encode(process_id, 'hex')`, `source_id` for `encode(source_id, 'escape')` and `0` for `false`.
 
 If the log still names the record after you started the server and the recovery Workers again, repair nothing more by hand and report the line.
 
@@ -179,6 +179,29 @@ VALUES (convert_to('Check', 'UTF8'), 2, 'refused', 'platform.version.unreadable'
 ```
 
 It is in no list any more, its number is not given out again, and the later versions go on. If there is no later version, change something in its file, if only a comment, and deploy it as a new version. Do not deploy the very same file. The engine may have taken it before the damage, and then the file counts as the version that was given up: the page answers “deployed” or with an error, but the process never gets the version.
+
+### Giving a waiting version its process back
+
+Only the row of the version lost the name of its process, and its other records still have it. This query only reads. For each version that waits without such a record it shows what stands in the place of the name, the name that the other records have, and the name of the file that was sent:
+
+```sql
+SELECT encode(damaged.process_id, 'hex') AS stored, damaged.version, convert_from(kept.process_id, 'UTF8') AS process, encode(damaged.source_id, 'escape') AS file
+FROM bpmn_platform.definition_versions AS damaged
+LEFT JOIN bpmn_platform.definition_processes AS kept ON kept.version = damaged.version AND NOT EXISTS (
+  SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version
+)
+WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS answered WHERE answered.process_id = damaged.process_id AND answered.version = damaged.version);
+```
+
+Write that name back, with `stored` and the version from the same line:
+
+```sql
+UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8')
+WHERE encode(process_id, 'hex') = 'ff' AND version = 1;
+```
+
+The version and all that waited then come into use by themselves, which can take five minutes. If the query shows several names for one version, the right one is the ID of a process in the file that it names. If it shows no name or fails, nothing here repairs the version. Then report the line. Until that is solved, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait, which loses what happened since.
 
 ### Having a timer read anew
 
