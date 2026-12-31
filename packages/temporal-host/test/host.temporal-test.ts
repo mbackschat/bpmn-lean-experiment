@@ -882,6 +882,8 @@ for (const [what, program, kept] of [["committed", await closing.quiet("timer"),
 // The server gives a history from its end by a call of its own, here over a Worker's connection as the Activity makes it.
 test("closed scan: the Signals of a terminated chain whose replay fails are read from the offer its last Run made of them", async () => {
   const queue = `${taskQueue}-offered-${randomUUID()}`;
+  // Its own, so that the chain's keeps the broken Worker: with none there a Query fails only after 29 s (2026-12-31).
+  const recordQueue = `${queue}-record`;
   const id = workflowId("offered");
   const activities = { ...withoutEffects(),
     registerPopulation: async () => ({ kind: "current" }), offerEmit: async () => ({ kind: "accepted" }) };
@@ -904,18 +906,19 @@ test("closed scan: the Signals of a terminated chain whose replay fails are read
   await (await brokenWorkerOf(queue)).runUntil(async () => {
     await assert.rejects(processes.hostView(id), QueryNotRegisteredError);
     assert.deepEqual(await owed(revision), held);
+    // The server refuses the settlement of a closed chain, so a record keeps it, one however often the Activity is repeated.
+    const { firstRunId } = (await environment.client.workflow.getHandle(id).describe()).raw.workflowExecutionInfo ?? {};
+    assert.ok(firstRunId, "the server names the chain's first Run");
+    for (const attempt of [1, 2]) {
+      await new MockActivityEnvironment({ taskQueue: recordQueue, attempt }, { client: workersClient }).run(population.settlePopulationEmit, { workflowId: id, revision });
+    }
+    const record = environment.client.workflow.getHandle(settledRecordWorkflowId(id, firstRunId, revision));
+    assert.equal((await record.describe()).status.name, "RUNNING");
+    assert.equal(await owed(revision), null, "settled before any Worker served the record");
+    await (await workerOf(recordQueue)).runUntil(() => record.result());
+    assert.equal((await record.describe()).status.name, "COMPLETED");
+    assert.equal(await owed(revision), null, "settled");
   });
-  // The server refuses the settlement of a closed chain, so a record keeps it, one however often the Activity is repeated.
-  const { firstRunId } = (await environment.client.workflow.getHandle(id).describe()).raw.workflowExecutionInfo ?? {};
-  assert.ok(firstRunId, "the server names the chain's first Run");
-  for (const attempt of [1, 2]) {
-    await new MockActivityEnvironment({ taskQueue: queue, attempt }, { client: workersClient }).run(population.settlePopulationEmit, { workflowId: id, revision });
-  }
-  const record = environment.client.workflow.getHandle(settledRecordWorkflowId(id, firstRunId, revision));
-  assert.equal(await owed(revision), null, "settled before any Worker served the record");
-  await (await workerOf(queue)).runUntil(() => record.result());
-  assert.equal((await record.describe()).status.name, "COMPLETED");
-  assert.equal(await owed(revision), null, "settled");
 });
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
