@@ -224,13 +224,16 @@ test("a page that reads by itself keeps the reader's control and tab through a f
   await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
 });
 
-test("a malformed execution export is told at its button and takes nothing of the page away", async ({ page }) => {
-  await openExecutionDetail(page, ExecutionPublicationFixtureState.MalformedExport);
+test("an execution export that breaks off saves no file, is told at its button and takes nothing of the page away", async ({ page }) => {
+  await openExecutionDetail(page, ExecutionPublicationFixtureState.BrokenOffExport);
+  const saved: string[] = [];
+  page.on("download", (file) => { saved.push(file.suggestedFilename()); });
   const download = page.getByRole("button", { name: "Download execution history" });
   await download.click();
   const overview = page.locator('[data-ui="execution-overview"]');
-  await expect(overview.getByRole("alert")).toContainText("The execution history was not downloaded. What this page shows is not affected");
+  await expect(overview.getByRole("alert")).toContainText("The execution history was not downloaded. The file arrived incomplete, so it was not saved. The server's log may say why. What this page shows is not affected");
   await expect(download).toBeEnabled();
+  expect(saved).toEqual([]);
   const tabs = page.getByRole("tablist", { name: "Process instance detail" });
   await expect(tabs.getByRole("tab")).toHaveCount(4);
   await tabs.getByRole("tab", { name: "History", exact: true }).click();

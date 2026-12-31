@@ -52,8 +52,12 @@ test("serves the exact projected page and canonical export bytes", async () => {
     exportResponse?.headers.get("content-disposition"),
     'attachment; filename="execution-Instance_1.json"',
   );
+  // A reader of the answer can tell a file that did not arrive whole only by the length it was told.
+  const toldLength = exportResponse?.headers.get("content-length");
+  const exported = new Uint8Array(await exportResponse!.arrayBuffer());
+  assert.equal(toldLength, String(exported.length));
   assert.deepEqual(
-    new Uint8Array(await exportResponse!.arrayBuffer()),
+    exported,
     serializeExecutionPublicationExport(publicationExport(), {
       definition: firstPage().definition,
       processInstanceId: "Instance_1",

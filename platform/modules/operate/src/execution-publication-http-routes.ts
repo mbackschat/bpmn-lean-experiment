@@ -181,7 +181,7 @@ export class ExecutionPublicationHttpRoutes {
     if (opened.kind !== PostgresqlProjectionReadKind.Available) return publicationUnavailable(opened.why);
     const response = new Response(opened.body, {
       status: 200,
-      headers: { ...exportHeaders(processInstanceId), "content-length": String(opened.byteLength) },
+      headers: exportHeaders(processInstanceId, opened.byteLength),
     });
     addFreshness(response, head.read);
     return response;
@@ -227,12 +227,13 @@ export class ExecutionPublicationHttpRoutes {
       definition: publication.definition,
       processInstanceId: publication.processInstanceId,
     });
-    return new Response(bytes, { status: 200, headers: exportHeaders(processInstanceId) });
+    return new Response(bytes, { status: 200, headers: exportHeaders(processInstanceId, bytes.byteLength) });
   }
 }
 
-function exportHeaders(processInstanceId: string): Record<string, string> {
+function exportHeaders(processInstanceId: string, byteLength: number): Record<string, string> {
   return {
+    "content-length": String(byteLength),
     "content-type": "application/json; charset=utf-8",
     "content-disposition": `attachment; filename="${executionExportFilename(processInstanceId)}"`,
   };

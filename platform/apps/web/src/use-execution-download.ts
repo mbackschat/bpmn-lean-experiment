@@ -3,13 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
-import { downloadExecutionPublication, ProcessExecutionUnavailableError } from "./process-execution-api.ts";
+import { downloadExecutionPublication, ProcessExecutionIncompleteDownloadError, ProcessExecutionUnavailableError } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 
 export type ExecutionDownload = Readonly<{
   /** The last download brought no file, for whatever reason. */
   hasFailed: boolean;
-  /** The server's reason for that, `null` where it gave none. */
+  /** What is known of the reason, `null` where nothing is: the server's own, or that the file did not arrive whole. */
   why: string | null;
   isPending: boolean;
   start: () => void;
@@ -47,7 +47,8 @@ export function useExecutionDownload(
       const exact = await api.getExport(instance);
       if (requests.isCurrent(generation)) downloadExecutionPublication(exact);
     } catch (cause: unknown) {
-      if (requests.isCurrent(generation)) setFailure({ why: cause instanceof ProcessExecutionUnavailableError ? cause.message : null });
+      const isTold = cause instanceof ProcessExecutionUnavailableError || cause instanceof ProcessExecutionIncompleteDownloadError;
+      if (requests.isCurrent(generation)) setFailure({ why: isTold ? cause.message : null });
     } finally {
       if (requests.isCurrent(generation)) setPending(false);
     }

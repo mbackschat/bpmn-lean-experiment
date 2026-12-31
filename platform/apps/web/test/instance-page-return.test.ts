@@ -10,7 +10,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { OperatorAuditApiError } from "../src/operator-audit-api.ts";
 import type { OperatorAuditDownload } from "../src/operator-audit-api.ts";
 import type { ExecutionPublicationDownload } from "../src/process-execution-api.ts";
-import { ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
+import { ProcessExecutionIncompleteDownloadError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
 import { useExecutionDownload } from "../src/use-execution-download.ts";
 import { useOperatorHistory } from "../src/use-operator-history.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -48,6 +48,12 @@ test("a download under way when the reader leaves is dropped, tells nothing late
   await page.settle();
   page.draw();
   assert.deepEqual([page.result.hasFailed, page.result.why], [true, "It is too old."]);
+  page.result.start();
+  asked[3]!.reject(new ProcessExecutionIncompleteDownloadError());
+  await page.settle();
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.why],
+    [true, "The file arrived incomplete, so it was not saved. The server's log may say why."]);
   look(false);
   look(true);
   assert.equal(page.result.hasFailed, false, "what failed before the reader left is no news at the return");

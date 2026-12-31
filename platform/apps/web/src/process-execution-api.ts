@@ -1,5 +1,4 @@
 import {
-  decodeCanonicalExecutionPublicationExport,
   decodeExecutionPublicationExport,
   decodePublicExecutionPublicationPage,
   decodePublicApiErrorResponse,
@@ -36,7 +35,7 @@ const movedHeadRereadLimit = 2;
 const jsonMediaType = "application/json";
 
 export type ExecutionPublicationDownload = Readonly<{
-  bytes: Uint8Array;
+  file: Blob;
   filename: string;
 }>;
 
@@ -67,6 +66,14 @@ export class ProcessExecutionUnavailableError extends Error {
   constructor(message: string = ExecutionPublicationUnavailableMessage) {
     super(message);
     this.name = "ProcessExecutionUnavailableError";
+  }
+}
+
+/** An export that began to arrive and did not end. `message` is for the reader of the page. */
+export class ProcessExecutionIncompleteDownloadError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("The file arrived incomplete, so it was not saved. The server's log may say why.", options);
+    this.name = "ProcessExecutionIncompleteDownloadError";
   }
 }
 
@@ -198,8 +205,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
   async getExport(
     requestedInstance: PublicProcessInstanceIdentity,
   ): Promise<ExecutionPublicationDownload> {
-    const instance = snapshotInstance(requestedInstance);
-    const identity = publicationIdentityForPublicProcessInstance(instance);
+    const identity = publicationIdentityForPublicProcessInstance(requestedInstance);
     const generation = this.#exportRequests.begin();
     const response = await this.#fetch(this.#url(
       executionPublicationExportPath(identity.processInstanceId),
@@ -208,17 +214,9 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
     if (response.status !== 200) await this.#throwApiError(response);
     requireJsonMediaType(response, "execution publication export");
     const filename = requireAttachmentFilename(response.headers.get("content-disposition"));
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const file = await wholeFile(response);
     this.#requireCurrent(this.#exportRequests, generation);
-    try {
-      decodeCanonicalExecutionPublicationExport(bytes, identity);
-    } catch (cause: unknown) {
-      throw new ProcessExecutionProtocolError(
-        "execution publication export is not the exact canonical representation",
-        { cause },
-      );
-    }
-    return { bytes: bytes.slice(), filename };
+    return { file, filename };
   }
 
   invalidate(): void {
@@ -260,13 +258,11 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
   }
 }
 
-/** Starts a browser download without reserializing the already verified canonical bytes. */
+/** Starts a browser download of the file as it arrived. */
 export function downloadExecutionPublication(
   download: ExecutionPublicationDownload,
 ): void {
-  const owned = new ArrayBuffer(download.bytes.byteLength);
-  new Uint8Array(owned).set(download.bytes);
-  const url = URL.createObjectURL(new Blob([owned], { type: jsonMediaType }));
+  const url = URL.createObjectURL(download.file);
   try {
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -300,6 +296,25 @@ function requireJsonMediaType(response: Response, label: string): void {
   if (mediaType !== jsonMediaType) {
     throw new ProcessExecutionProtocolError(`${label} has an unexpected media type`);
   }
+}
+
+/**
+ * The body of an answer, as a file only where all of it came. The page does not read it: the server judges the history that
+ * it sends, part by part, and ends the answer short where it finds a fault too late to refuse.
+ */
+async function wholeFile(response: Response): Promise<Blob> {
+  let file: Blob;
+  try {
+    file = await response.blob();
+  } catch (cause: unknown) {
+    throw new ProcessExecutionIncompleteDownloadError({ cause });
+  }
+  const length = response.headers.get("content-length");
+  // Where a coding is named, the length is that of the coded bytes, and the file holds the decoded ones.
+  if (length !== null && response.headers.get("content-encoding") === null && file.size !== Number(length)) {
+    throw new ProcessExecutionIncompleteDownloadError();
+  }
+  return file;
 }
 
 function requireAttachmentFilename(value: string | null): string {
