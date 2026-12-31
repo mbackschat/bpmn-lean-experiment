@@ -78,13 +78,14 @@ export function shortened(text: string, length = 80): string {
  * id (`drawn-data.ts`), for a decision's unchecked lists of allowed values the first input or output with one, and for a
  * loop's output collection that no repetition fills that list, at the loop and at each step that names it
  * (`output-collection.ts`). For a retry cycle that counts for nothing, at a Manual Task or where its Activity or loop is not
- * asynchronous, `detail` is the cycle's text (`build.ts`).
+ * asynchronous, `detail` is the cycle's text; at a Sub-Process or Call Activity, whose work is that of the steps inside, the
+ * code is one of its own (`build.ts`).
  * A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
   code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored" | "reader.valueListIgnored"
     | "reader.outputCollectionIgnored" | "reader.ignoredCollectionNamed" | "reader.retryCycleIgnored"
-    | "reader.retryCycleNotAsynchronous";
+    | "reader.retryCycleNotAsynchronous" | "reader.retryCycleNotInside";
   element: string;
   detail: string;
 }>;

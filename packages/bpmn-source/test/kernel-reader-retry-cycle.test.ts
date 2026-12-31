@@ -91,4 +91,12 @@ test("a retry cycle at an Activity or a loop that is not asynchronous is told, s
   assert.deepEqual(await noticesOf(step(`camunda:asyncBefore="true"`, cycle, loop("", kept("R2/PT1M")))), told("R2/PT1M"));
   assert.deepEqual(await noticesOf(step("", cycle, loop(`camunda:asyncBefore="true"`, kept("R2/PT1M")))), told("R5/PT10M"));
   assert.deepEqual(await noticesOf(step(`camunda:asyncBefore="true"`, cycle, loop(`camunda:asyncBefore="true"`, kept("R2/PT1M")))), []);
+  // What fails there is a step inside, for which no mark at the element or its loop makes the cycle count.
+  const inside = `<bpmn:startEvent id="In"/><bpmn:sequenceFlow id="Go" sourceRef="In" targetRef="Out"/><bpmn:endEvent id="Out"/>`;
+  for (const [tag, attributes, body] of [["subProcess", "", inside], ["callActivity", `calledElement="Other"`, ""]] as const) {
+    const around = (marks: string, looped = "") => model(`<bpmn:${tag} id="T" ${attributes} ${marks}>${cycle}${looped}${body}</bpmn:${tag}>`);
+    assert.deepEqual(await noticesOf(around("")), [{ code: "reader.retryCycleNotInside", element: "T", detail: "R5/PT10M" }], tag);
+    assert.deepEqual(await noticesOf(around(`camunda:asyncBefore="true"`)), [], tag);
+    assert.deepEqual(await noticesOf(around(`camunda:asyncBefore="true"`, loop("", kept("R2/PT1M")))), [{ code: "reader.retryCycleNotInside", element: "T", detail: "R2/PT1M" }], tag);
+  }
 });

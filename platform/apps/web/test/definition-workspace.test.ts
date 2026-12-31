@@ -240,6 +240,12 @@ test("a retry cycle at a step that is not asynchronous is told with what holds i
     /<li>Step <code>Pay<\/code>: the retry cycle <code>R5\/PT10M<\/code> is ignored, by CIB Seven and by this engine[^<]*three times[^<]*<code>camunda:asyncBefore=&quot;true&quot;<\/code>[^<]*<\/li>/u);
 });
 
+test("a retry cycle at a Sub-Process or Call Activity is told with where it counts, and never with a mark that would not help", () => {
+  const html = deployedWorkspace([{ code: "reader.retryCycleNotInside", element: "Billing", detail: "R5/PT10M" }]);
+  assert.match(html, /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> is ignored, by CIB Seven and by this engine\. It does not count for the steps inside or in the called Process\. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
+  assert.doesNotMatch(html, /three times/u);
+});
+
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
