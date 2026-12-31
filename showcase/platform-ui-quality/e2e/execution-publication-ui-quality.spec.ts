@@ -224,20 +224,17 @@ test("a page that reads by itself keeps the reader's control and tab through a f
   await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
 });
 
-test("a malformed execution export preserves independent Operator history", async ({ page }) => {
+test("a malformed execution export is told at its button and takes nothing of the page away", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.MalformedExport);
-  await page.getByRole("button", { name: "Download execution history" }).click();
-  const unavailable = page.getByRole("alert").filter({
-    hasText: "Committed execution publication unavailable.",
-  });
-  await expect(unavailable).toBeFocused();
-  await expect(unavailable).toContainText("Overview, History, Diagram, and execution export are suppressed. Operator history remains available.");
+  const download = page.getByRole("button", { name: "Download execution history" });
+  await download.click();
+  const overview = page.locator('[data-ui="execution-overview"]');
+  await expect(overview.getByRole("alert")).toContainText("The execution history was not downloaded. What this page shows is not affected");
+  await expect(download).toBeEnabled();
   const tabs = page.getByRole("tablist", { name: "Process instance detail" });
-  await expect(tabs.getByRole("tab")).toHaveCount(1);
-  await expect(tabs.getByRole("tab", { name: "Operator history" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("button", { name: "Download execution history" })).toHaveCount(0);
-  await expect(page.locator('[data-ui="execution-history"]')).toHaveCount(0);
-  await expect(page.locator('[data-ui="execution-diagram"]')).toHaveCount(0);
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  await tabs.getByRole("tab", { name: "History", exact: true }).click();
+  await expect(page.locator('[data-ui="execution-history"] [data-revision="1"]')).toBeVisible();
 });
 
 test("Operator history selected during execution loading survives publication arrival", async ({ page }) => {
@@ -296,7 +293,7 @@ test("a download given up by going to another tab costs nothing at the return", 
   await late.fallback();
   await answered;
   await waitForStableUi(page);
-  await expect(page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." })).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: "The execution history was not downloaded." })).toHaveCount(0);
   const saved = page.waitForEvent("download");
   await download.click();
   await saved;

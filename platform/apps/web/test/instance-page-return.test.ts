@@ -15,9 +15,8 @@ const instance = { processInstanceId: "order-1" } as unknown as PublicProcessIns
 test("a download under way when the reader leaves is dropped, tells nothing later and leaves its button free", async () => {
   const asked: PromiseWithResolvers<ExecutionPublicationDownload>[] = [];
   const api = { getExport: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
-  const failures: unknown[] = [];
   let isActive = true;
-  const page = pageOf(() => useExecutionDownload(api, instance, isActive, (cause) => { failures.push(cause); }));
+  const page = pageOf(() => useExecutionDownload(api, instance, isActive));
   const look = (next: boolean) => { isActive = next; page.draw(); page.draw(); };
   page.result.start();
   page.draw();
@@ -27,13 +26,23 @@ test("a download under way when the reader leaves is dropped, tells nothing late
   look(true);
   asked[0]!.reject(new Error("superseded"));
   await page.settle();
-  assert.deepEqual([failures, page.result.isPending], [[], false]);
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.isPending], [false, false]);
 
   page.result.start();
   page.draw();
   asked[1]!.reject(new Error("refused"));
   await page.settle();
-  assert.deepEqual([failures.map(String), page.result.isPending], [["Error: refused"], false]);
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.isPending], [true, false], "the hook tells it, and nothing else of the page hears of it");
+  page.result.start();
+  page.draw();
+  assert.equal(page.result.hasFailed, false, "a new download begins without the note of the last");
+  asked[2]!.reject(new Error("refused again"));
+  await page.settle();
+  look(false);
+  look(true);
+  assert.equal(page.result.hasFailed, false, "what failed before the reader left is no news at the return");
   page.leave();
 });
 
