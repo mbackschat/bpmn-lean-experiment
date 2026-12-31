@@ -278,17 +278,16 @@ test("ten long Runs get home, of which none would in the time of a Workflow Task
 });
 
 /**
- * How many dates 10 ms from each other each of the 40 Timers of an instance misses. The missed dates of one Timer go one after the other,
- * about one a second whatever else goes on, since the server fires a Timer that is due already only after 0.99 s, and the step of a
- * date takes 7 to 8 ms (hosted run 53035204726, 2026-12-31). So only Timers side by side keep the thread busy, those of the four
- * for about a third of each second (calculated from 0.6 ms a step in process, of which the server's machines take three times as long).
+ * How many dates 10 ms from each other each of the 40 Timers of an instance misses. An instance makes up for 64 of them in a second at the
+ * most (`due-steps.ts`), and the step of a date takes 7 to 8 ms (hosted run 53035204726, 2026-12-31). So those of the four keep the thread
+ * busy all the time until they are done, for about 43 s (calculated).
  */
 const dates = 36;
 const reminders = 4;
 /**
  * By when all is made up for, from the test's start. By the same runs the long ones have grown after 40 s, the Worker is gone after 43
- * and the next one comes after 55; the four long rebuilds take 13 to 20 s, the dates 36 to 40 s, and the Signals 1 to 2 s each beside them.
- * That makes 112 to 131 s if none goes on beside another. The 25 s behind it are for the reading of a failure and the Worker's end.
+ * and the next one comes after 55; the four long rebuilds take 13 to 20 s, the dates about 43 s (calculated), and the Signals 1 to 2 s each beside them.
+ * That makes 119 to 134 s if none goes on beside another. The 25 s behind it are for the reading of a failure and the Worker's end.
  */
 const madeUpMs = 150_000;
 

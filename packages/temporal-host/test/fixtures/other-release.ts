@@ -9,7 +9,7 @@ const { workflowInterceptorModules } = await import(new URL("../../dist/worker.j
  * With the engine's interceptors: a bundle without them leaves no mark, and so cannot replay any instance that the engine served,
  * whatever the fixture changes (2026-12-31).
  */
-export function bundleOfRelease(fixture: "admitting-workflows" | "quick-loans" | "unreplayable-workflows"): Promise<WorkflowBundleWithSourceMap> {
+export function bundleOfRelease(fixture: "admitting-workflows" | "failing-step" | "quick-loans" | "unreplayable-workflows"): Promise<WorkflowBundleWithSourceMap> {
   return bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL(`${fixture}.ts`, import.meta.url)),
     workflowInterceptorModules: [...workflowInterceptorModules], logger: new DefaultLogger("ERROR") });
 }

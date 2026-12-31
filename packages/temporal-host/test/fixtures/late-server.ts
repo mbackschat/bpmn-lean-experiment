@@ -14,12 +14,12 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { ProcessClient } = await load("client") as typeof import("../../src/client.ts");
 export const { kernelPort } = await load("kernel-port") as { kernelPort: { timerInput: (timer: OccurrenceId, deadlineMs: number, atMs: number) => unknown } };
 
-const durable = { scheduling: "durable", historyEventBudget: null } as unknown as HostConfig;
 const chain = "W";
 const chainTask = `task ${chain}`;
 
-/** `services` and `offers` say how long a service takes for its answer and the ingress for a Signal. */
-export async function onLateServer(context: TestContext, program: JsonValue, { services = 0, offers = 0, signals = false } = {}) {
+/** `services` and `offers` say how long a service takes for its answer and the ingress for a Signal; past `budget` Events a Run goes on in the next. */
+export async function onLateServer(context: TestContext, program: JsonValue, { services = 0, offers = 0, signals = false, budget = null as number | null } = {}) {
+  const config = { scheduling: "durable", historyEventBudget: budget } as unknown as HostConfig;
   let away = false, rolling = false, calls = 0, thrown = 0;
   const wait = (ms: number, who: string): Promise<void> => ms === 0 ? Promise.resolve() : new Promise((done) => { temporal.after(ms, who, `${who} worked`, done); });
   const temporal: TemporalStandIn = new TemporalStandIn({ workflows, scheduler: { ...inOrder, suggests: ({ actor }) => rolling && actor === chainTask, pick: (open) => {
@@ -47,7 +47,7 @@ export async function onLateServer(context: TestContext, program: JsonValue, { s
     judged.push([timer.elementId, deadlineMs, Date.now()]);
     return timerInput(timer, deadlineMs, atMs);
   };
-  temporal.begin("runProcess", { workflowId: chain, args: [{ kind: "start", program, config: durable, population: signals ? { population: "P", deploymentId: 1 } : null,
+  temporal.begin("runProcess", { workflowId: chain, args: [{ kind: "start", program, config, population: signals ? { population: "P", deploymentId: 1 } : null,
     start: { kind: "start", commandId: "start", instanceId: "I", variables: [] } }] }, null);
   assert.ok(await temporal.settle(() => temporal.run(chain)!.tasked, { limit: 100 }));
   assert.equal(temporal.run(chain)!.status, "RUNNING", JSON.stringify(temporal.run(chain)!.closed));
