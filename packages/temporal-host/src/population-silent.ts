@@ -31,9 +31,9 @@ export const silenceLimit = { ms: 600_000 };
 
 /**
  * For how long in all the looks of thrown Signals wait for instances that stand in the line of their Worker, whatever `silenceLimit`
- * says, after the first round of each, which finds them. It lapses as what a wait ended for does (`silenceKeptMs`), so that it counts
+ * says, after the first round of each, which finds them. A look that passed nobody over takes its own part off again. It lapses as what a wait ended for does (`silenceKeptMs`), so that it counts
  * once for the line of one restart: each Signal anew, a hundred of which none can be rebuilt would hold up the population for an hour.
- * Of healthy ones at 5.6 s each a look rebuilds 300 in 35 minutes (calculated with this rule, 2026-12-31).
+ * Healthy ones alone never come to it, since a round goes on while each group has an answer: 300 at 5.6 s each take 29 minutes (simulated, 2026-12-31).
  */
 export const awaitedLimitMs = 1_800_000;
 
@@ -114,21 +114,37 @@ export interface LineWait {
 export const lineWaitAt = (lineWait: LineWait | null, nowMs: number): LineWait | null =>
   lineWait === null || nowMs - lineWait.atMs >= silenceKeptMs ? null : { ms: lineWait.ms, atMs: Math.min(lineWait.atMs, nowMs) };
 
-/** What an ingress Run tells the next one of the waits that ended for silent instances: when the last one did, by its clock, for how many, and no name; and of those for a line. */
+/** For how many instances a wait ended that is not older than `atMs`. */
+export type SilentSince = Readonly<Required<Omit<EndedFor, "workflowId">>>;
+
+/** What an ingress Run tells the next one of the waits that ended for silent instances: for how many, each number with its own time by the ingress's clock, the newest first, and no name; and of those for a line. */
 export interface CarriedSilence {
-  readonly silentMs?: number;
-  readonly silentCount?: number;
+  readonly silences?: readonly SilentSince[];
   readonly lineWait?: LineWait;
+}
+
+/** How many such numbers go along: each takes 50 bytes of what the ingress must be able to carry, of which little is left (`population-capacity.test.ts`). */
+const silencesCarried = 4;
+
+/** For each time of `held` what is left of it once all before that time lapsed: the largest number that has not lapsed counts, as in `held` itself. */
+function silentSince(held: readonly EndedFor[]): readonly SilentSince[] {
+  const since = [...new Set(held.map(({ atMs }) => atMs))].sort((one, other) => other - one)
+    .map((from) => ({ atMs: from, count: endedForOf(stillSilent(held.filter(({ atMs }) => atMs >= from))) }));
+  // Of more, those between are left out: for a time the next Run then counts too few and waits longer, and passes over nobody too many.
+  return since.length <= silencesCarried ? since : [since[0]!, ...since.slice(1 - silencesCarried)];
 }
 
 /** What goes along of `held` and `lineWait`. */
 export const carriedSilence = (held: readonly EndedFor[], lineWait: LineWait | null): CarriedSilence => ({
-  ...held.length === 0 ? {} : { silentMs: Math.max(...held.map(({ atMs }) => atMs)), silentCount: endedForOf(stillSilent(held)) },
+  ...held.length === 0 ? {} : { silences: silentSince(held) },
   ...lineWait === null ? {} : { lineWait },
 });
 
-/** What a Run knows at its beginning: with the time alone it ends the wait for any instance that fails twice, until an hour after it. */
-export const silencesOf = ({ silentMs, silentCount = 1 }: CarriedSilence): readonly EndedFor[] => silentMs === undefined ? [] : [{ workflowId: null, atMs: silentMs, count: silentCount }];
+/** The widest of them. */
+export const widestSilences: readonly SilentSince[] = Array.from({ length: silencesCarried }, () => ({ atMs: Number.MAX_SAFE_INTEGER, count: Number.MAX_SAFE_INTEGER }));
+
+/** What a Run knows at its beginning: with a number alone it ends the wait for any instance that fails twice, until an hour after its time. */
+export const silencesOf = ({ silences = [] }: CarriedSilence): readonly EndedFor[] => silences.map((ended) => ({ workflowId: null, ...ended }));
 
 /** The instances that a thrown Signal's look passed over: how many, and the last of them, by its chain and the instance the chain was started as. */
 export interface PassedOver {

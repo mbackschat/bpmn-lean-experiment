@@ -287,3 +287,27 @@ test("a thrown Signal waits twenty minutes for an instance in its Worker's line,
     leave(false);
   }
 });
+
+test("a Signal that everybody answered in the end leaves the whole half hour to those behind it", async () => {
+  const { temporal, publishing, settled, starting, waitsAt, passes, failed } = await listened();
+  const stopping = new AbortController();
+  const gate = new RebuildGate(stopping.signal, () => undefined);
+  const waiting = (workflowId: string) => gate.enter({ workflowId, runId: workflowId, taskMs: 1_800_000, attempt: async () => null });
+  const leave = await waiting("nobody");
+  try {
+    for (const [name, commandId] of [["A", "first"], ["B", "second"]] as const) {
+      assert.equal((await settled(starting(name, listener, 2), true)).outcome, "committed");
+      waiting(name).catch(() => undefined);
+      temporal.breaks(name);
+      publishing(commandId, "N");
+      await passes(25);
+      assert.deepEqual([waitsAt(name), await failed()], [["Heard"], []], `${commandId}: nobody was passed over in 25 minutes`);
+      temporal.mends(name);
+      await passes(2);
+      assert.deepEqual([waitsAt(name), await failed()], [["Last"], []]);
+    }
+  } finally {
+    stopping.abort();
+    leave(false);
+  }
+});

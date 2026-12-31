@@ -19,7 +19,7 @@ import { hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
-const { Silences, carriedSilence, heldAt, lineWaitAt, remembered, silenceGapMs, silenceKeptMs, silencesKept, silencesOf, stillSilent } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { Silences, carriedSilence, endedForOf, heldAt, lineWaitAt, remembered, silenceGapMs, silenceKeptMs, silencesKept, silencesOf, stillSilent } = await load("population-silent") as typeof import("../src/population-silent.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
 const code = "host.population.receiverUnanswered";
@@ -276,6 +276,15 @@ test("a Run remembers the newest instances it refused commands for, each for an 
     "a look that passes few over does not forget that there were many, for their hour");
   const run = [...many.slice(0, 2), { ...refused(null), count: 3 }];
   assert.deepEqual([stillSilent(run).lately, stillSilent(silencesOf(carriedSilence(run, null)))], [3, { silent: [], lately: 5 }], "the next Run knows for how many a wait ended");
+  const early = [refused("1", 3 * minute), of(2, 2 * minute), refused("2", minute), of(99, 0)];
+  const next = silencesOf(carriedSilence(early, null));
+  for (const at of [3 * minute, ...[0, 1, 2, 3].map((later) => silenceKeptMs + later * minute)]) {
+    const [here, there] = [early, next].map((kept) => endedForOf(stillSilent(heldAt(kept, at))));
+    assert.equal(there, here, `the next Run counts as many after ${String(at / minute)} minutes`);
+  }
+  assert.deepEqual(next.map(({ count }) => count), [1, 3, 4, 101]);
+  const spread = Array.from({ length: 6 }, (_, index) => refused(String(index), (6 - index) * minute));
+  assert.deepEqual(carriedSilence(spread, null).silences, [6, 3, 2, 1].map((at) => ({ atMs: at * minute, count: 7 - at })), "of more than four numbers the newest and the largest go along");
   assert.deepEqual(heldAt([refused("5", 24 * 60 * minute), refused("6")], minute), [refused("5", minute), refused("6")], "a time to come counts as now");
   const lineWait = { ms: 7 * minute, atMs: minute };
   assert.deepEqual([lineWaitAt(lineWait, silenceKeptMs), lineWaitAt(lineWait, silenceKeptMs + minute), lineWaitAt(lineWait, 0)], [lineWait, null, { ...lineWait, atMs: 0 }], "how long looks waited for a line lapses likewise");

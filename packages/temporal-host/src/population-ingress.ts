@@ -506,13 +506,16 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   let silences: readonly EndedFor[] = silencesOf(args);
   /** Those that have not lapsed. The Run keeps them so, or a time to come would be cut to now again and again and never lapse. */
   const held = (): readonly EndedFor[] => silences = heldAt(silences, Date.now());
-  /** For how long looks waited by now for instances in their Worker's line, which the next page and the next Run are told. */
+  /** For how long looks waited by now for instances in their Worker's line, which the next page and the next Run are told, what it was before the present look, and whether that passed anybody over. */
   let lineWait = args.lineWait ?? null;
+  let waitBefore = lineWait;
+  let passes = false;
   const lineWaitStill = (): LineWait | null => lineWait = lineWaitAt(lineWait, Date.now());
   /** That a thrown Signal passed instances over, of which only the last is named. */
   const passedOver = (over: PassedOver | undefined, awaitedMs = 0): void => {
     if (awaitedMs > (lineWaitStill()?.ms ?? 0)) lineWait = { ms: awaitedMs, atMs: Date.now() };
     if (over === undefined) return;
+    passes = true;
     if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now(), count: over.count - 1 });
     silences = remembered(silences, { workflowId: over.workflowId, atMs: Date.now() });
   };
@@ -922,7 +925,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
         const staysMs = unreadUntil(fitted, settledAt, populationCapacity.answerUnreadMs) - Date.now();
         if (staysMs <= 0) {
-          const { silentMs: _earlier, silentCount: _then, lineWait: _waited, ...same } = args;
+          const { silences: _earlier, lineWait: _waited, ...same } = args;
           return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
             ...same, ...carriedSilence(held(), lineWaitStill()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
             carried: carriedState(port, withoutAnswers(fitted)),
@@ -994,6 +997,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       rollsFirst = true;
       continue;
     }
+    // Once a look had everybody's answer its line is gone, so it leaves the whole half hour to those behind it.
+    if (!passes) lineWait = waitBefore;
+    [waitBefore, passes] = [lineWait, false];
     if (action.kind === "deliver") heard(action.workflowId);
     const next = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     if (reaches && answered.kind === "reached" && (answered.outcome.kind !== "committed" || answered.outcome.intents.length === 0)) {
