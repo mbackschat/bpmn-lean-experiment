@@ -4,10 +4,12 @@ import { WorkflowExecutionAlreadyStartedError, type Client } from "@temporalio/c
 import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
 import { isAbsent } from "./not-found.js";
+import { NotTakenError, inputSkippedCode } from "./not-taken.js";
 import { timerDriverWorkflowId } from "./population-address.js";
 import { timerDriverWorkflowType, type TimerDriverArgs } from "./population-contract.js";
 import { populationPort } from "./population-port.js";
 import { deploymentSummaryQuery, timerOrderUpdate, timerViewQuery } from "./protocol.js";
+import { resendingSkipped, updateSkipped } from "./skipped-update.js";
 import { TimerDriverState, beginDriver, isAsOrdered, viewOf, type TimerDriverView, type TimerName, type TimerOrder } from "./timer-driver.js";
 import type { TimerHost, TimerOrdered } from "./timer-host.js";
 
@@ -32,10 +34,10 @@ export class TimerClient implements TimerHost {
       }
     }
     try {
-      return await this.answer(() => this.driver(name).executeUpdate(timerOrderUpdate, { args: [order] }));
+      return await this.answer(() => resendingSkipped(() => this.driver(name).executeUpdate(timerOrderUpdate, { args: [order] })));
     } catch (error) {
       const view = await this.ended(name);
-      if (view === undefined) throw error;
+      if (view === undefined) throw updateSkipped(error) ? new NotTakenError(inputSkippedCode) : error;
       return view === null ? null : { taken: isAsOrdered(view, order), view };
     }
   }

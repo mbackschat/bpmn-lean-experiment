@@ -94,6 +94,7 @@ import { awaitsRebuild } from "./rebuild-gate.js";
 import type { HistoryPlace, ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
+import { resendingSkipped } from "./skipped-update.js";
 import { updatesSpent } from "./transmissions.js";
 import {
   deploymentConditionalStartsQuery,
@@ -1033,9 +1034,10 @@ export function createPopulationActivities(clock: () => number = () => performan
     },
     wakePopulationEmit: async (request) => {
       const { client, info } = Context.current();
+      // Temporal gives it no second attempt (`kindly` in `population-ingress.ts`), which would send a skipped one again.
       await client.withDeadline(wakeDeadlineMs(info.currentAttemptScheduledTimestampMs, Date.now()), () =>
-        unlessGone(client, request.workflowId, () => unlessSpent("emitWake", () => client.workflow.getHandle(request.workflowId)
-          .executeUpdate(emitWakeUpdate, { args: [request.wake] }))));
+        unlessGone(client, request.workflowId, () => unlessSpent("emitWake", () => resendingSkipped(() => client.workflow.getHandle(request.workflowId)
+          .executeUpdate(emitWakeUpdate, { args: [request.wake] })))));
     },
     startDeployment: async (request) => {
       const { client } = Context.current();

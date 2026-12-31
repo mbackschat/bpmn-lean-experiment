@@ -46,7 +46,7 @@ import {
 import { Refuser } from "./capacity.js";
 import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
-import { EarlierUnreadError, NotTakenError, unlessNotTaken } from "./not-taken.js";
+import { EarlierUnreadError, NotTakenError, inputSkippedCode, unlessNotTaken } from "./not-taken.js";
 import {
   commandRecordWorkflowId,
   keyShardWorkflowId,
@@ -85,6 +85,7 @@ import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./populati
 import { decodedPayload, runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 import { asksInstances, silentIn } from "./silent-places.js";
+import { resendingSkipped, updateSkipped } from "./skipped-update.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
@@ -114,14 +115,15 @@ type StepPending = Extract<PopulationResult, { readonly kind: "pending" }> & { r
 
 /**
  * The Update's answer, or the refusal the ingress's validator or handler raised or answered before it took the request,
- * thrown when it ends by itself.
+ * thrown when it ends by itself. A request that a Worker skipped is sent again first (`skipped-update.ts`).
  */
 async function refusing<T extends object>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
-  return unlessNotTaken<T>(Refuser.Ingress, await call().catch((error: unknown): PopulationRefusal => {
+  return unlessNotTaken<T>(Refuser.Ingress, await resendingSkipped(call).catch((error: unknown): PopulationRefusal => {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
       return { refused: error.cause.message };
     }
+    if (updateSkipped(error)) throw new NotTakenError(inputSkippedCode);
     throw error;
   }));
 }
