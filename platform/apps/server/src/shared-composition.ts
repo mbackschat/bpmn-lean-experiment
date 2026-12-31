@@ -159,8 +159,9 @@ import type {
   SharedPlatformServerReadinessOptions,
 } from "./shared-readiness.js";
 import {
-  createStaticAssetsRoute,
+  createStaticAssets,
 } from "./static-assets.js";
+import type { StaticAssets } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
 const maximumIncidentsPerProcess = 1_000;
@@ -215,9 +216,7 @@ export async function createSharedPlatformServer(
   if (config.postgresqlRuntimeUrl === null || config.projectionMaxAgeMs === null) {
     throw new PlatformConfigurationError("shared platform server requires PostgreSQL and freshness configuration");
   }
-  const staticAssets = config.webAssetDirectory === null
-    ? []
-    : [await createStaticAssetsRoute(config.webAssetDirectory)];
+  const web = config.webAssetDirectory === null ? null : await createStaticAssets(config.webAssetDirectory);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
   const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
@@ -230,7 +229,7 @@ export async function createSharedPlatformServer(
     });
     return composeSharedPlatformServer(
       config,
-      staticAssets,
+      web,
       database,
       engine,
       config.projectionMaxAgeMs,
@@ -246,7 +245,7 @@ export async function createSharedPlatformServer(
 
 function composeSharedPlatformServer(
   config: ValidatedPlatformServerConfig,
-  staticAssets: readonly PlatformHttpRoute[],
+  web: StaticAssets | null,
   database: PostgresqlRuntime,
   engine: BpmnEngineGatewayRuntime,
   projectionMaxAgeMs: number,
@@ -472,7 +471,7 @@ function composeSharedPlatformServer(
   const reportIncidentTexts = (error: unknown): void => { reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }); };
   const routes = createSharedRoutes({
     config,
-    staticAssets,
+    staticAssets: web === null ? [] : [web.route],
     projectionMaxAgeMs,
     database,
     actors,
@@ -513,6 +512,7 @@ function composeSharedPlatformServer(
     reportInternalFailure,
     answerLimitMs,
     unanswered: unansweredDefinitionRequest,
+    webBuild: web?.webBuild ?? null,
   });
   const resources: CloseableResource[] = [database, engine, readingWishes];
   return new NodePlatformServerRuntime(server, resources, config);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { browserFetch, otherWebBuild } from "../src/browser-fetch.ts";
 import { IncidentOperationsApiClient } from "../src/incident-operations-api.ts";
 import { WorkApiClient } from "../src/work-tasks-api.ts";
 
@@ -84,4 +85,42 @@ test("a claim, a release and a completion wait for their answer however long it 
   await pass(600_000);
   assert.deepEqual(all.map(({ end }) => end), [null, null, null]);
   assert.ok(sent.every(({ signal }) => signal === null));
+});
+
+/** The page as the server with the web build `build` served it, or as the development server does, with no build named. */
+function openedPage(t: TestContext, build: string | null): void {
+  const tag = build === null ? null : { getAttribute: (name: string) => name === "content" ? build : null };
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { querySelector: (selector: string) => selector === 'meta[name="bpmn-web-build"]' ? tag : null },
+  });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+}
+
+test("a page tells once that an answer comes from another web build, and an answer or a page that names none tells nothing", async (t) => {
+  let build: string | null = "new";
+  t.mock.method(globalThis, "fetch", async () => new Response("{}", { headers: build === null ? {} : { "Bpmn-Web-Build": build } }));
+  let told = 0;
+  t.after(otherWebBuild.watch(() => { told += 1; }));
+  const send = async (method: string) => { await (await browserFetch(origin, { method })).text(); };
+
+  openedPage(t, null);
+  await send("GET");
+  await send("POST");
+  openedPage(t, "old");
+  build = null;
+  await send("GET");
+  await send("POST");
+  build = "old";
+  await send("GET");
+  await send("POST");
+  assert.deepEqual([otherWebBuild.seen(), told], [false, 0]);
+
+  build = "new";
+  await send("POST");
+  assert.deepEqual([otherWebBuild.seen(), told], [true, 1]);
+  await send("GET");
+  build = "old";
+  await send("GET");
+  assert.deepEqual([otherWebBuild.seen(), told], [true, 1]);
 });

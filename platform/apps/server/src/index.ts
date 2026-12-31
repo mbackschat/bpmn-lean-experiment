@@ -36,7 +36,7 @@ export {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
 export {
-  createStaticAssetsRoute,
+  createStaticAssets,
 } from "./static-assets.js";
 export {
   reportPlatformServerFailure,

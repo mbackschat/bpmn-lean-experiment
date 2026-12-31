@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -255,8 +256,11 @@ test("reports an unexpected request failure through the composed reporter while 
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const reports: InternalFailureReport[] = [];
+  const webAssetDirectory = join(dataDirectory, "web");
+  await mkdir(webAssetDirectory);
+  await writeFile(join(webAssetDirectory, "index.html"), "<head></head>");
   const runtime = await createPlatformServer(
-    platformConfig(origin, port, dataDirectory),
+    { ...platformConfig(origin, port, dataDirectory), webAssetDirectory },
     {
       engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }),
       reportInternalFailure: (report) => reports.push(report),
@@ -287,6 +291,7 @@ test("reports an unexpected request failure through the composed reporter while 
     });
 
     assert.equal(response.status, 500);
+    assert.equal(response.headers.get("bpmn-web-build"), createHash("sha256").update("<head></head>").digest("hex"));
     assert.deepEqual(await response.json(), {
       error: {
         code: "internalFailure",
