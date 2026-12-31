@@ -84,29 +84,21 @@ CREATE VIEW bpmn_platform.open_instances (process_instance_id) AS
 -- Up to when each stored reading is known to be what the engine had. One that the list shows as unchanged was so at the last look or at the
 -- page that confirmed it since, or until the first step that the list is known to lack. While the engine answers nobody, nothing is known of later than the silence.
 -- A reading of a time to come is from before the clock was put back, so there is no telling its age: it counts as none.
+-- It reads this one table and takes the one row of each other table as a value. With a join inside, PostgreSQL chose plans for the lists that
+-- went through all instances for each instance, with the statistics of the tables present, too (5 s and more at 5,000, on 2026-12-31).
 CREATE VIEW bpmn_platform.fresh_readings (process_instance_id, fresh_at_epoch_ms) AS
-  SELECT reading.process_instance_id,
-    CASE WHEN silence.since_epoch_ms < reading.fresh_at_epoch_ms THEN silence.since_epoch_ms ELSE reading.fresh_at_epoch_ms END
-  FROM (
-    SELECT stored.process_instance_id,
-      CASE
-        WHEN stored.behind_since_epoch_ms IS NOT NULL THEN stored.behind_since_epoch_ms
-        WHEN stored.shown_at_epoch_ms <= stored.read_at_epoch_ms OR look.unshown_since_epoch_ms <= stored.read_at_epoch_ms THEN stored.read_at_epoch_ms
-        WHEN look.unshown_since_epoch_ms < stored.shown_at_epoch_ms THEN look.unshown_since_epoch_ms
-        ELSE COALESCE(stored.shown_at_epoch_ms, stored.read_at_epoch_ms)
-      END AS fresh_at_epoch_ms
-    FROM (
-      SELECT reading.process_instance_id, reading.read_at_epoch_ms, reading.behind_since_epoch_ms,
-        CASE WHEN reading.listed_at_epoch_ms <= clock.now_epoch_ms AND COALESCE(whole.began_at_epoch_ms < reading.listed_at_epoch_ms, true)
-          THEN reading.listed_at_epoch_ms ELSE whole.began_at_epoch_ms END AS shown_at_epoch_ms
-      FROM bpmn_platform.instance_readings AS reading
-      CROSS JOIN (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
-      LEFT JOIN bpmn_platform.instance_look AS whole ON whole.began_at_epoch_ms <= clock.now_epoch_ms
-      WHERE reading.read_at_epoch_ms <= clock.now_epoch_ms + 1000
-    ) AS stored
-    LEFT JOIN bpmn_platform.instance_look AS look ON look.singleton
-  ) AS reading
-  LEFT JOIN bpmn_platform.engine_silence AS silence ON silence.singleton;
+  SELECT stored.process_instance_id,
+    LEAST(
+      COALESCE(stored.behind_since_epoch_ms, GREATEST(
+        stored.read_at_epoch_ms,
+        CASE WHEN stored.listed_at_epoch_ms <= (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint)
+          THEN LEAST(stored.listed_at_epoch_ms, (SELECT unshown_since_epoch_ms FROM bpmn_platform.instance_look)) END,
+        (SELECT LEAST(began_at_epoch_ms, unshown_since_epoch_ms) FROM bpmn_platform.instance_look WHERE began_at_epoch_ms <= (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint))
+      )),
+      (SELECT since_epoch_ms FROM bpmn_platform.engine_silence)
+    )
+  FROM bpmn_platform.instance_readings AS stored
+  WHERE stored.read_at_epoch_ms <= (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint) + 1000;
 
 -- What the last reading of an instance told of its open tasks. A cause stands for a part that could not be used, which then has nothing else.
 CREATE TABLE bpmn_platform.work_instance_readings (

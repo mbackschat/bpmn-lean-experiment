@@ -28,6 +28,13 @@ for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
 function sqliteStore(): InstanceReadingsStore {
   const database = new DatabaseSync(":memory:");
   database.function("now_ms", () => Date.now());
+  // PostgreSQL's pass over what is NULL, unlike min and max of SQLite.
+  for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
+    database.function(name, { varargs: true }, (...values) => {
+      const known = values.filter((value) => value !== null);
+      return known.length === 0 ? null : choose(...known.map(Number));
+    });
+  }
   database.exec(`
     ATTACH ':memory:' AS bpmn_platform;
     CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT);

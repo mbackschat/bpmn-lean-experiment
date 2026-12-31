@@ -76,10 +76,12 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   database.function("now_ms", () => BigInt(Date.now()));
   database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
   database.function("starts_with", (value, start) => value === null || start === null ? null : Number(String(value).startsWith(String(start))));
-  database.function("greatest", { varargs: true }, (...values) => {
-    const known = values.filter((value) => value !== null).map(Number);
-    return known.length === 0 ? null : Math.max(...known);
-  });
+  for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
+    database.function(name, { varargs: true }, (...values) => {
+      const known = values.filter((value) => value !== null).map(Number);
+      return known.length === 0 ? null : choose(...known);
+    });
+  }
   database.exec(`ATTACH ':memory:' AS bpmn_platform; ${earlier}`);
   const files = await readdir(migrations);
   for (const [number, wanted] of [["0047", /instance_action_heads|lost_instance_records/u], ["0052", /./u]] as const) {
@@ -154,7 +156,7 @@ function inSqlite(text: string): string {
     .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
-    .replaceAll("GREATEST(", "greatest(").replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(")
+    .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }
 
