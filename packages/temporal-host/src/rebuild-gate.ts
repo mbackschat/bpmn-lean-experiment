@@ -15,11 +15,23 @@
  * that cannot be rebuilt in its time more turns among good ones. For the same Run the gate opens once a turn lasted as long as a Task
  * may, and it works on beside the next.
  */
+import { ApplicationFailure } from "@temporalio/client";
 
-/** The Task of a Run whose turn came is over at the server or about to be, so this fails it there and in the core alone. */
-export class GivenBack extends Error {
-  override readonly name = "GivenBack";
+/** By what the history tells a `GivenBack` from every other failure. */
+const givenBackType = "GivenBack";
+
+/**
+ * The Task of a Run is not worth its turn any more, since its time is over at the server or about to be or the Worker stops, so this
+ * fails it there and in the core alone. It says nothing against the Run. Of an error of any other class the SDK writes no type into the
+ * history (`@temporalio/common` 1.27.0, `converter/failure-converter.ts`, `errorToFailure`).
+ */
+export class GivenBack extends ApplicationFailure {
+  constructor(message: string) { super(message, givenBackType); }
 }
+
+/** Whether a Task failed in the history by a `GivenBack`, by the failure that its Event holds. */
+export const wasGivenBack = (failure: Readonly<{ applicationFailureInfo?: Readonly<{ type?: string | null }> | null }> | null | undefined): boolean =>
+  failure?.applicationFailureInfo?.type === givenBackType;
 
 /** The attempt at a Run's Workflow Task that the server has under way. */
 export interface Attempt {
@@ -134,8 +146,8 @@ export class RebuildGate {
   }
 
   /**
-   * Resolves as the turn of `rebuild` comes, with what ends that turn. Rejects with `GivenBack`, or once the Worker stops, which fails
-   * the Task so that another Worker gets it.
+   * Resolves as the turn of `rebuild` comes, with what ends that turn. Rejects with `GivenBack`, also once the Worker stops, which
+   * fails the Task so that another Worker gets it.
    */
   enter(rebuild: Rebuild): Promise<Leave> {
     const now = performance.now();
@@ -186,7 +198,7 @@ export class RebuildGate {
   }
 
   #turnAway(waiting: Waiting): void {
-    this.#refuse(waiting, GateEvent.TurnedAway, new Error("the Worker stops before the instance is rebuilt; another one takes the Workflow Task"));
+    this.#refuse(waiting, GateEvent.TurnedAway, new GivenBack("the Worker stops before the instance is rebuilt; another one takes the Workflow Task"));
   }
 
   #refuse({ rebuild, rank, refuse }: Waiting, event: GateEvent, error: Error): void {

@@ -16,6 +16,12 @@ export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> 
   otherRelease: "The engine failed at this step at least five times in a row. The first time, its release could not continue what an earlier one began.",
 };
 
+/** Of an instance the same reason can have a harmless cause, which Temporal tells from no other. The engine's own Workflows wait in no such line. */
+const instanceReasonText: typeof failingReasonText = {
+  ...failingReasonText,
+  notFinished: "An engine Worker did not finish this step in time, at least five times in a row. That is no proof of a fault: after a start of the engine Workers an instance can wait for an hour or longer until others are rebuilt. The log of the engine Worker names one with a fault of its own.",
+};
+
 export const failingStepsHeading = "Steps the engine fails to carry out";
 const heading = failingStepsHeading;
 
@@ -51,7 +57,8 @@ export function FailingInstancesSection({ view, openInstance }: Readonly<{ view:
       <h3>{heading}</h3>
       <p>
         These Process instances stand still, and Cancel Process does not reach them. The engine tries each step again by itself,
-        at the latest after ten minutes, so an instance goes on once the engine is repaired. The log of the engine Worker tells the cause.
+        at the latest after ten minutes, so an instance goes on once the engine is repaired, or once its turn comes if it only waits for others
+        to be rebuilt. The log of the engine Worker tells the cause; terminate none before the log names it.
         Which step it is cannot be told, since only the instance knows it. Until then, an instance can
         only be terminated in Temporal, and its work is then lost. {keepAfterChange}
       </p>
@@ -85,7 +92,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ instance: { definition: { processId, version } } }) => <><code>{processId}</code> version {version}</>,
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ reason }) => failingReasonText[reason],
+    cell: ({ reason }) => instanceReasonText[reason],
   }, {
     id: "since", header: "Since", responsiveLabel: "Since",
     cell: ({ since }) => since === null ? "Not known" : <time dateTime={since}>{new Date(since).toLocaleString()}</time>,

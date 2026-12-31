@@ -7,7 +7,7 @@ import type { JsonValue } from "./port.js";
 /** How the first failed attempt of a step ended. A Worker reports no later one, which runs out instead, whatever its cause. */
 export enum FailingReason {
   Failed = "failed",
-  /** The Worker that took the step gave no result in time: it died, or the step takes too long. */
+  /** The Worker that took the step gave no result in time: it died, the step takes too long, or the instance waits in the Worker's line to be rebuilt (`rebuild-gate.ts`), which is no fault of its own. */
   NotFinished = "notFinished",
   /** The release that took the step computes other steps than the history of the Run holds. */
   OtherRelease = "otherRelease",

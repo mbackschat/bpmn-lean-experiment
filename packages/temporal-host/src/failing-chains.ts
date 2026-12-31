@@ -14,6 +14,7 @@ import type { Client, WorkflowExecutionInfo } from "@temporalio/client";
 import { FailingReason, PopulationPart, failingChainsShown, type FailingChains } from "./failing-step.js";
 import { workflowType } from "./host-contract.js";
 import { deploymentWorkflowType, keyShardWorkflowType, populationIngressWorkflowType, registryShardWorkflowType, timerDriverWorkflowType, timerFiringWorkflowType } from "./population-contract.js";
+import { wasGivenBack } from "./rebuild-gate.js";
 import { runHistoryBackwards } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 import { onTaskQueue } from "./task-queue-query.js";
@@ -98,7 +99,9 @@ async function standing(client: Client, found: readonly Marked[]) {
   await Promise.all(Array.from({ length: historiesAtOnce }, async () => {
     for (const [index, run] of unread) {
       const step = await failingStep(client, run.workflowId, run.runId);
-      if (step !== "went on") told[index] = { run, reason: failingReason(run.searchAttributes) ?? FailingReason.Failed, ...step };
+      if (step === "went on") continue;
+      const reason = failingReason(run.searchAttributes) ?? FailingReason.Failed;
+      told[index] = { run, reason: reason === FailingReason.Failed && step.givenBack ? FailingReason.NotFinished : reason, sinceMs: step.sinceMs };
     }
   }));
   return { told: told.filter((one) => one !== null), more: found.length > failingChainsShown };
@@ -106,26 +109,33 @@ async function standing(client: Client, found: readonly Marked[]) {
 
 /**
  * When the Run's Workflow Task that has not been completed was first scheduled, or that the last one was completed and none
- * scheduled since: the server writes the scheduling of a task at the latest when it fails for the first time. Only the kind and
- * time of an Event are read, never what it holds. A reading that fails costs the time alone: the mark says that the step fails.
+ * scheduled since: the server writes the scheduling of a task at the latest when it fails for the first time. Of an Event its kind,
+ * its time and the type of a Task's failure are read, never what it holds of the instance. `givenBack` says that the engine Worker
+ * alone failed the task, before the instance had its turn to be rebuilt (`rebuild-gate.ts`): the mark tells no difference, and calls
+ * one that ran out in the same line not finished. A reading that fails costs both alone: the mark says that the step fails.
  */
-async function failingStep(client: Client, workflowId: string, runId: string): Promise<Readonly<{ sinceMs: number | null }> | "went on"> {
+async function failingStep(client: Client, workflowId: string, runId: string): Promise<Readonly<{ sinceMs: number | null; givenBack: boolean }> | "went on"> {
   let sinceMs: number | null = null;
   let scheduled = false;
   let read = 0;
+  const failures: boolean[] = [];
+  const unknown = { sinceMs: null, givenBack: false };
+  const step = () => ({ sinceMs, givenBack: failures.length > 0 && failures.every((own) => own) });
   try {
     for await (const event of runHistoryBackwards(client, workflowId, runId, { left: null, leave: () => undefined })) {
-      if (event.workflowTaskCompletedEventAttributes) return scheduled ? { sinceMs } : "went on";
+      if (event.workflowTaskCompletedEventAttributes) return scheduled ? step() : "went on";
       const { seconds, nanos } = event.eventTime ?? {};
       if (event.workflowTaskScheduledEventAttributes) {
         scheduled = true;
         if (seconds != null) sinceMs = seconds.toNumber() * 1_000 + Math.floor((nanos ?? 0) / 1_000_000);
       }
+      const failed = event.workflowTaskFailedEventAttributes;
+      if (failed) failures.push(wasGivenBack(failed.failure));
       read += 1;
-      if (read === eventsBack) return { sinceMs: null };
+      if (read === eventsBack) return unknown;
     }
-    return { sinceMs };
+    return step();
   } catch {
-    return { sinceMs: null };
+    return unknown;
   }
 }

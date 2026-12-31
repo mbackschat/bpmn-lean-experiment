@@ -214,10 +214,10 @@ test("a Worker that stops turns the line away at once, also while the server is 
   heard();
   stopping.abort();
   await settled();
-  assert.deepEqual(heard(), ["b turned away", "c turned away", "b fails", "c fails"]);
+  assert.deepEqual(heard(), ["b turned away", "c turned away", "b fails as given back", "c fails as given back"]);
   await come("d");
   await tick(2_000);
-  assert.deepEqual(heard(), ["d turned away", "d fails"]);
+  assert.deepEqual(heard(), ["d turned away", "d fails as given back"]);
 });
 
 test("an instance awaits its turn until its second one was in vain", async (context) => {
