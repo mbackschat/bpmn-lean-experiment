@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
+import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
+import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { heldStep, openLists, readingFamily, reviewOf } from "../support/open-lists.ts";
+import { openLists, readingFamily } from "../support/open-lists.ts";
 
 const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
 
@@ -83,9 +83,11 @@ if (baseUrl === undefined) {
           values: [table],
         });
         const columns = rows.map(({ name, type }) => {
-          const own = { bytea: `CASE WHEN position('open-0'::bytea IN ${String(name)}) > 0 THEN convert_to(replace(convert_from(${String(name)}, 'UTF8'), 'open-0', 'open-' || number), 'UTF8') ELSE ${String(name)} END`,
-            text: `replace(${String(name)}, 'open-0', 'open-' || number)` }[String(type)];
-          return [String(name), name === "population_ordinal" ? "population_ordinal + number" : own ?? String(name)] as const;
+          const own: Readonly<Record<string, string>> = {
+            bytea: `CASE WHEN position('open-0'::bytea IN ${String(name)}) > 0 THEN convert_to(replace(convert_from(${String(name)}, 'UTF8'), 'open-0', 'open-' || number), 'UTF8') ELSE ${String(name)} END`,
+            text: `replace(${String(name)}, 'open-0', 'open-' || number)`,
+          };
+          return [String(name), name === "population_ordinal" ? "population_ordinal + number" : own[String(type)] ?? String(name)] as const;
         });
         assert.ok(columns.length > 0, table);
         await session.query({
