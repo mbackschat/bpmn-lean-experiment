@@ -19,6 +19,7 @@ import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, model, timer, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
+const { publicationQuery } = await import(new URL("../../dist/protocol.js", import.meta.url).href) as typeof import("../../src/protocol.ts");
 
 let environment: TestWorkflowEnvironment;
 
@@ -54,7 +55,7 @@ test("a Query of an instance no Worker can replay fails at once, each time and b
   /** How the Query of `workflowId` ends, sent once as the look sends it, and after how many milliseconds. */
   const asked = async (workflowId: string): Promise<readonly [failure: string | null, tookMs: number]> => {
     const began = performance.now();
-    const failure = await environment.client.workflow.getHandle(workflowId).query("hostView", 0).then(() => null,
+    const failure = await environment.client.workflow.getHandle(workflowId).query(publicationQuery, 0, 1).then(() => null,
       (error: unknown) => `${(error as Error).name}: ${(error as Error).message}`);
     return [failure, Math.round(performance.now() - began)];
   };
