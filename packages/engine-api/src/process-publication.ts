@@ -111,8 +111,8 @@ export async function observeEngineProcessExecution(
   request: EnginePublicationRequest,
 ): Promise<EngineExecutionPublicationResult> {
   const named = snapshot(request);
-  const { processes } = named.host;
-  return await executionOf(await observe(named), named, () => processes.observation(named.workflowId), () => processes.hostView(named.workflowId));
+  const { host, workflowId } = named;
+  return await executionOf(await observe(named), named, () => host.processes.observation(workflowId), () => host.processes.hostView(workflowId));
 }
 
 /** The execution batches of `published`, with the state at the head where they reach it, which is only then asked for. */
