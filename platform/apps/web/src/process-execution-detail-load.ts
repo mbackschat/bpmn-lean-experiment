@@ -86,7 +86,7 @@ export class ProcessExecutionDetailLoader {
   /** Reads what `previous` shows again and leaves it standing until the answer is there. */
   async refresh(previous: SettledLoadState, api: ProcessExecutionApi, publish: PublishSelection): Promise<void> {
     await (previous.kind === ProcessExecutionDetailLoadKind.Current
-      ? this.#read(previous.instance, { asked: false, seenRevision: previous.publication.current.revision }, api, publish)
+      ? this.#read(previous.instance, { asked: false, seenRevision: previous.publication.current.revision }, api, publish, previous.publication)
       : this.#read(previous.requested, { asked: previous.asked, ...previous.again }, api, publish));
   }
 
@@ -105,10 +105,11 @@ export class ProcessExecutionDetailLoader {
     before: Parameters<typeof failedLoad>[2],
     api: ProcessExecutionApi,
     publish: PublishSelection,
+    held?: ShownExecution,
   ): Promise<void> {
     const generation = this.#requests.begin();
     try {
-      const publication = await api.getComplete(instance);
+      const publication = await api.getComplete(instance, held);
       if (!this.#requests.isCurrent(generation)) return;
       if (publication.current.revision < (before.seenRevision ?? 0)) throw new TypeError("committed execution revision regressed during polling");
       publish({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication });

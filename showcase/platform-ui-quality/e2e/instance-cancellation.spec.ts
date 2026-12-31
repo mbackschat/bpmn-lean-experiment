@@ -177,7 +177,7 @@ async function readAsEndedAfter(page: Page, ended: number): Promise<() => number
   await page.route("**/execution?**", (route) => {
     readings += 1;
     const status = readings < ended ? FailedProcessFixtureStatus.Running : FailedProcessFixtureStatus.Cancelled;
-    return route.fulfill({ json: failedProcessExecutionPage(null, status) });
+    return route.fulfill({ json: failedProcessExecutionPage(null, status, route.request().url()) });
   });
   return () => readings;
 }
@@ -201,7 +201,7 @@ async function openRunning(page: Page, answers: readonly Answer[], ended = Faile
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...answer, actionId, interaction: body }) });
   });
   await page.route((url) => url.pathname === `/api/v1/process-instances/${encodeURIComponent(processInstanceId)}/execution`, async (route) => answered
-    ? route.fulfill({ contentType: "application/json", body: JSON.stringify(failedProcessExecutionPage(null, ended)) })
+    ? route.fulfill({ contentType: "application/json", body: JSON.stringify(failedProcessExecutionPage(null, ended, route.request().url())) })
     : route.fallback());
   await page.goto("/");
   await page.getByRole("link", { name: "Operations", exact: true }).click();
@@ -214,7 +214,7 @@ async function openRunning(page: Page, answers: readonly Answer[], ended = Faile
 /** Opens the page of the instance anew and the dialog on it while nothing of the instance can be read, until `readAs` tells its status. */
 async function askWhileUnavailable(page: Page) {
   let status: FailedProcessFixtureStatus | null = null;
-  await page.route("**/execution?**", (route) => status === null ? unavailableFor(route) : route.fulfill({ json: failedProcessExecutionPage(null, status) }));
+  await page.route("**/execution?**", (route) => status === null ? unavailableFor(route) : route.fulfill({ json: failedProcessExecutionPage(null, status, route.request().url()) }));
   const failure = page.getByRole("alert", { includeHidden: true }).filter({ hasText: "This page reads it again by itself." });
   const cancel = page.getByRole("button", { name: "Cancel Process", exact: true });
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
