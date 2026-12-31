@@ -18,7 +18,7 @@ test("each refusal says that the value is missing, empty or no text, and what ha
     const refusal = { outcome: "unsupported", code: "engine.code", reason } as const;
     assert.equal(refusedStartMessage(refusal, "values"), `Nothing was started, and nothing runs. The Process instance ${told} If the start asks for the value, enter it; `
       + `if that does not help, tell whoever maintains the process model, with the code above. Tell them ${model} Starting again here makes a new start.`);
-    assert.ok(refusedDateMessage("engine.code", reason).startsWith(`The Process instance ${told} `));
+    for (const date of ["planned", "timer"] as const) assert.ok(refusedDateMessage("engine.code", date, reason).startsWith(`The Process instance ${told} `));
     assert.equal(refusalWithoutEntries({ kind: "semantic", outcome: "unsupported", reason }),
       `After this task the Process instance ${told} Nothing was changed, and the task stays open. Please tell whoever maintains the process model ${model}`);
   }
