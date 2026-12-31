@@ -1,53 +1,74 @@
--- Names the records of the definitions that a damaged disk took their process or their version from, and what belongs there.
--- It only reads. How to run it and what to do with what it shows: docs/BACKUP-AND-RESTORE-GUIDE.md, "Before every repair".
-WITH versions AS (
+-- Names the records of the definitions that a damaged disk took their process or their version from. It only reads. How to run it and
+-- what to do with what it shows: docs/BACKUP-AND-RESTORE-GUIDE.md, "Before every repair".
+--
+-- A `repair` stands there only if the whole look finds one damaged record and another record proves what belongs there. A name is proven
+-- by the file's own list of its processes, whose first one is the version's, or by a version of the same number whose name alone is one
+-- byte away. The name of a version is written anew only where no process can have the one that stands there. A number is proven for planned starts alone, by the file of their version. Nothing tells two versions of a process apart
+-- in the other tables: each could stand where the other one was.
+WITH RECURSIVE places(step) AS (
+  SELECT 0 UNION ALL SELECT step + 1 FROM places WHERE step < 63
+), versions AS (
   SELECT own.process_id, own.version, lower(hex(own.process_id)) AS stored, own.process_id AS process, own.start_capabilities_json AS starts, own.source_sha256 AS file,
-    EXISTS (SELECT 1 FROM definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
     EXISTS (SELECT 1 FROM definition_processes AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS declared,
-    EXISTS (SELECT 1 FROM definition_engine_registrations AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS answered
+    EXISTS (SELECT 1 FROM definition_engine_registrations AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS answered,
+    EXISTS (SELECT 1 FROM definition_processes AS one WHERE one.process_id = own.process_id AND one.version = own.version
+      AND substr(one.declared_json, 1, length(own.process_id) + 3) = '["' || own.process_id || '"') AS named,
+    EXISTS (SELECT 1 FROM definition_timer_starts AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS timed,
+    EXISTS (SELECT 1 FROM definition_schedules AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS planned
   FROM definition_versions AS own
-), named AS (
-  SELECT process_id, version, lower(hex(process_id)) AS stored, process_id AS process, declared_json AS names
-  FROM definition_processes
-), processes AS (
-  SELECT own.*, replace(own.names, '"' || own.process || '"', '') <> own.names AS fits,
-    EXISTS (SELECT 1 FROM definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
-    EXISTS (SELECT 1 FROM definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS stands
-  FROM named AS own
-), used AS (
-  SELECT process_id, version FROM versions UNION SELECT process_id, version FROM named UNION SELECT process_id, version FROM definition_engine_registrations
-), found AS (
-  SELECT 'definition_versions' AS record, damaged.stored, damaged.version, kept.process, kept.version AS number
-  FROM versions AS damaged LEFT JOIN processes AS kept ON kept.fits AND NOT kept.stands
-    AND ((kept.version = damaged.version AND NOT damaged.follows)
-      OR (kept.process = damaged.process AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
-  WHERE NOT damaged.declared AND NOT damaged.answered
-  UNION
-  SELECT 'definition_processes', damaged.stored, damaged.version, kept.process, kept.version
-  FROM processes AS damaged JOIN versions AS kept ON NOT kept.declared
-    AND ((kept.version = damaged.version AND NOT damaged.fits AND replace(damaged.names, '"' || kept.process || '"', '') <> damaged.names)
-      OR (kept.process = damaged.process AND damaged.fits AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
-  WHERE NOT damaged.stands
-  UNION
-  SELECT 'definition_timer_starts', lower(hex(damaged.process_id)), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
-  FROM definition_timer_starts AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-    AND kept.starts LIKE '%"timerStarts":[{%"' || damaged.start_event_id || '"%'
-    AND NOT EXISTS (SELECT 1 FROM definition_timer_starts AS one WHERE one.process_id = kept.process_id AND one.version = kept.version)
-  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
-  UNION
-  SELECT 'definition_schedules', lower(hex(damaged.process_id)), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
-  FROM definition_schedules AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-    AND kept.file = damaged.source_sha256
-  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
-), counted AS (
-  SELECT found.*, count(*) OVER (PARTITION BY record, stored, version) + count(*) OVER (PARTITION BY record, process, number) = 2 AS fits FROM found
+), numbers AS (
+  SELECT process_id, count(*) AS total, max(version) AS newest FROM definition_versions GROUP BY process_id
+), keys AS (
+  SELECT 'definition_processes' AS record, process_id, version, declared_json AS content FROM definition_processes
+  UNION ALL SELECT 'definition_engine_registrations', process_id, version, NULL FROM definition_engine_registrations
+  UNION ALL SELECT 'definition_timer_starts', process_id, version, start_event_id FROM definition_timer_starts
+  UNION ALL SELECT 'definition_schedules', process_id, version, source_sha256 FROM definition_schedules
+), lost AS (
+  SELECT record, process_id, version, lower(hex(process_id)) AS stored, process_id AS process, count(*) AS total, min(content) AS content, max(content) AS other_content
+  FROM keys WHERE NOT EXISTS (SELECT 1 FROM definition_versions AS one WHERE one.process_id = keys.process_id AND one.version = keys.version)
+  GROUP BY record, process_id, version
+), bare AS (
+  SELECT * FROM versions WHERE NOT declared AND NOT answered
+), look AS (
+  SELECT (SELECT count(*) FROM bare) AS versions, (SELECT count(*) FROM lost) AS others, (SELECT count(*) FROM (SELECT DISTINCT process_id, version FROM lost) AS one) AS keys
+), near AS (
+  SELECT damaged.stored, damaged.version, own.process, count(*) OVER (PARTITION BY damaged.stored, damaged.version) AS total
+  FROM (SELECT stored, version FROM bare UNION SELECT stored, version FROM lost) AS damaged
+  JOIN (SELECT stored, process, version FROM versions UNION SELECT stored, process, version FROM lost WHERE record = 'definition_processes') AS own
+    ON own.version = damaged.version AND own.stored <> damaged.stored AND length(own.stored) = length(damaged.stored)
+    AND EXISTS (SELECT 1 FROM places WHERE substr(own.stored, 1, 2 * step) = substr(damaged.stored, 1, 2 * step) AND substr(own.stored, 2 * step + 3) = substr(damaged.stored, 2 * step + 3))
+), proven AS (
+  SELECT 'definition_versions' AS record, damaged.stored, damaged.version, 1 AS total, kept.process, kept.version AS number
+  FROM look JOIN bare AS damaged ON look.versions = 1 AND look.keys = 1 AND NOT damaged.timed AND NOT damaged.planned
+  JOIN lost AS kept ON kept.record = 'definition_processes' AND kept.total = 1 AND substr(kept.content, 1, length(kept.process) + 3) = '["' || kept.process || '"'
+  JOIN near ON near.stored = damaged.stored AND near.version = damaged.version AND near.total = 1 AND near.process = kept.process
+  WHERE kept.version = damaged.version
+    AND kept.version = (SELECT count(*) + 1 FROM versions AS one WHERE one.process_id = kept.process_id AND one.version BETWEEN 1 AND kept.version - 1)
+    AND rtrim(damaged.process, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-') <> ''
+  UNION ALL
+  SELECT damaged.record, damaged.stored, damaged.version, damaged.total, kept.process, kept.version
+  FROM look JOIN lost AS damaged ON look.others = 1 AND damaged.content = damaged.other_content
+  JOIN versions AS kept ON look.versions = CASE WHEN kept.declared OR kept.answered THEN 0 ELSE 1 END
+  JOIN numbers ON numbers.process_id = kept.process_id
+  LEFT JOIN near ON near.stored = damaged.stored AND near.version = damaged.version AND near.total = 1
+  WHERE (damaged.record = 'definition_processes' AND damaged.total = 1 AND NOT kept.declared AND substr(damaged.content, 1, length(kept.process) + 3) = '["' || kept.process || '"'
+      AND kept.version = damaged.version AND kept.version = (SELECT count(*) FROM versions AS one WHERE one.process_id = kept.process_id AND one.version BETWEEN 1 AND kept.version))
+    OR (damaged.record = 'definition_timer_starts' AND damaged.total = 1 AND look.versions = 0 AND kept.named AND NOT kept.timed
+      AND kept.starts LIKE '%"timerStarts":[{%' AND replace(kept.starts, '"' || damaged.content || '"', '') <> kept.starts
+      AND kept.version = damaged.version AND kept.process = near.process)
+    OR (damaged.record = 'definition_schedules' AND look.versions = 0 AND kept.named AND kept.file = damaged.content
+      AND ((kept.version = damaged.version AND kept.process = near.process) OR (kept.process_id = damaged.process_id AND numbers.total = numbers.newest
+        AND (SELECT count(*) FROM versions AS one WHERE one.process_id = kept.process_id AND one.file = kept.file) = 1)))
 ), shown AS (
-  SELECT DISTINCT record, stored, version, CASE WHEN fits THEN process END AS process, CASE WHEN fits AND process IS NOT NULL THEN number END AS number FROM counted
+  SELECT record, stored, version, process AS belongs, number, total FROM proven WHERE (SELECT count(*) FROM proven) = 1
+  UNION ALL SELECT 'definition_versions', stored, version, NULL, NULL, 1 FROM bare WHERE (SELECT count(*) FROM proven) <> 1
+  UNION ALL SELECT record, stored, version, NULL, NULL, total FROM lost WHERE (SELECT count(*) FROM proven) <> 1
 )
-SELECT record, stored, version, process, number,
+SELECT (SELECT file FROM pragma_database_list WHERE name = 'main') AS database, record, stored, version,
   -- Another letter than those of a process that the platform takes would not be safe between the quotes.
-  CASE WHEN rtrim(process, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-') = '' THEN
-    'UPDATE ' || record || ' SET process_id = ''' || process || ''', version = ' || number
+  CASE WHEN rtrim(belongs, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-') = '' THEN
+    'UPDATE ' || record || ' SET process_id = ''' || belongs || ''', version = ' || number
       || ' WHERE lower(hex(process_id)) = ''' || stored || ''' AND version = ' || version || ';'
-  END AS repair
-FROM shown ORDER BY record, stored, version;
+  END AS repair,
+  CASE WHEN rtrim(belongs, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-') = '' THEN 'UPDATE ' || total END AS answer
+FROM (SELECT 1 AS one) AS always LEFT JOIN shown ON 1 = 1 ORDER BY record, stored, version;

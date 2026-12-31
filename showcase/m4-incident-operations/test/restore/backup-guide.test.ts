@@ -124,10 +124,13 @@ test("the guide's commands take a used database to a server without the roles, a
   const look = async (): Promise<string> => (await inside(fresh, (await printedBlocks(text, "Before every repair")).find((block) => block.startsWith("psql "))!)).output;
   assert.match(await onFresh("SET session_replication_role = replica;\nUPDATE bpmn_platform.definition_versions SET process_id = set_byte(process_id, 0, 255) WHERE version = 2;"), /^UPDATE 1$/mu);
   assert.equal((await onFresh((await printedBlocks(text, "Before every repair", "sql"))[0]!)).match(/^REINDEX$/gmu)?.length, 5);
-  const repair = /^repair +\| (UPDATE .*;) *$/mu.exec(await look())?.[1];
+  const found = await look();
+  const repair = /^repair +\| (UPDATE .*;) *$/mu.exec(found)?.[1];
+  assert.match(found, /^database +\| bpmn_platform *$/mu);
+  assert.match(found, /^answer +\| UPDATE 1 *$/mu);
   assert.ok(repair?.includes(`'${processId}'`), repair);
   assert.match(await onFresh(repair), /^UPDATE 1$/mu);
-  assert.match(await look(), /^\(0 rows\)$/mu);
+  assert.match(await look(), /^record +\| *$/mu);
 
   assert.match(await query(old, "What the copy tells of the timers", '"${DATABASE}_$BEFORE"'), new RegExp(`^ *${processId} +\\| +2 `, "mu"));
   assert.match(await query(fresh, "A start that was cancelled since the backup", '"$DATABASE"'), /^ *process +\| version +\| schedule +\| due_at/mu);

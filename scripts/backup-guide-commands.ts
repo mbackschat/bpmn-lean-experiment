@@ -63,7 +63,7 @@ export function inLocalMode(statement: string): string {
   return statement.replaceAll("bpmn_platform.operate_", "").replaceAll("bpmn_platform.", "")
     .replace(/convert_(?:to|from)\(('[^']*'|[\w.]+), 'UTF8'\)/gu, "$1")
     .replace(/encode\(([\w.]+), ('{1,2})hex\2\)/gu, "lower(hex($1))").replace(/(?:en|de)code\(([\w.]+|'[^']*'|''' \|\| \w+ \|\| '''), ('{1,2})escape\2\)/gu, "$1")
-    .replaceAll("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
+    .replaceAll("current_database()", "(SELECT file FROM pragma_database_list WHERE name = 'main')").replaceAll("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
 }
 
 /** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */

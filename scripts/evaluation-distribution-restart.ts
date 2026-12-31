@@ -298,7 +298,7 @@ export async function restoreCommand(): Promise<readonly string[]> {
     named("bpmn_platform_unfinished_%"),
     putBackDatabase,
     back,
-    `${damaged} | grep --fixed-strings "(0 rows)"`,
+    `${damaged} | tee /dev/stderr | grep --extended-regexp '^record +\\| *$'`,
     part("the file of a lost version"),
     `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
     await backupGuideCommands("Getting the file of a lost version with Compose"),

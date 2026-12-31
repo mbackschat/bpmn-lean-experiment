@@ -19,8 +19,9 @@ function runStatements(file: string, statements: string, write: (line: string) =
   const database = new DatabaseSync(file);
   let isWhole = true;
   try {
-    for (let rest = statements; rest.trim() !== "";) {
-      const statement = database.prepare(rest);
+    for (let rest = statements; ;) {
+      const statement = nextOf(database, rest);
+      if (statement === null) break;
       rest = rest.slice(statement.sourceSQL.length);
       try {
         write(answer(statement));
@@ -29,10 +30,21 @@ function runStatements(file: string, statements: string, write: (line: string) =
         write(`error: ${error instanceof Error ? error.message : String(error)}\n${statement.sourceSQL.trim()}`);
       }
     }
+    if (database.isTransaction) throw new Error("a transaction was begun and not ended, so nothing of it is kept");
   } finally {
     database.close();
   }
   return isWhole;
+}
+
+/** The statement at the beginning of `rest`, or `null` where only spaces and comments are left. */
+function nextOf(database: DatabaseSync, rest: string): StatementSync | null {
+  try {
+    return database.prepare(rest);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ERR_INVALID_ARG_VALUE") return null;
+    throw error;
+  }
 }
 
 /** The rows one below the other, each value on a line of its own as with `psql --expanded`, or the word of the statement and how many rows it changed. */

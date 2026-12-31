@@ -1,5 +1,6 @@
 /** The backup guide's repairs of a single record on a real database, where the recovery Worker's steps go on after each of them. */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
@@ -10,6 +11,7 @@ import {
 
 import { damagedRecordsQuery } from "../../../../../scripts/backup-guide-commands.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { mendedAlone, sweepDamagedRecords, sweptStores, sweptTables } from "../support/damaged-records-sweep.ts";
 import { registerSingleRecordRepairContract } from "../support/single-record-repair-contract.ts";
 
 /** A number that a version can have: the table takes no other. */
@@ -80,5 +82,28 @@ if (baseUrl === undefined) {
       },
       close: async () => undefined,
     };
+  });
+
+  test("whatever one damaged or lost record is, and some of the pairs, a printed repair gives back what stood there or changes nothing", async () => {
+    const swept = migratedDatabase(baseUrl, "damaged-records-sweep");
+    await swept.create();
+    try {
+      const query = await readFile(damagedRecordsQuery.shared, "utf8");
+      await swept.runtime.transaction(async (session) => {
+        await session.query({ text: "CREATE SCHEMA bpmn_platform" });
+        for (const text of sweptTables) await session.query({ text });
+        const store = {
+          query, name: (hex: string) => `decode('${hex}', 'hex')`,
+          run: async (text: string) => {
+            const { rows, rowCount } = await session.query({ text });
+            return { rows, changed: rowCount ?? 0 };
+          },
+        };
+        // The local store sweeps every pair. Here the planner reads the long query anew each time, so a part has to do.
+        for (const [at, stored] of sweptStores.entries()) assert.deepEqual(await sweepDamagedRecords(store, stored, (index) => index % 199 === 0), mendedAlone[at]);
+      });
+    } finally {
+      await swept.drop();
+    }
   });
 }
