@@ -6,6 +6,7 @@ import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.j
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** How the first failed attempt of the engine at a step ended; what became of the later ones is not told. */
 export const FailingInstanceReason = {
@@ -373,9 +374,4 @@ function decodeStanding(value: object, label: string): Pick<PublicFailingInstanc
 
 function decodeSince(value: unknown, label: string): string | null {
   return value === null ? null : decodeCanonicalUtcInstant(value, `${label}.since`);
-}
-
-function requireBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") throw new TypeError(`${label} must be a boolean`);
-  return value;
 }
