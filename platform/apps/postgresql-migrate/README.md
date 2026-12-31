@@ -232,6 +232,15 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Correlated Messages of a version
+
+A version offers each Message once, for its channel and correlation key, however many elements wait for it. This concerns every program that publishes one through Product 2, also after an update that replaced everything. No migration belongs to it.
+
+- **The address** is `PUT /api/v1/definitions/{processId}/versions/{version}/correlated-messages/publications/{commandId}`. The former one, with the ID of an element before `publications`, is answered 404.
+- **The body** needs `channel` and `correlationKeyId` beside `payload`, as `GET …/correlated-messages` gives them for the Message.
+- **In the answers** the list `catches` takes the place of `catchEventId`. Each entry has the `elementId`, and `calledProcess` where another file brought the element.
+- **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
+
 ### Incidents in called processes
 
 A service task or Script that failed inside a called process now has [Retry and Cancel](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-in-called-processes). It was a notice without an action before. No migration of its own belongs to this; replace all servers and all recovery Workers together, as migration 0051 asks anyway.
