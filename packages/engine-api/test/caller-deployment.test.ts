@@ -98,12 +98,14 @@ test("a version whose number the engine gave another file is passed by that one,
   assert.deepEqual(await registerEngineDeployment(await order(host, 2)), { status: EngineDeploymentStatus.Passed, by: 2 });
   assert.deepEqual(await host.population.deploymentIds(), [1, 2]);
   assert.equal(deploymentId(await registerEngineDeployment(theirs)), 2);
-  // Another server registers the very same version while this one reads.
-  const other = testHost();
-  await deployed(await check(other, 1));
-  const busy = overtaking(other, 1, async () => deployed(await order(other, 2)));
-  assert.equal(deploymentId(await registerEngineDeployment(await order(busy, 2))), 2);
-  assert.deepEqual(await other.population.deploymentIds(), [1, 2]);
+  // Another server registers the very same version after this one found no record of it, before or after it reads what is newest.
+  for (const member of ["deployment", "newestVersions"] as const) {
+    const other = testHost();
+    await deployed(await check(other, 1));
+    const busy = overtaking(other, 1, async () => deployed(await order(other, 2)), member);
+    assert.equal(deploymentId(await registerEngineDeployment(await order(busy, 2))), 2, member);
+    assert.deepEqual(await other.population.deploymentIds(), [1, 2]);
+  }
 });
 
 test("a caller of a caller carries what that one was deployed with, and a refused deployment does not mislead the numbers", async () => {

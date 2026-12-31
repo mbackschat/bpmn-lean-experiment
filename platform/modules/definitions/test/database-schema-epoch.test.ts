@@ -266,6 +266,7 @@ test("opens an epoch-11 store, whose versions tell no calls, and keeps those of 
   const metadata: NewDefinitionMetadata = { processId: "Order", semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
     source: { kind: "bpmnSource", id: "order.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" } };
   try {
+    new SqliteMessageStartPublicationRepository(databaseFile).close();
     const earlier = new SqliteDefinitionRepository(databaseFile);
     const first = await earlier.allocateNext(metadata, null, []);
     earlier.close();
