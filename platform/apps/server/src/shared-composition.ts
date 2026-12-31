@@ -20,7 +20,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   DefinitionCorrelatedMessageHttpRoutes,
-  unansweredCorrelatedMessage,
+  unansweredDefinitionRequest,
   DefinitionCorrelatedMessageService,
   DefinitionDeploymentService,
   DefinitionHttpRoutes,
@@ -512,7 +512,7 @@ function composeSharedPlatformServer(
     routes,
     reportInternalFailure,
     answerLimitMs,
-    unanswered: unansweredCorrelatedMessage,
+    unanswered: unansweredDefinitionRequest,
   });
   const resources: CloseableResource[] = [database, engine, readingWishes];
   return new NodePlatformServerRuntime(server, resources, config);

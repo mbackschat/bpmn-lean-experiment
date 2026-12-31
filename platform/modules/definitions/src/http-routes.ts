@@ -48,8 +48,10 @@ import type {
   DefinitionVersionStartResult,
 } from "./contracts.js";
 import { DefinitionCallersCursorError } from "./definition-calls.js";
+import { unansweredCorrelatedMessage } from "./definition-correlated-message-http-routes.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
 import { keptBackWords, populationWords, withPopulationWords } from "./engine-population-words.js";
+import { unansweredMessageStart } from "./message-start-publication-http-routes.js";
 import { pendingVersionWords } from "./pending-version-words.js";
 import { readDefinitionDeploymentBody } from "./http-deployment-request.js";
 import { readDefinitionVersionStartCommand } from "./definition-start-http-request.js";
@@ -161,6 +163,25 @@ export interface DefinitionPresentationResolver {
   }>): Promise<ResolvedBpmnDiagramPresentation | null>;
 }
 
+/**
+ * What a request is told that got no answer in time and that its sender may repeat without a second effect, `null` for any other. A start
+ * goes on in the server and may reach the engine only after its answer, also where nothing of it is stored yet, so it is never known then
+ * that none will begin.
+ */
+export function unansweredDefinitionRequest(request: Request): Response | null {
+  if (request.method === "PUT" && startRoute.test(new URL(request.url).pathname)) return undecidedStart();
+  return unansweredMessageStart(request) ?? unansweredCorrelatedMessage(request);
+}
+
+function undecidedStart(): Response {
+  return errorResponse(
+    503,
+    PublicApiErrorCode.StartUndecided,
+    "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can.",
+    { "retry-after": String(undecidedStartRetrySeconds) },
+  );
+}
+
 /** Definition module contribution to the platform's Fetch-compatible HTTP boundary. */
 export class DefinitionHttpRoutes {
   readonly #deploymentService: DefinitionDeploymentService;
@@ -204,12 +225,7 @@ export class DefinitionHttpRoutes {
       }
       // No failure of the server's: the service told why it does not know the outcome.
       if (error instanceof DefinitionStartUndecidedError) {
-        return errorResponse(
-          503,
-          PublicApiErrorCode.StartUndecided,
-          "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can.",
-          { "retry-after": String(undecidedStartRetrySeconds) },
-        );
+        return undecidedStart();
       }
       if (error instanceof StartKeptBackError) {
         // Why a stored one could not be sent was told there.

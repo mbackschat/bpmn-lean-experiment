@@ -51,6 +51,25 @@ type PublicationOperations = Pick<
   "put" | "get"
 >;
 
+/** What a publication, or a look at one, is told whose request got no answer in time, `null` for any other request. */
+export function unansweredMessageStart(request: Request): Response | null {
+  if (request.method !== "PUT" && request.method !== "GET") return null;
+  try {
+    return matchMessageStartPublicationPath(new URL(request.url).pathname) === null ? null : undecidedPublication();
+  } catch {
+    return null;
+  }
+}
+
+function undecidedPublication(): Response {
+  return errorResponse(
+    503,
+    PublicApiErrorCode.StartUndecided,
+    "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can.",
+    { "retry-after": String(undecidedStartRetrySeconds) },
+  );
+}
+
 /** Global Fetch-compatible boundary for one immutable Message Start publication. */
 export class MessageStartPublicationHttpRoutes {
   readonly #publications: PublicationOperations;
@@ -139,14 +158,7 @@ export class MessageStartPublicationHttpRoutes {
     );
     if (error instanceof StartKeptBackError) return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
     // The engine told nothing of a start that may have been sent, as of a direct start.
-    if (error instanceof MessageStartPublicationDeliveryUnavailableError) {
-      return errorResponse(
-        503,
-        PublicApiErrorCode.StartUndecided,
-        "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can.",
-        { "retry-after": String(undecidedStartRetrySeconds) },
-      );
-    }
+    if (error instanceof MessageStartPublicationDeliveryUnavailableError) return undecidedPublication();
     return internalFailure(error);
   }
 

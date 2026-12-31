@@ -372,6 +372,10 @@ The Incidents page now names the steps whose service is called again and again [
 - In `GET /api/v1/incidents` a line of `untakenSteps` can have the new `reason` `unanswered`. A strict reader of the former three refuses the answer. The `since` of such a line is a time at which the step surely waited already, and it moves on while the service stays silent.
 - Replace all servers and recovery Workers together. A server of the version before cannot read what a new recovery Worker stored of such an instance, and its list tells the instance as one whose state cannot be read, until that server is replaced.
 
+### Starts without an answer in time
+
+`PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
+
 ## Tests
 
 The ordinary package loop is database-free:
