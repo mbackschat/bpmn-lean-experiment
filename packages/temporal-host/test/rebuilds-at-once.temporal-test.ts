@@ -12,7 +12,8 @@
  * - `places-new`, `places-beside`: which Runs a new Worker has under way at a time, by which kind of poll each came and how long it
  *   kept its place (`probe/watch.ts`): twelve cold Runs at once, and three beside sixty starts; with two places for good and with
  *   today's forty, which the watching supplier hands out itself.
- * - `cures`: one cold Run beside a state of four sizes, rebuilt with the bundle before the two cures, with the first and with both.
+ * - `cures`: one cold Run beside a state of four sizes, rebuilt with the bundle before the two cures, with the first, with both and
+ *   once more with the one before, so that a process which grows faster by itself is not taken for a cure.
  *
  * Every figure ends green, a Run that was not rebuilt in time included. Red is only a fault of the measurement. The Service Task
  * `Hold` keeps each Run from continuing as new, but none is longer than an ordinary one at its end. A Run is woken by a Signal
@@ -38,6 +39,7 @@ import { account, momentAt, placesOf, Watch } from "../probe/watch.ts";
 import type { JsonValue } from "../src/port.ts";
 import { instanceId } from "./fixtures/capacity-journey.ts";
 import { quiet, quietVariables, shortCommand, shortInstance, smallStepsBeside } from "./fixtures/rebuild-models.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const load = async <Module>(name: string): Promise<Module> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as Module;
 const { canonicalBytes, readPages } = await load<typeof import("../src/capacity.ts")>("capacity");
@@ -378,7 +380,7 @@ async function besides(variant: Variant, cold: readonly Chain[], program: JsonVa
 
 const bundleNames = ["before", "sorting left out", "both cures"] as const;
 
-/** One Run beside `groups` times `perGroup` open tasks, rebuilt once with each of the bundles that the job made. */
+/** One Run beside `groups` times `perGroup` open tasks, rebuilt with each of the bundles that the job made, last again with the first. */
 async function cured(groups: number, perGroup: number): Promise<void> {
   const folder = process.env["REBUILD_BUNDLES"] ?? assert.fail("REBUILD_BUNDLES names the folder of the bundles");
   const bundles = await Promise.all(["before", "a", "both"].map(async (name) => JSON.parse(await readFile(`${folder}/${name}.json`, "utf8")) as Bundle));
@@ -387,12 +389,14 @@ async function cured(groups: number, perGroup: number): Promise<void> {
   await begin("today", bundles[2]!);
   const [chain] = await filled(1, await smallStepsBeside(groups, perGroup), ordinaryEvents, 200_000);
   let first: unknown;
-  for (const [index, bundle] of bundles.entries()) {
+  // Told at the end, so that none of them costs a figure.
+  const wrong: string[] = [];
+  for (const index of [0, 1, 2, 0]) {
     await end();
     await sleep(leftAloneMs);
     const stand = await describe(chain!);
     await wake([chain!]);
-    await begin("today", bundle);
+    await begin("today", bundles[index]!);
     const from = Date.now();
     const [rebuilt] = await watched([chain!], [stand], from, Math.min(from + 90_000, from + lastWordMs - process.uptime() * 1_000));
     const failed = (await eventsAfter(chain!, stand.events)).filter((event) => (event as { workflowTaskFailedEventAttributes?: unknown }).workflowTaskFailedEventAttributes != null).length;
@@ -403,12 +407,14 @@ async function cured(groups: number, perGroup: number): Promise<void> {
     assert.equal(bytes, Buffer.byteLength(canonicalJson(state)));
     const answers = { state, view: await client.hostView(chain!.id), published: await handle(chain!).query(publicationQuery, 0, 100) };
     first ??= answers;
-    assert.deepEqual(answers, first, `the answers with "${bundleNames[index]!}"`);
-    assert.equal(failed, 0, `a Workflow Task failed with "${bundleNames[index]!}"`);
+    const difference = firstDisagreement(answers, first);
     say(`cures: ${String(groups * perGroup)} open tasks, state ${String(Math.round(bytes / KiB))} KiB, ${bundleNames[index]!}: ` +
       `Task ${rebuilt!.taskMs === null ? "NOT WITHIN 90 s" : `${inSeconds(rebuilt!.taskMs)} s`}, in the Workflow thread ${stretch === undefined ? "?" : inSeconds(stretch.threadMs)} s for ${String(stretch?.activations ?? 0)} activations; ` +
-      `same state, view and publications as before, ${String(bytes)} bytes with and without sorting; attempts ${String(rebuilt!.attempt)}`);
+      `${difference === null ? "same state, view and publications as before" : `NOT THE SAME ANSWERS: ${difference}`}, ${String(bytes)} bytes with and without sorting; attempts ${String(rebuilt!.attempt)}`);
+    if (difference !== null) wrong.push(`the answers with "${bundleNames[index]!}": ${difference}`);
+    if (failed > 0) wrong.push(`${String(failed)} Workflow Tasks failed with "${bundleNames[index]!}"`);
   }
+  assert.deepEqual(wrong, []);
 }
 
 const run = (name: string, work: () => Promise<void>): void => {

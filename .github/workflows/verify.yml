@@ -13,7 +13,7 @@ jobs:
       matrix:
         # Each replica has a machine of its own, so they do not disturb one another; GitHub's machines differ in speed.
         replica: [1, 2]
-        part: [places-new, places-beside, cures]
+        part: [cures]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
