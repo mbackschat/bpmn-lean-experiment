@@ -41,7 +41,7 @@ await untilReady("start", async () => await client.workflow.start("runProcess", 
     processInstanceId: "00000000-0000-8000-8000-000000000000", changeMark: 12,
   },
 }));
-await untilReady("the first row", async () => (await rows("SELECT 1 FROM executions_visibility"))[0]);
+await untilReady("the first row", async () => (await rows("SELECT 1 FROM executions_visibility WHERE workflow_id = $1", [named("template")]))[0]);
 
 // The statement can use only these. The other 50 belong to attributes that it does not name, and would fill the disk of the machine.
 const usable = ["default_idx", "by_execution_time", "by_workflow_id", "by_workflow_type", "by_status", "by_task_queue", "by_root_workflow_id", "by_temporal_namespace_division"];
@@ -49,7 +49,10 @@ const indexes = await rows("SELECT indexname, indexdef FROM pg_indexes WHERE tab
 const kept = closed === 0 ? indexes : indexes.filter(({ indexname }) => usable.includes(indexname));
 if (!usable.every((name) => indexes.some(({ indexname }) => indexname === name))) throw new Error(`an index is missing: ${indexes.map(({ indexname }) => indexname).join(",")}`);
 const columns = (await rows("SELECT column_name FROM information_schema.columns WHERE table_name = 'executions_visibility' AND is_generated = 'NEVER' ORDER BY ordinal_position")).map(({ column_name: name }) => name);
-await db.query(`CREATE TEMP TABLE template AS SELECT ${columns.join(", ")} FROM executions_visibility LIMIT 1`);
+await db.query(`CREATE TEMP TABLE template AS SELECT ${columns.join(", ")} FROM executions_visibility WHERE workflow_id = '${named("template")}'`);
+// The server's own Workflows stand in the same table, and the first row is one of them: 450,000 copies of it were filled in once (1 January 2027).
+const [chosen] = await rows("SELECT count(*)::int AS count, min(task_queue) AS queue, min(workflow_type_name) AS type FROM template");
+if (chosen.count !== 1 || chosen.queue !== "bpmn" || chosen.type !== "runProcess") throw new Error(`the template is not the product's: ${JSON.stringify(chosen)}`);
 for (const { indexname } of indexes) await db.query(`DROP INDEX ${indexname}`);
 const digest = (text) => `'bpmn-process-sha256:' || encode(sha256(convert_to(${text}, 'UTF8')), 'hex')`;
 async function fill(count, { id, status, start, close }) {
@@ -75,7 +78,7 @@ await db.query("CHECKPOINT");
 const [facts] = await rows(`SELECT pg_size_pretty(pg_table_size('executions_visibility')) AS rows, pg_size_pretty(pg_indexes_size('executions_visibility')) AS indexes, datcollate, datlocprovider, version() AS version
   FROM pg_database WHERE datname = current_database()`);
 tell(`filled in ${((performance.now() - filling) / 1_000).toFixed(0)} s with ${kept.length} of ${indexes.length} indexes: ${JSON.stringify(facts)}`);
-const running = new Set((await rows("SELECT workflow_id FROM executions_visibility WHERE status = 1")).map(({ workflow_id: id }) => id));
+const running = new Set((await rows("SELECT workflow_id FROM executions_visibility WHERE status = 1 AND workflow_id LIKE 'bpmn-process-sha256:%'")).map(({ workflow_id: id }) => id));
 
 const asked = `TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus = "Running"`;
 async function page(query, pageSize, nextPageToken = null) {
@@ -170,6 +173,10 @@ async function planOf(what, run) {
 }
 
 await untilReady("the list", async () => (await page(asked, 1)).ids.length === 1 ? true : undefined);
+// What the server itself counts must be what was filled in, or the times below are those of an almost empty list.
+const counted = Number((await connection.workflowService.countWorkflowExecutions({ namespace: "default", query: asked })).count);
+tell(`the server counts ${counted}, filled in and the template: ${open + 1}, running in the table: ${running.size}`);
+if (counted !== open + 1 || running.size !== open + 1) throw new Error("THE FILL IS WRONG, nothing was measured");
 await byRanges(1_024, 1_000, 1);
 await byRanges(1_024, 1_000, 1);
 await byRanges(1_024, 1_000, 4);
