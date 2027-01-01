@@ -9,8 +9,8 @@
  * whose program digest its memo's intent carries.
  *
  * A Schedule whose action ran reports the firing's verdict: the instance it started under the kernel-derived identity,
- * or the kernel's refusal (a redeploy supersedes the deployment, `timer-start-superseded`; another firing consumed the
- * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
+ * or, where no instance of the occurrence is found, the kernel's refusal (a redeploy supersedes the deployment,
+ * `timer-start-superseded`; another firing consumed the occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
  * `firing`. An occurrence has one firing, whichever of its Schedules Temporal let begin it, so one that names none is told
  * by that firing as well (`occurrenceOutcome`).
  */
@@ -148,7 +148,7 @@ export async function recoverBpmnDefinitionSchedule(
 /**
  * Creates a missing Schedule only while its deployment can be read and this one serves what the registered program needs.
  * An existing one is read whatever became of either, and never created again: one gone by the time it is read was deleted
- * on purpose, and is reported missing (`temporalScheduleMissing`) unless the instance it started is found.
+ * on purpose, and is reported missing (`temporalScheduleMissing`) unless the occurrence's firing or its instance tells more.
  */
 async function createServed(host: EngineHost, schedule: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
   if (await host.schedules.describe(schedule.expected.scheduleId) === null) {
@@ -349,7 +349,7 @@ async function create(host: EngineHost, prepared: PreparedSchedule, paused: bool
 
 async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult> {
   const stored = await host.schedules.describe(prepared.expected.scheduleId);
-  if (stored === null) return await startedInstance(host, prepared, paused) ?? scheduleMissing();
+  if (stored === null) return await occurrenceOutcome(host, prepared, paused) ?? scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
     case SchedulePhase.Foreign:
@@ -385,9 +385,9 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
       // Paused across its instant, the action was never missed: the Schedule was stopped before it could fire.
       return paused ? { status: EngineDefinitionScheduleStatus.Pending, paused } : await missed(host, prepared, paused);
     case SchedulePhase.Unwitnessed:
-      return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
-        "The Schedule was created after Temporal may have forgotten an earlier one of its identifier, and no instance of the " +
-        "occurrence is retained, so nothing tells whether it fired.");
+      return await occurrenceOutcome(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
+        "The Schedule was created after Temporal may have forgotten an earlier one of its identifier, and neither an answer " +
+        "of the occurrence's firing nor an instance of it is retained, so nothing tells whether it fired.");
     case SchedulePhase.Started: {
       const outcome = await host.schedules.firing(assessment.workflowId);
       if (outcome === null) {
@@ -399,7 +399,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
         case "failed":
           return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringFailed, outcome.evidence);
         case "answered":
-          return fired(host.population.population, outcome.answer, paused);
+          return await answered(host, prepared, paused, outcome.answer);
       }
     }
   }
@@ -420,7 +420,7 @@ async function occurrenceOutcome(host: EngineHost, prepared: PreparedSchedule, p
     case "running":
       return { status: EngineDefinitionScheduleStatus.Firing, paused };
     case "answered": {
-      const told = fired(host.population.population, outcome.answer, paused);
+      const told = await answered(host, prepared, paused, outcome.answer);
       if (told.status !== EngineDefinitionScheduleStatus.IntegrityFailure) return told;
       break;
     }
@@ -429,6 +429,16 @@ async function occurrenceOutcome(host: EngineHost, prepared: PreparedSchedule, p
       break;
   }
   return await startedInstance(host, prepared, paused);
+}
+
+/**
+ * The firing's verdict, where the occurrence's instance comes before a refusal: a refusal speaks of one command and stands for
+ * good, and another command can have begun the instance, as an active timer's does after `timer-not-due` (`commandOf` in
+ * `packages/temporal-host/src/timer-driver.ts`).
+ */
+async function answered(host: EngineHost, prepared: PreparedSchedule, paused: boolean, answer: CommandAnswer): Promise<EngineDefinitionScheduleResult> {
+  const told = fired(host.population.population, answer, paused);
+  return told.status === EngineDefinitionScheduleStatus.Refused ? await startedInstance(host, prepared, paused) ?? told : told;
 }
 
 /**

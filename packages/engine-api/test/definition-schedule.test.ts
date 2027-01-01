@@ -361,6 +361,76 @@ for (const actionsMissed of [0, 1]) {
   });
 }
 
+/** A Schedule past its date whose action nothing took up. */
+const unspent = (host: TestHost, created: Parameters<typeof pendingSchedule>[0]) => ({ ...pendingSchedule(created, host.taskQueue), nextActionEpochMs: [] });
+
+/** What the second Schedule of a date can be read as, other than one whose own firing answers, each with the operation that reads it. */
+const twinReadings = {
+  "took its action up and recorded nothing": async ({ second }) => await inspectBpmnDefinitionSchedule(second),
+  "missed it": async ({ host, second }) => {
+    const { stored } = host.schedules;
+    host.schedules.stored = (created) => created.scheduleId !== second.scheduleId ? stored(created) : { ...unspent(host, created), actionsMissed: 1 };
+    return await inspectBpmnDefinitionSchedule(second);
+  },
+  "is gone": async ({ host, second }) => {
+    await host.schedules.delete(second.scheduleId);
+    return await inspectBpmnDefinitionSchedule(second);
+  },
+  "was made anew more than seven days after it": async ({ clock, host, second }) => {
+    clock.now = due + 8 * 24 * 3_600_000;
+    await host.schedules.delete(second.scheduleId);
+    host.schedules.stored = (created) => unspent(host, created);
+    return await recoverBpmnDefinitionSchedule(second);
+  },
+} satisfies Record<string, (date: Awaited<ReturnType<typeof twins>>) => Promise<EngineDefinitionScheduleResult>>;
+
+for (const [what, read] of [["fired itself", async ({ first }) => await inspectBpmnDefinitionSchedule(first)], ...Object.entries(twinReadings)] as ReadonlyArray<
+  readonly [string, (date: Awaited<ReturnType<typeof twins>>) => Promise<EngineDefinitionScheduleResult>]>) {
+  for (const began of [true, false]) {
+    test(`a date refused as too early is ${began ? "started with the instance that the active timer's next command began" : "refused without an instance"}, where its Schedule ${what}`, async () => {
+      const date = await twins();
+      const { clock, host, first } = date;
+      const [created] = host.schedules.created;
+      assert.ok(created !== undefined);
+      const { deploymentId, startEvent: started, dueMs } = created.firing;
+      const ask = async (commandId: string) => await host.population.command("timerStart", { commandId, deploymentId, startEvent: started, dueMs });
+      clock.now = due - 1;
+      await ask(firingWorkflowId(created));
+      clock.now = due;
+      if (began) await ask(`${firingWorkflowId(created)}-2`);
+      const firing = await host.schedules.fire(first.scheduleId);
+      assert.deepEqual(firing.resolution, { kind: "rejected", code: "timer-not-due" }, "the refusal of a command stands for good");
+      clock.now = late;
+      const told = await read(date);
+      if (began) assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, first.processInstanceId);
+      else assert.equal(told.status === EngineDefinitionScheduleStatus.Refused && told.failure.code, "timer-not-due");
+    });
+  }
+}
+
+for (const [what, read] of Object.entries(twinReadings)) {
+  test(`a date whose firing runs is firing, where its Schedule ${what}`, async () => {
+    const date = await twins();
+    date.clock.now = late;
+    date.host.schedules.firing = async () => ({ kind: "running" });
+    assert.deepEqual(await read(date), { status: EngineDefinitionScheduleStatus.Firing, paused: false });
+  });
+}
+
+for (const began of [true, false]) {
+  test(`a missed date whose other firing failed is ${began ? "started with its instance" : "missed without one"}`, async () => {
+    const date = await twins();
+    const { clock, host, first } = date;
+    clock.now = due;
+    if (began) await host.schedules.fire(first.scheduleId);
+    clock.now = late;
+    host.schedules.firing = async () => ({ kind: "failed", evidence: "The firing Workflow closed as FAILED." });
+    const told = await twinReadings["missed it"](date);
+    if (began) assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, first.processInstanceId);
+    else assert.deepEqual(told, { status: EngineDefinitionScheduleStatus.Missed, paused: false });
+  });
+}
+
 test("a stored Schedule whose action no longer matches the definition is drift; an absent one is missing", async () => {
   const host = testHost();
   host.schedules.stored = (created) => ({ ...pendingSchedule(created, host.taskQueue), memo: { intent: "other" } });
@@ -547,7 +617,7 @@ test("a firing under way is firing, whether Temporal paused its Schedule or nobo
 });
 
 for (const retained of [true, false]) {
-  test(`a firing whose Schedule Temporal forgot is ${retained ? "found by the instance it started" : "uncertain once its instance is forgotten too"}`, async () => {
+  test(`a firing whose Schedule Temporal forgot is ${retained ? "found by the instance it started" : "uncertain once its Workflow and its instance are forgotten too"}`, async () => {
     let now = 1_000;
     const host = testHost(undefined, () => now);
     const selected = await request(host);
@@ -557,7 +627,8 @@ for (const retained of [true, false]) {
     now += 8 * 24 * 3_600_000;
     await host.schedules.delete(selected.scheduleId);
     const asked = retained ? selected
-      : { ...selected, host: { ...host, processes: { ...host.processes, describe: async () => null } } };
+      : { ...selected, host: withoutInstances(host) };
+    host.schedules.firing = async () => null;
     const expect = async (answer: Promise<EngineDefinitionScheduleResult>, code: EngineDefinitionScheduleIntegrityCode) => {
       const result = await answer;
       if (retained) assert.equal(result.status === EngineDefinitionScheduleStatus.Started && result.processInstanceId, selected.processInstanceId);

@@ -375,11 +375,11 @@ export function registerScheduleCancellationContract(
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
   });
 
-  for (const [who, commandOf, outcome] of [
-    ["the process's own timer, which sends the command of the planned start's own firing", firingWorkflowId, DefinitionScheduleState.Started],
-    ["a firing under another name", () => "another firing", DefinitionScheduleState.Refused],
+  for (const [who, commandOf] of [
+    ["the process's own timer, which sends the command of the planned start's own firing", firingWorkflowId],
+    ["a firing under another name", () => "another firing"],
   ] as const) {
-    scenario(`a date planned again that was started already by ${who} starts no second instance and ends as ${outcome}`, async (fixture) => {
+    scenario(`a date planned again that was started already by ${who} starts no second instance and ends as started with that one`, async (fixture) => {
       await fixture.service().put({ ...fixture.reference, dueAt });
       await fixture.service().delete(fixture.reference);
       const again = { ...fixture.reference, scheduleId: "again" };
@@ -390,8 +390,7 @@ export function registerScheduleCancellationContract(
       await fixture.host.population.command("timerStart", { commandId: commandOf(request), deploymentId, startEvent, dueMs });
       assert.deepEqual(await instancesOf(fixture, "host-again"), ["fired"]);
       const told = await fixture.service().get(again);
-      assert.deepEqual([told?.status, told?.instance?.processInstanceId, told !== null && "refusal" in told ? told.refusal : undefined],
-        outcome === DefinitionScheduleState.Started ? [outcome, await fixture.instanceId(), undefined] : [outcome, undefined, "timer-start-occurrence-consumed"]);
+      assert.deepEqual([told?.status, told?.instance?.processInstanceId], [DefinitionScheduleState.Started, await fixture.instanceId()]);
       assert.equal((await fixture.host.processes.instancesSince(fixture.host.taskQueue, null, null)).chains.length, 1);
     });
   }
