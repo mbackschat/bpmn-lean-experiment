@@ -460,8 +460,9 @@ export interface PopulationPort<P, S, M> {
   readonly currentOf: (registry: Wire, key: string) => number | null;
   /**
    * A publication's refusal when `publicationFormRefusal` refuses its form, or else `publicationCriteriaRefusal` its
-   * criteria under the readings of the registered deployments, decided once for the command before any receiver or start is sought
-   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
+   * criteria under the readings of the registered deployments, decided for the command before any receiver or start is sought
+   * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match. The driver
+   * asks again once a look-up found a receiver, since deployments register while a command is in flight.
    */
   readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
   /**
