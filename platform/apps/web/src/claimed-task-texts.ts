@@ -37,7 +37,7 @@ export const freedText = (task: ClaimedTask): string =>
 export function notFreedText(task: ClaimedTask, cause: unknown): string {
   const [name, holder] = [taskNameOf(task), task.claim.actorId];
   if (cause instanceof WorkApiError && (cause.code === "conflict" || cause.code === "notFound")) {
-    return `Nothing was changed: ${holder} no longer holds ${name} as this page showed it. The task may be done, given back or claimed again.`;
+    return `This try changed nothing, as ${holder} no longer holds ${name} as this page showed it. You may have freed it already, or the task was done, given back or claimed again.`;
   }
   if (cause instanceof NotAdmittedError || (cause instanceof WorkApiError && cause.status < 500)) return cause.message;
   const message = cause instanceof Error ? cause.message : "Unknown platform failure";
