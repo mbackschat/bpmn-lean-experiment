@@ -23,9 +23,10 @@ type ActionRow = Readonly<{
 type HistoryPage = Readonly<{
   events: readonly ActionRow[]; marks: readonly HistoryMark<ActionRow>[]; completeness: HistoryCompleteness; nextCursor: string | null;
 }>;
-type Props = Readonly<{ kind: "task" | "incident"; read: (cursor?: string) => Promise<HistoryPage> }>;
+/** `isFiltered` says that `read` gives a selection other than an instance. */
+type Props = Readonly<{ kind: "task" | "incident"; isFiltered: boolean; read: (cursor?: string) => Promise<HistoryPage> }>;
 
-export function ActionHistoryStream({ kind, read }: Props) {
+export function ActionHistoryStream({ kind, isFiltered, read }: Props) {
   const [history, setHistory] = useState<Pick<HistoryPage, "events" | "marks">>({ events: [], marks: [] });
   const [completeness, setCompleteness] = useState<HistoryCompleteness | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -83,7 +84,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
     <p>{kind === "task" ? "Only your task actions are shown here. Open a process to inspect its full action history."
       : "Recorded operator actions do not indicate whether an incident is still current."}</p>
     <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(history.events.length)}</p>
-    {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} />}
+    {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} isFiltered={isFiltered} />}
     {error === null ? null : <div className={styles.error}>
       <p role="alert">{kind === "task" ? "Task" : "Operator"} actions unavailable. {error}</p>
       <Button everyPress onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Load {family} actions again</Button>

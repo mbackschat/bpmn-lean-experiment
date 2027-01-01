@@ -83,7 +83,7 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
         id="work-actions-heading"
         label="Work actions"
       />
-      <HistoryCompletenessLine completeness={value.work.completeness} />
+      <HistoryCompletenessLine completeness={value.work.completeness} isFiltered={false} />
       {work.length === 0 ? (
         <p className={styles.empty}>No Work actions were captured through this empty head.</p>
       ) : (
@@ -95,7 +95,7 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
         id="incident-actions-heading"
         label="Operator actions"
       />
-      <HistoryCompletenessLine completeness={value.incidentActions.completeness} />
+      <HistoryCompletenessLine completeness={value.incidentActions.completeness} isFiltered={false} />
       {incidentActions.length === 0 ? (
         <p className={styles.empty}>No operator actions were captured through this empty head.</p>
       ) : (

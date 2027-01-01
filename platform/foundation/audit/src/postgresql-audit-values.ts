@@ -44,6 +44,16 @@ export function requireAuditOrdinal(value: unknown, label: string): number {
   return decodeAuditInteger(value, label, 1);
 }
 
+/** `rows` by their `ordinal`, null for one that stands there twice: the key forbids that, so the table or its index is damaged, and nobody can say which row was stored. */
+export function rowsByOrdinal<Row extends Readonly<{ ordinal?: unknown }>>(rows: readonly Row[], label: string): ReadonlyMap<number, Row | null> {
+  const found = new Map<number, Row | null>();
+  for (const row of rows) {
+    const ordinal = requireAuditOrdinal(row.ordinal, label);
+    found.set(ordinal, found.has(ordinal) ? null : row);
+  }
+  return found;
+}
+
 export function requireAuditLimits(limits: Readonly<{
   maxEvents: number;
   maxStoredBytes: number;

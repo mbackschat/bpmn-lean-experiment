@@ -27,6 +27,7 @@ import type {
 } from "./incident-audit-contracts.js";
 import { hostingProcessInstanceFilter, incidentAuditFilters } from "./audit-filter.js";
 import { defaultAuditDeliveryWait, PostgresqlHistoryReader } from "./postgresql-audit-stream.js";
+import { HistoryName } from "./postgresql-history-damage.js";
 import type { HistoryDamageReport, HistoryReading } from "./history-entry.js";
 import type { AuditDeliveryWait, PostgresqlAuditStream } from "./postgresql-audit-stream.js";
 import {
@@ -193,6 +194,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
 
 export const incidentStream: PostgresqlAuditStream<IncidentAuditEvent, IncidentRow> = {
   name: "incident audit",
+  history: HistoryName.Incident,
   source: "bpmn_platform.operate_incident_action_audit_outbox",
   sourceHead: "bpmn_platform.operate_incident_action_audit_source_head",
   sink: "bpmn_platform.audit_incident_events",

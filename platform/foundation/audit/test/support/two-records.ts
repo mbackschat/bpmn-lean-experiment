@@ -1,6 +1,4 @@
 /** The statements of the shared mode's history answered from two lists, for tests without a database. */
-import { createHash } from "node:crypto";
-
 import { ActionHistoryCheck, AuditSearchService, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryCompleteness, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -20,17 +18,35 @@ export function history(head: number) {
   const heads = { first: head, second: head };
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
-  /** The one entry of a record that it cannot read. It refuses each statement that reads this entry, and counts the entries without it, in the index. */
-  const unreadableEntries = new Map<Stored, number>();
+  /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
+  const unreadableEntries = new Map<Stored, readonly number[]>();
+  /** Whether a page reads the entries that it selects, as where not everybody sees a part of the table yet, and not their index alone. */
+  const pages = { readEntries: false };
+  /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
+  const twice = new Map<Stored, readonly number[]>();
+  /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it. */
+  const lacking = new Map<Stored, Readonly<Record<string, number | null>>>();
+  /** The indexes that the database has not, or does not use. */
+  const unusable = new Set<string>();
+  /** How many entries one statement can count before the database ends it. */
+  const counts = { atMost: Number.POSITIVE_INFINITY };
+  /** How many entries each statement that counts through an index asked for. */
+  let parts: number[] = [];
   /** The kinds of statement that take too long. */
   const late = new Set<string>();
   /** What happens once, right behind the first answer to a statement of this kind. */
   const following = new Map<string, () => void>();
-  /** What a look waits for before its first statement is answered. */
-  const held: Promise<unknown>[] = [];
   let statements: string[] = [];
+  let refusals = 0;
+  /** What the database says of the age of the last check. */
+  let isLate = false;
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
+  /** The numbers that it stored, and what it found of each. */
+  let known: readonly (readonly [ordinal: number, kind: string])[] = [];
+  const named = (...kinds: readonly string[]) => known.filter(([, kind]) => kinds.includes(kind)).map(([ordinal]) => ordinal);
+  /** The entries whose texts the last look read by their number. */
+  let asked: readonly number[] = [];
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
     if (late.has(kind)) throw new Error("Query read timeout");
@@ -41,37 +57,73 @@ export function history(head: number) {
   };
   const textOf = (record: Stored, ordinal: number) => record.get(ordinal)?.event_json as string | undefined;
   const sorted = (ordinals: Iterable<number>) => [...ordinals].toSorted((one, other) => one - other);
+  const timesIn = (record: Stored, ordinal: number) => record.has(ordinal) ? twice.get(record)?.includes(ordinal) === true ? 2 : 1 : 0;
+  const rowsOf = (record: Stored, ordinals: readonly number[]) => ordinals.flatMap((ordinal) => Array.from({ length: timesIn(record, ordinal) }, () => record.get(ordinal)!));
   const totalsOf = (record: Stored, but: readonly number[] = []) => {
     const left = sorted(record.keys()).filter((ordinal) => !but.includes(ordinal));
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
-    await held.shift();
-    if (text.includes("bpmn_platform.action_history_checks")) {
-      if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
-      return answers("check", [{ ...check, now_epoch_ms: "1" }]);
+    if (text.includes("AS known")) {
+      const through = values[1] as number;
+      const upTo = (kind: string) => named(kind).filter((ordinal) => ordinal <= through).map(String);
+      return answers("known", [{
+        entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
+        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000)),
+        known_damaged: upTo("damaged"), known_missing: upTo("missing"), index_losses: JSON.parse(String(check?.result_index_losses ?? "null")),
+      }]);
     }
+    if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
+      const [, after, through] = values as readonly [string, number, number | null];
+      known = known.filter(([ordinal]) => ordinal <= after || (through !== null && ordinal > through));
+      return answers("forget", []);
+    }
+    if (text.includes("INSERT INTO bpmn_platform.action_history_damage")) {
+      known = [...known, ...(values[1] as readonly number[]).map((ordinal, index) => [ordinal, (values[2] as readonly string[])[index]!] as const)].toSorted(([one], [other]) => one - other);
+      return answers("remember", []);
+    }
+    if (text.includes("bpmn_platform.action_history_checks")) {
+      if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
+      return answers("check", [{ ...check, counting: check?.counting == null ? null : JSON.parse(String(check.counting)), now_epoch_ms: "1" }]);
+    }
+    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string) }]);
     if (text.includes("AS exceeds")) {
       const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
     }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
     const record = ofFirst ? first : second;
-    const refuse = () => { throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
-    // A statement about one record alone names the rows that it reads, and any other reads every row.
+    const counted = text.includes("AS counted") ? /ORDER BY ([^)]+) LIMIT (\d+)/u.exec(text) : null;
+    if (counted !== null) {
+      const [columns, length] = [counted[1]!, Number(counted[2])];
+      parts.push(length);
+      if (length > counts.atMost) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+      const lacks = lacking.get(record)?.[columns];
+      if (lacks === null) throw Object.assign(new Error("invalid page in block 1"), { code: "XX002" });
+      const places = placesOf(record, columns.split(", ")).slice(0, -(lacks ?? 0) || undefined);
+      const isAmongEmpty = text.includes("IS NULL");
+      const after = [...isAmongEmpty ? [null] : [], ...values.slice(1)] as Place;
+      const part = places.filter((place) => (place[0] === null) === isAmongEmpty && (after.at(-1) == null || isBehind(place, after))).slice(0, length);
+      return answers("count", [{ counted: String(part.filter((place) => Number(place.at(-1)) <= (values[0] as number)).length), last: part.length === length ? part.at(-1)! : null }]);
+    }
+    const refuse = () => { refusals += 1; throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
+    // A statement about one record alone names the rows that it reads, and a page is read from an index. Any other names a range or its entries.
     const readsRows = /AS stored\b/u.test(text);
-    const readsIndex = /AS (?:own_head|own_count|goes_on)\b/u.test(text);
+    const readsIndex = /AS (?:own_head|own_count)\b/u.test(text);
+    const reaches = (ordinal: number) => {
+      if (readsRows || readsIndex || text.includes("AS page")) return false;
+      if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) return (values[0] as readonly number[]).includes(ordinal);
+      const [from, to] = (/AS found\b/u.test(text) && text.includes("WITH places") ? values.slice(1) : values) as readonly [number, number];
+      return ordinal >= from && ordinal <= to;
+    };
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
-      if (unreadable.has(asked) || (unreadableEntries.has(asked) && !readsRows && !readsIndex)) refuse();
+      if (unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
-      rows.some(({ ordinal }) => Number(ordinal) === unreadableEntries.get(record)) ? refuse() : answers(kind, rows);
+      rows.some(({ ordinal }) => unreadableEntries.get(record)?.includes(Number(ordinal)) === true) ? refuse() : answers(kind, rows);
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
-      return stored("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
-    }
-    if (text.includes("AS goes_on")) {
-      return answers("end", [{ goes_on: [...record.keys()].some((ordinal) => ordinal > (record === first ? heads.first : heads.second)) }]);
+      return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }
     if (readsIndex) {
       const { count, ...totals } = totalsOf(record);
@@ -88,54 +140,59 @@ export function history(head: number) {
       return answers("unjudged", Array.from({ length: to - from + 1 }, (_, index) => from + index).filter(isUnjudged).map((ordinal) => ({ found: String(ordinal) })));
     }
     if (/AS found\b/u.test(text)) {
-      const last = Math.min(heads.first, values[1] as number);
-      const differing = Array.from({ length: text.includes("LIMIT") ? values[2] as number : last }, (_, index) => index + 1)
-        .filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
-      return answers("search", text.includes("LIMIT") ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 || heads.second > heads.first ? [{ found: "1" }] : []);
+      const isOfEntries = text.includes("LIMIT");
+      const [from, last] = (isOfEntries ? values.slice(1) : values) as readonly [number, number];
+      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal) || timesIn(first, ordinal) + timesIn(second, ordinal) > 2);
+      const blockOf = (ordinal: number) => Math.floor(ordinal / 1_024) + 1;
+      const found = isOfEntries ? differing.filter((ordinal) => (values[0] as readonly number[]).includes(blockOf(ordinal))) : [...new Set(differing.map(blockOf))];
+      return answers("search", found.map((place) => ({ found: String(place) })));
+    }
+    /** Whether a row has the values that the statement compares two of its columns with. */
+    const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
+      .every(([, column, place]) => Buffer.from(values[Number(place) - 1] as string | Uint8Array).equals(row[column!] as Uint8Array));
+    if (text.includes("AS page")) {
+      const [from, to] = values as readonly [number, number];
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && isSelected(record.get(ordinal)!))
+        .flatMap((ordinal) => Array.from({ length: text.includes("GROUP BY") ? 1 : timesIn(record, ordinal) }, () => ordinal));
+      const page = (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) }));
+      return pages.readEntries ? stored("shown", page) : answers("shown", page);
     }
     const direction = text.includes("DESC") ? -1 : 1;
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])") && /AS stored\b/u.test(text)) {
-      return stored("suspects", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [record.get(ordinal)!] : []));
+      return stored("suspects", rowsOf(record, values[0] as readonly number[]));
     }
     if (/AS stored\b/u.test(text)) {
       const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
-    if (!text.includes("WITH heads")) {
-      return answers("entries", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [{ ...record.get(ordinal)!, selected: true }] : []));
-    }
-    const through = values[0] as number | null ?? heads.first;
-    const isBounded = text.includes("OR ordinal > (SELECT greatest(source_head, sink_head)");
-    const but = text.includes("<> ALL ($2") ? (values[1] as readonly number[]).filter((ordinal) => !isBounded || ordinal <= Math.max(heads.first, heads.second)) : [];
-    const isCovered = heads.second >= through;
-    const side = (name: string, { count, first: from, last, sum }: ReturnType<typeof totalsOf>) =>
-      ({ [`${name}_count`]: count, [`${name}_first`]: from, [`${name}_last`]: last, [`${name}_sum`]: sum });
-    const asked = isCovered ? sorted(second.keys()).filter((ordinal) => !but.includes(ordinal) && ordinal <= through) : [];
-    if (direction === -1) asked.reverse();
-    asked.splice(values.at(-1) as number);
-    const compared = sorted(new Set([...first.keys(), ...second.keys()])).filter((ordinal) => ordinal <= heads.second && !but.includes(ordinal));
-    const status = {
-      source_head: String(heads.first), sink_head: String(heads.second), filter_contradicted: false,
-      ...side("source", totalsOf(isCovered ? first : new Map(), but)), ...side("sink", totalsOf(isCovered ? second : new Map(), but)),
-      exact_coverage: !isCovered || compared.every((ordinal) => textOf(first, ordinal) === textOf(second, ordinal)),
-      page_ordinals: createHash("sha256").update(JSON.stringify(asked)).digest("hex"),
-    };
-    return answers("page", asked.length === 0 ? [{ ...status, ordinal: null }] : asked.map((ordinal) => ({ ...status, ...second.get(ordinal)! })));
+    asked = values[0] as readonly number[];
+    return answers("entries", rowsOf(record, values[0] as readonly number[]).map((row) => ({ ...row, selected: isSelected(row) })));
   };
   const told: HistoryCompleteness[] = [];
   const repository = new PostgresqlAuditRepository(
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, late, following, held, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, following, told,
+    unusable, counts,
+    /** The lengths of the parts since this was asked last. */
+    parts: () => {
+      const asked = parts;
+      parts = [];
+      return asked;
+    },
     sent: () => statements,
+    refusals: () => refusals,
+    passDays: () => { isLate = true; },
+    asked: () => asked,
+    known: () => named("damaged", "missing"),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
-      const session = { query } as unknown as PostgresqlRuntime;
+      const session = { query, transaction: async <Result>(run: (own: Readonly<{ query: typeof query }>) => Promise<Result>) => await run({ query }) } as unknown as PostgresqlRuntime;
       const { apply, damage } = await new ActionHistoryCheck(session).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
       await apply(session);
-      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, isTold: damage !== null };
+      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
     look: async (query: Readonly<{ order?: "newestFirst" }> = {}, signal?: AbortSignal) => {
       statements = [];
@@ -143,6 +200,30 @@ export function history(head: number) {
     },
     lookAtInstance: async (id: string) => await repository.snapshotHostingProcessInstance(id, { maxEvents: 50, maxStoredBytes: 100_000 }),
   };
+}
+
+type Place = readonly (string | null)[];
+
+const hexOf = new WeakMap<Uint8Array, string>();
+
+/** The entries of an index on `columns` in its order, each with the values that it holds there: the empty ones are its last. */
+function placesOf(record: Stored, columns: readonly string[]): readonly Place[] {
+  return [...record.values()].map((row) => columns.map((column) => {
+    const value = row[column] ?? null;
+    if (!(value instanceof Uint8Array)) return value === null ? null : String(value);
+    const hex = hexOf.get(value) ?? Buffer.from(value).toString("hex");
+    hexOf.set(value, hex);
+    return hex;
+  })).toSorted((one, other) => isBehind(one, other) ? 1 : -1);
+}
+
+/** Whether `place` stands behind `other` in an index that ends with the number of the entry. */
+function isBehind(place: Place, other: Place): boolean {
+  const differs = place.findIndex((value, index) => value !== other[index]);
+  if (differs === -1) return false;
+  const [value, against] = [place[differs]!, other[differs]!];
+  if (value === null || against === null) return value === null;
+  return differs === place.length - 1 ? Number(value) > Number(against) : value > against;
 }
 
 /** Gives the entry another text, or takes it away. */

@@ -1,7 +1,9 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** Why a place of the action history is marked. The platform stores each entry in two records. */
 export const HistoryMarkKind = {
@@ -47,30 +49,106 @@ export const HistoryComparison = {
 } as const;
 export type HistoryComparison = typeof HistoryComparison[keyof typeof HistoryComparison];
 
+/** What came of the last daily check. */
+export const HistoryCheckState = {
+  /** None has ended yet. */
+  None: "none",
+  /** It could not compare the two records, since how far one of them goes is lost or cannot be read. */
+  NotComparable: "notComparable",
+  /** It compared every entry up to a number. */
+  Compared: "compared",
+} as const;
+export type HistoryCheckState = typeof HistoryCheckState[keyof typeof HistoryCheckState];
+
+/** `beganAt` is when it began, since what was damaged after that need not be known, and `isLate` whether a day went by in which none ended. */
+export type LastHistoryCheck = Readonly<
+  | { state: typeof HistoryCheckState.None; isLate: boolean }
+  | { state: typeof HistoryCheckState.NotComparable; beganAt: string; isLate: boolean }
+  | {
+    state: typeof HistoryCheckState.Compared;
+    /** The number of the last entry that it compared. */
+    through: number;
+    beganAt: string;
+    isLate: boolean;
+    /** How many entries it found damaged or missing that are neither marked nor counted in the answer, because it names only the first 1,000. */
+    unmarked: number;
+  }
+>;
+
 /** How whole a history is. Every answer carries it, because that a history opens says nothing about it. */
 export type HistoryCompleteness = DeepReadonly<{
   comparison: HistoryComparison;
-  /** Entries of which at least one record is damaged or differs, those whose place no record can read included. */
+  /** Entries known to be damaged: at least one record of each is, or differs, those whose place no record can read included. */
   damaged: number;
   missing: number;
   /** Entries that the second record does not hold yet. They are marked and shown, but with `oneRecordUsable` they are only counted. */
   notCopied: number;
+  /** How many of the indexes by which the answer can have found its entries lacked some at the last daily check, so that entries can be missing here without a mark; absent without any. */
+  incompleteIndexes?: number;
+  /** Absent where the look compared every entry. */
+  older?: {
+    /** How many of the newest entries it compared, whomever they concern. Of the others it read those that it shows and those known to be damaged. */
+    newestCompared: number;
+    /** The number of the last entry that is not among the newest. Only the daily check compares those up to it. */
+    upTo: number;
+    lastCheck: LastHistoryCheck;
+  };
 }>;
 
+/** How many damaged or missing entries the last check counted that the answer itself does not. */
+export function unmarkedEntries({ older }: HistoryCompleteness): number {
+  return older?.lastCheck.state === HistoryCheckState.Compared ? older.lastCheck.unmarked : 0;
+}
+
 /** An entry that is not copied yet is no damage. */
-export function isHistoryWhole({ comparison, damaged, missing }: HistoryCompleteness): boolean {
-  return damaged === 0 && missing === 0 && comparison !== HistoryComparison.OneRecordUsable;
+export function isHistoryWhole(completeness: HistoryCompleteness): boolean {
+  const { comparison, damaged, missing, incompleteIndexes } = completeness;
+  return damaged + missing + unmarkedEntries(completeness) === 0 && incompleteIndexes === undefined && comparison !== HistoryComparison.OneRecordUsable;
 }
 
 function decodeHistoryCompleteness(value: unknown, label: string): HistoryCompleteness {
   requireObject(value, label);
-  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied"]);
+  const [hasOlder, hasIncompleteIndexes] = [Object.hasOwn(value, "older"), Object.hasOwn(value, "incompleteIndexes")];
+  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied", ...(hasOlder ? ["older"] : []), ...(hasIncompleteIndexes ? ["incompleteIndexes"] : [])]);
   return {
     comparison: memberOf(HistoryComparison, readOwn(value, "comparison"), `${label}.comparison`),
     damaged: requireNonnegativeSafeInteger(readOwn(value, "damaged"), `${label}.damaged`),
     missing: requireNonnegativeSafeInteger(readOwn(value, "missing"), `${label}.missing`),
     notCopied: requireNonnegativeSafeInteger(readOwn(value, "notCopied"), `${label}.notCopied`),
+    ...(hasIncompleteIndexes ? { incompleteIndexes: requirePositiveSafeInteger(readOwn(value, "incompleteIndexes"), `${label}.incompleteIndexes`) } : {}),
+    ...(hasOlder ? { older: decodeOlderEntries(readOwn(value, "older"), `${label}.older`) } : {}),
   };
+}
+
+function decodeOlderEntries(value: unknown, label: string): NonNullable<HistoryCompleteness["older"]> {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["lastCheck", "newestCompared", "upTo"]);
+  return {
+    newestCompared: requirePositiveSafeInteger(readOwn(value, "newestCompared"), `${label}.newestCompared`),
+    upTo: requirePositiveSafeInteger(readOwn(value, "upTo"), `${label}.upTo`),
+    lastCheck: decodeLastCheck(readOwn(value, "lastCheck"), `${label}.lastCheck`),
+  };
+}
+
+function decodeLastCheck(value: unknown, label: string): LastHistoryCheck {
+  requireObject(value, label);
+  const state = memberOf(HistoryCheckState, readOwn(value, "state"), `${label}.state`);
+  const isLate = () => requireBoolean(readOwn(value, "isLate"), `${label}.isLate`);
+  const beganAt = () => decodeCanonicalUtcInstant(readOwn(value, "beganAt"), `${label}.beganAt`);
+  switch (state) {
+    case HistoryCheckState.None:
+      requireExactKeys(value, label, ["isLate", "state"]);
+      return { state, isLate: isLate() };
+    case HistoryCheckState.NotComparable:
+      requireExactKeys(value, label, ["beganAt", "isLate", "state"]);
+      return { state, beganAt: beganAt(), isLate: isLate() };
+    case HistoryCheckState.Compared:
+      requireExactKeys(value, label, ["beganAt", "isLate", "state", "through", "unmarked"]);
+      return {
+        state, through: requireNonnegativeSafeInteger(readOwn(value, "through"), `${label}.through`), beganAt: beganAt(), isLate: isLate(),
+        unmarked: requireNonnegativeSafeInteger(readOwn(value, "unmarked"), `${label}.unmarked`),
+      };
+  }
 }
 
 /** The `marks` and the `completeness` of an answer with `eventCount` events. A history that says it is whole has no mark. */

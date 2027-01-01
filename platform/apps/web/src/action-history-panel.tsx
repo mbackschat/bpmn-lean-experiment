@@ -69,8 +69,8 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
     </form>
     <p>Each list begins with what was recorded last. Refresh history shows what was recorded since. The two lists do not form a single timeline.</p>
     <div key={`${filterKey}:${revision}`} className={styles.collections}>
-      {type === "incidents" ? null : <ActionHistoryStream kind="task" read={readWork} />}
-      {type === "tasks" ? null : <ActionHistoryStream kind="incident" read={readIncidents} />}
+      {type === "incidents" ? null : <ActionHistoryStream kind="task" isFiltered={instance === ""} read={readWork} />}
+      {type === "tasks" ? null : <ActionHistoryStream kind="incident" isFiltered={false} read={readIncidents} />}
     </div>
   </section>;
 }
