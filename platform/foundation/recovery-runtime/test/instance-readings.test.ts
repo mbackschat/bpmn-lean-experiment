@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlQuery, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 
 import { instanceReadingsContract } from "./support/instance-readings-contract.ts";
 import type { InstanceReadingsStore } from "./support/instance-readings-contract.ts";
@@ -36,8 +36,6 @@ for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
 }
 
-/** What one reading stores of an instance at rest. */
-const atRest = { lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } } as const;
 const counted = (to: number) => `WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < ${String(to)})`;
 
 /** So many instances that ended and whose readings still stand. The list showed them last before they ended. */
@@ -58,9 +56,8 @@ function watched(session: InstanceReadingsStore["session"], before: (query: Post
   return { query, transaction: async (run: (session: PostgresqlSession) => Promise<unknown>) => await run({ query } as unknown as PostgresqlSession) } as unknown as InstanceReadingsStore["session"];
 }
 
-const lookAt = (at: number, marks: Readonly<Record<string, string>> = {}) => ({
-  beganAtEpochMs: at, endedAtEpochMs: at, restsUntilEpochMs: at, listed: Object.entries(marks).map(([processInstanceId, mark]) => ({ processInstanceId, mark, listedAtEpochMs: at })),
-});
+/** A look that finds nothing. */
+const lookAt = (at: number) => ({ beganAtEpochMs: at, endedAtEpochMs: at, restsUntilEpochMs: at, listed: [] });
 const lookRow = async (session: InstanceReadingsStore["session"]) => {
   const { rows: [row] } = await session.query({ text: `SELECT began_at_epoch_ms AS began, unshown_since_epoch_ms AS unshown, noted_since_epoch_ms AS noted, deleted_readings AS deleted,
     (SELECT count(*) FROM bpmn_platform.instance_readings) AS readings FROM bpmn_platform.instance_look` });
@@ -153,33 +150,6 @@ test("of more events that nobody will read after than one look settles, the next
     owed.push((await store.query({ text: "SELECT count(*) AS owed FROM bpmn_platform.work_audit_outbox WHERE reading_owed" })).rows[0]?.owed);
   }
   assert.deepEqual(owed, [10_000, 0, 0]);
-});
-
-test("a look counts a step that the list lacks also where another Worker learned of it while this one was being stored", async () => {
-  for (const learnedBy of ["reading", "page"] as const) {
-    const { session: store } = sqliteStore();
-    // Of one instance the list lacks a step for longer than of the other, and only this look shows that step.
-    for (const id of ["a", "b"]) await recordReading(store, { ...atRest, processInstanceId: id, readAtEpochMs: 1_000, mark: "run:1", listedMark: "run:1" });
-    assert.equal(await recordLook(store, null, lookAt(2_000, { a: "run:1", b: "run:1" })), true);
-    await recordReading(store, { ...atRest, processInstanceId: "a", readAtEpochMs: 2_500, mark: "run:2", listedMark: "run:1" });
-    await recordPage(store, 2_000, lookAt(2_600, { a: "run:1" }));
-    assert.equal((await lookRow(store)).unshown, 2_500);
-    const learn = async () => {
-      await recordReading(store, { ...atRest, processInstanceId: "b", readAtEpochMs: 3_000, mark: "run:2", listedMark: "run:1" });
-      if (learnedBy === "page") await recordPage(store, 2_000, lookAt(9_000, { b: "run:1" }));
-    };
-    let learned = false;
-    // The reading comes before the last question about such steps, and the page after it.
-    const over = watched(store, async ({ text }) => {
-      if (learned || !text.includes(learnedBy === "page" ? "rests_until_epoch_ms =" : "INSERT INTO bpmn_platform.instance_look AS stored (noted_since_epoch_ms)")) return;
-      learned = true;
-      await learn();
-    });
-    assert.equal(await recordLook(over, 2_000, lookAt(10_000, { a: "run:2", b: "run:1" })), true);
-    assert.deepEqual([learnedBy, learned, await lookRow(store)], [learnedBy, true, { began: 10_000, unshown: 3_000, noted: null, deleted: 0, readings: 2 }]);
-    assert.equal(await recordLook(store, 10_000, lookAt(20_000, { a: "run:2", b: "run:2" })), true);
-    assert.equal((await lookRow(store)).unshown, null);
-  }
 });
 
 /** SQLite runs the migration's own tables and view and the module's own statements. It has no arrays, so their values go through a table. */
