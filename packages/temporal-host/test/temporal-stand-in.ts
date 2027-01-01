@@ -56,6 +56,8 @@
  *   Event only once it closed. An operator may fail it whatever they say, and once its Run closed it is not tried again.
  *   One with a time in all fails when that is over, whatever its attempt is at (`scheduleToCloseTimeout`).
  *
+ * A replay runs no validator and no Query, so each of them here fails its test if it writes anything (`fixtures/written-by.ts`).
+ *
  * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
  * The hosted tests (`*.temporal-test.ts`) meet the server's own behavior.
  */
@@ -76,6 +78,7 @@ import type { ProgramVerdict } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { infoAsRead, lasting } from "./fixtures/lasting-info.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
+import { writesNothing } from "./fixtures/written-by.ts";
 
 export * from "@temporalio/workflow";
 
@@ -240,6 +243,8 @@ export interface Run {
   mark: number | null;
   checks: boolean;
   now: number;
+  /** The Queries compared since its last Workflow Task (`written-by.ts`): until the next one each does the same again. `null` while one runs. */
+  compared: Set<string> | null;
 }
 
 /** Thrown by `continueAsNew`, as the SDK throws its own. */
@@ -411,7 +416,7 @@ export class TemporalStandIn {
   peek(workflowId: string, query: string, ...args: readonly unknown[]): unknown {
     const run = this.run(workflowId);
     return run === undefined ? undefined
-      : copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => run.handlers.get(query)?.run(...args)));
+      : copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => this.answered(run, query, args)));
   }
 
   /** Whether the move `label` can be made and was not yet. */
@@ -611,8 +616,18 @@ export class TemporalStandIn {
       if (broken !== undefined) throw serviceError(broken.message, grpc.invalidArgument);
       const handler = run.handlers.get(name);
       if (handler === undefined) throw new Error(`${run.type} has no ${name} handler`);
-      return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) } };
+      return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => this.answered(run, name, copy(args)))) } };
     });
+  }
+
+  private answered(run: Run, query: string, args: readonly unknown[]): unknown {
+    const handler = run.handlers.get(query)?.run;
+    if (handler === undefined) return undefined;
+    // All that a handler reads beside the Run's own state, which a test may set.
+    const again = JSON.stringify([query, args, run.info]);
+    if (run.compared?.has(again) === true) return handler(...args);
+    run.compared?.add(again);
+    return writesNothing(`the Query ${query}`, handler, () => handler(...args));
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
@@ -832,7 +847,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], signaled: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
+      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(), compared: new Set(),
     };
     runs.push(run);
     this.schedule(run);
@@ -904,7 +919,8 @@ export class TemporalStandIn {
     };
     const within = <T>(call: () => T): T => acting.run({ ...inWorkflow(), update: { id: update.id, name: update.name } }, call);
     try {
-      within(() => handler.validator?.(...copy(update.args)));
+      const { validator } = handler;
+      if (validator !== undefined) within(() => writesNothing(`the validator of ${update.name}`, validator, () => validator(...copy(update.args))));
     } catch (error) {
       const failure = error instanceof TemporalFailure ? error : ApplicationFailure.create({ message: String(error), cause: error as Error });
       run.finished.push(() => {
@@ -937,6 +953,7 @@ export class TemporalStandIn {
       return;
     }
     const jobs = run.jobs.splice(0);
+    run.compared = null;
     run.now = this.read();
     run.waits = 0;
     record(run, 3, 0);
@@ -962,6 +979,7 @@ export class TemporalStandIn {
       await request.make();
     }
     this.complete(run);
+    run.compared = new Set();
   }
 
   private main(run: Run): void {
