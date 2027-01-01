@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
 import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopOptions, RecoveryLoopRun } from "../dist/index.js";
@@ -265,7 +266,31 @@ test("a claim that fails ends the batch once the attempts under way are settled"
   assert.deepEqual([claims, settled], [2, 1]);
 });
 
-test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async () => {
+/** Stops the clock and every timer, the loop's pauses included, until the test moves them on. */
+function stoppedClock(context: TestContext): void {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  // The loop imports the timer by its name, which follows the mocked one only so.
+  syncBuiltinESMExports();
+  context.after(() => {
+    context.mock.timers.reset();
+    syncBuiltinESMExports();
+  });
+}
+
+/** Moves the stopped clock on in steps of `stepMs` until `running` ends; each step comes only once the loop has nothing left to do. */
+async function movedOnUntilOver(context: TestContext, running: Promise<void>, stepMs: number): Promise<void> {
+  let over = false;
+  const ended = running.finally(() => { over = true; });
+  for (let turn = 0; !over && turn < 10_000; turn += 1) {
+    await new Promise((resolve) => { setImmediate(resolve); });
+    if (!over) context.mock.timers.tick(stepMs);
+  }
+  assert.ok(over, "the loop never ended");
+  await ended;
+}
+
+test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async (context) => {
+  stoppedClock(context);
   const slow = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
   const gone = new Error("connect ECONNREFUSED");
   for (const failing of ["listBacklog", "listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
@@ -278,7 +303,7 @@ test("a list or a claim that fails stays in its family, which tries again ever l
     const [claim, enqueue] = [store.claimFirst.bind(store), store.enqueueCandidates.bind(store)];
     const times = 4;
     const fails = async () => {
-      askedAt.push(performance.now());
+      askedAt.push(Date.now());
       if (askedAt.length !== times) throw slow;
     };
     store.claimFirst = async (input) => {
@@ -289,7 +314,7 @@ test("a list or a claim that fails stays in its family, which tries again ever l
       if (failing === "enqueueCandidates") await fails();
       return await enqueue();
     };
-    await new RecoveryLoop(store, loopOptions({
+    await movedOnUntilOver(context, new RecoveryLoop(store, loopOptions({
       batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
       listBacklog: async () => { if (failing === "listBacklog") await fails(); return [] as never; },
       listCandidateKeys: async () => { if (failing === "listCandidateKeys") await fails(); return [Uint8Array.of(1)] as never; },
@@ -299,7 +324,7 @@ test("a list or a claim that fails stays in its family, which tries again ever l
       runs.push([completed, errors, storeFailure?.error ?? null, familyFailure?.error ?? null]);
       if (completed === 1) storeIsGone = true;
       if (errors > 0) controller.abort();
-    });
+    }), 1);
     assert.deepEqual(runs, [[0, 0, null, slow], [0, 0, null, slow], [0, 0, null, slow], [1, 0, null, null], [0, 1, gone, slow]], failing);
     assert.deepEqual(reported, [slow, slow, slow, slow, gone], failing);
     const pauses = askedAt.slice(1).map((at, index) => at - askedAt[index]!);
@@ -309,13 +334,7 @@ test("a list or a claim that fails stays in its family, which tries again ever l
 });
 
 test("a family's pause stays far below the age at which its items count as too old, however long its list fails", async (context) => {
-  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-  // The loop imports the timer by its name, which follows the mocked one only so.
-  syncBuiltinESMExports();
-  context.after(() => {
-    context.mock.timers.reset();
-    syncBuiltinESMExports();
-  });
+  stoppedClock(context);
   const controller = new AbortController();
   const askedAt: number[] = [];
   const running = new RecoveryLoop(new FakeLeaseStore([]), loopOptions({
@@ -332,7 +351,8 @@ test("a family's pause stays far below the age at which its items count as too o
   assert.deepEqual(pauses, [1, 2, 4, 5, 5, 5, 5]);
 });
 
-test("a family that settled items before a claim failed rests as after a first failure", async () => {
+test("a family that settled items before a claim failed rests as after a first failure", async (context) => {
+  stoppedClock(context);
   const controller = new AbortController();
   const settledAt: number[] = [];
   let claims = 0;
@@ -343,10 +363,10 @@ test("a family that settled items before a claim failed rests as after a first f
     if (claims % 2 === 0) throw new Error("canceling statement due to statement timeout");
     return await claim(input);
   };
-  await new RecoveryLoop(store, loopOptions({
+  await movedOnUntilOver(context, new RecoveryLoop(store, loopOptions({
     batchSize: 2, concurrency: 1, pollingDelayMs: 1, retryDelayMs: 20,
-    handle: async () => { settledAt.push(performance.now()); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-  })).runUntilAborted(controller.signal, () => { if (settledAt.length === 5) controller.abort(); });
+    handle: async () => { settledAt.push(Date.now()); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+  })).runUntilAborted(controller.signal, () => { if (settledAt.length === 5) controller.abort(); }), 1);
   const last = settledAt[4]! - settledAt[3]!;
   assert.ok(last < 160, `the fourth pause of ${String(last)} ms did not grow to 160`);
 });
@@ -785,23 +805,20 @@ test("an item whose own work throws while it is written is told from a database 
   }
 });
 
-test("reports every polling result before sleeping or starting another batch", async () => {
+test("reports every polling result before sleeping or starting another batch", async (context) => {
+  // A loop that slept before it reports would sleep for ever.
+  stoppedClock(context);
   const controller = new AbortController();
-  const safetyAbort = setTimeout(() => controller.abort(), 20);
   const observed: RecoveryLoopRun[] = [];
   const loop = new RecoveryLoop(
     new FakeLeaseStore([lease(1)]),
     loopOptions({ pollingDelayMs: 1_000 }),
   );
 
-  try {
-    await loop.runUntilAborted(controller.signal, (run) => {
-      observed.push(run);
-      controller.abort();
-    });
-  } finally {
-    clearTimeout(safetyAbort);
-  }
+  await loop.runUntilAborted(controller.signal, (run) => {
+    observed.push(run);
+    controller.abort();
+  });
 
   assert.deepEqual(observed, [{
     claimed: 1,
@@ -828,10 +845,11 @@ test("a loop that is stopped ends with the attempts under way and takes no furth
   assert.deepEqual(observed.map(({ claimed, completed }) => [claimed === completed, claimed <= 2]), [[true, true]]);
 });
 
-test("propagates an observer failure without starting another batch", async () => {
+test("propagates an observer failure without starting another batch", async (context) => {
+  // A loop that kept the failure to itself would sleep for ever.
+  stoppedClock(context);
   let discoveryCalls = 0;
   const controller = new AbortController();
-  const safetyAbort = setTimeout(() => controller.abort(), 20);
   const loop = new RecoveryLoop(
     new FakeLeaseStore([lease(1)]),
     loopOptions({
@@ -842,15 +860,11 @@ test("propagates an observer failure without starting another batch", async () =
     }),
   );
 
-  try {
-    await assert.rejects(
-      loop.runUntilAborted(controller.signal, () => {
-        throw new Error("operator sink unavailable");
-      }),
-      /operator sink unavailable/u,
-    );
-    assert.equal(discoveryCalls, 1);
-  } finally {
-    clearTimeout(safetyAbort);
-  }
+  await assert.rejects(
+    loop.runUntilAborted(controller.signal, () => {
+      throw new Error("operator sink unavailable");
+    }),
+    /operator sink unavailable/u,
+  );
+  assert.equal(discoveryCalls, 1);
 });

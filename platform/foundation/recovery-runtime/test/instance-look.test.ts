@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { InstanceLookService, RequestPace, severalMarks } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstanceLookOptions, InstanceLookRepository, ListedPage, WholeLook } from "@bpmn-lean/platform-recovery-runtime";
@@ -39,6 +40,12 @@ function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
 
 const inTime = () => Date.now() + 10_000;
 
+/** Stops the computer's clock, by which an attempt's time runs, so that only the pages take of it. */
+function stoppedClock(context: TestContext): (ms: number) => void {
+  context.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  return (ms) => { context.mock.timers.tick(ms); };
+}
+
 test("a look reads the whole list, tells when each page was asked for, and rests for the setting at least", async () => {
   const { at, service } = platform();
   assert.equal(await service().step(inTime()), null);
@@ -76,11 +83,12 @@ test("an instance that the list shows twice with different marks has none that c
   assert.deepEqual(at.looks[0]!.listed.map(({ processInstanceId, mark }) => [processInstanceId, mark]), [["a", "run:1"], ["b", severalMarks]]);
 });
 
-test("a look goes on in the next attempt, and the time between the two adds nothing to its rest", async () => {
+test("a look goes on in the next attempt, and the time between the two adds nothing to its rest", async (context) => {
+  const goOn = stoppedClock(context);
   const { at, service } = platform({ pageMs: 6_000 });
   const looks = service();
   // Each attempt has time for one page.
-  at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 60); }); };
+  at.meanwhile = async () => { goOn(60); };
   for (const _page of at.pages) {
     assert.equal(await looks.step(Date.now() + 100), null);
     at.now += 60_000;
@@ -117,16 +125,17 @@ test("each page is stored as soon as it is there, the last one too, and then the
   assert.deepEqual([told(), at.looks.length], [[...before, [1_000_000, 1_000_400, [["c", 1_000_300]]]], 1]);
 });
 
-test("no page is begun after half of the attempt's time, and one that is under way has nearly all of the rest", async () => {
+test("no page is begun after half of the attempt's time, and one that is under way has nearly all of the rest", async (context) => {
+  const goOn = stoppedClock(context);
   const { at, service } = platform();
-  at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 300); }); };
+  at.meanwhile = async () => { goOn(300); };
   const begins = Date.now();
   await service().step(begins + 2_200);
   assert.equal(at.asked.length, 3);
   for (const endsEpochMs of at.ends) assert.equal(endsEpochMs, begins + 1_200, "a second is left to store the page");
 
   const short = platform();
-  short.at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 60); }); };
+  short.at.meanwhile = async () => { goOn(60); };
   await short.service().step(Date.now() + 100);
   assert.deepEqual([short.at.asked.length, short.at.told.length], [1, 1]);
 });
@@ -223,13 +232,14 @@ test("a look during which another Worker stored one begins anew, and of two at o
 test("the answer to an attempt that ran out changes nothing once the next one has the page", async () => {
   const { at, service } = platform();
   const looks = service();
-  const late = Promise.withResolvers<void>();
+  const [asked, late] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   at.meanwhile = async () => {
     at.meanwhile = async () => {};
+    asked.resolve();
     await late.promise;
   };
   const ranOut = looks.step(inTime());
-  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  await asked.promise;
   await looks.step(inTime());
   assert.equal(at.looks.length, 1);
   late.resolve();
