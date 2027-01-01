@@ -1,6 +1,8 @@
 # Probe of the scalable intake, second trial: reading, cures and limits
 
-Written on 1 January 2027, after the first trial (run 53182626165) and before anything of the second ran. **[M]** measured in that run, **[R]** read in code, **[C]** calculated, **[G]** guessed. "Rule" is a rule of version 5 of the design. This branch is never merged.
+Written on 1 January 2027, after the first trial (run 53182626165) and before anything of the second ran; changed once, still before any code, after a cold reading. **[M]** measured in the first run, **[R]** read in code, **[C]** calculated, **[G]** guessed. "Rule" is a rule of version 5 of the design. This branch is never merged.
+
+**What a machine with four processors does not show, whatever comes out:** 300 or 600 instances a minute at all; Workers of a useful size beyond one doubling; Temporal and PostgreSQL on machines of their own; hundreds of thousands of instances that wait; long runs. **And in every reading stands:** in the first trial the growth with Messages missed the limit of 0.9 in 5 of 7 valid doublings.
 
 ## 1. What the first trial says
 
@@ -20,79 +22,95 @@ Price: processor seconds of all Workers for one finished instance, divided by th
 - **My people are part of the load.** Somebody who waits for the task "Ship" asks the instance every two seconds, as long as it waits for its Message. With 280 instances that is up to 140 Queries a second [C], in the counter-proof as well. Nobody counted them.
 - **One name = one part = one look at a time.** The server keeps one waiting Query for a Workflow with a Task under way. The part answered about two looks a second in a full Worker of an eighth, and over 70 a second with a whole processor (`ceilings` [M]). So not its processor time is the passage, but its turn in a Worker that has everything else to do. This is real, and it is the same mechanism as the refusals, not a second one. That all four Workers were full does not refute it, since the crowd was raised until they were.
 
-## 2. The cures in words
+- **One result speaks against "the crowd explains it":** message down, 1 to 2 Workers, the same crowd of 20 and growth 0.76. Part `growth, same crowd` repeats exactly this. The reading says whether the new run explains it; if not, it stays open.
+- **Signals were refused too, cause open.** Four Workers of a half, used to 34 to 48 %, did not hold 240 a minute with both kinds of Message: 208.7 finished, Messages by key 10 s at the 95th percentile, 1,310 Queries and 460 Signals refused, machine 79.5 % [M]. The server refuses a Signal of one Workflow to another with these words if it has waited half a second for the receiver's lock (`history.cacheNonUserContextLockTimeout`, `workflow/cache/cache.go`, server 1.31.2 [R]), which each write to PostgreSQL holds. My suspicion [G]: the part, which writes 35 to 38 Events a second, one after another. Part `signals` tries it: with 64 names these refusals must vanish, else it is something else.
 
-**For the repeats (a).** An addition to rule 7, three sentences:
+## 2. The cure in words
 
-1. *A Worker asks a part one question at a time. Looks that begin meanwhile go together in the next one, which is sent only after each of them began.*
-2. *A refused look waits 50 to 100 ms, each time twice as long, at most 1 s, and the library does not repeat it.*
-3. *A Worker searches for at most 16 commands at once, in a queue of its own, and none for longer than 5 s: then the command's Workflow waits, 1 s and each time twice as long up to 30 s, and looks anew.*
+An addition to rule 7:
 
-- The queue of its own is needed: with the places shared, 16 searches that hear "ask again" (rule 15) could hold up the Activity that opens the part's children and so lets the entries be stored. The 5 s are needed: 16 silent instances would otherwise take all places of a Worker.
+1. *A Worker asks a part one question at a time. A look that begins meanwhile goes into the next one. It uses only an answer whose question was sent after the look began, and never joins one that was already sent or is being repeated.*
+2. *A refused question waits 50 to 100 ms, each time twice as long, at most 1 s, always spread at random, and the library does not repeat it.*
+3. *A Worker has 16 places for questions under way, at most 4 of them for one part or one instance. Who waits for a shared question, for a place or through a pause holds none.*
+4. *A search that hears nothing for 5 s ends: the command's Workflow waits 1 s, each time twice as long up to 30 s, spread at random, and looks anew, until the ten minutes of rule 11 are over.*
+
+- The searches have a Task Queue of their own, so that those which hear "ask again" (rule 15) never hold up the Activity that opens a part's children and so lets the entries be stored. The 5 s begin again with each answer, else a command with 30 questions would begin from nothing for ever in a slow Worker.
 - Sentence 2 needs a connection of the ordinary client beside the Worker's own, whose repeats no setting switches off in SDK 1.27.0 [R]. No new dependency.
-- Promise of rule 18 and 20 (an entry is seen by every look that begins after it was acknowledged): kept, since the shared question is sent after every look in it began, and a Query is answered behind everything stored before it.
-- Model: no rule changes its meaning. Two commands that share a question are two looks with nothing in between, an order that the searches already contain (argued, not run). The new round after 5 s is rule 8's "looks again". Nothing to repeat. One case is new and cheap: a search given up between its look and its questions, then begun anew (argued to be the same as a command that is slow).
-- Hub check: the argument and answer of the look become lists, a type that only the part and the search read; no hook, no kernel type, nothing new at a commit. No hub.
+- Promise of rules 18 and 20 (an entry is seen by every look that begins after it was acknowledged): kept by sentence 1, since a Query is answered behind everything stored before it.
+- Model: no rule changes its meaning. Two commands that share a question are two looks with nothing in between, an order that the searches already contain (argued, not run). New and cheap: a search given up and begun anew.
+- Hub check, by reading: the look's argument and answer become lists, read by the part and the search alone; no hook, no kernel type, nothing new at a commit. No hub.
 
-**For the one name (b).** Cure (a) should be enough: whatever the number of commands, a part then answers at most one question of each Worker at a time. **I recommend to build nothing more unless the trial below still shows a difference between one name and 64.** If it does, the smallest further cure is:
-
-*A part that answers more than a number of looks by variable a second opens copies. It passes each new entry on to all copies and acknowledges it only when all have stored it. A look asks any one copy, or the part itself.*
-
-- Dividing (rule 19) does not help a look by variable, which asks every half. For looks with a key rule 19 already is the cure, above ten a second.
-- Promise kept: what was acknowledged stands in every copy. A removal that reached only one copy leaves a stale entry, which costs a question and no wrong answer (model 3, suspect 5).
-- It touches rules 18, 19 and 20. To repeat in the model: `split_value` (also with `direct=1 leafAck=1`), `hand_over_split`, `move_key_any`, `move_wait`, `next_after_task`, `again_waits`, `lost_part`, `one_part`; new: an end from outside of one copy, and a copy opened while entries are under way.
-- Hub check: the copies stand in the part's own state alone; instances hear the same acknowledgement as today. No hub.
+**No copies of a busy part** (my earlier cure b): one lost or slow copy would hold up every new entry of its name. Instead `separate, own Workers` tries what section 7 of the design wants: parts, keys and commands in Worker processes of their own with the same share in all. In the first trial they shared the process and its share with the instances.
 
 ## 3. What runs
 
-All with Messages by key unless said, PostgreSQL behind Temporal, one machine of four processors for each job, at most 45 minutes. "Name" means a model of its own with that Message name.
+Messages by key unless said, one machine of four processors for each job, at most 45 minutes. "64 names" are 64 models, each with Message names of its own. "Cure" is section 2. People look after 0.3, 0.6, 1.2 s and so on up to 10 s; in `growth` as in the first trial, at least every 2 s.
 
-| Part | Jobs | Question |
+| Part | Jobs | What |
 |---|---|---|
-| separate | 2, orders mirrored | Crowd fixed at 40 for each of 4 Workers of an eighth: 1 or 64 names, without or with cure (a), each twice; and once more with 1 name without cure and people who look as in the first trial. In the others they look after 0.3, 0.6, 1.2 s and so on up to 10 s |
-| service | 2 with cure and 1 name (orders 1, 2, 4 and 4, 2, 1), 1 with cure and 64 names, 1 without cure | Highest rate held, section 4 |
+| separate | 3: two mirrored, the third counts only if they disagree | 4 eighths, 40 instances for each: 1 or 64 names, without or with cure, each twice; and 1 name without cure with people as in the first trial |
+| separate, own Workers | 1 | 1 name, with cure: everything in one process, or instances in 4 and the rest in 2 processes, the same half processor in all |
+| service | 3: order 1, 4 and 4, 1, the third counts only if they disagree | Highest rate held, with cure, section 4 |
+| service as it was | 1 | The same without cure |
 | service, quarters | 1 | 1 and 2 Workers of a quarter |
 | service, counter-proof | 1, RED IS WANTED HERE | The shared passage of the first trial put in again |
-| growth as before | key and message, each in both orders, with cure | The old measure and its limit 0.9, unchanged |
-| growth, same crowd | key in both orders, with cure | The old measure with 40 for each Worker |
-| overload | 4 Workers with cure, 1 Worker with cure, 4 Workers without | Section 5 |
-| shares | 1 | Section 6 |
+| growth | key in order 1, 2, 4; message in order 4, 2, 1; with cure | The old measure with its 0.9, unchanged |
+| growth, same crowd | message, order 4, 2, 1, without cure | The old measure, 20 instances for each Worker throughout |
+| overload | with and without cure | Section 5 |
+| silent | 1 | Section 6 |
+| shares | 1 | Section 7 |
+| signals | 1 | 4 halves, both kinds of Message, 240 a minute: 1 or 64 names, without or with cure, each twice |
 
-Counted in every phase besides what was counted before: looks and questions asked, refused and given up; the people's looks; Workflow Tasks that ran out of time; how many looks shared a question; the Worker in which the part lives and its use.
+Dropped as the least telling: `service` with 64 names and `growth` in the two other orders, since `separate` and `service` answer the same; `overload` with one Worker.
 
-**separate decides so,** on finished instances a minute, the mean of the two phases of each kind, and only where both jobs agree:
+Counted in every phase besides what was counted before: looks that shared a question, refused and given up; the people's looks; Workflow Tasks that ran out of time; locks not got in time; refused Queries and refused Signals, each by itself; Messages that found nobody although their instance waited, which the design's promise forbids; the Worker in which the part lives.
 
-- (a) is real if the cure brings 20 % or more at 64 names. 20, because two equal phases of one job differed by up to 16 %.
-- (b) is real beside it if 64 names bring 20 % or more over one name **with** the cure. Without the cure the same difference only says that both are one mechanism.
+**separate decides so,** on finished instances a minute, the mean of the two phases of each kind. **20 % or more is an effect; 10 to 20 % means "not shown", never "none";** two equal phases of one job differed by up to 16 % [M].
+
+- The repeats are a cause if the cure brings 20 % or more at 64 names.
+- The one name is a cause beside them if 64 names bring 20 % or more over one name **with** the cure. Without it the same difference only says that both are one mechanism.
 - Neither: my reading is wrong, and the crowd itself has to be explained first.
 
 ## 4. Growth as a service sees it
 
-Machines of the first trial differed by more than twice for the same work (123 to 259 a minute with one Worker), so rates are set for each job by its own machine: **U** is the rate at which one Worker of the share would be full, from its price for one instance at 15 a minute, measured first in the same job.
+Machines of the first trial differed by more than twice for the same work (123 to 259 a minute with one Worker), so each job sets its rates by its own machine: **U** is the rate at which one Worker of the share would be full, from its price for one instance at 30 a minute. It is measured before and after; **if the two differ by more than 10 %, the job is void.**
 
-- Steps: 0.5, 0.6, 0.7, 0.8 and 0.9 times U times the number of Workers. Each has Workers and a population of its own, 30 s to settle and 150 s that count. It begins at 0.7 and goes up or down one step at a time.
-- **A step is held if** all of this is true: 95 % of Messages are done within **5 s** from being sent; at least 95 % as many instances finish as start; those under way do not grow; no median time grows by half; no call takes over 30 s, where the platform answers 503; no instance is lost.
-- Why 5 s: without load a Message took 0.25 s at the 95th percentile with half a processor [M], so about 1 s with an eighth [C]. 5 s leaves five times that for waiting and is a sixth of the platform's 30 s. The shares of steps that would be held at 3 s and at 10 s are told beside it and decide nothing.
-- With one Worker a step counts about 60 to 110 Messages, so three to six of them decide the percentile. Therefore only whole steps count.
+- Steps: 0.5, 0.6, 0.7, 0.8 and 0.9 times U times the number of Workers. 30 s to settle, then **at least 200 Messages** and at least 150 s. It begins at 0.7 and goes up or down one step at a time. A step ends early once more than 5 % of the Messages it was to have took over 5 s.
+- **Held** if all of this is true: 95 % of Messages are done within **5 s** from being sent; at least 95 % as many instances finish as start; those under way do not grow; no median time grows by half; no call takes over 30 s, where the platform answers 503; no instance is lost. Whether 2 s would have been held is told beside it and decides nothing.
+- Why 5 s: without load a Message took 0.25 s at the 95th percentile with half a processor [M], so about 1 s with an eighth [C]. 5 s leaves five times that for waiting and is a sixth of the platform's 30 s.
+- **Plain comparison:** at the lowest step that 4 Workers do not hold, the same Process without Messages runs at the same step of its own U. If it does not hold either, Temporal, PostgreSQL or the machine is the brake and not the intake.
 
-**Stop values.** Going from 1 to 2 or from 2 to 4 Workers the highest step held may be at most one step lower.
+**Stop values.** From 1 to 4 Workers **together** the highest step held may be at most one step lower.
 
-- **REFUTED:** two or more steps lower in both jobs, or 4 Workers with the cure do not hold 0.6 in both.
-- **SAYS NOTHING:** the two jobs disagree; the machine is over 60 % full or Temporal or PostgreSQL over 2.8 processors at a step held; or the counter-proof is not refuted.
+- **REFUTED:** two or more steps lower, or 4 Workers do not hold 0.6, in both jobs, or in one of them and the third.
+- **SAYS NOTHING:** U differs by over 10 %; the machine is over 70 % full at the step that decides; the plain comparison does not hold; or the counter-proof is not refuted.
 - **NOT REFUTED:** otherwise. At U of about 50 a minute, 0.6 with four eighths is 120 instances a minute for half a processor of Workers [C].
 
 ## 5. Overload and back
 
-**H** is the highest rate held, found first in the same job. Normal rate: half of H. Two minutes of it, three minutes at twice H, then the normal rate until it is back, at most nine minutes.
+**H** is the highest rate that 4 Workers hold, found first in the same job. Normal rate: half of H. Two minutes of it, three minutes at twice H, then the normal rate until it is back, at most nine minutes; then no more starts, and two minutes for what was begun.
 
-- **During it:** steps done a minute (starts, tasks and Messages with an answer) in the last two of the three minutes are not fewer than at H. Instances finished are told beside it and do not decide: an engine that serves in order of arrival gives new instances their first steps while the old ones wait for their last, so even without any waste it finishes 1.0 times H if H was 0.7 U, 0.8 times at 0.8 and 0.6 times at 0.9 [C, 12 steps one after another]. **"No less may be finished" could therefore be asked only of an engine that holds back starts.** That would be a further rule, for which I see no need yet.
-- **Afterwards:** back means that for a whole minute 95 % of Messages are done within 5 s and no more than 1.5 times as many instances are under way as before the overload. Limit: twice the time that the work left over takes at full speed, 2 · 3 min · (2H − C) / (C − H/2) with C = U times the Workers: 3.7 min if H was 0.7, 8.7 min if it was 0.9 [C]. The time measured is told.
-- **REFUTED:** fewer steps than at H; not back within the limit; an instance lost; or looks given up that go on rising after the overload. The machine may be up to 85 % full during it; above that it SAYS NOTHING.
+During it, in the last two of the three minutes:
 
-## 6. Shares
+- Starts, tasks and Messages with an answer, each counted by itself, are not fewer a minute than at H (0.95 of it, for the noise of two minutes).
+- Finished instances are at least 0.9 of the calculated value. An engine that serves in order of arrival gives new instances their first steps while old ones wait for their last, so even without waste it finishes 1.0 times H if H was 0.7 U, 0.8 times at 0.8 and 0.6 times at 0.9 [C, 12 steps one after another]. No rule holds back starts.
 
-The first trial has no failed look that only the small share explains: with half a processor at 94 % there were 1,254 refused looks, at 58 % and less none [M]. An eighth makes every turn about eight times longer, so looks meet more often. That is a multiplier, not yet shown to be a cause. The `heldBackS` of the first trial is a sum over processors and not a share of the time.
+Afterwards:
 
-- Part `shares`, without and with cure (a): 4 eighths, 2 quarters and 1 half at 0.5 U for each, which is the same work for the same half processor.
-- **The eighth itself makes looks fail** if more than 1 look in 100 is refused with eighths and less than that with quarters. Then only quarters count.
-- What can then still be shown on four processors: **one doubling, 1 to 2 Workers.** Four quarters need a whole processor for Workers and about four more for Temporal and PostgreSQL (0.58 s for one instance beside the Worker's 0.145 [M]). Growth to four Workers of useful size needs a larger machine.
+- Back means that for a whole minute 95 % of Messages are done within 5 s and at most 1.5 times as many instances are under way as before. Limit: twice the time that the work left over takes at full speed, 2 · 3 min · (2H − C) / (C − H/2) with C = U times the Workers: 3.7 min if H was 0.7, 8.7 min if it was 0.9 [C]. The time measured is told.
+- The oldest open command is never older than the overload plus that limit. No Message that was answered is lost, and everything begun finishes.
+
+**REFUTED** if one of these fails. Over 85 % machine during the overload it SAYS NOTHING about the steps.
+
+## 6. One silent instance
+
+The owner's rule: one troubled instance never slows the others. Four Workers, all ordinary instances at H/2 (H found first). One instance that stands in the same part holds a Workflow Task for two minutes at a time and answers nothing, and 150 Messages without a key, each of which has to ask it, are open.
+
+- **REFUTED** if the 95th percentile of the others' Messages is over 5 s, or over that of the same population just before by more than a fifth and 0.5 s, each with at least 200 Messages; or if one of the others is lost. The same without the cure is told beside it.
+
+## 7. Shares
+
+The first trial has no failed look that only the small share explains: with half a processor at 94 % there were 1,254 refused looks, at 58 % and less none [M]. An eighth makes every turn about four times longer than a half, so looks meet more often. The `heldBackS` of the first trial is a sum over processors and not a share of the time.
+
+- Without and with cure: 4 eighths, 2 quarters and 1 half, all at 0.5 U of four eighths, which is the same work for the same half processor.
+- **The eighth itself makes looks fail** if more than 1 look in 100 is refused with eighths and fewer with quarters. Then only quarters count, and four processors show one doubling alone: four quarters need a whole processor for Workers and about four more for Temporal and PostgreSQL (0.58 s for one instance beside the Worker's 0.145 [M]).
