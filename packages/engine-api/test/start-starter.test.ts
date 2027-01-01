@@ -143,12 +143,25 @@ test("such a start inside a Sub-Process sees nothing of the start, so the name s
   assert.deepEqual((await started(definitions(named, inside), { initialVariables: [text("amount", "large")], starter: "anna" })).variables, [text("amount", "large"), anna]);
 });
 
+const messageStart = { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } };
+const expectedStarts = [{ startEventId: "Start", trigger: { kind: "message" as const, channel: messageStart.channel, messageName: "Order" }, schedule: null }];
+const messageRequest = async (host: EngineHost) => {
+  const bytes = definitions(named, "", '<bpmn:messageEventDefinition messageRef="Order"/>');
+  return { ...await start(host, bytes), expectedByteLength: bytes.byteLength, messageStart, commandId: "send", workflowId };
+};
+
+// A start that the version before admitted is confirmed or sent by this one under the intent that stands in its row, so the two hashes are written down.
+test("without a name a start has the intent that it had before the engine took one", async () => {
+  const direct = await prepareBpmnDefinitionVersionStart(await start(testHost(), definitions(named), { initialVariables: [text("amount", "small")] }));
+  assert.ok(direct.status === EngineDefinitionStartStatus.Admitted);
+  const byMessage = await prepareBpmnDefinitionMessageStart({ ...await messageRequest(testHost()), expectedStarts });
+  assert.ok(byMessage.status === EngineDefinitionMessageStartStatus.Admitted);
+  assert.deepEqual([direct.intent.intentSha256, byMessage.intent.intentSha256], ["0a898e976ff24fcf1c03ed99e64cd22ac1e1f2d979533c63611f1482ffc485ec", "d2979913f0eba7c25d4f60a57958332d215674853bd89450910e696bda43cf28"]);
+});
+
 test("a Message start carries the name as a start by hand does", async () => {
   const host = testHost();
-  const bytes = definitions(named, "", '<bpmn:messageEventDefinition messageRef="Order"/>');
-  const messageStart = { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } };
-  const request = { ...await start(host, bytes), expectedByteLength: bytes.byteLength, messageStart, commandId: "send", workflowId };
-  const expectedStarts = [{ startEventId: "Start", trigger: { kind: "message" as const, channel: messageStart.channel, messageName: "Order" }, schedule: null }];
+  const request = await messageRequest(host);
   const intents = [];
   for (const starter of [undefined, "anna"]) {
     const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts, ...(starter === undefined ? {} : { starter }) });
