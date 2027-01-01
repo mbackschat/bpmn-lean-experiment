@@ -85,8 +85,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await expect(expenseTask).toContainText("Unclaimed");
   await capture(page, "08-expense-work-inbox.png", expenseTask, captured);
 
-  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
-  await expenseTask.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
+  await expenseTask.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(expenseTask).toContainText("Claimed by demo-user");
   await expenseTask.getByRole("button", { name: "Edit task: Review exception", exact: true }).click();
   await expect(tasks.getByRole("heading", { name: "Review exception", exact: true })).toBeFocused();

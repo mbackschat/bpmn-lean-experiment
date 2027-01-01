@@ -20,6 +20,7 @@ import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 import { isMeantClick, useListClicks, useSpentPress } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -62,7 +63,7 @@ export function DefinitionStartPanel({
   const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
   const isSpent = spent.isSpentOn(typed);
   /* The input rows, and what comes and goes above them: “Remove input” acts at once. */
-  const rowClicks = useListClicks(JSON.stringify([isSpent, inputs.map(({ id }) => id)]));
+  const rowClicks = useListClicks(JSON.stringify([isSpent]), inputs.map(({ id }): ListEntry => [String(id)]));
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));

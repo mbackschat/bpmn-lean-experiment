@@ -1070,28 +1070,13 @@ test("a search stands in the field and shows its matches, and an opened task and
   assert.doesNotMatch(none, /No current tasks/u);
 });
 
-test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
-  visibleBrowser(t);
-  const named = (elementId: string, claimedBy: string | null): PublicWorkTask => ({
-    ...task, task: { ...task.task, id: { ...task.task.id, elementId } }, claim: claimedBy === null ? null : { actorId: claimedBy, generation: 1 },
-  });
-  let list = [named("A", null), named("B", null)];
-  const sent: string[] = [];
-  const api = {
-    ...inertApi(),
-    listTasks: async () => ({ tasks: list }),
-    // The server lists the person's own tasks first, which moves another into the row that the click was made in.
-    claim: async (id: PublicWorkTask["task"]["id"]) => {
-      sent.push(`claim ${id.elementId}`);
-      list = [named(id.elementId, "demo-user"), ...list.filter((row) => row.task.id.elementId !== id.elementId)];
-      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
-    },
-    release: async (id: PublicWorkTask["task"]["id"]) => {
-      sent.push(`release ${id.elementId}`);
-      list = [...list.filter((row) => row.task.id.elementId !== id.elementId), named(id.elementId, null)];
-      return { taskId: id, claimGeneration: 2, released: true as const };
-    },
-  };
+/** A listed task called `elementId`, unclaimed or claimed by `claimedBy`. */
+const named = (elementId: string, claimedBy: string | null): PublicWorkTask => ({
+  ...task, task: { ...task.task, id: { ...task.task.id, elementId } }, claim: claimedBy === null ? null : { actorId: claimedBy, generation: 1 },
+});
+
+/** The task list in React, with its buttons pressed as a browser would tell them and its table read row by row. */
+function taskListPage(api: object) {
   const client = createQueryClient();
   const page = pageOf(
     () => (WorkInboxPanel as unknown as (props: object) => ReactElement)({ api, createActionId: () => "action" }),
@@ -1123,6 +1108,29 @@ test("a quick second click claims and releases no other task, where the list has
     await settle();
   };
   const told = (row: number): boolean => cellOf(row).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again.");
+  return { client, page, settle, click, told, refetch: async () => { await client.invalidateQueries({ queryKey: ["work", "tasks"] }); await settle(); } };
+}
+
+test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
+  visibleBrowser(t);
+  let list = [named("A", null), named("B", null)];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(),
+    listTasks: async () => ({ tasks: list }),
+    // The server lists the person's own tasks first, which moves another into the row that the click was made in.
+    claim: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`claim ${id.elementId}`);
+      list = [named(id.elementId, "demo-user"), ...list.filter((row) => row.task.id.elementId !== id.elementId)];
+      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
+    },
+    release: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`release ${id.elementId}`);
+      list = [...list.filter((row) => row.task.id.elementId !== id.elementId), named(id.elementId, null)];
+      return { taskId: id, claimGeneration: 2, released: true as const };
+    },
+  };
+  const { client, page, settle, click, told } = taskListPage(api);
   await settle();
   await click("Claim", 1, 1, performance.now() + 600);
   await click("Claim", 1, 2, performance.now() + 600);
@@ -1139,4 +1147,30 @@ test("a quick second click claims and releases no other task, where the list has
   page.leave();
   client.clear();
   assert.deepEqual(sent, ["claim B", "claim A", "release A", "release B"]);
+});
+
+test("a click is taken where only what stands below its row changed, and not where a row above it went", async (t) => {
+  visibleBrowser(t);
+  let list = [named("A", null), named("B", null), named("C", null)];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(),
+    listTasks: async () => ({ tasks: list }),
+    claim: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`claim ${id.elementId}`);
+      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
+    },
+  };
+  const { client, page, settle, click, told, refetch } = taskListPage(api);
+  await settle();
+  // B and D go, and A is renamed: nothing changed above A, and the row of B stood above C.
+  list = [{ ...named("A", null), task: { ...named("A", null).task, name: "Renamed" } }, named("C", null)];
+  await refetch();
+  // A time long past: such a click is taken only where its row has never moved.
+  await click("Claim", 1, 1, 0);
+  assert.deepEqual([sent, told(1)], [[], true]);
+  await click("Claim", 0, 1, 0);
+  assert.deepEqual([sent, told(0)], [["claim A"], false]);
+  page.leave();
+  client.clear();
 });

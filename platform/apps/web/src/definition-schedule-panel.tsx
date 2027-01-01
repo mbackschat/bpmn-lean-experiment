@@ -9,6 +9,7 @@ import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 import { useListClicks } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -24,10 +25,11 @@ export function DefinitionSchedulePanel({
   const {
     schedules, unnamed, isListed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
-  /* The entries, and what stands above them: “Cancel” and “Remove from the list” act at once. */
-  const clicks = useListClicks(isListed
-    ? JSON.stringify([listError, error, removed, isPlanned, page?.occurrences, schedules.map(({ scheduleId, status }) => [scheduleId, status])])
-    : undefined);
+  /* “Cancel” and “Remove from the list” act at once. The status and a pending cancellation decide an entry's text and buttons. */
+  const clicks = useListClicks(
+    isListed ? JSON.stringify([listError, error, removed, isPlanned, page?.occurrences]) : undefined,
+    schedules.map((schedule): ListEntry => [schedule.scheduleId, JSON.stringify([schedule.status, "cancelling" in schedule && schedule.cancelling])]),
+  );
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">

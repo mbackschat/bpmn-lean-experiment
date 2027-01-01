@@ -8,6 +8,7 @@ import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
 import { useListClicks, useSpentPress } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 
 const told = {
   [OpenRequestKind.Start]: {
@@ -50,7 +51,11 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
   const entries = useId();
   const notice = useRef<HTMLDivElement>(null);
   const hasForgotten = useRef(false);
-  const clicks = useListClicks(JSON.stringify(open.map(({ digest, id }) => [digest, id])));
+  /* The one list that holds all its buttons back whenever anything in it changes: it is shown also while empty, since what comes into
+     it can appear under a pointer that has just pressed a button that sends, and “Start another” above it goes at the moment an entry
+     comes back, which also moves the entries that stood before that one. */
+  const listed = open.map(({ digest, id }): ListEntry => [JSON.stringify([digest, id])]);
+  const clicks = useListClicks(JSON.stringify(listed), listed);
   useEffect(() => {
     // A notice that comes back later answers its first press.
     if (open.length === 0) forgetting.again();

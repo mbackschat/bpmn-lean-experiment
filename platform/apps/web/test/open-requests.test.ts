@@ -546,6 +546,19 @@ test("a “Forget it” that has only just come or moved takes a pointer press h
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
 });
 
+test("an older request's “Forget it” takes no quick pointer press when another comes into the notice below it", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "first")).unanswered();
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
+  await notice.settle();
+  // As when “Start another” gets no answer: its request comes back into the notice while its own button above goes.
+  (await requests.send(start("two"), () => "second")).unanswered();
+  await notice.settle();
+  await notice.press("Forget it: a further start is a new one", 1, 0);
+  notice.leave();
+  assert.deepEqual(open(requests), ["first", "second"]);
+});
+
 test("a start refused twice is not told as one that may exist", async () => {
   const rejected: ProcessInstanceStartResult = { status: "rejected", definition, failure: { code: "definition-not-deployed", evidence: "not registered" } };
   for (const answer of [new DefinitionApiError(422, "invalidRequest", "The business key is not accepted."), rejected]) {

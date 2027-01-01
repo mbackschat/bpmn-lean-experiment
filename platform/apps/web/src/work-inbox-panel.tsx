@@ -47,6 +47,7 @@ import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { useOldSince } from "./answer-age.ts";
 import { useListClicks } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -225,10 +226,11 @@ export function WorkInboxPanel({
       }
     },
   });
-  /* The order of the tasks and who holds each, and the error above them: “Claim” and “Release” act at once. */
-  const clicks = useListClicks(tasks.data === undefined ? undefined : JSON.stringify([
-    claim.error?.message ?? release.error?.message, tasks.data.tasks.map((row) => [workTaskRowId(row), row.claim === null]),
-  ]));
+  /* “Claim” and “Release” act at once. A claimed task has other buttons, and so is also of another height than an unclaimed one. */
+  const clicks = useListClicks(
+    tasks.data === undefined ? undefined : JSON.stringify([claim.error?.message ?? release.error?.message]),
+    (tasks.data?.tasks ?? []).map((row): ListEntry => [workTaskRowId(row), row.claim === null ? "unclaimed" : "claimed"]),
+  );
   const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
     cardWidth: DataTableCardWidth.Full,
     id: "task",
@@ -274,11 +276,11 @@ export function WorkInboxPanel({
     cell: (row) => row.claim === null ? (<>
       <Button
         isPending={claim.isPending}
-        onClick={(click) => { if (clicks.takes(click, JSON.stringify(["claim", workTaskRowId(row)]))) claim.mutate(row); }}
+        onClick={(click) => { if (clicks.takes(click, workTaskRowId(row))) claim.mutate(row); }}
       >
         Claim
       </Button>
-      {clicks.told(JSON.stringify(["claim", workTaskRowId(row)]))}
+      {clicks.told(workTaskRowId(row))}
     </>) : (<>
       <div className={styles.taskActions}>
         <Button
@@ -303,12 +305,12 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onClick={(click) => { if (clicks.takes(click, JSON.stringify(["release", workTaskRowId(row)]))) release.mutate(row); }}
+          onClick={(click) => { if (clicks.takes(click, workTaskRowId(row))) release.mutate(row); }}
         >
           Release
         </Button>
       </div>
-      {clicks.told(JSON.stringify(["release", workTaskRowId(row)]))}
+      {clicks.told(workTaskRowId(row))}
     </>),
   }], [claim, release, clicks, complete, completionOperation, navigation, searched]);
   // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it. Of a list that is shown, the

@@ -39,28 +39,54 @@ export const isMeantClick = ({ detail, timeStamp }: Readonly<{ detail: number; t
   detail === 0 || (detail === 1 && !(timeStamp - since < pairMs));
 
 /**
- * When what `shown` stands for last changed while it was shown, `undefined` while there is nothing to show yet: an entry that went,
- * or a message that came above it, can have brought another button under a pointer or a finger since.
+ * An entry of a list that is shown: its name, and its shape, which names what of it sets how high it is and where its own buttons
+ * stand.
  */
-function useMovedAt(shown: string | undefined) {
-  const movedAt = useRef(-Infinity);
-  const seen = useRef(shown);
+export type ListEntry = readonly [name: string, shape?: string];
+
+type Place = Readonly<{ at: number; shape: string | undefined; movedAt: number }>;
+
+/**
+ * Where each entry stands and when it last came to another place. `above` stands for what else stands over the entries, and is
+ * `undefined` while there is no list to show: its first showing moves nothing, since nothing of it could be pressed before. After
+ * that an entry has moved when it came, when its shape changed, when `above` changed, or when not the same entries in the same
+ * shapes stand above it as before. Their order among themselves moves nothing below them, and neither does a change below.
+ */
+function usePlaces(above: string | undefined, entries: readonly ListEntry[]) {
+  const seen = useRef<Readonly<{ above: string; places: ReadonlyMap<string, Place> }>>(undefined);
   useEffect(() => {
-    if (seen.current !== undefined && seen.current !== shown) movedAt.current = performance.now();
-    seen.current = shown;
-  }, [shown]);
-  return movedAt;
+    if (above === undefined) {
+      seen.current = undefined;
+      return;
+    }
+    const before = seen.current;
+    const now = performance.now();
+    const places = new Map<string, Place>();
+    // The lowest place that one of the entries above had before; an entry that came, or changed its shape, had none.
+    let lowest = -1;
+    entries.forEach(([name, shape], at) => {
+      const was = before?.places.get(name);
+      const isOther = was === undefined || was.shape !== shape;
+      const hasMoved = before !== undefined && (isOther || before.above !== above || was.at !== at || lowest >= was.at);
+      places.set(name, { at, shape, movedAt: hasMoved ? now : was?.movedAt ?? -Infinity });
+      lowest = Math.max(lowest, isOther ? Infinity : was.at);
+    });
+    seen.current = { above, places };
+  }, [JSON.stringify([above ?? null, above === undefined ? null : entries])]);
+  return seen;
 }
 
 /** What is told at a button whose click was dropped only because of when it came. */
 const droppedText = "The list had just changed, so this click was not taken. Press again.";
 
 /**
- * The rule for the buttons of a list that act at once, where `shown` stands for the list and what stands above it. A click that was
- * meant as one and is not taken is told at its button until the next press, also to a screen reader.
+ * The rule for the buttons of a list that act at once, with `entries` in the order shown and `above` as {@link usePlaces} takes
+ * them. Only an entry that came to another place holds its click back, so that a list that changes every few seconds takes a click
+ * on an entry that stayed where it was. A click that was meant as one and is not taken is told at its button until the next press,
+ * also to a screen reader.
  */
-export function useListClicks(shown: string | undefined) {
-  const movedAt = useMovedAt(shown);
+export function useListClicks(above: string | undefined, entries: readonly ListEntry[]) {
+  const seen = usePlaces(above, entries);
   const [dropped, setDropped] = useState<string | null>(null);
   useEffect(() => {
     if (dropped === null) return;
@@ -70,13 +96,13 @@ export function useListClicks(shown: string | undefined) {
     return () => { globalThis.document?.removeEventListener("click", press, true); };
   }, [dropped]);
   return {
-    /** Whether the click on the button called `button` is taken. */
-    takes(click: Readonly<{ detail: number; timeStamp: number }>, button: string): boolean {
-      const isTaken = isMeantClick(click, movedAt.current);
-      if (click.detail <= 1) setDropped(isTaken ? null : button);
+    /** Whether the click on the button of the entry called `name` is taken. */
+    takes(click: Readonly<{ detail: number; timeStamp: number }>, name: string): boolean {
+      const isTaken = isMeantClick(click, seen.current?.places.get(name)?.movedAt ?? -Infinity);
+      if (click.detail <= 1) setDropped(isTaken ? null : name);
       return isTaken;
     },
     /** What stands after that button: nothing, unless its last click was dropped. */
-    told: (button: string) => dropped === button ? createElement("p", { role: "alert" }, droppedText) : null,
+    told: (name: string) => dropped === name ? createElement("p", { role: "alert" }, droppedText) : null,
   };
 }

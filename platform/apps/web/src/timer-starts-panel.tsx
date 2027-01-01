@@ -16,6 +16,7 @@ import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useListClicks } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;
@@ -160,9 +161,11 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   const timers = list?.timerStarts ?? [];
   const missed = timers.flatMap((timer) => timer.notMade.filter((entry) => openNotMade(entry) > 0).map((entry): MissedDates => ({ timer, entry })));
   const question = asked === null ? null : changeQuestion(asked.timer, asked.wish);
-  /* The dates, and what stands above them: “Mark as done” and, in the timers below, “Ask the engine again” act at once. */
-  const clicks = useListClicks(list === null ? undefined
-    : JSON.stringify([notice?.message, unread, missed.map(({ timer, entry }) => [timerName(timer), entry.reason, entry.refusal])]));
+  /* “Mark as done” and, in the timers below the dates, “Ask the engine again” act at once: one list to the rule, from the top. */
+  const clicks = useListClicks(list === null ? undefined : JSON.stringify([notice?.message, unread]), [
+    ...missed.map(({ timer, entry }): ListEntry => [doneButton(timer, entry)]),
+    ...timers.map((timer): ListEntry => [againButton(timer), JSON.stringify([timer.state, timer.pending, timer.engineLacks])]),
+  ]);
   return (
     <section className={styles.panel} data-ui="timer-starts" aria-labelledby="timer-starts-heading">
       <div className={styles.heading}>
@@ -216,6 +219,11 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   );
 }
 
+/** Names the “Mark as done” of a date without an instance among the buttons of the page. */
+function doneButton(timer: PublicTimerStart, entry: PublicTimerStartNotMade): string {
+  return JSON.stringify(["done", timerName(timer), entry.reason, entry.refusal]);
+}
+
 /** Names the “Ask the engine again” of a timer among the buttons of the page. */
 function againButton(timer: PublicTimerStart): string {
   return JSON.stringify(["again", timerName(timer)]);
@@ -234,7 +242,7 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"], clicks
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
     cell: ({ timer, entry }) => {
-      const button = JSON.stringify(["done", timerName(timer), entry.reason, entry.refusal]);
+      const button = doneButton(timer, entry);
       return <>
         <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (clicks.takes(click, button)) onDone(timer, entry); }}>
           Mark as done

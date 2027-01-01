@@ -70,10 +70,11 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
     await expect(row).toContainText("Unclaimed");
     await expect(row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true })).toHaveCount(0);
     await expect(tasks.getByRole("button", { name: "Complete task", exact: true })).toHaveCount(0);
-    // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+    // The Refresh above can have brought this task into the list just now, which takes a pointer half a second later.
     await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
     await expect(row).toContainText("Claimed by demo-user");
     if (completed.length === 0) {
+      // Claiming and releasing give a row other buttons, which take a pointer half a second later.
       await row.getByRole("button", { name: "Release", exact: true }).click({ delay: 600 });
       await expect(row).toContainText("Unclaimed");
       await expect(row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true })).toHaveCount(0);
@@ -104,6 +105,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       await tasks.getByRole("button", { name: "Back to tasks", exact: false }).click();
       await tasks.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(row).toContainText("Unclaimed");
+      // Claiming and releasing give a row other buttons, which take a pointer half a second later.
       await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
       await row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true }).click();
       await tasks.getByLabel("request", { exact: true }).fill(expected.submitted);
