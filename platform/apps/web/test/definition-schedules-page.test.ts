@@ -105,6 +105,32 @@ test("a plan or a cancellation by somebody who left the operations group is told
   page.leave();
 });
 
+test("a refused plan stays told once the page knows that its person left the group, and the chosen date once they are back", async () => {
+  const [first, chosen] = ["2027-01-01T00:00:00.000Z", "2027-03-05T00:00:00.000Z"];
+  const [isOperator, asked] = [{ now: true }, [] as (string | undefined)[]];
+  const api = {
+    list: async () => ({ definition, schedules: [] }),
+    occurrences: async (_definition: unknown, { from }: { from?: string }) => { asked.push(from); return { occurrences: [{ dueAt: from === undefined ? first : chosen }] }; },
+    create: async () => { throw new DefinitionApiError(403, PublicApiErrorCode.Forbidden, "Only members can. This request changed nothing."); },
+  } as unknown as DefinitionScheduleApiClient;
+  // The page asks who the person is as soon as it is refused, and its parts hear the answer after that.
+  const page = pageOf(() => useDefinitionSchedules(api, definition, isOperator.now, () => { isOperator.now = false; }));
+  await page.settle();
+  await page.result.loadOccurrences("2027-03-01T00:00:00.000Z");
+  await page.settle();
+  await page.result.create();
+  page.draw();
+  await page.settle();
+  const held = () => [page.result.error, page.result.page?.selected, page.result.pageFrom, page.result.busy];
+  assert.deepEqual(held(), ["Only members can. This request changed nothing.", chosen, "2027-03-01T00:00:00.000Z", null]);
+  isOperator.now = true;
+  page.draw();
+  await page.settle();
+  assert.deepEqual(held().slice(1), [chosen, "2027-03-01T00:00:00.000Z", null]);
+  assert.deepEqual(asked, [undefined, "2027-03-01T00:00:00.000Z"]);
+  page.leave();
+});
+
 test("an entry that cannot be read after it met a taken ID leaves the refusal told", async () => {
   const planned = entry("evening", DefinitionScheduleStatus.IdTaken, { cancelling: false });
   const page = await opened({ list: async () => ({ definition, schedules: [planned] }), cancel: idTaken, get: away });

@@ -19,8 +19,9 @@ async function openDefinitions(page: Page, person: { isOperator: boolean }, sent
   await page.route("**/api/v1/me", (route) => route.fulfill({
     json: { person: "demo-user", groups: person.isOperator ? ["operators"] : ["reviewers"], isOperator: person.isOperator, signIn: { kind: "singleUser" } },
   }));
-  await page.route("**/api/v1/definitions", async (route) => {
-    if (route.request().method() === "GET") return await route.fulfill({ json: { definitions: [definition] } });
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [definition] } }));
+  // A deployment has its parameters in the address.
+  await page.route("**/api/v1/definitions?*", async (route) => {
     sent.push("deployment");
     return await route.fulfill(person.isOperator
       ? { status: 422, json: { error: { code: "invalidRequest", message: "The model names no process." } } }
@@ -29,6 +30,10 @@ async function openDefinitions(page: Page, person: { isOperator: boolean }, sent
   await page.route(`**/api/v1/definitions/${definition.processId}/versions`, (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition] } }));
   await page.route("**/versions/2/schedules", (route) => route.fulfill({ json: { definition, schedules: [planned] } }));
   await page.route("**/versions/2/schedule-occurrences*", (route) => route.fulfill({ json: { definition, timerStart, occurrences: [{ dueAt: "2035-01-02T00:00:00.000Z" }] } }));
+  await page.route("**/versions/2/schedules/*", async (route) => {
+    sent.push(`${route.request().method()} of a planned start`);
+    await route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Only members of the operations group can plan a start for a date or cancel one. This request changed nothing." } } });
+  });
   await page.goto("/#/definitions");
   await expect(page.getByRole("button", { name: "Start version 2", exact: true })).toBeVisible();
 }
@@ -88,4 +93,24 @@ test("whoever left the group hears it as the dialog opens, and what was chosen s
   await expect(deploy).toBeDisabled();
   await expect(profile).toHaveValue("my-profile");
   expect(sent).toEqual(["deployment"]);
+});
+
+test("whoever left the group while the plan form was open keeps reading why their plan was refused, and finds the chosen date again", async ({ page }) => {
+  const person = { isOperator: true };
+  const sent: string[] = [];
+  await openDefinitions(page, person, sent);
+  await page.route("**/versions/2/schedule-occurrences*", (route) => route.fulfill({
+    json: { definition, timerStart, occurrences: ["2035-01-02", "2035-01-03", "2035-01-04"].map((day) => ({ dueAt: `${day}T00:00:00.000Z` })) },
+  }));
+  await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
+  const dates = page.getByRole("combobox", { name: "Due occurrence", exact: false });
+  await dates.selectOption("2035-01-03T00:00:00.000Z");
+  person.isOperator = false;
+  await page.getByRole("button", { name: "Create schedule", exact: true }).click();
+  await expect(page.getByText(onlyMembersPlan, { exact: true })).toBeVisible();
+  await expect(page.getByText("This request changed nothing.", { exact: false })).toBeVisible();
+  expect(sent).toEqual(["PUT of a planned start"]);
+  person.isOperator = true;
+  await comeBackTo(page);
+  await expect(dates).toHaveValue("2035-01-03T00:00:00.000Z");
 });

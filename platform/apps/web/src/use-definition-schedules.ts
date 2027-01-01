@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
@@ -75,9 +75,11 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     }
   }, [api, definition]);
 
-  useEffect(() => {
-    void refreshList().then(() => available ? loadOccurrences(null) : undefined);
-  }, [refreshList, loadOccurrences, available]);
+  const reading = useRef(Promise.resolve());
+  useEffect(() => { reading.current = refreshList(); }, [refreshList]);
+  // Who loses the right has just read why, and a list read anew would take that away. Who gets it back finds the form as it was.
+  const lacksDates = available && page === null;
+  useEffect(() => { if (lacksDates) void reading.current.then(() => loadOccurrences(null)); }, [loadOccurrences, lacksDates]);
 
   const replace = (schedule: DefinitionSchedule): void => { setListed((current) => replaceSchedule(current ?? [], schedule)); };
 
