@@ -384,7 +384,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The service steps that this Run leaves to the next one. */
   let leftBack: HeldBack = new Map();
   /** The Timers that wait. */
-  const madeUp = waitingTimers();
+  const madeUp = waitingTimers(() => dueList.aside());
   const dueList = dueSteps((key) => instance !== null && madeUp.ends(instance.view, holds, key));
   const moment = (): Moment => ({ nowMs: Date.now(), task: workflowInfo().historyLength, weightBytes: stepsWeigh });
   const atWork = (key: string): boolean => effects.has(key) || holds.open.some(({ work }) => work.key === key);
@@ -1145,11 +1145,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       }
     }
     const madeReady = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
-    const ready = (): TimerArrival | null => dueList.hasRoom(stepsWeigh) ? madeReady() : null;
+    const ready = (): TimerArrival | null => {
+      const first = madeReady();
+      return first !== null && dueList.hasRoom(first.key, stepsWeigh) ? first : null;
+    };
     // A Run that only waits to end leaves its list to the next one. While it waits for a service, the deadline may stand on it.
     const isOpen = (): boolean => !draining || effects.size > 0;
     // Whatever comes to wait while the loop sleeps wakes it, so that nothing waits without the Timer.
-    const lacksRing = (): boolean => arrivals.length === 0 && isOpen() && ring.size === 0 && dueList.waits(stepsWeigh, madeReady() !== null);
+    const lacksRing = (): boolean => arrivals.length === 0 && isOpen() && ring.size === 0 && dueList.waits(stepsWeigh, madeReady() !== null && ready() === null);
     if (lacksRing()) {
       const inMs = dueList.ringInMs(moment());
       own(ring, "ring", () => sleep(inMs), () => { ring.delete("ring"); reconciled = -1; });

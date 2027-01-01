@@ -400,6 +400,7 @@ The `engineResult` of a refused completion with the kind `notTaken` can have the
 
 Migration 0053 adds a column for the due steps of an instance that wait, each with why. It changes no row, and a row from before the update says that no step of its instance waits. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
 
+- After an outage a deadline comes once the reminders due before it are made up for. With four reminders of each minute and a Timer of 20 seconds behind each that is about five minutes after an outage of three hours, and about 40 after one of a day. Before, the steps of those reminders were held after some seconds, which let the deadline pass and left them to be released by hand.
 - `GET /api/v1/incidents` has the new optional field `waitingSteps`, present while it names an instance with such steps, or one of which this cannot be told. A strict reader of the former answer refuses such an answer, and so does a page that was opened before the update until it is reloaded.
 
 ### A look at the action history that cannot be answered

@@ -104,15 +104,17 @@ export function takenAway(timers: readonly string[], after: HostView): readonly 
   return timers.filter((key) => awaited(after, { key }) === null);
 }
 
-export function waitingTimers(): WaitingTimers {
+/** `aside` tells the keys of the Timers that wait for a place the limit refused them (`due-steps.ts`). They hold nobody up, as the held ones. */
+export function waitingTimers(aside: () => ReadonlySet<string> = () => new Set()): WaitingTimers {
   let overdue: ReadonlySet<string> = new Set();
   let late: ReadonlySet<string> = new Set();
   let waiting: readonly { readonly arrival: TimerArrival; readonly waitsFor: WaitsFor }[] = [];
   let looks: ReadonlyMap<string, Look> = new Map();
+  const without = (holds: Holds): ReadonlySet<string> => new Set([...heldKeys(holds), ...aside()]);
   /** Whether the Timer that would take `waitsFor`'s away is still to fire. */
   const isTaken = (view: HostView, holds: Holds, { takenBy }: WaitsFor): boolean =>
-    takenBy !== null && awaited(view, { key: takenBy }) !== null && !heldKeys(holds).has(takenBy);
-  const timersOf = (view: HostView, holds: Holds) => inTurn(view, new Set([...heldKeys(holds),
+    takenBy !== null && awaited(view, { key: takenBy }) !== null && !without(holds).has(takenBy);
+  const timersOf = (view: HostView, holds: Holds) => inTurn(view, new Set([...without(holds),
     ...waiting.flatMap(({ arrival, waitsFor }) => waitsFor.room || isTaken(view, holds, waitsFor) ? [arrival.key] : [])]));
   const turnsOf = (view: HostView, holds: Holds): readonly string[] => timersOf(view, holds).map(({ key }) => key);
   const waitsFor = (view: HostView, holds: Holds, key: string): WaitsFor | null => {
@@ -134,7 +136,7 @@ export function waitingTimers(): WaitingTimers {
     waits: (arrival, waitsFor) => { waiting = [...waiting, { arrival, waitsFor }]; },
     looked: (key, view, after) => { looks = new Map([...looks, [key, lookOf(view, after)]]); },
     takerOf: (view, holds, key, judge) => {
-      const line = inTurn(view, heldKeys(holds));
+      const line = inTurn(view, without(holds));
       const gone = new Set<string>();
       for (const earlier of line.slice(0, Math.max(0, line.findIndex((timer) => timer.key === key)))) {
         if (gone.has(earlier.key)) continue;

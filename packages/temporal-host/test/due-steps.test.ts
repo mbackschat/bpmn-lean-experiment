@@ -57,15 +57,25 @@ test("ten automatic steps behind a person's completion wait for one Timer togeth
   await services.replays();
 });
 
-test("sixty parallel tokens need five turns, though all are at one element", async (context) => {
-  const world = await onLateServer(context, await model(user("Q"), instances("M", 60, "asyncBefore"), along(["Start", "Q", "M", "End"])));
-  await world.pass(5_000);
-  world.complete("Q");
-  const tookMs = await world.until(() => world.waits("M").filter((wait) => wait.userTask !== undefined).length === 60);
-  assert.ok(tookMs <= 5_005, String(tookMs));
-  assert.equal(mostAtOnce(world), turnFirings);
-  await world.replays();
-});
+/** Wide work behind a person's completion: what stands at the end as often as tokens do, by when, and how many firings a Workflow Task takes at most. */
+const wide = [
+  ["sixty tasks with a step before each", 60, 1_001, 60, () => model(user("Q"), instances("V", 60, "asyncBefore"), along(["Start", "Q", "V", "End"]))],
+  ["thirty tokens with five automatic steps each", 30, 2_100, chainCapacity.pendingTimers, () => model(user("Q"), split, ...range(30).map((n) => range(5).map((step) => asyncBefore(plain(`S${String(n)}x${String(step)}`))).join("") + user(`V${String(n)}`)),
+    along(["Start", "Q", "Split"], ...range(30).map((n) => ["Split", ...range(5).map((step) => `S${String(n)}x${String(step)}`), `V${String(n)}`, "End"])))],
+  ["thirty services of two seconds with a step behind each", 30, 3_001, 30, () => model(user("Q"), split, ...range(30).map((n) => service(`C${String(n)}`) + asyncBefore(plain(`D${String(n)}`)) + user(`V${String(n)}`)),
+    along(["Start", "Q", "Split"], ...range(30).map((n) => ["Split", `C${String(n)}`, `D${String(n)}`, `V${String(n)}`, "End"])))],
+] as const;
+for (const [what, count, withinMs, firings, program] of wide) {
+  test(`${what} lose no time to the turns`, async (context) => {
+    const world = await onLateServer(context, await program(), { services: 2_000 });
+    await world.pass(5_000);
+    world.complete("Q");
+    const tookMs = await world.until(() => world.snapshot()!.view!.openWaits.filter(({ id, userTask }) => id.elementId.startsWith("V") && userTask !== undefined).length === count);
+    assert.ok(tookMs <= withinMs, String(tookMs));
+    assert.equal(mostAtOnce(world), firings);
+    await world.replays();
+  });
+}
 
 test("the missed dates of a day are made up for in full turns, and one that is due only now waits for the next", async (context) => {
   const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1M")), end("End2"), along(["Start", "U", "End"], ["Tick", "End2"])));
@@ -96,16 +106,17 @@ test("a person beside a catch-up has the next task after one turn, and an input 
 const manyReminders = (count: number, line: readonly string[], ...rest: readonly string[]) => model(split, user("U"), ...range(count).map((index) => boundary(`Tick${String(index)}`, "U", each("PT1S"))), end("End2"), end("End3"),
   ...rest, along(["Start", "Split", "U", "End"], ...range(count).map((index) => [`Tick${String(index)}`, "End2"]), ["Split", ...line]));
 
-test("a row of ten steps behind a person's completion goes before the missed dates of sixty reminders, which keep half of each turn", async (context) => {
+test("a row of ten steps behind a person's completion does not wait for the missed dates of sixty reminders, nor take their firings", async (context) => {
   const ids = range(10).map((index) => `A${String(index)}`);
   const world = await onLateServer(context, await manyReminders(60, ["Q", ...ids, "V", "End3"], user("Q"), ...ids.map((id) => asyncBefore(plain(id))), user("V")));
   await world.outage(60_000);
   await world.pass(3_500);
+  const before = world.judged.length;
   world.complete("Q");
-  assert.ok(await world.until(() => world.judged.some(([id]) => id === "A0")) <= 1_100, "the first comes with the next turn");
-  await world.until(() => world.waits("V").length === 1);
-  const since = world.judged.slice(world.judged.findIndex(([id]) => id === "A0"), world.judged.findIndex(([id]) => id === "A9") + 1);
-  assert.deepEqual(since.map(([id]) => id.startsWith("A")), since.map((_, index) => index % 2 === 0));
+  assert.ok(await world.until(() => world.waits("V").length === 1) <= 1_100);
+  await world.pass(5_000);
+  const dates = Map.groupBy(world.judged.slice(before).filter(([id]) => id.startsWith("Tick")), ([, , atMs]) => Math.floor(atMs / 1_000));
+  assert.deepEqual([...dates.values()].slice(0, -1).map(({ length }) => length), Array.from({ length: dates.size - 1 }, () => turnFirings));
   await world.replays();
 });
 
@@ -124,8 +135,8 @@ test("a person's service and the steps behind it go beside thirty reminders that
   await world.replays();
 });
 
-test("steps that are due as they open take no more than half of the turns from the missed dates, however heavy they are", async (context) => {
-  // Each step loops until the kernel's limit, so that it fills a turn alone and is held.
+test("steps behind an input that are so heavy that two fill a turn leave each turn a missed date", async (context) => {
+  // Each step loops until it has published too much, so that it is held.
   const loops = range(6).map(String);
   const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1S")), end("End2"), user("Q"), `<bpmn:parallelGateway id="Fan"/>`,
     ...loops.map((n) => asyncBefore(plain(`J${n}`)) + xor(`G${n}`) + plain(`A${n}`) + plain(`B${n}`)),
@@ -134,8 +145,8 @@ test("steps that are due as they open take no more than half of the turns from t
   world.complete("Q");
   await world.until(() => world.snapshot()?.holds.length === loops.length);
   const from = world.judged.findIndex(([id]) => id === "J0");
-  const between = world.judged.slice(from, world.judged.findIndex(([id]) => id === "J5") + 1).map(([id]) => id === "Tick" ? "date" : "step");
-  assert.deepEqual(between, between.map((_, index) => index % 2 === 0 ? "step" : "date"));
+  const turns = [...Map.groupBy(world.judged.slice(from), ([, , atMs]) => atMs).values()].map((turn) => turn.map(([id]) => id));
+  assert.deepEqual(turns.slice(0, 3), [["J0", "J1"], ["Tick", "J2", "J3"], ["Tick", "J4", "J5"]]);
   await world.replays();
 });
 
@@ -168,6 +179,9 @@ for (const [what, line, elements] of chains) {
 const remindersThrough = (count: number, period: string, line: readonly (readonly [string, (id: string) => string])[], ...rest: readonly string[]) => model(user("U"), end("End2"),
   ...range(count).flatMap((index) => [boundary(`Tick${String(index)}`, "U", each(period)), ...line.map(([id, element]) => element(`${id}${String(index)}`))]), ...rest,
   along(["Start", "U", "End"], ...range(count).map((index) => [`Tick${String(index)}`, ...line.map(([id]) => `${id}${String(index)}`), "End2"])));
+const remindersBeforeDeadline = (count: number, length: string, due: string) => model(user("U"), boundary("Deadline", "U", duration(due), true), user("Late"), end("End2"),
+  ...range(count).map((index) => boundary(`Tick${String(index)}`, "U", each("PT1M")) + pause(length)[1](`Wait${String(index)}`)),
+  along(["Start", "U", "End"], ["Deadline", "Late", "End"], ...range(count).map((index) => [`Tick${String(index)}`, `Wait${String(index)}`, "End2"])));
 const pause = (length: string) => ["Wait", (id: string): string => `<bpmn:intermediateCatchEvent id="${id}">${timer(length)}</bpmn:intermediateCatchEvent>`] as const;
 const steps = (...ids: readonly string[]) => ids.map((id) => [id, (its: string): string => asyncBefore(plain(its))] as const);
 
@@ -229,6 +243,72 @@ test("an instance that always has nearly all places taken, by Timers that end mu
   await world.outage(3_600_000);
   assert.ok(await world.until(() => caughtUp(world)) <= 1_001);
   assert.deepEqual(world.snapshot()!.holds, []);
+  await world.replays();
+});
+
+/** What a reminder of each minute leads to, and whether its step is held, as nothing ends within an hour of its date. */
+const withoutOutage = [["PT30M", false], ["PT70M", false], ["PT110M", true], ["PT3H", true]] as const;
+for (const [length, isHeld] of withoutOutage) {
+  test(`a deadline after six hours comes on its date beside a reminder each minute that leads to a Timer of ${length}`, async (context) => {
+    const world = await onLateServer(context, await remindersBeforeDeadline(1, length, "PT6H"));
+    const dueMs = firesAt(world.waits("Deadline")[0]!)!;
+    let held = false;
+    await world.until(() => {
+      // A Run that has just begun tells nothing yet.
+      held ||= (world.snapshot()?.holds.length ?? 0) > 0;
+      return world.waits("Late").length === 1;
+    }, 7 * 3_600_000);
+    assert.ok(world.temporal.now - dueMs <= 1_001, String(world.temporal.now - dueMs));
+    assert.equal(held, isHeld);
+    await world.replays();
+  });
+}
+
+/** Reminders of each minute, what each leads to, and whether all their dates find a place, so that all of them go before the deadline. */
+const afterOutage = [[1, "PT5S", true], [1, "PT50S", true], [4, "PT20S", true], [1, "PT110S", false]] as const;
+for (const [count, length, areAllMadeUp] of afterOutage) {
+  test(`a deadline that was missed with ${String(count)} reminders each minute that lead to a Timer of ${length} comes ${areAllMadeUp ? "once their earlier dates are made up for" : "before those that are refused a place"}, and nothing is held`, async (context) => {
+    const world = await onLateServer(context, await remindersBeforeDeadline(count, length, "PT179M30S"));
+    await world.outage(3 * 3_600_000);
+    await world.until(() => {
+      assert.deepEqual(world.snapshot()?.holds ?? [], []);
+      return world.waits("Late").length === 1;
+    }, 3_600_000);
+    for (const id of range(count).map((index) => `Tick${String(index)}`)) {
+      const dates = [...new Set(world.judged.filter(([judged]) => judged === id).map(([, dateMs]) => dateMs))];
+      assert.deepEqual(dates, dates.map((_, index) => dates[0]! + index * 60_000), `each date of ${id} in turn`);
+      if (areAllMadeUp) assert.equal(dates.length, 179);
+      else assert.ok(dates.length < 179, String(dates.length));
+    }
+    await world.replays();
+  });
+}
+
+test("a reminder finds no place behind Timers that repeat in loops, is held an hour after its date, and lets the deadline come on its own", async (context) => {
+  const loops = range(61).map(String);
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT10M")), `<bpmn:parallelGateway id="Both"/>`, ...["One", "Two"].map(pause("PT5H")[1]), end("End2"), boundary("Deadline", "U", duration("PT2H"), true), user("Late"),
+    ...loops.map((n) => xor(`X${n}`) + pause("PT20M")[1](`Again${n}`)),
+    along(["Start", "Split", "U", "End"], ["Tick", "Both", "One", "End2"], ["Both", "Two", "End2"], ["Deadline", "Late", "End"], ...loops.map((n) => ["Split", `X${n}`, `Again${n}`, `X${n}`]))));
+  const [dateMs, dueMs] = [firesAt(world.waits("Tick")[0]!)!, firesAt(world.waits("Deadline")[0]!)!];
+  await world.pass(3_600_000);
+  assert.deepEqual([world.snapshot()!.holds, world.snapshot()!.waitingSteps?.steps.map(({ occurrence }) => occurrence.elementId)], [[], ["Tick"]]);
+  await world.until(() => world.snapshot()!.holds.length === 1, 3_600_000);
+  assert.ok(world.temporal.now - dateMs <= 3_605_000, String(world.temporal.now - dateMs));
+  await world.until(() => world.waits("Late").length === 1, 3_600_000);
+  assert.ok(world.temporal.now - dueMs <= 1_001, String(world.temporal.now - dueMs));
+  await world.replays();
+});
+
+test("a person's next step waits for no place behind the dates that lead through the same step", async (context) => {
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1M")), xor("Join"), asyncBefore(plain("A")), `<bpmn:parallelGateway id="Both"/>`, pause("PT50S")[1]("One"), pause("PT40S")[1]("Two"), end("End2"), user("Q"),
+    along(["Start", "Split", "U", "End"], ["Tick", "Join", "A", "Both", "One", "End2"], ["Both", "Two", "End2"], ["Split", "Q", "Join"])));
+  await world.outage(3 * 3_600_000);
+  await world.pass(20_300);
+  const ofDates = new Set(world.waits("A").map(({ id }) => id.activation));
+  assert.ok(ofDates.size > 0, "a step of a date waits");
+  world.complete("Q");
+  await world.pass(1_001);
+  assert.deepEqual(world.waits("A").filter(({ id }) => !ofDates.has(id.activation)), []);
   await world.replays();
 });
 
