@@ -349,7 +349,8 @@ export async function restoreCommand(): Promise<readonly string[]> {
     named("bpmn_platform_unfinished_%"),
     putBackDatabase,
     back,
-    `${damaged} | tee /dev/stderr | grep --extended-regexp '^record +\\| *$'`,
+    // Linux cannot open `/dev/stderr` by its path where it is a socket, as under a Node program that reads it (hosted run 53163439019).
+    `${damaged} | tee >(cat >&2) | grep --extended-regexp '^record +\\| *$'`,
     part("the file of a lost version"),
     `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
     await backupGuideCommands("Getting the file of a lost version with Compose"),
