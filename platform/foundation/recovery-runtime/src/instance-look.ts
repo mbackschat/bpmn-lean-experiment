@@ -7,8 +7,8 @@ export const severalMarks = "several";
 /** One instance as the engine's list showed it: its mark, `null` where the list shows none, and when that page was asked for. */
 export type ListedInstance = Readonly<{ processInstanceId: string; mark: string | null; listedAtEpochMs: number }>;
 
-/** The whole list of the running instances. An instance is in it once, and no other look is due before `restsUntilEpochMs`. */
-export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; restsUntilEpochMs: number; listed: readonly ListedInstance[] }>;
+/** The whole list of the running instances by their identities. No other look is due before `restsUntilEpochMs`. */
+export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; restsUntilEpochMs: number; listed: ReadonlyMap<string, ListedInstance> }>;
 
 /** One page of a look that began at `beganAtEpochMs`, as it was there at `endedAtEpochMs`. */
 export type ListedPage = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; listed: readonly ListedInstance[] }>;
@@ -116,7 +116,8 @@ export class InstanceLookService {
   async step(deadlineEpochMs: number): Promise<RecoveryCause> {
     const { repository, listRunning, turn = async () => true, isRefusal = () => false, monotonicMs = () => performance.now(), delay = pause } = this.options;
     const { beganAtEpochMs: after, nowEpochMs } = await repository.read();
-    if (this.#underWay === null || this.#underWay.after !== after) {
+    // Once the look counts it is itself the last whole one, and what is left to do for it goes on.
+    if (this.#underWay === null || (this.#underWay.after !== after && this.#underWay.whole?.stored.isStored !== true)) {
       this.#underWay = {
         after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0, whole: null,
       };
@@ -128,6 +129,7 @@ export class InstanceLookService {
     while (Date.now() < sendBeforeEpochMs) {
       if (look.whole !== null) {
         const { stored, cameAtMs, tookMs, restMs } = look.whole;
+        const counted = stored.isStored;
         let isOver;
         try {
           isOver = await stored.next();
@@ -137,15 +139,15 @@ export class InstanceLookService {
         }
         if (this.#underWay !== look) return null;
         look.failures = 0;
+        // Until the next one counts an instance at rest is as fresh as its page of this look, whatever is left to do for it.
+        if (!counted && (stored.isStored || isOver) && tookMs + Math.max(restMs, monotonicMs() - cameAtMs) + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
         if (!isOver) continue;
         this.#underWay = null;
-        // Until then an instance at rest is as fresh as its page of this look.
-        if (tookMs + Math.max(restMs, monotonicMs() - cameAtMs) + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
         return null;
       }
       const { place } = look;
       // An attempt that ran out may have gone on beside this one and been faster with the page.
-      const isPassed = (): boolean => this.#underWay !== look || look.place !== place;
+      const isPassed = (): boolean => this.#underWay !== look || look.place !== place || look.whole !== null;
       if (!await turn(sendBeforeEpochMs) || isPassed()) return null;
       const askedAtMs = monotonicMs();
       if (place.page === null) {
@@ -186,7 +188,7 @@ export class InstanceLookService {
       if (page.next === null) {
         const tookMs = told.endedAtEpochMs - look.beganAtEpochMs;
         const restMs = this.#restMs(look, tookMs);
-        const whole = { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: [...look.listed.values()] };
+        const whole = { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: look.listed };
         look.whole = { stored: repository.store(after, whole, () => Math.ceil(monotonicMs() - cameAtMs)), cameAtMs, tookMs, restMs };
         continue;
       }

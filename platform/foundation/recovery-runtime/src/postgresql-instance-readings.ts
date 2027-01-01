@@ -269,13 +269,10 @@ const firstKey = Buffer.alloc(0);
  */
 class PostgresqlLookBeingStored implements LookBeingStored {
   #place: Place = { part: "news", last: firstKey, gone: [], missedSinceEpochMs: null, isStored: false };
-  readonly #shown: ReadonlyMap<string, ListedInstance>;
 
   constructor(
     private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">, private readonly after: number | null, private readonly look: WholeLook, private readonly sinceMs: () => number,
-  ) {
-    this.#shown = new Map(look.listed.map((instance) => [instance.processInstanceId, instance]));
-  }
+  ) {}
 
   get isStored(): boolean {
     return this.#place.isStored;
@@ -328,7 +325,7 @@ class PostgresqlLookBeingStored implements LookBeingStored {
 
   #toldOf(key: Uint8Array): ListedInstance {
     const processInstanceId = Buffer.from(key).toString("utf8");
-    return this.#shown.get(processInstanceId) ?? { processInstanceId, mark: Listed.Missing, listedAtEpochMs: this.look.beganAtEpochMs };
+    return this.look.listed.get(processInstanceId) ?? { processInstanceId, mark: Listed.Missing, listedAtEpochMs: this.look.beganAtEpochMs };
   }
 
   /**
