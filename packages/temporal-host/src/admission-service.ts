@@ -278,7 +278,7 @@ export class AdmissionService {
     }
   }
 
-  /** `helper` failed or ended, though nobody here ended it. */
+  /** `helper` failed or ended, though no limit here ended it. */
   #lost(helper: HelperProcess, cause: Error, end: HelperEnd): void {
     if (this.#idle?.helper === helper) {
       clearTimeout(this.#idle.timer);

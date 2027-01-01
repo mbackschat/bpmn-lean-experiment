@@ -22,7 +22,7 @@ function note(noted: number, pid: number): void {
   if (at >= 0) Atomics.store(helperPids, at, pid);
 }
 
-/** What V8 writes at the heap limit, where a check of its own fails, and what begins all it or Node writes before it ends the process. */
+/** What V8 writes at the heap limit, where a check of its own fails, and how the last words of either begin. A failed assertion of Node's own begins otherwise. */
 const memoryWords = "JavaScript heap out of memory";
 const checkWords = "# Fatal error in";
 const anyLastWords = /^(?:# Fatal |FATAL ERROR: )/mu;
@@ -59,7 +59,7 @@ export function endText(code: number | null, signal: NodeJS.Signals | null, forW
   return forWords && signal === "SIGKILL" ? `${signal}, sent here after V8's last words` : signal;
 }
 
-/** The end of a helper that nobody here ended. A log that leaves out every message may name its two facts, which quote nothing. */
+/** The end of a helper that nobody here ended, but for its last words (`HelperProcess.endForWords`). A log that leaves out every message may name its two facts, which quote nothing. */
 export class HelperEnded extends Error {
   readonly exitCode?: number;
   readonly signal?: NodeJS.Signals;
