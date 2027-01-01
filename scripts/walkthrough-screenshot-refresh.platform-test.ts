@@ -36,6 +36,7 @@ test("refreshes through an isolated Compose project, prints its service logs aft
     processId: 912,
     run: async (command, args, environment) => {
       assert.equal(environment.BPMN_EVALUATION_ORIGIN, "http://127.0.0.1:38421");
+      assert.equal(environment.BPMN_EVALUATION_ADDRESS, "127.0.0.1");
       assert.equal(environment.BPMN_EVALUATION_PORT, "38421");
       assert.equal(environment.BPMN_EVALUATION_NAMESPACE, "bpmn-evaluation");
       assert.equal(environment.BPMN_EVALUATION_PROJECTION_MAX_AGE_MS, "30000");

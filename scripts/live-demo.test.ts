@@ -48,6 +48,27 @@ test("publishes the four demo lifecycle commands", async () => {
   assert.equal(manifest.scripts?.["demo:stop"], "node scripts/live-demo.ts stop");
 });
 
+test("the demo opens its port where its session and its probe look for it, wherever this terminal opens another stack", async (t) => {
+  const before = process.env["BPMN_EVALUATION_ADDRESS"];
+  process.env["BPMN_EVALUATION_ADDRESS"] = "192.0.2.7";
+  t.after(() => {
+    if (before === undefined) delete process.env["BPMN_EVALUATION_ADDRESS"];
+    else process.env["BPMN_EVALUATION_ADDRESS"] = before;
+  });
+  const addresses: unknown[] = [];
+  await startLiveDemo({
+    allocatePort: async () => session.port,
+    resolveBuildIdentity: async () => buildIdentity,
+    readImageProvenance: matchingImageProvenance,
+    verifyFixtures: async () => {},
+    run: async ({ environment }) => { addresses.push(environment["BPMN_EVALUATION_ADDRESS"]); },
+    probe: async () => {},
+    writeSession: async () => {},
+    writeLine: () => {},
+  });
+  assert.deepEqual([...new Set(addresses)], [new URL(session.origin).hostname]);
+});
+
 test("prepares one fresh isolated evaluation stack and reports exact public demo inputs", async () => {
   const commands: LiveDemoCommandInvocation[] = [];
   const probes: string[] = [];

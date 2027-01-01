@@ -78,6 +78,16 @@ test("uses one bodyless canonical route request and retains the exact verified b
   assert.equal(result.filename, "operator-audit-Instance__2F.json");
 });
 
+test("takes the export however a proxy spells its media type", async () => {
+  const bytes = serializeOperatorAuditExport(exportValue, instance);
+  for (const mediaType of ["application/json;charset=UTF-8", "application/json"]) {
+    const response = attachment(bytes);
+    response.headers.set("content-type", mediaType);
+    const api = new OperatorAuditApiClient("https://platform.test", async () => response);
+    assert.deepEqual((await api.get(instance)).bytes, bytes);
+  }
+});
+
 test("rejects identity substitution, noncanonical bytes, media type, and filename independently", async () => {
   const bytes = serializeOperatorAuditExport(exportValue, instance);
   const other = structuredClone(exportValue) as any;

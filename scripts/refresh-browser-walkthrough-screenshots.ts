@@ -30,6 +30,7 @@ export async function refreshBrowserWalkthroughScreenshots(
   const run = options.run ?? runCommand;
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    BPMN_EVALUATION_ADDRESS: "127.0.0.1",
     BPMN_EVALUATION_ORIGIN: `http://127.0.0.1:${port}`,
     BPMN_EVALUATION_PORT: String(port),
     BPMN_EVALUATION_NAMESPACE: "bpmn-evaluation",
