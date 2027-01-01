@@ -5,7 +5,7 @@ import type { PublicSentMessages, SendMessageRequest, SentMessage, SentMessagePl
 
 import { browserFetch } from "./browser-fetch.ts";
 import { DefinitionApiError, DefinitionProtocolError } from "./definitions-api.ts";
-import { NotAdmittedError } from "./page-person.ts";
+import { unlessNotAdmitted } from "./page-person.ts";
 
 export type SentMessagesApi = Readonly<{
   send(commandId: string, request: SendMessageRequest): Promise<SentMessage>;
@@ -32,9 +32,7 @@ export class SentMessagesApiClient implements SentMessagesApi {
   async send(commandId: string, request: SendMessageRequest): Promise<SentMessage> {
     const response = await this.#fetch(new URL(sentMessagePath(commandId), this.#origin), {
       method: "PUT", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(request),
-    }).catch((cause: unknown): never => {
-      throw cause instanceof NotAdmittedError ? cause : new MessageUnansweredError("No answer came back.", { cause });
-    });
+    }).catch(unlessNotAdmitted((cause) => new MessageUnansweredError("No answer came back.", { cause })));
     const message = await readMessage(response, commandId);
     if (message.name !== request.name || message.receivers !== request.receivers) throw new DefinitionProtocolError("The answer to the Message is that to another one.");
     return message;

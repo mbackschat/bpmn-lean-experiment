@@ -18,6 +18,9 @@ import {
   DefinitionApiError,
   DefinitionProtocolError,
 } from "../src/definitions-api.ts";
+import { createBrowserFetch } from "../src/browser-fetch.ts";
+import { nothingDone } from "../src/open-requests.ts";
+import { PagePerson } from "../src/page-person.ts";
 
 const definition = {
   processId: "Process_Message",
@@ -403,4 +406,12 @@ test("a connection that drops at a publication says what that leaves open, and t
     name: "MessageStartPublicationUnansweredError",
     message: "No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.",
   });
+});
+
+test("a publication that an ended sign-in stopped is told as one that did nothing, and is not kept as open", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  const client = new MessageStartPublicationApiClient("http://platform.example", createBrowserFetch(new PagePerson()));
+  const failure = await client.publish(publicationId, definition, definition.startCapabilities.messageStarts[0]).then(() => null, (cause: unknown) => cause);
+  assert.match(String(failure), /^NotAdmittedError: This did nothing, because your sign-in has ended\./u);
+  assert.equal(nothingDone(failure, false), true);
 });
