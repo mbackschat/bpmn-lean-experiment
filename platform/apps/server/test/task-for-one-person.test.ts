@@ -32,7 +32,7 @@ async function started({ send }: SilenceableServer, source: string, initialVaria
     held: async () => decodeWorkTaskSnapshot((await send("GET", claimedTasksPath())).body).tasks.map(({ task, claim }) => [task.id, claim]),
     opened: async () => await send("GET", workTaskPath(id)),
     claim: async (actionId: string, expectedGeneration: number) => (await put(workTaskClaimPath(id), { actionId, expectedGeneration })).status,
-    release: async (actionId: string, generation: number) => (await put(workTaskReleasePath(id), { actionId, generation })).status,
+    release: async (actionId: string, generation: number) => (await send("DELETE", workTaskReleasePath(id, { actionId, generation }))).status,
     free: async (heldBy: string) => (await put(freedClaimPath(`free-${heldBy}`), { taskId: id, heldBy, generation: 1 })).status,
     complete: async (generation: number) => await put(workTaskCompletionPath(`complete-${String(generation)}`), { taskId: id, expectedClaimGeneration: generation, submittedValues }),
   };
@@ -88,7 +88,7 @@ test("whoever releases the task of their name is told before that they lose it, 
       assert.equal(await release("release", 1), 200);
       assert.equal(await release("release", 1), 200, "a repeat after a lost answer");
       assert.deepEqual((await inbox()).tasks.map(({ task }) => task.id), isLost ? [] : [id]);
-      assert.deepEqual([(await complete(1)).status, await claim("again", 2)], isLost ? [404, 404] : [409, 201]);
+      assert.deepEqual([(await complete(1)).status, await claim("again", 2)], [404, isLost ? 404 : 201], "nobody completes what they do not hold");
       assert.deepEqual(server.failures.reports, []);
     });
   }
