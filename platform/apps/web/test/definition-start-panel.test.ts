@@ -10,6 +10,7 @@ import { build } from "vite";
 
 import { DefinitionStartAttempts } from "../src/definition-start-attempt.ts";
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 const built = await build({
@@ -28,16 +29,14 @@ for (const dependency of dependencies) {
   runnable = runnable.replaceAll(`'${dependency}'`, JSON.stringify(import.meta.resolve(dependency)));
   runnable = runnable.replaceAll(`"${dependency}"`, JSON.stringify(import.meta.resolve(dependency)));
 }
-// The panel's click rule watches the window's keys from when it is loaded; the library of the buttons is loaded before that.
-await import("@bpmn-lean/platform-ui-kit");
+// The click rule of the shared button watches the keys of the window, of which there is none here: the test gives it one.
 const keys = new EventTarget();
-const { window: drawnIn } = globalThis;
-Object.assign(globalThis, { window: keys });
+const { watchPresses } = await import(new URL("../../../ui-kit/dist/takes-click.js", import.meta.url).href) as Readonly<{ watchPresses: (page: EventTarget) => void }>;
+watchPresses(keys);
 const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{
   DefinitionStartPanel: ComponentType<Readonly<{ api: unknown; attempts: DefinitionStartAttempts; definition: DeployedDefinitionVersion }>>;
   StartResult: ComponentType<Readonly<{ result: ProcessInstanceStartResult }>>;
 }>;
-Object.assign(globalThis, { window: drawnIn });
 const definition = {
   processId: "GenericProcess", version: 1,
   source: { kind: "bpmnSource", id: "generic.bpmn", sha256: "a".repeat(64), byteLength: 16, declaredEncoding: null, decodedAs: "UTF-8" },
@@ -102,7 +101,6 @@ type Drawn = Readonly<{
   children?: ReactNode;
   onChange?: (event: object) => void;
   onPress?: () => void;
-  onClick?: (event: Readonly<{ detail: number; timeStamp?: number; currentTarget?: object; nativeEvent?: object }>) => void;
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
@@ -127,11 +125,9 @@ function startPage(answered: (startId: string) => Promise<ProcessInstanceStartRe
     },
   };
   const page = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api, attempts, definition }));
-  const button = (label: string): Drawn | undefined => elementsOf(page.result).find(({ children, onPress, onClick }) => (onPress ?? onClick) !== undefined && children === label);
+  const button = (label: string): Drawn | undefined => elementsOf(page.result).find(({ children, onPress }) => onPress !== undefined && children === label);
   const press = async (label: string): Promise<void> => {
-    const { onPress, onClick } = button(label)!;
-    if (onPress !== undefined) onPress();
-    else onClick!({ detail: 1 });
+    clickButton(button(label)!, { detail: 1 });
     await page.settle();
   };
   const enterKey = async (value: string): Promise<void> => {
@@ -144,7 +140,7 @@ function startPage(answered: (startId: string) => Promise<ProcessInstanceStartRe
 /** Presses Start at `timeStamp`: with the mouse, a finger, or a key, which has no count. */
 async function startAt(started: ReturnType<typeof startPage>, by: "mouse" | "touch" | "key", timeStamp: number, detail = by === "key" ? 0 : 1): Promise<void> {
   // The same button, whatever it says while a start is under way.
-  (started.button("Start version 1") ?? started.button("Starting…"))!.onClick!({ detail, timeStamp, currentTarget: keys, ...(by === "key" ? {} : { nativeEvent: { pointerType: by } }) });
+  clickButton((started.button("Start version 1") ?? started.button("Starting…"))!, { detail, timeStamp, currentTarget: keys, ...(by === "key" ? {} : { nativeEvent: { pointerType: by } }) });
   await started.page.settle();
 }
 
@@ -208,7 +204,7 @@ test("a start that is answered after another version was shown leaves its reques
   const server = held();
   const { page, button, attempts } = startPage(server.answered);
   await page.settle();
-  button("Start version 1")!.onClick!({ detail: 1 });
+  clickButton(button("Start version 1")!, { detail: 1 });
   await page.settle();
   page.leave();
   const other = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api: {}, attempts, definition: { ...definition, version: 2 } }));
@@ -249,9 +245,7 @@ test("a click on an input row that has just moved up removes it, and the second 
     assert.equal(rows(), row);
   }
   const remove = async (detail = 1): Promise<void> => {
-    const { onClick, onPress } = elementsOf(page.result).find((element) => element["aria-label"] === "Remove input 1")!;
-    if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
-    else onPress!();
+    clickButton(elementsOf(page.result).find((element) => element["aria-label"] === "Remove input 1")!, { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     await page.settle();
   };
   await remove();

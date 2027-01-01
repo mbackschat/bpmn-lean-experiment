@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 const dependencies = [
   "react/jsx-runtime",
@@ -370,15 +371,13 @@ function opened(of: PublicStructuredTaskFormV1) {
     },
     /** A mouse click at this moment; `detail` 2 is the second of a pair. */
     press: (label: string, detail = 1) => {
-      const { onClick, onPress } = props((candidate) => candidate.children === label && (candidate.onClick ?? candidate.onPress) !== undefined);
-      if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
-      else onPress!();
+      clickButton(props((candidate) => candidate.children === label && candidate.onPress !== undefined), { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
       page.draw();
     },
   };
 }
 
-type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>) => void }>;
+type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {

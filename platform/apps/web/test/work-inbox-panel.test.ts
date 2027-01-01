@@ -29,6 +29,7 @@ import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
@@ -1083,7 +1084,7 @@ function taskListPage(api: object) {
     (children) => createElement(QueryClientProvider, { client, children }),
   );
   type Drawn = Readonly<{
-    children?: ReactNode; "aria-label"?: string; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>) => void;
+    children?: ReactNode; "aria-label"?: string;
     rows?: readonly PublicWorkTask[]; columns?: readonly Readonly<{ id: string; cell: (row: PublicWorkTask) => ReactNode }>[];
   }>;
   const drawn = (node: ReactNode): readonly Drawn[] => Array.isArray(node) ? node.flatMap(drawn)
@@ -1103,9 +1104,7 @@ function taskListPage(api: object) {
   };
   /** A mouse click at this moment, as the browser counts it; `detail` 2 is the second of a pair. */
   const click = async (label: string, row: number, detail = 1): Promise<void> => {
-    const { onClick, onPress } = cellOf(row).find(({ children }) => children === label)!;
-    if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
-    else onPress!();
+    clickButton(cellOf(row).find(({ children }) => children === label)!, { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     await settle();
   };
   /** Leaves the task's own page for the list. */

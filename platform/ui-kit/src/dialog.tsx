@@ -3,7 +3,6 @@ import { Modal, ModalOverlay } from "react-aria-components/Modal";
 import type { ReactNode } from "react";
 
 import { Button, ButtonVariant } from "./button.js";
-import type { ButtonProps } from "./button.js";
 import styles from "./dialog.module.css";
 
 export type ConfirmationDialogProps = Readonly<{
@@ -13,8 +12,7 @@ export type ConfirmationDialogProps = Readonly<{
   isOpen: boolean;
   title: string;
   onCancel: () => void;
-  /** Told the click, so that the caller can tell the second of a pair whose first opened the dialog. */
-  onConfirm: NonNullable<ButtonProps["onClick"]>;
+  onConfirm: () => void;
 }>;
 
 export type ModalDialogProps = Readonly<{
@@ -61,7 +59,7 @@ export function ConfirmationDialog({
         <Button everyPress autoFocus variant={ButtonVariant.Secondary} onPress={onCancel}>
           {cancelLabel}
         </Button>
-        <Button variant={ButtonVariant.Danger} onClick={onConfirm}>
+        <Button variant={ButtonVariant.Danger} onPress={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
  * Takes a button out of use once what it sent has been done, until the person changes what it would send.
  *
  * For a command that the server takes only once for the same values, as a planned start for a date, so that a further press could
- * only be refused. Where a further press would do something, `takesClick` decides.
+ * only be refused. Where a further press would do something, the shared button's click rule decides.
  */
 export function useSpentPress() {
   const [spent, setSpent] = useState<string | null>(null);

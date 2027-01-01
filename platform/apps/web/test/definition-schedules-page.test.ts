@@ -13,6 +13,7 @@ import { DefinitionApiError } from "../src/definitions-api.ts";
 import type { DefinitionScheduleApiClient } from "../src/definition-schedule-api.ts";
 import { useDefinitionSchedules } from "../src/use-definition-schedules.ts";
 import { pageOf } from "./hook-page.ts";
+import { clickButton, clickConfirm } from "./shared-button.ts";
 
 const definition = { processId: "Order", version: 2 } as DeployedDefinitionVersion;
 const entry = (scheduleId: string, status: DefinitionSchedule["status"], more: object = {}) => ({ scheduleId, status, instance: null, ...more }) as unknown as DefinitionSchedule;
@@ -203,9 +204,21 @@ async function loadPanel(): Promise<(props: object) => ReactElement> {
 }
 
 type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
-type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; onCancel?: (click: Click) => void }>;
+type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; onCancel?: () => void; onPress?: () => void }>;
 const elementsOf = (node: ReactNode): readonly Entry[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Entry>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+
+const entriesOf = (node: ReactNode): readonly ReactElement<Entry>[] => Array.isArray(node) ? node.flatMap(entriesOf)
+  : isValidElement<Entry>(node) ? node.props.schedule !== undefined ? [node] : entriesOf(node.props.children) : [];
+
+/** A click on what cancels or removes the first entry that is shown, on the button that its item draws. */
+async function clickFirstEntry(panel: ReactNode, click: Click): Promise<void> {
+  const entry = entriesOf(panel)[0]!;
+  const item = pageOf(() => (entry.type as (props: Entry) => ReactElement)(entry.props));
+  await item.settle();
+  clickButton(elementsOf(item.result).find(({ onPress }) => onPress !== undefined && onPress === entry.props.onCancel)!, click);
+  item.leave();
+}
 
 const textOf = (node: ReactNode): string => Array.isArray(node) ? node.map(textOf).join("")
   : isValidElement<Entry>(node) ? textOf(node.props.children) : typeof node === "string" ? node : "";
@@ -229,7 +242,7 @@ test("a click on an entry that has just moved up asks about it, and the second c
   await page.settle();
   /** A mouse click at this moment on the first entry that is shown. */
   const click = async (detail = 1): Promise<void> => {
-    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
+    await clickFirstEntry(page.result, { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     await page.settle();
   };
   await click();
@@ -242,9 +255,10 @@ test("a click on an entry that has just moved up asks about it, and the second c
 
 /** The question before a cancellation: whether it stands, what it says and its two answers. */
 function dialogOf(panel: ReactNode) {
-  const { isOpen, children, onCancel, onConfirm } = elementsOf(panel).find((element) => "confirmLabel" in element) as unknown as
-    Readonly<{ isOpen: boolean; children: ReactNode; onCancel: () => void; onConfirm: (click: Click) => void }>;
-  return { isOpen, said: (children as readonly ReactNode[]).map(textOf).join(" "), onCancel, onConfirm };
+  const question = elementsOf(panel).find((element) => "confirmLabel" in element) as unknown as
+    Readonly<{ isOpen: boolean; children: ReactNode; onCancel: () => void }>;
+  const { isOpen, children, onCancel } = question;
+  return { isOpen, said: (children as readonly ReactNode[]).map(textOf).join(" "), onCancel, onConfirm: (click: Click) => { clickConfirm(question, click); } };
 }
 
 test("a cancellation asks first, names the version and the date, and says that the timer of the process may still start an instance then", async () => {
@@ -260,7 +274,7 @@ test("a cancellation asks first, names the version and the date, and says that t
   await page.settle();
   const key = { detail: 0, timeStamp: 0, nativeEvent: {} };
   const ask = async (): Promise<void> => {
-    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!(key);
+    await clickFirstEntry(page.result, key);
     await page.settle();
   };
   await ask();
