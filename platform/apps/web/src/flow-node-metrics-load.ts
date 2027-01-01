@@ -26,7 +26,7 @@ export function useFlowNodeMetrics(
   isActive: boolean,
 ): KeptReading<Aging<FlowNodeMetricsSnapshot>> {
   const exact = snapshotExactDefinition(definition);
-  return useKeptReading(["flow-node-metrics", exact], async () => {
+  return useKeptReading<Aging<FlowNodeMetricsSnapshot>>(["flow-node-metrics", exact], async () => {
     const result = await api.get(exact);
     switch (result.kind) {
       case FlowNodeMetricsResultKind.Available:

@@ -8,6 +8,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import type { TestContext } from "node:test";
 
+import type { Aging } from "../src/answer-age.ts";
 import { FlowNodeMetricsApiClient, FlowNodeMetricsApiError } from "../src/flow-node-metrics-api.ts";
 import { useFlowNodeMetrics, whyNoMetrics } from "../src/flow-node-metrics-load.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -23,8 +24,8 @@ const nothing = { shown: null, failure: undefined, isRefused: false, isRefreshin
 function opened(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
   visibleBrowser(t);
-  const asked: (PromiseWithResolvers<FlowNodeMetricsResult> & Readonly<{ of: DeployedDefinitionVersion }>)[] = [];
-  const api = { get: (of: DeployedDefinitionVersion) => { const request = { ...Promise.withResolvers<FlowNodeMetricsResult>(), of }; asked.push(request); return request.promise; } };
+  const asked: (PromiseWithResolvers<Aging<FlowNodeMetricsResult>> & Readonly<{ of: DeployedDefinitionVersion }>)[] = [];
+  const api = { get: (of: DeployedDefinitionVersion) => { const request = { ...Promise.withResolvers<Aging<FlowNodeMetricsResult>>(), of }; asked.push(request); return request.promise; } };
   const client = createQueryClient();
   let [version, isActive] = [first, true];
   const draw = () => pageOf(() => useFlowNodeMetrics(api, version, isActive), (inner) => createElement(QueryClientProvider, { client, children: inner }));
