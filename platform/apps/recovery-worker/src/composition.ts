@@ -577,6 +577,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.ActionsHistoryCheck,
+      neededBy: null,
       listCandidateKeys: async () => await checkCandidates.page(
         database, { family: RecoveryWorkerFamily.ActionsHistoryCheck, text: dueActionHistoryChecksSql, key: columnKey("candidate_key") }, config.candidateLimit,
       ),
