@@ -7,6 +7,10 @@ const taskSourceUrl = new URL("../../../scenarios/user-task-assignment-form-meta
 const incidentSourceUrl = new URL("../../../scenarios/service-task-effect/process.bpmn", import.meta.url);
 /** Recovery reads the instances again every few seconds, and a round over 500 of them takes some of its own. */
 const nextListMs = 90_000;
+/** The server answers each start within 30 s, if only by telling that it does not know the outcome yet. */
+const startAnswerMs = 35_000;
+/** As the page does (`undecidedStartRepeats`). */
+const startRepeats = 3;
 
 // Its instances stay open, so this file must run after the capture, which counts on lists of its own. Playwright runs files by name.
 test("one person works from both lists, by link and after a reload at 101 and at more than 500 open instances", async ({ page, request }) => {
@@ -113,10 +117,15 @@ async function deploy(request: APIRequestContext, source: string, processId: str
   });
   expect(deployed.status(), await deployed.text()).toBe(201);
   return async () => {
-    const started = await request.put(`/api/v1/definitions/${encodeURIComponent(processId)}/versions/1/starts/${crypto.randomUUID()}`, {
-      headers: { "content-type": "application/json" },
-      data: '{"initialVariables":[]}',
-    });
+    const address = `/api/v1/definitions/${encodeURIComponent(processId)}/versions/1/starts/${crypto.randomUUID()}`;
+    const ask = async () => await request.put(address, { headers: { "content-type": "application/json" }, data: '{"initialVariables":[]}', timeout: startAnswerMs });
+    let started = await ask();
+    // Temporal can lose the first step of an instance for 30 s (TD-011 in the ledger of its defects). The same address never starts a second one.
+    for (let repeats = 0; repeats < startRepeats && started.status() === 503 && (await started.text()).includes('"startUndecided"'); repeats += 1) {
+      console.warn(`::warning::a start was not decided within 30 s and is asked for again: ${address}`);
+      await new Promise((resolve) => { setTimeout(resolve, Number(started.headers()["retry-after"]) * 1_000); });
+      started = await ask();
+    }
     // 200 where the recovery Worker sent the start before this request did.
     expect([200, 201], await started.text()).toContain(started.status());
     const { instance } = await started.json() as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>;
