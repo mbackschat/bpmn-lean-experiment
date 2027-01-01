@@ -11,11 +11,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { createQueryClient } from "../src/query-client.ts";
+import type { ReleaseTaskQuestionProps } from "../src/release-task-question.tsx";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@tanstack/react-query", "@bpmn-lean/platform-ui-kit", "bpmn-js/lib/NavigatedViewer.js"] as const;
 const { WorkInboxPanel } = await loadPart<Pick<typeof import("../src/work-inbox-panel.tsx"), "WorkInboxPanel">>("work-inbox-panel.tsx");
+const { ReleaseTaskQuestion } = await loadPart<Pick<typeof import("../src/release-task-question.tsx"), "ReleaseTaskQuestion">>("release-task-question.tsx");
 
 const task = {
   task: { id: { processInstanceId: "called", elementId: "Review", activation: 1 }, name: "Review request", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } },
@@ -64,8 +66,8 @@ function taskListPage(api: object) {
     (drawn(page.result).find((props) => "onBack" in props) as unknown as Readonly<{ onBack: () => void }>).onBack();
     await settle();
   };
-  type Question = Readonly<{ isOpen: boolean; title: string; confirmLabel: string; children: ReactNode; onConfirm: () => void; onCancel: () => void }>;
-  const question = () => drawn(page.result).find((props) => "onConfirm" in props) as unknown as Question;
+  /** The question before a release, which the list shows only where one is asked. */
+  const question = () => drawn(page.result).find((props) => "onConfirm" in props) as unknown as ReleaseTaskQuestionProps | undefined;
   const rows = () => drawn(page.result).find((props) => props["aria-label"] === "Current tasks")!.rows!;
   return { back, client, page, settle, click, question, rows };
 }
@@ -118,19 +120,21 @@ test("a release that loses the person the task asks first, and one that they can
   };
   const { client, page, settle, click, question } = taskListPage(api);
   await settle();
-  assert.equal(question().isOpen, false);
+  assert.equal(question(), undefined);
   await click("Release", 0);
-  assert.deepEqual([sent, question().isOpen, question().title, question().confirmLabel], [[], true, "Release Review request?", "Release task"]);
-  assert.match(renderToStaticMarkup(question().children), /Releasing gives the task to its group, or to the operations group if the model names none\. You can claim it again only if you belong to that group\./u);
-  question().onCancel();
+  assert.deepEqual(sent, []);
+  const { props } = ReleaseTaskQuestion(question()!) as ReactElement<Readonly<{ isOpen: boolean; title: string; confirmLabel: string; children: ReactNode }>>;
+  assert.deepEqual([props.isOpen, props.title, props.confirmLabel], [true, "Release Review request?", "Release task"]);
+  assert.match(renderToStaticMarkup(props.children), /Releasing gives the task to its group, or to the operations group if the model names none\. You can claim it again only if you belong to that group\./u);
+  question()!.onCancel();
   await settle();
-  assert.deepEqual([sent, question().isOpen], [[], false]);
+  assert.deepEqual([sent, question()], [[], undefined]);
   await click("Release", 0);
-  question().onConfirm();
+  question()!.onConfirm();
   await settle();
-  assert.deepEqual([sent, question().isOpen], [["Lost"], false]);
+  assert.deepEqual([sent, question()], [["Lost"], undefined]);
   await click("Release", 0);
-  assert.deepEqual([sent, question().isOpen], [["Lost", "Kept"], false]);
+  assert.deepEqual([sent, question()], [["Lost", "Kept"], undefined]);
   page.leave();
   client.clear();
 });
@@ -147,7 +151,7 @@ test("a task that the person released for good leaves the page also where the li
   });
   await settle();
   await click("Release", 0);
-  question().onConfirm();
+  question()!.onConfirm();
   await settle();
   assert.deepEqual(rows().map((row) => row.task.id.elementId), ["Kept"]);
   page.leave();

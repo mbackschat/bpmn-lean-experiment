@@ -64,8 +64,8 @@ test("keeps the list of Work eager and the page of one task, the other workspace
       .filter((name) => !initialPaths.includes(path.join(assetRoot, name)))
       .map(async (name) => readFile(path.join(assetRoot, name), "utf8")),
   )).join("\n");
-  // A completion, what its refusal says and why a Script failed are read on other pages than the first.
-  for (const text of [/Completion delivery is unknown/u, /Your completion was not taken/u, /The script threw an error/u]) {
+  // A completion, what its refusal says and why a Script failed are read on other pages than the first, and few releases ask.
+  for (const text of [/Completion delivery is unknown/u, /Your completion was not taken/u, /The script threw an error/u, /Keep the task/u]) {
     assert.doesNotMatch(initialSource, text);
     assert.match(deferredSource, text);
   }
