@@ -453,6 +453,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
         return <>Task <code>{element}</code>: it is for one person, and the model names no group beside them. Nobody else sees it in Tasks. If that person cannot do it, an operator has to free it under Claimed tasks, and then only members of the operations group can claim it. So it is from the beginning where an expression names nobody. Name one candidate group as well if others are to take over.</>;
       }
       return <>Task <code>{element}</code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it. Name one candidate group for the people who are to do it.</>;
+    case "platform.taskForOnePerson":
+      return <>Task <code>{element}</code>: it is for one person first. Its candidate group sees nothing of it in Tasks until that person releases it or an operator frees it under Claimed tasks. Where an expression names nobody, the group sees it from the beginning. Leave the assignee out if the whole group is to see it at once.</>;
     case "platform.taskNotClaimable":
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.taskPerhapsNotClaimable":

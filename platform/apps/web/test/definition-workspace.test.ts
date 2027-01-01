@@ -240,6 +240,11 @@ test("a task for one person without a group is told with who sees it, and who do
   assert.match(html, /<li>Task <code>Review<\/code>: it is for one person, and the model names no group beside them\. Nobody else sees it in Tasks\. [^<]*an operator has to free it under Claimed tasks, and then only members of the operations group can claim it\.[^<]*<\/li>/u);
 });
 
+test("a task for one person beside a group is told with when that group sees it", () => {
+  const html = deployedWorkspace([{ code: "platform.taskForOnePerson", element: "Review", detail: "candidateGroups" }]);
+  assert.match(html, /<li>Task <code>Review<\/code>: it is for one person first\. Its candidate group sees nothing of it in Tasks until that person releases it or an operator frees it under Claimed tasks\. Where an expression names nobody, the group sees it from the beginning\.[^<]*<\/li>/u);
+});
+
 test("a task that has a group and cannot be claimed all the same is told with the reason, and with every condition for a claim", () => {
   for (const reason of Object.values(UnsupportedTaskReason)) {
     const always = deployedWorkspace([{ code: "platform.taskNotClaimable", element: "Review", detail: reason }]);

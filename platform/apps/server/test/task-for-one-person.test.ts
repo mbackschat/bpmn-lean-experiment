@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import {
   claimedTasksPath, decodeDefinitionDeployResult, decodePublicTaskDetail, decodeWorkAuditPage, decodeWorkTaskSnapshot, definitionVersionStartPath, freedClaimPath,
-  workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTasksPath,
+  workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTaskReleasePath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
 import { deploying, withSilenceableServer, type SilenceableServer } from "./support/silenceable-server.ts";
@@ -32,6 +32,7 @@ async function started({ send }: SilenceableServer, source: string, initialVaria
     held: async () => decodeWorkTaskSnapshot((await send("GET", claimedTasksPath())).body).tasks.map(({ task, claim }) => [task.id, claim]),
     opened: async () => await send("GET", workTaskPath(id)),
     claim: async (actionId: string, expectedGeneration: number) => (await put(workTaskClaimPath(id), { actionId, expectedGeneration })).status,
+    release: async (actionId: string, generation: number) => (await put(workTaskReleasePath(id), { actionId, generation })).status,
     free: async (heldBy: string) => (await put(freedClaimPath(`free-${heldBy}`), { taskId: id, heldBy, generation: 1 })).status,
     complete: async (generation: number) => await put(workTaskCompletionPath(`complete-${String(generation)}`), { taskId: id, expectedClaimGeneration: generation, submittedValues }),
   };
@@ -42,7 +43,7 @@ test("whom the model names, by a fixed name or a variable, completes the task in
     await withSilenceableServer(async (server) => {
       const { id, notices, inbox, opened, complete } = await started(server, model(attributes, inside), [{ name: "person", value: { kind: "string", value: "demo-user" } }]);
       await server.actAs("clerks");
-      assert.deepEqual(notices, attributes.includes(group) ? [] : [["platform.taskWithoutGroup", "assignee"]]);
+      assert.deepEqual(notices, [attributes.includes(group) ? ["platform.taskForOnePerson", "candidateGroups"] : ["platform.taskWithoutGroup", "assignee"]]);
       const { tasks } = await inbox();
       assert.deepEqual(tasks.map(({ task, claim, claimableByCurrentActor }) => [task.id, claim, claimableByCurrentActor]), [[id, { actorId: "demo-user", generation: 1 }, false]]);
       assert.deepEqual(decodePublicTaskDetail((await opened()).body).workTask.claim, { actorId: "demo-user", generation: 1 });
@@ -75,6 +76,32 @@ test("nobody but operators learns of another person's task, and once they have f
       assert.deepEqual(server.failures.reports, []);
     });
   }
+});
+
+test("whoever releases the task of their name is told before that they lose it, and then has no right to it outside the group", async () => {
+  for (const [attributes, groups, isLost] of [[`camunda:assignee="demo-user" ${group}`, "clerks", true], ['camunda:assignee="demo-user"', "reviewers", true], [`camunda:assignee="demo-user" ${group}`, "reviewers", false], ['camunda:assignee="demo-user"', "operators", false]] as const) {
+    await withSilenceableServer(async (server) => {
+      const { id, inbox, opened, claim, release, complete } = await started(server, model(attributes));
+      await server.actAs(groups);
+      assert.deepEqual((await inbox()).tasks.map(({ lostByRelease }) => lostByRelease), [isLost ? true : undefined]);
+      assert.equal(decodePublicTaskDetail((await opened()).body).workTask.lostByRelease, isLost ? true : undefined);
+      assert.equal(await release("release", 1), 200);
+      assert.equal(await release("release", 1), 200, "a repeat after a lost answer");
+      assert.deepEqual((await inbox()).tasks.map(({ task }) => task.id), isLost ? [] : [id]);
+      assert.deepEqual([(await complete(1)).status, await claim("again", 2)], isLost ? [404, 404] : [409, 201]);
+      assert.deepEqual(server.failures.reports, []);
+    });
+  }
+});
+
+test("a name counts exactly as the model writes it: a task for Demo-User is not one for demo-user", async () => {
+  await withSilenceableServer(async (server) => {
+    const { id, inbox, held, claim, release, complete } = await started(server, model(`camunda:assignee="Demo-User" ${group}`));
+    await server.actAs("reviewers");
+    assert.deepEqual([await inbox(), await claim("claim", 1), await release("release", 1), (await complete(1)).status], [{ tasks: [] }, 404, 404, 404]);
+    await server.actAs("operators");
+    assert.deepEqual(await held(), [[id, { actorId: "Demo-User", generation: 1 }]]);
+  });
 });
 
 test("a task whose expression names nobody goes to its group, or to the operations group", async () => {

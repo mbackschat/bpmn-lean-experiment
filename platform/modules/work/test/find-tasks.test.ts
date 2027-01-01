@@ -160,6 +160,18 @@ test("an operator sees every claimed task of every group with its holder, in the
   assert.deepEqual(rest, {});
 });
 
+test("the holder is told that a release loses them the task for good exactly where they could not claim it again", async () => {
+  const held = [
+    task({ elementId: "Outside", host: "a", group: "accountants", namedPerson: "ada" }), task({ elementId: "Inside", host: "b", namedPerson: "ada" }),
+    task({ elementId: "Claimed", host: "c", claimedBy: "ada" }), task({ elementId: "Free", host: "d" }),
+    task({ elementId: "Stored", host: "e", group: "accountants", namedPerson: "ada", claimedBy: "ada", generation: 1 }), task({ elementId: "For_Anna", host: "f", group: "accountants", namedPerson: "anna" }),
+  ];
+  const lost = (snapshot: Awaited<ReturnType<ReturnType<typeof listOf>["answer"]>>) => snapshot.tasks.flatMap(({ task: { id }, lostByRelease }) => lostByRelease === true ? [id.elementId] : []);
+  assert.deepEqual(lost(await listOf(held).answer("")), ["Outside", "Stored"]);
+  assert.deepEqual(lost(await listOf(held, { groups: ["reviewers", "accountants"] }).answer("")), []);
+  assert.deepEqual(lost(await listOf(held, { groups: ["operators"] }).claimed()), ["Outside", "Inside", "Claimed", "Stored"]);
+});
+
 test("a task that names a person is theirs at once, also outside its group, is nobody else's, and tells an operator whose it is", async () => {
   const named = [
     task({ elementId: "For_Ada", host: "a", group: "accountants", namedPerson: "ada" }), task({ elementId: "For_Anna", host: "b", namedPerson: "anna" }),

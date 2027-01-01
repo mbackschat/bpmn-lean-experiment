@@ -84,6 +84,12 @@ test("the person that the model names sees the task while they hold it, also out
   assert.equal(decide("ben", ["operators"], null, null), TaskAuthorizationDecision.VisibleClaimable);
 });
 
+test("compares the name of whom the model names exactly, as CIB Seven compares an assignee", () => {
+  for (const named of ["Demo-User", "demo-user ", "demo_user"]) {
+    assert.equal(policy.decideTask(actor, { candidateGroupId: "elsewhere", claimActorId: named, namedPersonId: named }), TaskAuthorizationDecision.Hidden, named);
+  }
+});
+
 test("uses exact group identifiers without canonicalization", () => {
   assert.equal(policy.decideTask(actor, {
     candidateGroupId: "Reviewers",

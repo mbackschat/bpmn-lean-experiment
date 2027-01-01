@@ -60,7 +60,8 @@ export type PublicUnsupportedEntry<Entry extends UnsupportedEntry<string>> = Rea
   entry: Entry;
 }>;
 
-export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTask>;
+/** `beforeUpdate` is present exactly when another release of the platform stored the notice, whose judgement this one may not share; the instance is due to be read again. */
+export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTask> & Readonly<{ beforeUpdate?: true }>;
 export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident> & ListedStepTexts;
 
 export function decodeUnsupportedTask(value: unknown, label = "unsupported task"): UnsupportedTask {
@@ -105,7 +106,14 @@ export function comparePublicUnsupportedEntries(
 
 /** Decodes the unsupported tasks of a snapshot, which it carries only when it has some. */
 export function decodePublicUnsupportedTasks(value: unknown, label: string): readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]] {
-  return decodeCanonical(value, label, publicEntry(decodeUnsupportedTask));
+  const decodeListed = publicEntry(decodeUnsupportedTask);
+  return decodeCanonical(value, label, (item, itemLabel) => {
+    requireObject(item, itemLabel);
+    if (!Object.hasOwn(item, "beforeUpdate")) return decodeListed(item, itemLabel);
+    const { beforeUpdate, ...listed } = item as Readonly<Record<string, unknown>>;
+    if (beforeUpdate !== true) throw new UndecodableValueError(`${itemLabel}.beforeUpdate must be true where it is present`);
+    return { ...decodeListed(listed, itemLabel), beforeUpdate };
+  });
 }
 
 /** Decodes the unsupported incidents of a snapshot, which it carries only when it has some. */

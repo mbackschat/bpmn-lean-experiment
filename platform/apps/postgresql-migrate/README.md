@@ -500,8 +500,8 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. No migration of its own belongs to it. Stop all servers and recovery Workers, as always.
 
 - Look at **Claimed tasks** once after the update. Tasks for people who have left, or for a name that nobody has, stand there and wait until an operator frees them.
-- Until the recovery Workers have read an instance anew, which takes as long as for the tasks without a group, its task still stands among those that cannot be shown. A server of the version before says of an instance that a new Worker has read that it could not be read.
-- The notice `platform.taskWithoutGroup` has the `detail` `assignee` where the task is for a person.
+- Until the recovery Workers have read an instance anew, which takes as long as for the tasks without a group, its task still stands among those that cannot be shown, with the note that it was not read since the update. Change no model for it.
+- The notice `platform.taskWithoutGroup` has the `detail` `assignee` where the task is for a person. The notice `platform.taskForOnePerson` is new, and so are the optional members `lostByRelease` of a task and `beforeUpdate` of an entry that cannot be shown. A program that refuses what it does not know has to learn them first.
 
 ## Tests
 

@@ -37,6 +37,7 @@ if (baseUrl === undefined) {
     await store("other", JSON.stringify([assignee]));
     await store("damaged", '[{"reason":"formWithoutGroup"');
     await runtime.query({ text: "UPDATE bpmn_platform.instance_readings SET schema_epoch = 58" });
+    const beforeUpdate = async () => (await p.notices()).map(({ hostingInstance, beforeUpdate: marked }) => [hostingInstance.processInstanceId, marked]);
     const told = async () => {
       const [, work] = p.lists();
       const { told: tasks, unread } = await work.read();
@@ -54,9 +55,11 @@ if (baseUrl === undefined) {
       ["alone", null, false], ["both", JSON.stringify([assignee]), true], ["damaged", '[{"reason":"formWithoutGroup"', true], ["other", JSON.stringify([assignee]), true], ["plain", "[]", true],
     ]);
 
+    assert.deepEqual(await beforeUpdate(), [["both", true], ["other", true]], "a name that the earlier release took for unsupported is not called so");
+
     p.engine.states.set("alone", "running");
     assert.deepEqual(await p.turn(), ["alone", "both", "damaged", "other", "plain"]);
     assert.deepEqual(await told(), [["both", "alone", "damaged", "plain"], {}]);
-    assert.deepEqual([await p.turn(), p.reported], [[], []]);
+    assert.deepEqual([await p.turn(), p.reported, await beforeUpdate()], [[], [], []]);
   });
 }

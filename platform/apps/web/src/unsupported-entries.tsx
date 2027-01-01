@@ -18,24 +18,27 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
   [UnsupportedTaskReason.SeveralGroups]: "It has several candidate groups",
 };
 
+/** An earlier release showed no task for one person, whatever the name. */
+const personNotReadYet = "It is for one person, and the platform has not read it since the update. It does so by itself: change no model and cancel nothing for it";
+
 /** Whoever reads the list may operate instances, since nobody else is told these tasks. */
 const taskRemedy = "Nobody can claim or complete them here. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances. For the instances to come, tell whoever maintains the process model what stands under Reason.";
 
 export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly PublicUnsupportedTask[] }>) {
-  return <UnsupportedEntries entries={entries} reasonOf={({ reason }) => taskReasons[reason]} heading={unshownHeadings.tasks} remedy={taskRemedy} />;
+  return <UnsupportedEntries entries={entries} reasonOf={({ entry: { reason }, beforeUpdate }) => beforeUpdate === true && reason === UnsupportedTaskReason.Assignee ? personNotReadYet : taskReasons[reason]} heading={unshownHeadings.tasks} remedy={taskRemedy} />;
 }
 
-type Notice<Entry extends UnsupportedEntry<string>> = PublicUnsupportedEntry<Entry> & ListedStepTexts;
-type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: Notice<Entry> }>;
+type Notice = PublicUnsupportedEntry<UnsupportedEntry<string>> & ListedStepTexts;
+type Row<Listed extends Notice> = Readonly<{ id: string; notice: Listed }>;
 
 /** Two equal notices are two open entries of one step, so a row is named by its place. */
-export function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, reasonOf, heading, remedy }: Readonly<{
-  entries: readonly Notice<Entry>[];
-  reasonOf: (entry: Entry) => string;
+export function UnsupportedEntries<Listed extends Notice>({ entries, reasonOf, heading, remedy }: Readonly<{
+  entries: readonly Listed[];
+  reasonOf: (notice: Listed) => string;
   heading: string;
   remedy: string;
 }>) {
-  const columns: readonly DataTableColumn<Row<Entry>>[] = [{
+  const columns: readonly DataTableColumn<Row<Listed>>[] = [{
     id: "processId", header: "Process ID", responsiveLabel: "Process ID",
     cell: ({ notice }) => <code>{notice.hostingInstance.definition.processId}</code>,
   }, {
@@ -51,7 +54,7 @@ export function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ ent
     ),
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ notice }) => reasonOf(notice.entry),
+    cell: ({ notice }) => reasonOf(notice),
   }];
   return (
     <section className={styles.notices} aria-label={heading}>

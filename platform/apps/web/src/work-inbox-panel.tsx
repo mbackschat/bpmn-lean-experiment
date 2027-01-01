@@ -6,6 +6,7 @@ import {
 import {
   Button,
   ButtonVariant,
+  ConfirmationDialog,
   DataTable,
   DataTableCardWidth,
   DataTableResponsiveMode,
@@ -113,11 +114,13 @@ export function WorkInboxPanel({
   }, [openRow]);
   const refresh = (): Promise<void> => queryClient.invalidateQueries({ queryKey: ["work"] });
   const toldRef = useRef(new Set<string>());
+  const [askedRelease, setAskedRelease] = useState<PublicWorkTask | null>(null);
   /** Shows what a claim or a release answered at once, also where the list cannot be read again, which stays as old as it was. */
   const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
     const rowId = workTaskRowId(task);
+    const isGone = claim === null && task.lostByRelease === true;
     const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
-    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
+    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: isGone ? snapshot.tasks.filter((shown) => workTaskRowId(shown) !== rowId) : snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
     queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
@@ -209,7 +212,10 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onPress={() => { release.mutate(row); }}
+          onPress={() => {
+            if (row.lostByRelease === true) setAskedRelease(row);
+            else release.mutate(row);
+          }}
         >
           Release
         </Button>
@@ -303,6 +309,19 @@ export function WorkInboxPanel({
       <NewInstances unread={tasks.data?.unread} entries="new tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
       <CheckedInstances sinceEpochMs={tasks.data?.everyInstanceAskedSinceEpochMs} />
+      <ConfirmationDialog
+        cancelLabel="Keep the task"
+        confirmLabel="Release task"
+        isOpen={askedRelease !== null}
+        title={askedRelease === null ? "" : `Release ${askedRelease.task.name ?? askedRelease.task.id.elementId}?`}
+        onCancel={() => { setAskedRelease(null); }}
+        onConfirm={() => {
+          setAskedRelease(null);
+          if (askedRelease !== null) release.mutate(askedRelease);
+        }}
+      >
+        <p>Releasing gives the task to its group, or to the operations group if the model names none. You can claim it again only if you belong to that group.</p>
+      </ConfirmationDialog>
     </section>
   );
 }

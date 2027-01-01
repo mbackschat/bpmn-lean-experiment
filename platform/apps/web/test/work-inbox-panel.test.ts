@@ -1191,7 +1191,10 @@ function taskListPage(api: object) {
     (drawn(page.result).find((props) => "onBack" in props) as unknown as Readonly<{ onBack: () => void }>).onBack();
     await settle();
   };
-  return { back, client, page, settle, click };
+  type Question = Readonly<{ isOpen: boolean; title: string; confirmLabel: string; children: ReactNode; onConfirm: () => void; onCancel: () => void }>;
+  const question = () => drawn(page.result).find((props) => "onConfirm" in props) as unknown as Question;
+  const rows = () => drawn(page.result).find((props) => props["aria-label"] === "Current tasks")!.rows!;
+  return { back, client, page, settle, click, question, rows };
 }
 
 test("a click directly after the list changed is taken, and the second click of a pair claims and releases no other task", async (t) => {
@@ -1227,6 +1230,57 @@ test("a click directly after the list changed is taken, and the second click of 
   page.leave();
   client.clear();
   assert.deepEqual(sent, ["claim B", "claim A", "release A", "release B"]);
+});
+
+test("a release that loses the person the task asks first, and one that they can undo by a claim does not", async (t) => {
+  visibleBrowser(t);
+  let list: readonly PublicWorkTask[] = [{ ...named("Lost", "demo-user"), lostByRelease: true }, named("Kept", "demo-user")];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(), listTasks: async () => ({ tasks: list }),
+    release: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(id.elementId);
+      list = id.elementId === "Lost" ? list.filter((row) => row.task.id.elementId !== "Lost") : [named("Kept", null)];
+      return { taskId: id, claimGeneration: 2, released: true as const };
+    },
+  };
+  const { client, page, settle, click, question } = taskListPage(api);
+  await settle();
+  assert.equal(question().isOpen, false);
+  await click("Release", 0);
+  assert.deepEqual([sent, question().isOpen, question().title, question().confirmLabel], [[], true, "Release Review request?", "Release task"]);
+  assert.match(renderToStaticMarkup(question().children), /Releasing gives the task to its group, or to the operations group if the model names none\. You can claim it again only if you belong to that group\./u);
+  question().onCancel();
+  await settle();
+  assert.deepEqual([sent, question().isOpen], [[], false]);
+  await click("Release", 0);
+  question().onConfirm();
+  await settle();
+  assert.deepEqual([sent, question().isOpen], [["Lost"], false]);
+  await click("Release", 0);
+  assert.deepEqual([sent, question().isOpen], [["Lost", "Kept"], false]);
+  page.leave();
+  client.clear();
+});
+
+test("a task that the person released for good leaves the page also where the list cannot be read again", async (t) => {
+  visibleBrowser(t);
+  let isAway = false;
+  const { client, page, settle, click, question, rows } = taskListPage({
+    ...inertApi(),
+    listTasks: async () => {
+      if (isAway) throw new Error("no answer");
+      return { tasks: [{ ...named("Lost", "demo-user"), lostByRelease: true }, named("Kept", "demo-user")] };
+    },
+    release: async (id: PublicWorkTask["task"]["id"]) => { isAway = true; return { taskId: id, claimGeneration: 2, released: true as const }; },
+  });
+  await settle();
+  await click("Release", 0);
+  question().onConfirm();
+  await settle();
+  assert.deepEqual(rows().map((row) => row.task.id.elementId), ["Kept"]);
+  page.leave();
+  client.clear();
 });
 
 test("the list that comes back in place of a task's page takes the first click at once", async (t) => {

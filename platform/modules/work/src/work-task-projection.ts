@@ -163,7 +163,7 @@ function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
   return {
     tasks: tasks.slice(0, shownTasks).map((item) => ({
-      ...publicWorkTask(item, isTaskClaimable(decideTask(item, actors, authorization))), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
+      ...publicWorkTask(item, actors, authorization), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
     })),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
@@ -180,28 +180,31 @@ export function projectVisibleSystemWorkTask(
   actors: ActorResolver,
   authorization: TaskAuthorizationPolicy,
 ): ActorVisibleSystemWorkTask | null {
-  const decision = decideTask(item, actors, authorization);
-  return isTaskVisible(decision) ? { ...item, publicTask: publicWorkTask(item, isTaskClaimable(decision)) } : null;
+  return isTaskVisible(decideTask(item, actors, authorization)) ? { ...item, publicTask: publicWorkTask(item, actors, authorization) } : null;
 }
 
 /** The task without what is private of its instance, as a copy, since many persons share what `item` is of. */
-function publicWorkTask(item: SystemWorkTask, claimableByCurrentActor: boolean): PublicWorkTask {
+function publicWorkTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): PublicWorkTask {
   const { task: { namedPerson: _private, ...task }, registration, structuredTask } = item;
   const { claimGeneration, claim } = holdingOf(item);
+  const isLost = claim?.actorId === actors.resolveActor().id && !isTaskClaimable(decideTask(item, actors, authorization, null));
   return {
     task: structuredClone(task),
     hostingInstance: structuredClone(registration.instance),
     claimGeneration,
     claim: structuredClone(claim),
-    claimableByCurrentActor,
+    claimableByCurrentActor: isTaskClaimable(decideTask(item, actors, authorization)),
+    ...(isLost ? { lostByRelease: true } : {}),
     ...(structuredTask === null ? {} : { catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } }),
   };
 }
 
-function decideTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): TaskAuthorizationDecision {
+function decideTask(
+  item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy, claimActorId = holdingOf(item).claim?.actorId ?? null,
+): TaskAuthorizationDecision {
   return authorization.decideTask(actors.resolveActor(), {
     candidateGroupId: candidateGroupOf(item.task),
-    claimActorId: holdingOf(item).claim?.actorId ?? null,
+    claimActorId,
     namedPersonId: item.task.namedPerson,
   });
 }

@@ -163,6 +163,7 @@ type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
+  lostByRelease?: true;
   businessKeys?: {
     thisProcess?: { processId: string; businessKey: string };
     between?: readonly [{ processId: string; businessKey: string }, ...{ processId: string; businessKey: string }[]];
@@ -248,12 +249,14 @@ CIB Seven lets whoever has the right to work on the tasks of a process claim suc
 A task with `camunda:assignee`, a fixed name or what an expression gave as the task opened, begins as held by that person, as in CIB Seven, where the assignee is the holder (`CIB-INT-0099`). Nobody claims it first. It can have one candidate group or none, and the form that every task can have; with candidate users, several groups, a form key or several fields it stays among the `unsupportedTasks`, as does a name that is empty or has a space at its edge. An expression that names nobody leaves the task to its group, or to the operations group where there is none.
 
 - **Who sees and completes it:** the named person, also when they are not in the task's group. Nobody else learns of it, neither the group nor by its address or a search, but operators see it among the claimed tasks with the person's name.
-- **Who can free it:** the person by a release, and an operator as [below](#who-holds-a-task-and-how-an-operator-frees-it). Then it is an ordinary unclaimed task of its group, or of the operations group. The name does not come back, and it gives no right to the task any more: a person who is not in the group cannot claim it again.
-- **Whether the person exists is not known.** The platform has no list of users. A task for somebody who has left, or for a name such as `demo` in an example, waits among the claimed tasks until an operator frees it.
+- **Who can free it:** the person by a release, and an operator as [below](#who-holds-a-task-and-how-an-operator-frees-it). Then it is an ordinary unclaimed task of its group, or of the operations group. The name does not come back, and it gives no right to the task any more: a person who is not in the group cannot claim it again. Of a task that its holder would lose so for good the answers say `lostByRelease`, which only the server can know, and the page then asks before the release and says what it means. Where the holder can claim the task again, one press is enough.
+- **Whether the person exists is not known,** and names count exactly as they are written: a task for `Anna` is not one for `anna`. The platform has no list of users. A task for somebody who has left, or for a name such as `demo` in an example, waits among the claimed tasks until an operator frees it.
 - **The answers** have the person as the holder, `claim` with `claimGeneration` 1, without an event in the action history, since nobody did anything. Only who may see the holder is told the name: the public task says nowhere whom the model named.
 - **How it is stored:** nothing is, until the first action. Under the lock of its claim, a claim of generation 0 without a holder first becomes the claim of generation 1 of the named person, whatever the action then does. Everything that comes later, a recovery too, finds the stored claim. The named person comes from the engine's answer to this very request.
 
-CIB Seven lets everybody with the right to work on the process's tasks complete an assigned task past its assignee. Here somebody has to free it first.
+CIB Seven lets everybody with the right to work on the process's tasks complete an assigned task past its assignee. Here somebody has to free it first. And where CIB Seven checks authorizations, it gives the assignee a right of their own to the task and takes none away when the task is freed (`DefaultAuthorizationProvider.newTaskAssignee`), so that person could claim it again. Here only its group can.
+
+A recovery Worker stores the notice of a task for one person with the instance. One that an earlier release stored may only mean that this release had no such tasks, so the entry has the member `beforeUpdate` until the instance is read again, and the page says that instead of an unsupported name.
 
 ### Who holds a task, and how an operator frees it
 
@@ -327,7 +330,7 @@ A User Task with a Data Output has no form here either, and the engine refuses i
 
 While the engine does not answer, or the form catalog of the version cannot be read, the detail is no answer at all (503) instead of a wrong one. The list goes on without the catalog's priority, and the task can still be claimed and released.
 
-A deployment, and later `GET …/versions/{version}/notices`, answers with a notice for each User Task that nobody, or nobody but the operations group, can claim: `platform.taskWithoutGroup` where it names no candidate group, so that only the operations group can claim it, or, with the `detail` `assignee`, only after the person it can name; `platform.taskNotClaimable` where a fact such as candidate users, a form key or several groups keeps everybody from claiming it, with a group or without, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
+A deployment, and later `GET …/versions/{version}/notices`, answers with a notice for each User Task that nobody, nobody but the operations group, or not at once its group can claim: `platform.taskWithoutGroup` where it names no candidate group, so that only the operations group can claim it, or, with the `detail` `assignee`, only after the person it can name; `platform.taskForOnePerson` where it can name a person beside its group, which sees nothing of the task until that person or an operator frees it; `platform.taskNotClaimable` where a fact such as candidate users, a form key or several groups keeps everybody from claiming it, with a group or without, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
 
 The same answers tell with `platform.entryNotKept` of each entry of a User Task, with a form or without one, that does not stay in the instance: where it ends, which part of the model it ends by, and what can still use it. It says "is lost" only where nothing can. An entry stays where an output of the task that stays passes it on or computes from it.
 

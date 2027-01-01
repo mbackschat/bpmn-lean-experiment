@@ -90,6 +90,9 @@ export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
  * that are known: that of the task's own process and that of the original one, and in the answer to a search also `between`, those of the
  * processes in between without which the two would not explain the match. An instance has no key unless its start or its Call Activity
  * gave it one, and a called one does not inherit any.
+ *
+ * `lostByRelease` is present exactly when the current actor holds the task and could not claim it again after a release, as somebody whom the
+ * model names and who is not in its group.
  */
 export type PublicWorkTask = DeepReadonly<{
   task: {
@@ -103,6 +106,7 @@ export type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
+  lostByRelease?: true;
   businessKeys?: PublicEntryBusinessKeys;
   catalogPresentation?: PublicWorkTaskCatalogPresentation;
 }>;
