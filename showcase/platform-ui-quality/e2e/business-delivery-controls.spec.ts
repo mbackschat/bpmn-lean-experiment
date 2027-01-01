@@ -413,6 +413,8 @@ test("a double click starts one instance, and a start whose answer was lost is a
   await expect(another).toBeEnabled();
 
   loseAnswer = true;
+  // A press that is meant comes more than half a second after the last one the button took.
+  await page.waitForTimeout(600);
   await another.click();
   await expect(panel.getByRole("alert")).toContainText("start again here with the same version, business key and values");
   await expect(another).toHaveCount(0);
@@ -455,6 +457,8 @@ test("publications without an answer stand there after a reload, and a double cl
   const notice = panel.getByRole("status").filter({ hasText: "no final answer" });
   await expect.poll(() => notice.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await panel.getByRole("button", { name: "Forget another", exact: true }).click();
+  // The button has moved within the last half second, in which it takes no pointer.
+  await page.waitForTimeout(600);
   await forget.click();
   await expect(forget).toHaveCount(0);
   await expect(panel.getByRole("textbox", { name: /^Publication ID/u })).toBeFocused();
@@ -478,4 +482,90 @@ test("where the browser stores nothing for the page, an open start lasts as long
   await page.reload();
   await expect(start).toBeVisible();
   await expect(panel.getByText("no final answer", { exact: false })).toHaveCount(0);
+});
+
+test("a double click on “Start another” whose start fails at once forgets nothing", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  let isAway = false;
+  await page.route("**/versions/7/starts/*", async (route) => {
+    if (isAway) await route.abort();
+    else await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+  });
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
+  const another = panel.getByRole("button", { name: "Start another", exact: true });
+  const beside = (await another.boundingBox())!;
+  const middle = [beside.x + beside.width / 2, beside.y + beside.height / 2] as const;
+  isAway = true;
+  await page.mouse.click(...middle);
+  const forget = panel.getByRole("button", { name: "Forget it: a further start is a new one", exact: true });
+  await expect(forget).toBeVisible();
+  // For whoever reads the run: whether the notice has moved its button to where the second click of the pair goes.
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", middle);
+  console.log(`under the pointer after the failed start: ${under}`);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // And on the button itself, wherever the style sheets put it, later than any rule of time holds it.
+  await page.waitForTimeout(600);
+  const at = (await forget.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(forget).toHaveCount(1);
+  await expect(panel.getByText("no final answer for the start sent at", { exact: false })).toBeVisible();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("two quick taps on “Start” and on “Start another” start one instance each", async ({ page }) => {
+    await installPublicApiFixtures(page);
+    let starts = 0;
+    await page.route("**/versions/7/starts/*", async (route) => {
+      starts += 1;
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+    });
+    // For whoever reads the run: how the browser counts each tap, which decides whether the count alone would do.
+    const taps: string[] = [];
+    page.on("console", (message) => {
+      if (!message.text().startsWith("tap:")) return;
+      taps.push(message.text());
+      console.log(message.text());
+    });
+    await page.addInitScript(() => {
+      document.addEventListener("click", (event) => {
+        const on = (event.target as Element).closest("button")?.textContent;
+        console.log(`tap: detail ${event.detail} at ${Math.round(event.timeStamp)} ms on ${on}`);
+      }, true);
+    });
+    await openDefinitions(page);
+    const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+    const middleOf = async (button: Locator) => {
+      const box = (await button.boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+
+    const start = await middleOf(panel.getByRole("button", { name: "Start version 7", exact: true }));
+    await page.touchscreen.tap(...start);
+    await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+    await page.touchscreen.tap(...start);
+    await expect.poll(() => taps.length).toBe(2);
+
+    const another = panel.getByRole("button", { name: "Start another", exact: true });
+    const beside = await middleOf(another);
+    // The answer is there before the second tap, and no wait of the test lies between the two.
+    const answered = page.waitForResponse("**/versions/7/starts/*");
+    await page.touchscreen.tap(...beside);
+    await answered;
+    await expect(another).toBeEnabled();
+    await page.touchscreen.tap(...beside);
+    await expect.poll(() => taps.length).toBe(4);
+    // Nothing is to happen, which only time shows.
+    await page.waitForTimeout(600);
+    expect(starts).toBe(2);
+    // A tap that is meant then starts one more.
+    await page.touchscreen.tap(...beside);
+    await expect.poll(() => starts).toBe(3);
+  });
 });
