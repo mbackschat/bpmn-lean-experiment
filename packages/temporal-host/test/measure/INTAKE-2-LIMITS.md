@@ -48,9 +48,9 @@ Messages by key unless said, one machine of four processors for each job, at mos
 
 | Part | Jobs | What |
 |---|---|---|
-| separate | 3: two mirrored, the third counts only if they disagree | 4 eighths, 40 instances for each: 1 or 64 names, without or with cure, each twice; and 1 name without cure with people as in the first trial |
+| separate | 3: two in mixed orders, the third is read only if they disagree | 4 eighths, 40 instances for each: 1 or 64 names, without or with cure, each twice; and 1 name without cure with people as in the first trial |
 | separate, own Workers | 1 | 1 name, with cure: everything in one process, or instances in 4 and the rest in 2 processes, the same half processor in all |
-| service | 3: order 1, 4 and 4, 1, the third counts only if they disagree | Highest rate held, with cure, section 4 |
+| service | 3: order 1, 4 and 4, 1, the third is read only if they disagree | Highest rate held, with cure, section 4 |
 | service as it was | 1 | The same without cure |
 | service, quarters | 1 | 1 and 2 Workers of a quarter |
 | service, counter-proof | 1, RED IS WANTED HERE | The shared passage of the first trial put in again |
@@ -61,7 +61,7 @@ Messages by key unless said, one machine of four processors for each job, at mos
 | shares | 1 | Section 7 |
 | signals | 1 | 4 halves, both kinds of Message, 240 a minute: 1 or 64 names, without or with cure, each twice |
 
-Dropped as the least telling: `service` with 64 names and `growth` in the two other orders, since `separate` and `service` answer the same; `overload` with one Worker.
+18 jobs in all, the two thirds among them. Dropped as the least telling: `service` with 64 names and `growth` in the two other orders, since `separate` and `service` answer the same; `overload` with one Worker.
 
 Counted in every phase besides what was counted before: looks that shared a question, refused and given up; the people's looks; Workflow Tasks that ran out of time; locks not got in time; refused Queries and refused Signals, each by itself; Messages that found nobody although their instance waited, which the design's promise forbids; the Worker in which the part lives.
 

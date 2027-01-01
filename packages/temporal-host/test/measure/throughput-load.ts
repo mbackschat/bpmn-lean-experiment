@@ -21,6 +21,8 @@ export interface Deployed {
   readonly program: JsonValue;
   readonly population: string;
   readonly deploymentId: number;
+  /** What its Message names have behind those of the model. */
+  readonly suffix?: string;
   readonly config: Parameters<ProcessHost["start"]>[0]["config"];
 }
 
@@ -52,7 +54,8 @@ export class Book {
 export const pauses = { failedMs: 5_000, notTakenMs: 500, nobodyMs: 1_000, thinkingMs: 500, betweenMs: 500 };
 
 /** What is looked at again after so long; a person who finds nothing looks less often. */
-const looks = [300, 600, 1_200, 2_000];
+const looks = { usual: [300, 600, 1_200, 2_000], patient: [300, 600, 1_200, 2_400, 4_800, 10_000] };
+export type People = keyof typeof looks;
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -71,14 +74,17 @@ export function kindOf(error: unknown): string {
 export class Load {
   readonly book = new Book();
   readonly #engine: Engine;
-  readonly #deployed: Deployed;
+  readonly #deployed: readonly Deployed[];
+  readonly #looks: readonly number[];
   readonly #kind: Kind;
   readonly #over: () => boolean;
   readonly #name: string;
   #count = 0;
 
-  constructor(engine: Engine, deployed: Deployed, kind: Kind, name: string, over: () => boolean) {
-    [this.#engine, this.#deployed, this.#kind, this.#name, this.#over] = [engine, deployed, kind, name, over];
+  /** The instances take turns over `deployed`. */
+  constructor(engine: Engine, deployed: Deployed | readonly Deployed[], kind: Kind, name: string, over: () => boolean, people: People = "usual") {
+    [this.#engine, this.#deployed, this.#kind, this.#name, this.#over] = [engine, [deployed].flat(), kind, name, over];
+    this.#looks = looks[people];
   }
 
   async #pause(ms: number): Promise<void> {
@@ -114,7 +120,7 @@ export class Load {
   /** The person's look at the instance until it stands at `task`. */
   async #seen(workflowId: string, task: string, fromMs: number): Promise<void> {
     for (let look = 0; ; look += 1) {
-      await this.#pause(looks[Math.min(look, looks.length - 1)]!);
+      await this.#pause(this.#looks[Math.min(look, this.#looks.length - 1)]!);
       this.book.looks += 1;
       try {
         const { view, halt } = await this.#engine.processes.hostView(workflowId);
@@ -140,12 +146,12 @@ export class Load {
     if (outcome !== "committed") throw new Lost(`completion of ${task} ${outcome} ${String(code)}`);
   }
 
-  async #told(instanceId: string, way: "key" | "variable"): Promise<void> {
+  async #told(instanceId: string, way: "key" | "variable", suffix: string): Promise<void> {
     await this.#pause(pauses.betweenMs);
     const fromMs = Date.now();
     for (let attempt = 1; ; attempt += 1) {
       const id = `${way}-${instanceId}-${String(attempt)}`;
-      const command = way === "key" ? keyedPublicationOf(id, paid, keyOf(instanceId)) : publicationOf(id, confirmed, instanceId);
+      const command = way === "key" ? keyedPublicationOf(id, paid + suffix, keyOf(instanceId)) : publicationOf(id, confirmed + suffix, instanceId);
       const outcome = await this.#answered(`message by ${way}`, fromMs, () => this.#engine.send(command));
       this.book.efforts.push({ way, outcome });
       if (outcome.kind === "committed") return;
@@ -155,16 +161,16 @@ export class Load {
   }
 
   /** Its Messages in the order in which the instance awaits them. */
-  async #messages(instanceId: string): Promise<void> {
-    if (this.#kind === "message" || this.#kind === "key") await this.#told(instanceId, "key");
-    if (this.#kind === "message" || this.#kind === "variable") await this.#told(instanceId, "variable");
+  async #messages(instanceId: string, suffix: string): Promise<void> {
+    if (this.#kind === "message" || this.#kind === "key") await this.#told(instanceId, "key", suffix);
+    if (this.#kind === "message" || this.#kind === "variable") await this.#told(instanceId, "variable", suffix);
   }
 
   /** One instance from its start to its end; it never fails, and the book tells how it went. */
   async journey(plannedMs: number): Promise<void> {
     const { processes, workflowIdOf } = this.#engine;
-    const { program, config, population, deploymentId } = this.#deployed;
     const instanceId = `${this.#name}-${String(this.#count += 1).padStart(6, "0")}`;
+    const { program, config, population, deploymentId, suffix = "" } = this.#deployed[this.#count % this.#deployed.length]!;
     const workflowId = workflowIdOf(instanceId);
     const journey: Journey = { plannedMs, startedMs: null, finishedMs: null, lostMs: null };
     this.book.journeys.push(journey);
@@ -176,7 +182,7 @@ export class Load {
       journey.startedMs = Date.now();
       await this.#done(workflowId, instanceId, "Approve", journey.startedMs);
       const approvedMs = Date.now();
-      const [told, shipped] = await Promise.allSettled([this.#messages(instanceId), this.#done(workflowId, instanceId, "Ship", approvedMs)]);
+      const [told, shipped] = await Promise.allSettled([this.#messages(instanceId, suffix), this.#done(workflowId, instanceId, "Ship", approvedMs)]);
       for (const part of [shipped, told]) if (part.status === "rejected") throw part.reason;
       journey.finishedMs = Date.now();
     } catch (error) {
@@ -190,10 +196,11 @@ export class Load {
 class Lost extends Error {}
 
 /** Starts of a steady rate, each at its own time whatever became of those before. */
-export async function steadily(load: Load, perMinute: number, over: () => boolean): Promise<void> {
-  const began = Date.now();
-  for (let at = 0; !over(); at += 1) {
-    const plannedMs = began + at * 60_000 / perMinute;
+export const steadily = (load: Load, perMinute: number, over: () => boolean): Promise<void> => paced(load, () => perMinute, over);
+
+/** The same at a rate that may change on the way. */
+export async function paced(load: Load, perMinute: () => number, over: () => boolean): Promise<void> {
+  for (let plannedMs = Date.now(); !over(); plannedMs += 60_000 / perMinute()) {
     while (Date.now() < plannedMs && !over()) await sleep(Math.min(200, plannedMs - Date.now()));
     if (!over()) void load.journey(plannedMs);
   }

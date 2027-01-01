@@ -1,5 +1,5 @@
 /**
- * The probe of the scalable intake, version 5, stage 1, on a branch that is never merged. `node intake.ts <mode>`, settings below:
+ * The probe of the scalable intake, version 5, on a branch that is never merged. `node intake.ts <mode>`, settings below:
  *
  *   growth   1, 2 and 4 Workers, each with SHARE of a processor: the Process with its Messages (KIND) directly behind and directly before
  *            the same Process without them, which is the comparison. ORDER is the order of the Workers.
@@ -10,203 +10,29 @@
  *   premises what the design takes for granted of Temporal: the closed name (rule 17), the order of Signals (rule 1), the answer of a Query
  *            whose Workflow Task is refused (rule 7), and what one registration costs.
  *   ceilings how many entries a second one part takes, and how many Messages by variable one name takes.
+ *   separate, service, own, overload, silent, shares and signals: `intake-service.ts`; their limits stand in INTAKE-2-LIMITS.md.
  *
  * The lines that begin with READING are the result; a bad number is a result, and no failure.
  */
-import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { availableParallelism, totalmem } from "node:os";
 
-import { Client, Connection, WorkflowExecutionAlreadyStartedError } from "@temporalio/client";
-
-import { PopulationClient, ProcessClient, Scheduling, inputUpdateId, processInstanceWorkflowId, setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
+import { WorkflowExecutionAlreadyStartedError } from "@temporalio/client";
 
 import type { CommandOutcome, EntriesMessage, PartArgs } from "../../src/intake.ts";
-import { Load, crowding, kindOf, sleep, steadily, type Deployed, type Engine } from "./throughput-load.ts";
-import { called, ordinary, person, publicationOf, startOf, waiter, type Kind } from "./throughput-model.ts";
-import { Workers, address, grown, namespace, period, refusals, requests, sampled, useOf, workerEnvironment, workerProgram, type Use } from "./throughput-parts.ts";
-import { spread, windowOf, type Window } from "./throughput-statistics.ts";
+import { services as second } from "./intake-service.ts";
+import { World, counts, kind, mean, measured, mode, mostOf, rates, reading, rounded, secondsLeft, setting, share, within, type Measured } from "./intake-world.ts";
+import { kindOf, sleep, steadily, type Deployed } from "./throughput-load.ts";
+import { called, person, publicationOf, waiter, type Kind } from "./throughput-model.ts";
+import { grown, period, refusals, requests, useOf, workerEnvironment, workerProgram } from "./throughput-parts.ts";
+import { spread } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
-const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { replayHistory } = await load("worker") as typeof import("../../src/worker.ts");
 const { intakeQueue } = await load("handler-queue") as typeof import("../../src/handler-queue.ts");
 const { entriesSignal, lookQuery, partId, standingQuery, trialGoSignal, trialNumberSignal, trialSeenQuery } = await load("intake") as typeof import("../../src/intake.ts");
-
-const setting = (name: string, otherwise: string): string => process.env[name] ?? otherwise;
-const mode = process.argv[2] ?? "";
-const kind = setting("KIND", "message") as Kind;
-const share = Number(setting("SHARE", "0.125"));
-const counts = setting("ORDER", "1,2,4").split(",").map(Number);
-const rates = setting("RATES", "60,120,240").split(",").map(Number);
-const image = setting("WORKER_IMAGE", "");
-/** Set where a part takes something out on purpose, so that its bad result is the good one. */
-const wanted = setting("RED_IS_WANTED", "") === "" ? "" : " RED IS WANTED HERE";
-const endMs = Date.now() + Number(setting("SECONDS_LEFT", "840")) * 1_000;
-const services = ["temporal", ...setting("STORE", "postgresql") === "postgresql" ? ["postgresql"] : []];
-const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 /** What one host of Temporal's matching part serves in a second before it refuses (`matching.rps`, server 1.31.2). */
 const matchingHost = 1_200;
-
-const reading = (what: string, told: unknown): void => { console.log(`READING ${what}${wanted} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
-const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
-const rounded = (value: number, digits = 2): number => Math.round(value * 10 ** digits) / 10 ** digits;
-const mean = (values: readonly number[]): number | null => values.length === 0 ? null : rounded(values.reduce((sum, value) => sum + value, 0) / values.length);
-
-/** One population of its own with its Workers, clients and deployment, so that no phase inherits what another left. */
-class World {
-  readonly name: string;
-  readonly kind: Kind;
-  readonly workers = new Workers(image);
-  readonly client: Client;
-  readonly population: PopulationClient;
-  readonly processes: ProcessClient;
-  deployed: Deployed | undefined;
-  #isOver = false;
-
-  private constructor(name: string, of: Kind, connection: Connection) {
-    [this.name, this.kind] = [name, of];
-    this.client = new Client({ connection, namespace });
-    this.population = new PopulationClient(this.client, name, config);
-    this.processes = new ProcessClient(this.client, name);
-  }
-
-  static async open(what: string, of: Kind, workers: number, part: number, every?: number): Promise<World> {
-    const world = new World(`${what}-${randomUUID().slice(0, 8)}`, of, await Connection.connect({ address }));
-    try {
-      await setUpEnginePopulation(world.client, world.name);
-      await world.workers.start(world.name, workers);
-      world.deployed = await world.deploy("ordinary", await ordinary(of));
-      await world.workers.limit(part, every);
-    } catch (error) {
-      await world.close();
-      throw error;
-    }
-    return world;
-  }
-
-  async deploy(request: string, program: Deployed["program"]): Promise<Deployed> {
-    const answer = await this.population.registerDeployment({ deploymentRequestId: request, label: null, digest: request, program });
-    if (!("deploymentId" in answer)) throw new Error(`the engine refuses the model ${request}: ${JSON.stringify(answer)}`);
-    return { program, population: this.name, deploymentId: answer.deploymentId, config };
-  }
-
-  readonly send = (command: Parameters<typeof sendMessage>[3]): Promise<CommandOutcome> => sendMessage(this.client, this.name, this.name, command);
-
-  load(name: string): Load {
-    const engine: Engine = { processes: this.processes, send: this.send,
-      workflowIdOf: (instanceId) => processInstanceWorkflowId(this.name, instanceId), updateIdOf: (stimulus) => inputUpdateId("command", stimulus) };
-    return new Load(engine, this.deployed!, this.kind, name, () => this.#isOver);
-  }
-
-  async start(deployed: Deployed, instanceId: string): Promise<string> {
-    const workflowId = processInstanceWorkflowId(this.name, instanceId);
-    const { outcome, code } = await this.processes.start({ workflowId, program: deployed.program, config,
-      population: { population: this.name, deploymentId: deployed.deploymentId }, start: startOf(instanceId) });
-    if (outcome !== "committed" && code !== "workflow-already-started") throw new Error(`the start of ${instanceId}: ${outcome} ${String(code)}`);
-    return workflowId;
-  }
-
-  readonly sample = () => sampled([...services, ...this.workers.names]);
-
-  /** Every Run of Workflows whose identifier begins with `prefix`, with the Events each has now; Temporal's list knows them of closed ones alone. */
-  async runs(prefix: string) {
-    const found: { readonly workflowId: string; readonly events: number; readonly seconds: number | null }[] = [];
-    for await (const run of this.client.workflow.list({ query: `WorkflowId STARTS_WITH "${prefix}"` })) {
-      const isOpen = run.status.name === "RUNNING";
-      const events = isOpen ? (await this.client.workflow.getHandle(run.workflowId, run.runId).describe()).historyLength : run.historyLength;
-      found.push({ workflowId: run.workflowId, events, seconds: run.closeTime === undefined ? null : (run.closeTime.getTime() - run.startTime.getTime()) / 1_000 });
-    }
-    return found;
-  }
-
-  /** The Events of each part, all its Runs together. */
-  async parts(): Promise<ReadonlyMap<string, number>> {
-    const sums = new Map<string, number>();
-    for (const { workflowId, events } of await this.runs(`intake-part:${this.name}:`)) sums.set(workflowId, (sums.get(workflowId) ?? 0) + events);
-    return sums;
-  }
-
-  async close(): Promise<void> {
-    this.#isOver = true;
-    if (this.workers.names.length > 0) reading(`${this.name}: what the Workers said, a Query without an answer included:`, await this.workers.words().catch((error: unknown) => kindOf(error)));
-    await this.workers.stop();
-    // The connection stays open until this process ends: a call that the client library is about to repeat throws from its timer on a closed one.
-    await sleep(1_000);
-  }
-}
-
-interface Measured { readonly window: Window; readonly use: Use; readonly requests: Readonly<Record<string, number>>; readonly seconds: number; readonly partEvents: Readonly<Record<string, number>> }
-
-/** What the commands that had an outcome did to find their instances. */
-function effortOf(load: Load) {
-  return Object.fromEntries((["key", "variable"] as const).map((way) => {
-    const outcomes = load.book.efforts.filter((effort) => effort.way === way).map(({ outcome }) => outcome);
-    const of = (name: keyof CommandOutcome["effort"]) => mean(outcomes.map(({ effort }) => effort[name]));
-    return [way, { commands: outcomes.length, looks: of("looks"), partsAsked: of("parts"), questions: of("questions"), againInAll: outcomes.reduce((sum, { effort }) => sum + effort.again, 0),
-      queriesWithoutAnswer: outcomes.reduce((sum, { effort }) => sum + effort.unanswered, 0), mostQuestions: outcomes.reduce((most, { effort }) => Math.max(most, effort.questions), 0),
-      turnMs: spread(outcomes.map(({ turnMs }) => turnMs)), findMs: spread(outcomes.map(({ findMs }) => findMs)), deliverMs: spread(outcomes.map(({ deliverMs }) => deliverMs)) }];
-  }));
-}
-
-/** What happens to `load` and to all parts in the next `seconds`. */
-async function measured(name: string, world: World, load: Load, seconds: number): Promise<Measured> {
-  const [partsBefore, refusedBefore, requestsBefore] = [await world.parts(), await refusals(), await requests()];
-  const from = await world.sample();
-  await sleep(seconds * 1_000);
-  const to = await world.sample();
-  const requestsAfter = await requests();
-  const partsAfter = await world.parts();
-  const window = windowOf(load.book, from.atMs, to.atMs);
-  const use = useOf(from, to, share);
-  const { troubles, times, ...numbers } = window;
-  reading(`${name}: numbers`, numbers);
-  reading(`${name}: times`, times);
-  reading(`${name}: use`, use);
-  reading(`${name}: errors and repeats`, { ...troubles });
-  reading(`${name}: Temporal refused or dropped`, grown(refusedBefore, await refusals()));
-  reading(`${name}: what finding an instance took`, effortOf(load));
-  const partEvents = Object.fromEntries([...partsAfter].map(([id, events]) => [id.replace(world.name, "P"), rounded((events - (partsBefore.get(id) ?? 0)) / seconds)]));
-  reading(`${name}: Events a second of each part`, partEvents);
-  if (use.full === "the machine" || use.full === "the senders") reading(`${name}: NO MEASUREMENT OF THE ENGINE:`, `${use.full} was full first`);
-  return { window, use, requests: grown(requestsBefore, requestsAfter), seconds: (to.atMs - from.atMs) / 1_000, partEvents };
-}
-
-/** Instances under way, raised until the Workers use nearly all of their share, for `warm` seconds and at most 80 for each Worker. */
-async function saturated(name: string, world: World, part: number, warm: number, seconds: number): Promise<Measured> {
-  const load = world.load("c");
-  let isOver = false;
-  const workers = world.workers.names.length;
-  let under = 20 * workers;
-  void crowding(load, () => under, () => isOver);
-  const until = Date.now() + warm * 1_000;
-  for (let before = await world.sample(); Date.now() < until;) {
-    await sleep(Math.min(5_000, Math.max(1, until - Date.now())));
-    const now = await world.sample();
-    const used = useOf(before, now, part).workersOfTheirSharePercent;
-    if (Math.min(...used) < 95 && under < 80 * workers && until - Date.now() > 10_000) under += 10 * workers;
-    before = now;
-  }
-  reading(`${name}: instances under way`, String(under));
-  const result = await measured(name, world, load, seconds);
-  isOver = true;
-  return result;
-}
-
-async function mostOf(name: string, of: Kind, count: number, part: number, warm: number, seconds: number, every?: number): Promise<Measured> {
-  const world = await World.open("most", of, count, part, every);
-  try { return await saturated(name, world, part, warm, seconds); } finally { await world.close(); }
-}
-
-async function within(name: string, seconds: number, work: () => Promise<void>): Promise<void> {
-  if (secondsLeft() < seconds) { reading(`${name}:`, `DID NOT RUN, ${String(secondsLeft())} s were left and it takes ${String(seconds)}`); return; }
-  try {
-    await work();
-  } catch (error) {
-    reading(`${name}: FAILED`, error instanceof Error ? `${error.message} ${String(error.cause ?? "")}`.slice(0, 1_500) : String(error));
-    process.exitCode = 1;
-  }
-}
 
 /** Below this the server, the store and the machine are no brake (design, "Valid only if"). */
 const free = { machinePercent: 60, processors: 0.7 * availableParallelism() };
@@ -239,7 +65,7 @@ async function growth(): Promise<void> {
 async function brake(): Promise<void> {
   const part = 0.25;
   for (const count of [1, 2]) for (const [which, every] of Object.entries(period)) {
-    await within(`brake ${which}, ${String(count)}`, 235, async () => { await mostOf(`brake of ${which} periods, ${String(count)} worker(s) of ${String(part)}, comparison`, "plain", count, part, 75, 120, every); });
+    await within(`brake ${which}, ${String(count)}`, 235, async () => { await mostOf(`brake of ${which} periods, ${String(count)} worker(s) of ${String(part)}, comparison`, "plain", count, part, 75, 120, { every }); });
   }
   reading("the baseline of 1 January 2027, usual periods, one step less:", { one: 389.3, two: 708 });
 }
@@ -496,11 +322,13 @@ async function ceilings(): Promise<void> {
 }
 
 reading("machine", { processors: availableParallelism(), memoryMiB: Math.round(totalmem() / 1_048_576), node: process.version, store: setting("STORE", "postgresql"), mode, kind, share, counts, rates });
+reading("WHAT FOUR PROCESSORS DO NOT SHOW:", "300 or 600 instances a minute at all, Workers of a useful size beyond one doubling, a server on a machine of its own, hundreds of thousands that wait, long runs. In the first trial growth with Messages missed 0.9 in 5 of 7 valid doublings.");
 execFileSync(process.execPath, [workerProgram, "initialize-fresh-namespace", "--retention-seconds", "86400"], { env: { PATH: process.env["PATH"], ...workerEnvironment("first", 0) }, stdio: "inherit", timeout: 120_000 });
 // A Namespace is known to all parts of the server only after its next refresh.
 await sleep(5_000);
-const modes: Readonly<Record<string, () => Promise<void>>> = { growth, brake, counting, premises, ceilings };
-if (modes[mode] === undefined) throw new Error("usage: see the head of this file");
-await modes[mode]();
+const modes: Readonly<Record<string, (() => Promise<void>) | undefined>> = { growth, brake, counting, premises, ceilings, ...second };
+const chosen = modes[mode];
+if (chosen === undefined) throw new Error("usage: see the head of this file");
+await chosen();
 // Calls of a phase that is over may still hold a timer.
 process.exit(process.exitCode ?? 0);

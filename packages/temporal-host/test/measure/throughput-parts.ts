@@ -30,6 +30,9 @@ export const address = process.env["TEMPORAL_ADDRESS"] ?? "127.0.0.1:7233";
 export const namespace = "throughput";
 export const workerProgram = "packages/temporal-host/dist/evaluation-worker-main.js";
 
+export type Shares = number | readonly number[];
+const shareOf = (share: Shares, at: number): number => typeof share === "number" ? share : share[at] ?? 0;
+
 /** The engine Workers of one phase, the product's own program in the product's own base image. */
 export class Workers {
   readonly names: string[] = [];
@@ -38,11 +41,11 @@ export class Workers {
   constructor(image: string) { this.#image = image; }
 
   /** Starts `count` of them without a limit, so that it takes no longer than it must. */
-  async start(queue: string, count: number): Promise<void> {
+  async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({})): Promise<void> {
     for (let index = 1; index <= count; index += 1) {
       const name = `worker-${String(index)}`;
       await docker("run", "--detach", "--init", "--name", name, "--network", "host", "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
-        ...Object.entries(workerEnvironment(queue, index)).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
+        ...Object.entries({ ...workerEnvironment(queue, index), ...more(index) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
       this.names.push(name);
     }
     const until = Date.now() + 90_000;
@@ -54,9 +57,9 @@ export class Workers {
     }
   }
 
-  /** Gives each of them `share` of one processor from now on. */
-  async limit(share: number, every: number = period.fine): Promise<void> {
-    for (const name of this.names) await docker("update", "--cpu-period", String(every), "--cpu-quota", String(Math.round(share * every)), name);
+  /** Gives each of them `share` of one processor from now on, or each its own one. */
+  async limit(share: Shares, every: number = period.fine): Promise<void> {
+    for (const [at, name] of this.names.entries()) await docker("update", "--cpu-period", String(every), "--cpu-quota", String(Math.round(shareOf(share, at) * every)), name);
   }
 
   /** Lets them stand still, as a brake that the measurement must see. */
@@ -87,7 +90,7 @@ export class Workers {
   }
 }
 
-interface Sample {
+export interface Sample {
   readonly atMs: number;
   /** Seconds of processor time by container, and how long the container was held back at its share. */
   readonly used: ReadonlyMap<string, { readonly cpuS: number; readonly heldBackS: number; readonly memoryMiB: number }>;
@@ -127,19 +130,20 @@ const percent = (value: number): number => Math.round(value * 1_000) / 10;
 /** Which part is full first: only where it is the engine Workers does the number of finished instances tell of them. */
 export type Full = "the workers" | "the machine" | "the senders" | "nothing";
 
-export function useOf(from: Sample, to: Sample, share: number) {
+export function useOf(from: Sample, to: Sample, share: Shares) {
   const seconds = (to.atMs - from.atMs) / 1_000;
   const parts = [...to.used].map(([name, { cpuS, heldBackS, memoryMiB }]) => {
     const before = from.used.get(name);
     return { name, processors: Math.round((cpuS - (before?.cpuS ?? 0)) / seconds * 100) / 100, heldBackS: Math.round(heldBackS - (before?.heldBackS ?? 0)), memoryMiB };
   });
-  const workers = parts.filter(({ name }) => name.startsWith("worker-")).map(({ processors }) => processors / share);
+  const workers = parts.filter(({ name }) => name.startsWith("worker-")).map(({ processors }, at) => processors / shareOf(share, at));
+  const workerSeconds = [...to.used].filter(([name]) => name.startsWith("worker-")).map(([name, { cpuS }]) => Math.round((cpuS - (from.used.get(name)?.cpuS ?? 0)) * 100) / 100);
   const all = to.machine.all - from.machine.all;
   const machine = (to.machine.busy - from.machine.busy) / all;
   const senders = performance.eventLoopUtilization(to.loop, from.loop).utilization;
   const mean = workers.reduce((sum, value) => sum + value, 0) / workers.length;
   const full: Full = machine >= 0.9 ? "the machine" : senders >= 0.8 ? "the senders" : mean >= 0.9 ? "the workers" : "nothing";
-  return { full, workersOfTheirSharePercent: workers.map(percent), machinePercent: percent(machine), waitingForDiskPercent: percent((to.machine.disk - from.machine.disk) / all),
+  return { full, workerSeconds, workersOfTheirSharePercent: workers.map(percent), machinePercent: percent(machine), waitingForDiskPercent: percent((to.machine.disk - from.machine.disk) / all),
     senders: { loopPercent: percent(senders), processors: Math.round((to.ownS - from.ownS) / seconds * 100) / 100, memoryMiB: Math.round(process.memoryUsage().rss / 1_048_576) }, parts };
 }
 export type Use = ReturnType<typeof useOf>;
@@ -158,14 +162,18 @@ export async function requests(): Promise<ReadonlyMap<string, number>> {
   return sums;
 }
 
-/** What Temporal refused for one of its limits and what it dropped for that, by its own counters. */
+/**
+ * What Temporal refused for one of its limits, what it dropped for that, the Tasks that ran out of time and the locks it did not get, by its own
+ * counters; and the milliseconds and the number of its writes of a Workflow, from which the time of one follows.
+ */
 export async function refusals(): Promise<ReadonlyMap<string, number>> {
   const told = await fetch(`http://${process.env["TEMPORAL_METRICS"] ?? "127.0.0.1:9476"}/metrics`, { signal: AbortSignal.timeout(10_000) }).then((answer) => answer.text(), () => "");
   if (told === "") return new Map([["the server's counters could not be read", Number.NaN]]);
   const sums = new Map<string, number>();
   for (const line of told.split("\n")) {
     const name = /^[A-Za-z_:]+/u.exec(line)?.[0];
-    if (name === undefined || !/(service_errors_resource_exhausted|workflow_(context_cleared|update_aborted|update_request_rate_limited))(_total)?$/u.test(name)) continue;
+    if (name === undefined || !/(service_errors_resource_exhausted|start_to_close_timeout|schedule_to_start_timeout|acquire_lock_failed|workflow_(context_cleared|update_aborted|update_request_rate_limited))(_total)?$/u.test(name) &&
+      !(/^(temporal_)?persistence_latency[a-z_]*_(sum|count)$/u.test(name) && line.includes('operation="UpdateWorkflowExecution"'))) continue;
     const labels = [...line.matchAll(/([a-z_]+)="([^"]*)"/gu)].filter(([, label]) => ["operation", "resource_exhausted_cause"].includes(label!)).map(([, , value]) => value!);
     const key = [name, ...labels].join(" ");
     sums.set(key, (sums.get(key) ?? 0) + Number(line.slice(line.lastIndexOf(" ") + 1)));
