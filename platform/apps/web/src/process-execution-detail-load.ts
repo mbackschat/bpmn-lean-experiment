@@ -1,8 +1,10 @@
 import { LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
+import { cameOld } from "./answer-age.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { isLeft } from "./process-stop-label.ts";
+import { readAgainAfterMs } from "./read-again.ts";
 import { ProcessExecutionUnavailableError } from "./process-execution-api.ts";
 import type { ProcessExecutionApi, ShownExecution } from "./process-execution-api.ts";
 
@@ -68,8 +70,11 @@ export function rereadDelay(detail: ProcessExecutionDetailSelection, polled: boo
     case ProcessExecutionDetailLoadKind.Failed:
       return detail.again === null ? null : Math.min(1_000 * 2 ** detail.again.failures, longestRereadDelayMs);
     case ProcessExecutionDetailLoadKind.Current: {
-      const { current } = detail.publication;
-      return polled && current.state.status === "running" && !isLeft(current) ? 500 : null;
+      const { age, current } = detail.publication;
+      if (current.state.status !== "running" || isLeft(current)) return null;
+      // Whoever sees an old state waits for the present one. The server had none, so it is not asked as often as one that has.
+      if (age !== undefined && cameOld(age)) return readAgainAfterMs.waiting;
+      return polled ? 500 : null;
     }
     case ProcessExecutionDetailLoadKind.Pending:
     case undefined:

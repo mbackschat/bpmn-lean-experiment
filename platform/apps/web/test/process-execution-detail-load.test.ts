@@ -149,6 +149,16 @@ test("the end of the page's download leaves the reading of the instance alone, a
   assert.deepEqual(states, [null]);
 });
 
+test("a page that got an old state reads it again by itself, polled or not, until it is fresh or known to be over", () => {
+  const came = (freshForMs: number, status = "running") => ({
+    kind: ProcessExecutionDetailLoadKind.Current, instance,
+    publication: { ...publicationAt(1, status), age: { oldestEpochMs: 1, ageMs: 30_000 - freshForMs, freshForMs, cameAt: { steadyMs: 0, dateMs: 0 } } },
+  });
+  assert.deepEqual([rereadDelay(came(-330_000), false), rereadDelay(came(-330_000), true)], [5_000, 5_000]);
+  assert.deepEqual([rereadDelay(came(20_000), false), rereadDelay(came(20_000), true)], [null, 500]);
+  assert.equal(rereadDelay(came(-330_000, "completed"), false), null);
+});
+
 test("only a running instance of a polled page is read again once it is shown", () => {
   const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication });
   assert.equal(rereadDelay(current(publicationAt(1)), true), 500);

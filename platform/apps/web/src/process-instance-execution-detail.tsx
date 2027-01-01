@@ -16,7 +16,8 @@ import {
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 
-import { useOldSince } from "./answer-age.ts";
+import { useOldAge, useOldSince } from "./answer-age.ts";
+import type { AnswerAge } from "./answer-age.ts";
 import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
@@ -142,6 +143,7 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
+  const isOld = useOldSince(state.kind === ProcessExecutionDetailLoadKind.Current ? changingAge(state.publication, released !== null) : undefined) !== null;
   const waits = useInstanceWaits(incidentApi, instance.processInstanceId, current, isActive && tab === "diagram" && current !== null && isCancellable(current) && released === null);
   const download = useExecutionDownload(api, instance, isActive);
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, isActive ? onReadAgain : null);
@@ -177,6 +179,7 @@ function ProcessInstanceExecutionDetail({
           <ExecutionOverview
             download={download}
             instance={instance}
+            isOld={isOld}
             publication={state.publication}
           />
         ),
@@ -235,6 +238,9 @@ function ProcessInstanceExecutionDetail({
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
+      {state.kind !== ProcessExecutionDetailLoadKind.Current ? null
+        // The button goes with the answer, and the focus is not to go with it.
+        : <OldInstanceNote publication={state.publication} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
       {takenUp ? <TakenUpNote /> : null}
       {released === null ? null : <ReleasedNote release={released} />}
       {isKnownOver(current, cancellation.notice, released !== null) ? null
@@ -244,15 +250,12 @@ function ProcessInstanceExecutionDetail({
           <strong>{showcase.title}</strong>
           <p>In the RC demo, participants and services act automatically. This example may finish before you open it. History shows what happened.</p>
           <p role="status" aria-live="polite">{state.kind === ProcessExecutionDetailLoadKind.Current
-            ? demonstrationStatus(state.publication.current)
+            ? demonstrationStatus(state.publication.current, isOld)
             : state.kind === ProcessExecutionDetailLoadKind.Failed ? "Process status unavailable" : "Checking process status…"}</p>
           <Button variant={ButtonVariant.Secondary} onPress={() => selectTab("history")} isDisabled={state.kind !== ProcessExecutionDetailLoadKind.Current}>View execution history</Button>
         </div>
       ) : null}
       <ExecutionAvailability state={state} focusOwed={focusOwed} />
-      {state.kind !== ProcessExecutionDetailLoadKind.Current ? null
-        // The button goes with the answer, and the focus is not to go with it.
-        : <OldInstanceNote publication={state.publication} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
       {state.kind === ProcessExecutionDetailLoadKind.Failed
         ? <UnknownStateNote cancellation={cancellation} current={current} released={released !== null} />
         : null}
@@ -266,12 +269,29 @@ function ProcessInstanceExecutionDetail({
   );
 }
 
-/** Says of an instance that was read longer ago than permitted since when it may have gone on. Of one that is over nothing changes any more. */
-export function OldInstanceNote({ publication: { age, current }, released, onReadAgain }: Readonly<{
+/** The age of what may have changed since. Of an instance that is over nothing changes any more. */
+function changingAge({ age, current }: Pick<ShownExecution, "age" | "current">, released: boolean): AnswerAge | undefined {
+  return isKnownOver(current, null, released) ? undefined : age;
+}
+
+/**
+ * Says of an instance that was read longer ago than permitted since when it may have gone on. Why the server has nothing newer is not
+ * told, since it cannot tell a silent engine from a reading that is late for this one instance.
+ */
+export function OldInstanceNote({ publication, released, onReadAgain }: Readonly<{
   publication: Pick<ShownExecution, "age" | "current">; released: boolean; onReadAgain: () => void;
 }>) {
-  const sinceEpochMs = useOldSince(isKnownOver(current, null, released) ? undefined : age);
-  return <OldPart sinceEpochMs={sinceEpochMs} what="This Process instance is shown" onReadAgain={onReadAgain}>It may have gone on since.</OldPart>;
+  const old = useOldAge(changingAge(publication, released));
+  return (
+    <OldPart
+      old={old}
+      what="This Process instance is shown"
+      nothingNewer={old?.cameOld === true
+        ? "Nothing newer can be read at the moment: the engine may not be answering, or the platform may be behind with its reading. This page tries again by itself."
+        : null}
+      onReadAgain={onReadAgain}
+    >It may have gone on since.</OldPart>
+  );
 }
 
 export type InstanceRelease = ProcessInstanceSearchPage["released"][number];
@@ -379,11 +399,11 @@ export function CancellationNotice({ cancellation: { busy, notice, resubmit }, o
   );
 }
 
-function demonstrationStatus({ state: { status }, stopped, released }: PublicCommittedExecution): string {
+function demonstrationStatus({ state: { status }, stopped, released }: PublicCommittedExecution, isOld: boolean): string {
   if (released === true) return `${releasedLabel} — open History to see how far the process came.`;
   if (stopped !== undefined) return `${processStopLabels[stopped]} — open History to see how far the process came.`;
   switch (status) {
-    case ProcessStatus.Running: return "Process running — progress updates automatically.";
+    case ProcessStatus.Running: return isOld ? "Process was running when it was last read." : "Process running — progress updates automatically.";
     case ProcessStatus.Completed: return "Process completed — open History to explore the recorded steps.";
     case ProcessStatus.Cancelled: return "Process cancelled — open History to inspect what happened.";
     case ProcessStatus.Failed: return "Process failed — inspect the failure details and History.";
@@ -397,16 +417,18 @@ const warnFromRevision = 12_000;
 export function ExecutionOverview({
   download,
   instance,
+  isOld = false,
   publication,
 }: Readonly<{
   download: Pick<ExecutionDownload, "hasFailed" | "why" | "isPending" | "start">;
   instance: PublicProcessInstanceIdentity;
+  isOld?: boolean;
   publication: ShownExecution;
 }>) {
   return (
     <section className={styles.overview} data-ui="execution-overview" aria-labelledby="execution-overview-heading">
       <div>
-        <p className={styles.eyebrow}>Exact current fact</p>
+        <p className={styles.eyebrow}>{isOld ? "Last known state" : "Exact current fact"}</p>
         <h3 id="execution-overview-heading">Overview</h3>
       </div>
       <dl className={styles.facts}>
@@ -417,7 +439,7 @@ export function ExecutionOverview({
         <Fact label="Source digest" value={instance.definition.source.sha256} />
         <Fact label="Semantic profile" value={instance.definition.semanticProfile} />
         <Fact label="Head revision" value={String(publication.headRevision)} />
-        <Fact label="Current status" value={currentStatus(publication.current)} />
+        <Fact label={isOld ? "Last known status" : "Current status"} value={currentStatus(publication.current)} />
         {publication.current.stopped === undefined ? null
           : <Fact label="Why it stopped" value={stopReasonText(publication.current.stopped, publication.current.stopReason ?? null)} />}
         <Fact label="Logical time" value={`${publication.current.state.logicalTimeMs} ms`} />

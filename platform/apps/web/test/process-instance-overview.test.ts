@@ -31,14 +31,38 @@ test("the Overview names the revisions that are missing, and says nothing where 
   assert.doesNotMatch(render([], [fired]), /Incomplete|<dt>History/u);
 });
 
+/** The note about an answer that was `cameOldMs` old when it came, `ageMs` ago. */
+const note = (ageMs: number, status = "running", cameOldMs = 0) => renderToStaticMarkup(createElement(OldInstanceNote, {
+  publication: {
+    age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), ageMs: cameOldMs, freshForMs: 30_000 - cameOldMs, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } },
+    current: { revision: 7, state: { status } },
+  },
+  released: false, onReadAgain: () => undefined,
+})).replaceAll("<!-- -->", "");
+
 test("a page that was left open says as of when it shows a running instance, and nothing of one that is over or was just read", () => {
-  const note = (ageMs: number, status = "running") => renderToStaticMarkup(createElement(OldInstanceNote, {
-    publication: { age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), freshForMs: 30_000, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } }, current: { revision: 7, state: { status } } },
-    released: false, onReadAgain: () => undefined,
-  })).replaceAll("<!-- -->", "");
-  assert.match(note(30_000), /This Process instance is shown as of <time dateTime="2026-12-31T09:00:00\.000Z">[^<]*<\/time>\. It may have gone on since\..*>Read again<\/button>/u);
+  assert.match(note(30_000), /This Process instance is shown as of <time dateTime="2026-12-31T09:00:00\.000Z">[^<]*<\/time>, less than a minute ago\. It may have gone on since\..*>Read again<\/button>/u);
+  assert.doesNotMatch(note(30_000), /engine|role="status"/u, "a page that did not ask again knows of no outage");
   assert.equal(note(10_000), "");
   assert.equal(note(600_000, "completed"), "");
+});
+
+test("a page that gets only an old state says how old it is, blames the engine for nothing it does not know, and announces no age", () => {
+  const html = note(1_000, "running", 360_000);
+  assert.match(html, /This Process instance is shown as of <time [^>]*>[^<]*<\/time>, 6 minutes ago\. It may have gone on since\./u);
+  const announced = /<p role="status">(.*?)<\/p>/u.exec(html)?.[1];
+  assert.equal(announced, "Nothing newer can be read at the moment: the engine may not be answering, or the platform may be behind with its reading. This page tries again by itself.");
+  assert.equal(note(600_000, "completed", 360_000), "");
+});
+
+test("the Overview calls an old state the last known one, and a fresh one the present one", () => {
+  const overview = (isOld: boolean) => renderToStaticMarkup(createElement(ExecutionOverview, {
+    download: { hasFailed: false, why: null, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition }, isOld,
+    publication: { headRevision: 7, batches: [], gaps: [], current: { revision: 7, state: { status: "running", logicalTimeMs: 0, variables: [] } } },
+  }));
+  assert.match(overview(false), /Exact current fact.*<dt>Current status<\/dt>/u);
+  assert.match(overview(true), /Last known state.*<dt>Last known status<\/dt>/u);
+  assert.doesNotMatch(overview(true), /current/iu);
 });
 
 test("the list of Timer firings says that some may be missing where the history is incomplete, also when it shows none", () => {
