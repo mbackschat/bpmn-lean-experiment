@@ -19,9 +19,9 @@ export type ButtonPress = Readonly<{ target: Element }>;
 // The library's other press properties are left out: each of them would pass the click rule by.
 export type ButtonProps = Omit<AriaButtonProps, "onClick" | "onPress" | "onPressChange" | "onPressEnd" | "onPressStart" | "onPressUp"> & Readonly<{
   /**
-   * Every press is taken, also the second of a quick pair: for a button that reads, leads elsewhere, changes what is shown or
-   * entered, sends the same request again, or is kept by something else from acting twice. Without it the button holds its press
-   * to the click rule (`takes-click.ts`).
+   * Every press is taken, also the second of a quick pair: only for a button whose second press does nothing, or nothing that
+   * matters, after the first. One that turns round or discards what will be sent, or whose place another choice takes, goes
+   * without it and so holds its press to the click rule (`takes-click.ts`).
    */
   everyPress?: boolean;
   /** A button of type `submit` tells none: its form is sent. */

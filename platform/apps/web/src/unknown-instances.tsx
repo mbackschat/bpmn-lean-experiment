@@ -242,7 +242,8 @@ function columnsFor({ now, isTaken, toggle }: ReleaseChoice, openInstance: ((pro
     cell: ({ instance: { processInstanceId }, releasableFrom }) => {
       if (Date.parse(releasableFrom) > now) return <>Can be released from <Moment at={releasableFrom} /> on.</>;
       const offer = isTaken(processInstanceId) ? "Leave out" : "Take in";
-      return <Button everyPress aria-label={`${offer} Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { toggle(processInstanceId); }}>{offer}</Button>;
+      // Not `everyPress`: the second press of a pair would turn the choice round, before a release that cannot be undone.
+      return <Button aria-label={`${offer} Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { toggle(processInstanceId); }}>{offer}</Button>;
     },
   }];
 }

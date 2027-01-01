@@ -6,7 +6,7 @@
 
 Build forms, Boolean choices, tabs, modal and confirmation dialogs, inline disclosures, and native-table views with shared keyboard, focus, dismissal, and visual-state behavior.
 
-- `Button` takes every press but the second of a quick pair, on whichever button it lands. A button that reads, leads elsewhere, changes what is shown or entered, or sends the same request again says `everyPress` and takes each one; [the rule](../../docs/BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses) is the design text's.
+- `Button` takes every press but the second of a quick pair, on whichever button it lands. Only a button whose second press does nothing, or nothing that matters, after the first says `everyPress` and takes each one. One that turns round or discards what will be sent, or whose place another choice takes, may not; [the rule](../../docs/BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses) is the design text's.
 - `ModalDialog` supplies the shared titled overlay and focus boundary; the feature owns its form, visible Cancel/Close button and pending state. `ConfirmationDialog` composes it with a safe initial Cancel action and destructive confirmation.
 - `InlineDisclosure` supplies a visible Show/Hide button for supplementary content that expands in document flow. Features may control expansion through `isExpanded` and `onExpandedChange`, for example to expand or collapse all family groups. Do not use it for a floating form or hide a primary action inside it.
 
