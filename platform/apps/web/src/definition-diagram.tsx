@@ -45,7 +45,7 @@ export type DefinitionDiagramProps = Readonly<{
 export function DefinitionDiagram(props: DefinitionDiagramProps) {
   const { definition } = props;
   const [attempt, setAttempt] = useState(0);
-  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}:${attempt}`} {...props} onTryAgain={() => { setAttempt(attempt + 1); }} />;
+  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}:${attempt}`} {...props} isTriedAgain={attempt > 0} onTryAgain={() => { setAttempt(attempt + 1); }} />;
 }
 
 function DefinitionDiagramContent({
@@ -55,8 +55,12 @@ function DefinitionDiagramContent({
   metricBadges,
   onMissingElementIds,
   onMissingMetricElementIds,
+  isTriedAgain,
   onTryAgain,
-}: DefinitionDiagramProps & Readonly<{ onTryAgain: () => void }>) {
+}: DefinitionDiagramProps & Readonly<{ isTriedAgain: boolean; onTryAgain: () => void }>) {
+  const surface = useRef<HTMLElement>(null);
+  // The button that asked for another try went with the diagram that failed.
+  useEffect(() => { if (isTriedAgain) surface.current?.focus(); }, [isTriedAgain]);
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<BpmnDiagramViewer>(null);
   const generation = useRef(0);
@@ -198,6 +202,8 @@ function DefinitionDiagramContent({
 
   return (
     <section
+      ref={surface}
+      tabIndex={-1}
       className={styles.panel}
       aria-label={`Complete diagram workspace for ${definition.processId}, version ${definition.version}`}
       data-diagram-status={rendering ? "rendering" : renderError === null ? "ready" : hasNoDiagram(renderError) ? "none" : "failed"}

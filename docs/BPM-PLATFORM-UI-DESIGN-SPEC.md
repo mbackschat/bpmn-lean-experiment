@@ -249,19 +249,19 @@ A page belongs to the one person whom its first answer names. With every change 
 
 Once the line goes, a screen reader is told that the person is signed in again. In a narrow window the line takes at most two fifths of the height and can be scrolled, so that it stays in sight and leaves room for the page.
 
-A part of the page that is first opened after the sign-in ended says so in its place, and **Try again** loads it once the person is signed in. The same button stands where the connection failed. After an update of the platform only a reload helps, as the line says too.
+A part of the page that is first opened after the sign-in ended says so in its place, and **Try again** loads it once the person is signed in; with another person signed in it asks for the page's own person or a reload. Whoever presses it stays at the place of the part. The same button stands where the connection failed. After an update of the platform only a reload helps, as the line says too.
 
-After **Sign out**, "Back" can bring the page up from the browser's memory. Where people sign in, such a page hides itself at once and is loaded anew, which leads to the sign-in.
+After **Sign out**, "Back" can bring the page up from the browser's memory. Where people sign in, such a page hides itself as soon as it is left and is loaded anew when it is shown again, which leads to the sign-in.
 
 Of a change that the platform did not take for one of these reasons the page says that it did nothing, and the same entries stay ready. Only where an earlier sending of it had no answer does it stay open what became of that one. A change that was answered in any other way is never told as one that did nothing.
 
 ## Entries that were not sent
 
-Whatever was typed or chosen in a field and not sent is lost when the page goes. So before **Sign out**, a reload or the end of the tab the browser asks, in its own words, as it does while the outcome of an action is open. It asks as long as a field holds something else than it held when the person came to it. It does not ask where nothing was entered, or where the entry was taken back or sent. **Sign out** stays in the same tab, since a new one would leave the person's page open.
+Whatever was typed or chosen in a field and not sent is lost when the page goes. So before **Sign out**, a reload or the end of the tab the browser asks, in its own words, as it does while the outcome of an action is open. It asks as long as a field holds something else than it held when the person came to it. Fields that choose one value between them, as yes and no, count as one. It does not ask where nothing was entered, or where the entry was taken back or sent. As far as known, Safari on iPhone and iPad never asks before a page goes, so there such entries are lost without a question. **Sign out** stays in the same tab, since a new one would leave the person's page open.
 
 One owner, `typed-entries.ts`, hears the entries of the whole page from the fields of the browser themselves, so a new form is covered without doing anything. Two things are said by hand. Fields that only choose what the page shows, as searches, filters and the choice of a version, are marked `data-only-shows`; a [test](../platform/apps/web/test/typed-entries.test.ts) names every one and fails at a new one, and at a control of the library that no field of the browser stands behind. A form that stays on the page after it was sent says so, or the browser would ask for nothing.
 
-Going from one part of the page to another asks nothing, since the page keeps what was entered there. Choosing another version or **Back to tasks** still takes the entries of a form away without a question.
+Going from one part of the page to another asks nothing, since the page keeps what was entered there. Inside a part four things still take the entries of a form away without a question: choosing another version, **Back to tasks**, the link **BPMN Lean** at the top of the side, and the browser's "Back" from a task to the list.
 
 ## Requests without an answer and second presses
 
