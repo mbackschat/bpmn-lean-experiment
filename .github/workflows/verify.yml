@@ -56,6 +56,7 @@ jobs:
           echo "READING named models: exit $status" >> "$RUNNER_TEMP/named.log"
           cut -c1-900 "$RUNNER_TEMP/named.log"
 
+      # Seed 77 draws a model in which two handlers were due together with a write conflict by one step (2027-01-01).
       # Four searches side by side, one for each core; each ends by its own time, and `timeout` ends one that does not.
       - name: Search, and measure the accepted scenarios
         continue-on-error: true
@@ -69,7 +70,7 @@ jobs:
             timeout "$limit" node --max-old-space-size=3000 "$@" > "$log" 2>&1 || status=$?
             echo "READING exit $status of: $*" >> "$log"
           }
-          { run corpus 1100 seated/corpus.mjs 24; run search-wide 900 seated/search.mjs 750 5000001 generators; } &
+          { run corpus 1100 seated/corpus.mjs 24; run search-wide 900 seated/search.mjs 750 5000001 generators; run search-seed-77 130 seated/search.mjs 100 77 oracle; } &
           one=$!
           run search-generators 2000 seated/search.mjs "$seconds" 1 generators &
           two=$!
@@ -82,7 +83,7 @@ jobs:
       - name: Read the results
         if: always()
         run: |
-          for log in plants named corpus search-generators search-wide search-oracle search-oracle-2; do
+          for log in plants named corpus search-generators search-wide search-oracle search-oracle-2 search-seed-77; do
             echo "=== $log"
             if [ -f "$RUNNER_TEMP/$log.log" ]; then cut -c1-1200 "$RUNNER_TEMP/$log.log" | tail -n 260; else echo "READING no log"; fi
           done
