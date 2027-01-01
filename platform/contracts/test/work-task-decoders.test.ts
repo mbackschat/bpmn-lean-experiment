@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  candidateGroupOf,
   decodeCanonicalWorkAuditTimestamp,
   decodePublicTaskDetail,
   decodePublicWorkTask,
@@ -11,6 +12,7 @@ import {
   decodeWorkCompletionRequest,
   decodeWorkCompletionResult,
   decodeWorkApiErrorResponse,
+  decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
   PublicApiErrorCode,
@@ -283,6 +285,17 @@ test("keeps absent metadata distinct from null and refuses private nested fields
   );
 });
 
+test("a task whose model names no group says so by having none, with a form or without", () => {
+  const { metadata, ...task } = workTask.task;
+  assert.ok("form" in metadata);
+  const withForm = { ...workTask, task: { ...task, metadata: { form: metadata.form } } };
+  assert.deepEqual(decodePublicWorkTask(withForm), withForm);
+  assert.deepEqual([workTask, withForm, { ...workTask, task }].map((shown) => candidateGroupOf(decodePublicWorkTask(shown).task)), [metadata.assignment.candidates[0].id, null, null]);
+  for (const wrong of [{}, { assignment: null }, { form: metadata.form, group: "reviewers" }, { assignment: { candidates: [] } }]) {
+    assert.throws(() => decodePublicWorkTask({ ...workTask, task: { ...task, metadata: wrong } }));
+  }
+});
+
 test("decodes exact claim, release, and completion requests and results", () => {
   const taskId = workTask.task.id;
   const claimRequest = { actionId: "claim-1", expectedGeneration: 0 };
@@ -319,6 +332,25 @@ test("decodes exact claim, release, and completion requests and results", () => 
     () => decodeWorkClaimRequest({ ...claimRequest, actorId: "caller-chosen" }),
     /public fields/u,
   );
+});
+
+test("a freed task names whose claim was taken, and a task that was given back names nobody", () => {
+  const taskId = workTask.task.id;
+  const request = { taskId, heldBy: "ada", generation: 1 };
+  assert.deepEqual(decodeWorkFreeRequest(request), request);
+  for (const wrong of [{ taskId, generation: 1 }, { ...request, heldBy: "" }, { ...request, generation: 0 }, { ...request, actorId: "caller-chosen" }]) {
+    assert.throws(() => decodeWorkFreeRequest(wrong), JSON.stringify(wrong));
+  }
+  const result = { taskId, claimGeneration: 2, released: true, heldBy: "ada" };
+  assert.deepEqual(decodeWorkReleaseResult(result), result);
+  assert.throws(() => decodeWorkReleaseResult({ ...result, heldBy: null }));
+
+  const event = (action: object) => ({
+    events: [{ eventId: "event-1", actorId: "olga", recordedAt: "2026-08-12T12:34:56.789Z", hostingProcessInstanceId: "root", taskId, action }], nextCursor: null, ...wholeHistory,
+  });
+  const freed = event({ kind: "release", actionId: "free-1", outcome: "released", heldBy: "ada" });
+  assert.deepEqual(decodeWorkAuditPage(freed), freed);
+  assert.throws(() => decodeWorkAuditPage(event({ kind: "claim", actionId: "claim-1", outcome: "claimed", heldBy: "ada" })), /public fields/u);
 });
 
 test("decodes every closed completion result without inventing engine success", () => {
@@ -439,6 +471,7 @@ test("Work errors accept the exact extended code set and reject private fields",
     "formValueIncompatible",
     "workSnapshotUnavailable",
     "operatorNeeded",
+    "completionUnderway",
   ]);
   for (const code of WorkApiErrorCodes) {
     if (code === "formValidationFailed") continue;

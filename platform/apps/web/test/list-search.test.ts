@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { PublicIncidentSnapshot, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
 import { parseAddressSearch, stringifyAddressSearch, validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "../src/navigation/route-search.ts";
-import { incidentSearchResult, taskSearchResult } from "../src/list-search.ts";
+import { claimedSearchResult, incidentSearchResult, taskSearchResult } from "../src/list-search.ts";
 
 const nothing: WorkTaskSnapshot = { tasks: [] };
 const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
@@ -13,7 +13,7 @@ const aged = { processInstances: 1, ofProcessInstances: 2, oldestEpochMs: 1, not
 test("an answer without a match is final only where everything was read, and never says that a task does not exist", () => {
   const whole = taskSearchResult("4711", nothing);
   assert.equal(whole.sentence, "No matches found in the open tasks that you can see.");
-  assert.equal(whole.reasons[0], "Tasks that somebody else has claimed are not shown.");
+  assert.equal(whole.reasons[0], "Tasks that somebody else has claimed are not shown. Operators find them under Operations, Claimed tasks.");
   assert.equal(whole.reasons[1],
     "A Process instance without an open task is not in this list. It may have ended, or wait for something else than a person. Operators can search for it by its business key on the Process instances page.");
   for (const [snapshot, reason] of [
@@ -27,6 +27,14 @@ test("an answer without a match is final only where everything was read, and nev
     assert.deepEqual([sentence, reasons[0]], ["No matches found so far.", reason]);
   }
   for (const { sentence, reasons } of [whole, taskSearchResult("4711", { ...nothing, unread })]) assert.doesNotMatch([sentence, ...reasons].join(" "), /exist|no such/iu);
+});
+
+test("a search among the claimed tasks counts them and says what this list does not have", () => {
+  assert.equal(claimedSearchResult("ada", { tasks: [{}] as unknown as WorkTaskSnapshot["tasks"] }).sentence, "1 task matches.");
+  const { sentence, reasons } = claimedSearchResult("ada", nothing);
+  assert.deepEqual([sentence, reasons[0]], ["No matches found in the claimed tasks.", "A task that nobody has claimed is not in this list. Whoever may claim it finds it under Work."]);
+  assert.doesNotMatch(reasons.join(" "), /somebody else has claimed are not shown/u);
+  assert.deepEqual(validateOperationsSearch({ tab: "claimed-tasks", findClaimed: "ada", find: "charge" }), { tab: "claimed-tasks", findClaimed: "ada", find: "charge" });
 });
 
 test("a search among the incidents counts both kinds, and says which names and keys it could not look at", () => {

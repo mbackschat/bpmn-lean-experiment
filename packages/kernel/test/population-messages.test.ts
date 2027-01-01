@@ -409,6 +409,53 @@ test("a waiting Receive Task is selected by API criteria: a variable of its inst
   }
 });
 
+test("a publication by name is refused by no deployment whose names do not address; one by channel still is", () => {
+  const standards = waitingAt("Standards", activity("T", awaited), {});
+  const registered = [definition("d1", receiving), definition("d2", standards)];
+  const resolution = (address: Json, criteria: Json[], over: Json = {}): unknown => resolutions(populate(registered, [receiving, standards], [
+    begun("W1", "d1", [{ name: "note", value: string("a") }], { businessKey: "key-1" }),
+    publish("p1", address, "executionsOnly", { criteria, ...over }),
+  ]))[0];
+  const refused = { kind: "unsupported", code: "profile-message-correlation-api-criteria" };
+  const criteria: [Json[], unknown][] = [
+    [matching("processInstance", "W1"), reached("W1")], [matching("processInstance", "W9"), noMatch],
+    [matching("businessKey", "key-1"), reached("W1")], [matching("localVariable", "a", "note"), noMatch],
+  ];
+  for (const [held, answer] of criteria) {
+    assert.deepEqual(resolution({ name: "Order" }, held), answer, JSON.stringify(held));
+    assert.deepEqual(resolution({ name: "Order", definition: { processKey: "Receiving" } }, held), answer, JSON.stringify(held));
+    assert.deepEqual(resolution({ channel: order }, held), refused, JSON.stringify(held));
+  }
+  // What the name reaches refuses on: CIB rolls such a correlation back.
+  const listed = [{ target: { kind: "processVariable", name: "note" }, expected: { kind: "list", value: [string("a")] } }];
+  assert.deepEqual(resolution({ name: "Order" }, listed), { kind: "unsupported", code: "correlation-criterion-not-primitive" });
+  // No deployment here takes a Message by name, so none refuses it either.
+  const alone = populate([definition("d2", standards)], [standards], [
+    begun("W1", "d2"), publish("p1", { name: "Order" }, "any", { criteria: matching("processInstance", "W1") }),
+  ]);
+  assert.deepEqual(resolutions(alone), [noMatch]);
+});
+
+test("where names address and keys are modeled, what a name reaches refuses a criterion that is no modeled key", () => {
+  const addressed = { messageNames: "addresses", branchSchedule: "declarationDepthFirst", evaluator: "juel" };
+  const starts = starting("Order", addressed);
+  const waits = rooted({ ...waiting, options: { ...(waiting.options as Json), ...addressed } }, "Waiting");
+  const refused = { kind: "unsupported", code: "profile-message-correlation-api-criteria" };
+  for (const criteria of [matching("processInstance", "W1"), matching("businessKey", "k"), matching("localVariable", "a", "note")]) {
+    for (const mode of ["any", "startOnly"]) {
+      const started = populate([definition("d1", starts)], [starts], [publish("p1", { name: "Order" }, mode, { criteria })]);
+      assert.deepEqual(resolutions(started), [refused], `${mode} ${JSON.stringify(criteria)}`);
+      assert.deepEqual(started.processStates, [], "no start passes over the criterion");
+    }
+    const reaching = populate([definition("d1", waits)], [waits], [
+      begun("W1", "d1", [{ name: "orderId", value: string("o-7") }]), publish("p1", { name: "Order" }, "executionsOnly", { criteria }),
+    ]);
+    assert.deepEqual(resolutions(reaching), [refused], JSON.stringify(criteria));
+  }
+  const keyedStart = populate([definition("d1", starts)], [starts], [publish("p1", { name: "Order" }, "any", { criteria: keyed("o-7") })]);
+  assert.deepEqual(resolutions(keyedStart), [started("start:2:p1:1:1:1:S", 1, 1)]);
+});
+
 test("waits of one Message name are ambiguous together, whichever of them are Receive Tasks", () => {
   const catching = waitingAt("Catching", catchEvent("T", orderMessage()));
   const result = populate([definition("d1", receiving), definition("d2", catching)], [receiving, catching], [

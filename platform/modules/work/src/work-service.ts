@@ -45,6 +45,8 @@ import {
   findWorkTasks,
   projectEngineOpenWorkTask,
   projectVisibleSystemWorkTask,
+  requireClaimOverseer,
+  WorkTaskList,
 } from "./work-task-projection.js";
 
 /** `cause` is set only when a caught failure was met, which the HTTP boundary then reports. */
@@ -117,6 +119,11 @@ export type ActorVisibleSystemWorkTask = SystemWorkTask & Readonly<{
 
 export type WorkVisibleTaskReader = Readonly<{
   findVisibleTask(taskId: PublicWorkTaskId): Promise<ActorVisibleSystemWorkTask | null>;
+}>;
+
+/** An open task, whoever may see it. Whoever asks decides first whether the actor may know of it. */
+export type WorkTaskReader = Readonly<{
+  findTask(taskId: PublicWorkTaskId): Promise<SystemWorkTask | null>;
 }>;
 
 export type ExactCurrentActorVisibleWorkTask = ActorVisibleSystemWorkTask & Readonly<{
@@ -314,18 +321,24 @@ export class WorkService {
     };
   }
 
-  /** With `search` the tasks that it finds among all that the actor may see. */
-  async listTasks(search?: EntrySearch): Promise<WorkTaskSnapshot> {
-    return await findWorkTasks(await this.observeSystemTasks(), this.#options, this.#options.limits.maxTasks, search);
+  /** With `search` the tasks that it finds among all of the `list` that the actor may see. */
+  async listTasks(search?: EntrySearch, list?: WorkTaskList): Promise<WorkTaskSnapshot> {
+    // Before anything is read for somebody who may not have it.
+    if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
+    return await findWorkTasks(await this.observeSystemTasks(), this.#options, this.#options.limits.maxTasks, search, list);
   }
 
   /**
    * Asks only the task's own instance where that is registered, so neither the number of instances nor another one's silence
    * keeps anybody from the task. Nobody tells which instance hosts a called one, so its task is looked for in all of them.
    */
-  async findVisibleTask(taskId: PublicWorkTaskId): Promise<ActorVisibleSystemWorkTask | null> {
+  async findTask(taskId: PublicWorkTaskId): Promise<SystemWorkTask | null> {
     const registration = await this.#options.repository.getProcessRegistration(taskId.processInstanceId);
-    const item = registration === null ? await this.#findInList(taskId) : await this.#findIn(registration, taskId);
+    return registration === null ? await this.#findInList(taskId) : await this.#findIn(registration, taskId);
+  }
+
+  async findVisibleTask(taskId: PublicWorkTaskId): Promise<ActorVisibleSystemWorkTask | null> {
+    const item = await this.findTask(taskId);
     return item === null ? null : projectVisibleSystemWorkTask(item, this.#options.actors, this.#options.authorization);
   }
 

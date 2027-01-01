@@ -8,7 +8,7 @@
  * values only a SHA-256 digest is kept, which for a short value can be found by trying, and an ID that the person typed is kept as
  * typed. Where the browser gives no storage, they last as long as the page.
  */
-import { SignInKind } from "@bpmn-lean/platform-contracts";
+import { PublicApiErrorCode, SignInKind } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "./definitions-api.ts";
@@ -33,6 +33,8 @@ export type OpenRequest = Readonly<{
   id: string;
   sentAt: string;
   digest: string;
+  /** The server told that the ID is used up, by another request or by this one without success, so that sending it again brings the same answer. */
+  taken?: true;
 }>;
 
 export type RequestStorage = Readonly<{
@@ -42,13 +44,15 @@ export type RequestStorage = Readonly<{
   whenReady?: (ready: () => void) => void;
 }>;
 
-/** One sending of a request; exactly one of its four ends is called with what the answer told. */
+/** One sending of a request; exactly one of its five ends is called with what the answer told. */
 export type Sending = Readonly<{
   id: string;
   /** Whether an earlier sending of this identity may have done something, which no answer to this one tells anything of. */
   sentBefore: boolean;
   /** No answer decided it: it stays open. */
   unanswered: () => void;
+  /** An answer told that the ID is used up. It stays, since an earlier sending of it may have been this person's, which operations find by its ID. */
+  taken: () => void;
   /** An answer told that nothing was done, under an identity that serves on as long as the page does. */
   answered: () => void;
   /** An answer decided what became of it. */
@@ -65,6 +69,9 @@ const storageKey = "bpmnLean.openRequests";
 /** Whether an error answer to the first sending of an identity says that nothing was done under it. */
 export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
   !sentBefore && (cause instanceof NotAdmittedError || (cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false))));
+
+/** Whether an error answer says that the ID is used up, which every further sending under it is told too. */
+export const isTaken = (cause: unknown): boolean => cause instanceof DefinitionApiError && cause.status === 409 && cause.code === PublicApiErrorCode.Conflict;
 
 /**
  * What the tab keeps for the one `person` of the page; nothing where the browser refuses it, which some do with an exception. Before
@@ -101,7 +108,8 @@ export function tabStorage(person: PagePerson = pagePerson): RequestStorage | nu
   };
 }
 
-type Held = OpenRequest & {
+type Held = Omit<OpenRequest, "taken"> & {
+  taken?: true;
   /** How many sendings of it are on their way. */
   sending: number;
   /** An answer told that nothing was done: it is not open, only its identity serves on. */
@@ -183,7 +191,7 @@ export class OpenRequests {
     const key = keyOf({ kind, processId, version, digest, id });
     const same = this.#held.get(key);
     this.#held.delete(key);
-    this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false, unheard: same?.unheard ?? false });
+    this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false, unheard: same?.unheard ?? false, ...(same?.taken === undefined ? {} : { taken: same.taken }) });
     this.#forgetOldest(kind);
     this.#changed();
     const end = (apply: (entry: Held) => void): void => {
@@ -198,6 +206,7 @@ export class OpenRequests {
       id,
       sentBefore: same !== undefined && !same.answered,
       unanswered: () => { end((entry) => { entry.sending -= 1; entry.unheard = true; }); },
+      taken: () => { end((entry) => { entry.sending -= 1; entry.unheard = true; entry.taken = true; }); },
       answered: () => { end((entry) => { entry.sending -= 1; entry.answered = speaksForAll(entry); }); },
       // What no panel shows stays open, so that the panel mounted next does not offer it as never sent.
       decided: () => {
@@ -269,7 +278,7 @@ export class OpenRequests {
   #changed(): void {
     this.#shown.clear();
     const kept = [...this.#held.values()].filter((held) => !held.answered)
-      .map(({ kind, processId, version, id, sentAt, digest }): OpenRequest => ({ kind, processId, version, id, sentAt, digest }));
+      .map(({ kind, processId, version, id, sentAt, digest, taken }): OpenRequest => ({ kind, processId, version, id, sentAt, digest, ...(taken === undefined ? {} : { taken }) }));
     try {
       this.#storage?.setItem(storageKey, JSON.stringify(kept));
       this.#isKept = this.#storage !== null;
@@ -297,7 +306,7 @@ const kinds: ReadonlySet<unknown> = new Set(Object.values(OpenRequestKind));
 
 function isOpenRequest(kept: unknown): kept is OpenRequest {
   if (typeof kept !== "object" || kept === null) return false;
-  const { kind, processId, version, id, sentAt, digest } = kept as Partial<Record<keyof OpenRequest, unknown>>;
+  const { kind, processId, version, id, sentAt, digest, taken } = kept as Partial<Record<keyof OpenRequest, unknown>>;
   return kinds.has(kind) && typeof processId === "string" && typeof version === "number" && typeof id === "string"
-    && typeof sentAt === "string" && typeof digest === "string";
+    && typeof sentAt === "string" && typeof digest === "string" && (taken === undefined || taken === true);
 }

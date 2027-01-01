@@ -10,6 +10,7 @@ import { decodeInstanceBusinessKey, decodeSearchedBusinessKey } from "./instance
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type {
   ListedInstanceBusinessKeys,
+  ListedInstanceStarter,
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
   ReleasedProcessInstance,
@@ -74,12 +75,14 @@ export function decodeProcessInstanceSearchPage(
 ): ProcessInstanceSearchPage {
   requireObject(value, "process instance search page");
   const hasKeys = Object.hasOwn(value, "businessKeys");
+  const hasStarters = Object.hasOwn(value, "startedBy");
   const lacksNames = Object.hasOwn(value, "unnamed");
   requireExactKeys(value, "process instance search page", [
     ...(hasKeys ? ["businessKeys"] : []),
     "instances",
     "nextCursor",
     "released",
+    ...(hasStarters ? ["startedBy"] : []),
     "takenUp",
     ...(lacksNames ? ["unnamed"] : []),
   ]);
@@ -107,6 +110,7 @@ export function decodeProcessInstanceSearchPage(
     takenUp: [...takenUp],
     released,
     ...(hasKeys ? { businessKeys: decodeListedBusinessKeys(readOwn(value, "businessKeys"), listed) } : {}),
+    ...(hasStarters ? { startedBy: decodeListedStarters(readOwn(value, "startedBy"), listed) } : {}),
     ...(lacksNames ? { unnamed: requirePositiveSafeInteger(readOwn(value, "unnamed"), "process instance search page.unnamed") } : {}),
     nextCursor: nextCursor === null
       ? null
@@ -134,6 +138,26 @@ function decodeListedBusinessKeys(value: unknown, listed: ReadonlySet<string>): 
     throw new TypeError(`${label} must name instances of the page, each once`);
   }
   return keys;
+}
+
+function decodeListedStarters(value: unknown, listed: ReadonlySet<string>): readonly ListedInstanceStarter[] {
+  const label = "process instance search page.startedBy";
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const starters = Array.from(value, (entry, index) => {
+    const own = `${label}[${index}]`;
+    requireObject(entry, own);
+    requireExactKeys(entry, own, ["person", "processInstanceId"]);
+    const person = readOwn(entry, "person");
+    return {
+      processInstanceId: requireNonemptyString(readOwn(entry, "processInstanceId"), `${own}.processInstanceId`),
+      person: person === null ? null : requireNonemptyString(person, `${own}.person`),
+    };
+  });
+  const ids = starters.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(ids).size !== ids.length || !ids.every((id) => listed.has(id))) {
+    throw new TypeError(`${label} must name instances of the page, each once`);
+  }
+  return starters;
 }
 
 function decodeReleased(value: unknown, label: string): ReleasedProcessInstance {

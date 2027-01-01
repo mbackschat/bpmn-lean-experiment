@@ -112,6 +112,31 @@ test("a page names business keys only for whom it has the member, each instance 
   }
 });
 
+test("a page tells who started its instances only for whom it has the member, and a person, nobody and not known apart", () => {
+  const other = { ...instance, processInstanceId: "process-instance/41" };
+  const page = { instances: [instance, other], takenUp: [], released: [], nextCursor: null };
+  const { processInstanceId } = instance;
+  for (const startedBy of [
+    [],
+    [{ processInstanceId, person: "anna, clerk \u{1F680}" }],
+    [{ processInstanceId: other.processInstanceId, person: null }, { processInstanceId, person: "anna" }],
+  ]) {
+    assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, startedBy }), { ...page, startedBy });
+  }
+  assert.equal(Object.hasOwn(decodeProcessInstanceSearchPage(page), "startedBy"), false);
+  for (const startedBy of [
+    null,
+    [{ processInstanceId }],
+    [{ processInstanceId, person: "" }],
+    [{ processInstanceId, person: undefined }],
+    [{ processInstanceId: "another", person: "anna" }],
+    [{ processInstanceId, person: "anna" }, { processInstanceId, person: null }],
+    [{ processInstanceId, person: "anna", groups: [] }],
+  ]) {
+    assert.throws(() => decodeProcessInstanceSearchPage({ ...page, startedBy }), TypeError, JSON.stringify(startedBy));
+  }
+});
+
 test("a filter for a business key travels exactly, and one longer than any key is refused in words", () => {
   for (const businessKey of ["4711", " A&B=ü/\u{1F680}? ", "x".repeat(1_024), "\u{1F680}".repeat(256)]) {
     const path = processInstancesPath({ businessKey });

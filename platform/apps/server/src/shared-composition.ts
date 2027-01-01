@@ -127,6 +127,7 @@ import {
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
+  WorkTaskList,
   WorkTaskDetailService,
   emptyCompletion,
 } from "@bpmn-lean/platform-work";
@@ -269,7 +270,7 @@ function composeSharedPlatformServer(
   const confirmed = new PostgresqlConfirmedProcessInstanceRepository(database);
   const processRepository = new PostgresqlProcessInstanceRepository(database);
   const processInstances = new ProcessInstanceSearchService(
-    processRepository, (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
+    processRepository, (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error), confirmed,
   );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
@@ -281,7 +282,7 @@ function composeSharedPlatformServer(
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),
   });
   const actors = new RequestActors();
-  const taskAuthorization = new TaskAuthorizationPolicy();
+  const taskAuthorization = new TaskAuthorizationPolicy(config.operationsGroupId);
   const operationsAuthorization = new OperationsAuthorizationPolicy(
     config.operationsGroupId,
   );
@@ -462,6 +463,7 @@ function composeSharedPlatformServer(
     work: exactWork,
     details: workDetails,
     actors,
+    operationsAuthorization,
     repository: workRepository,
     isReleased,
     gateway: engine.processWork,
@@ -609,6 +611,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const messageStartRoutes = new MessageStartPublicationHttpRoutes(
     dependencies.messageStartService,
     reportInternalFailure,
+    () => dependencies.actors.resolveActor().id,
   );
   const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
     dependencies.correlatedMessageService,
@@ -736,11 +739,17 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
         const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find));
         return { value: await taskKeys.addTo(value, find), freshness };
       },
+      listClaimedTasks: async (find) => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed);
+        return { value: await taskKeys.addTo(value, find, true), freshness };
+      },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>
         dependencies.workMutations.claimTask(taskId, request),
       releaseTask: (taskId, request) =>
         dependencies.workMutations.releaseTask(taskId, request),
+      freeTask: (actionId, request) =>
+        dependencies.workMutations.freeTask(actionId, request),
       completeTask: (actionId, request) =>
         dependencies.workMutations.completeTask(actionId, request),
     },

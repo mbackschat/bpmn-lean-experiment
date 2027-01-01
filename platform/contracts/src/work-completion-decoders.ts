@@ -45,6 +45,7 @@ const ordinaryWorkErrorCodes = [
   PublicApiErrorCode.FormValueIncompatible,
   PublicApiErrorCode.WorkSnapshotUnavailable,
   PublicApiErrorCode.OperatorNeeded,
+  PublicApiErrorCode.CompletionUnderway,
 ] as const;
 
 const formValidationIssueCodes = new Set<string>(

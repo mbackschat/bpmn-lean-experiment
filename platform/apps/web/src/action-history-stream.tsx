@@ -152,7 +152,7 @@ export function taskHistoryRow(event: WorkAuditEvent): ActionRow {
   let action: string;
   switch (event.action.kind) {
     case "claim": action = "Claim task"; break;
-    case "release": action = "Release task"; break;
+    case "release": action = event.action.heldBy === undefined ? "Release task" : `Free task held by ${event.action.heldBy}`; break;
     case "completion": action = "Complete task"; break;
   }
   return { ...event, action, outcome: outcomeLabel(event.action.outcome), technical: event };

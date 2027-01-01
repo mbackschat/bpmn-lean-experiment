@@ -12,6 +12,7 @@ import {
   SqliteAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import {
+  claimedTasksPath,
   decodeProcessInstanceSearchPage,
   decodePublicIncidentSnapshot,
   decodeResolvedBpmnDiagramPresentation,
@@ -24,6 +25,7 @@ import {
   definitionSchedulesPath,
   DiagnosedFailure,
   FailureDiagnosis,
+  freedClaimPath,
   historyLossesPath,
   incidentsPath,
   messageStartPublicationPath,
@@ -98,7 +100,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     assert.equal(processInstances.status, 200);
     assert.deepEqual(await processInstances.json(), {
       instances: [],
-      takenUp: [], released: [], businessKeys: [], nextCursor: null,
+      takenUp: [], released: [], businessKeys: [], startedBy: [], nextCursor: null,
     });
     const execution = await fetch(
       `${origin}/api/v1/process-instances/missing/execution?afterRevision=0`,
@@ -372,6 +374,19 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
       assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
       const hidden = await send("GET", workTaskPath({ processInstanceId: assigned, elementId: "Review", activation: 1 }));
       assert.equal(hidden.status, 404);
+
+      const taskId = tasks[0]!.task.id;
+      const held = await send("GET", claimedTasksPath("demo-user"));
+      const free = async () => await send("PUT", freedClaimPath("free-1"), JSON.stringify({ taskId, heldBy: "demo-user", generation: 1 }));
+      if (fakeActorGroups.includes("operators")) {
+        assert.deepEqual(decodeWorkTaskSnapshot(held.body).tasks.map(({ task, claim }) => [task.id, claim?.actorId]), [[taskId, "demo-user"]]);
+        const freed = { status: 200, body: { taskId, claimGeneration: 2, released: true, heldBy: "demo-user" } };
+        assert.deepEqual([await free(), await free()], [freed, freed]);
+        assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", claimedTasksPath())).body).tasks, []);
+      } else {
+        assert.deepEqual([held.status, (await free()).status], [403, 403]);
+        assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks[0]?.claim?.actorId, "demo-user");
+      }
       assert.deepEqual(reports, []);
     } finally {
       await runtime.close();

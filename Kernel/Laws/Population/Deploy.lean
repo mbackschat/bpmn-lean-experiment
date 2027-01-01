@@ -190,6 +190,12 @@ theorem of_readings {α : Type} (refusal : MessageCorrelation → Option α) (su
     rw [readings_add, List.findSome?_append, ih, List.map_append, List.findSome?_append]
     rfl
 
+theorem findSome?_filter {α β : Type} (list : List α) (kept : α → Bool) (refusal : α → Option β) :
+    (list.filter kept).findSome? refusal = list.findSome? fun a => if kept a then refusal a else none := by
+  induction list with
+  | nil => rfl
+  | cons head rest ih => cases asked : kept head <;> simp [List.findSome?_cons, asked, ih]
+
 /-- `part` answers as `registry` does for `keys` and the Message start `names`. -/
 structure Agrees (registry part : CompactRegistry) (keys names : List String) : Prop where
   count : ∀ key ∈ keys, part.count key = registry.count key

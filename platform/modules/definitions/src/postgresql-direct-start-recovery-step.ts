@@ -125,7 +125,7 @@ export class PostgresqlDirectStartRecoveryStep {
         }
         switch (result.status) {
           case "started":
-            return transition(starting, ConfirmedProcessInstanceState.Confirmed);
+            return transition(starting, ConfirmedProcessInstanceState.Confirmed, result.found === true);
           case "addressTaken":
             return transition(starting, ConfirmedProcessInstanceState.AddressTaken);
           case "rejected":
@@ -175,13 +175,14 @@ function transition(
   next: typeof ConfirmedProcessInstanceState[
     keyof typeof ConfirmedProcessInstanceState
   ],
+  isFound = false,
 ): PostgresqlDefinitionsRecoveryStepResult {
   const expected = structuredClone(record);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      const applied = await applyConfirmedRecoveryState(session, expected, next);
+      const applied = await applyConfirmedRecoveryState(session, expected, next, isFound);
       if (applied && (next === ConfirmedProcessInstanceState.IntegrityFailure || next === ConfirmedProcessInstanceState.AddressTaken)) return startGivenUp;
     },
   };

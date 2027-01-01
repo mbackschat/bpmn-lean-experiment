@@ -22,7 +22,7 @@ import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import styles from "./correlated-message-panel.module.css";
 import { messageRefusalText } from "./correlated-message-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
-import { nothingDone, OpenRequestKind } from "./open-requests.ts";
+import { isTaken, nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
 import { typedEntries } from "./typed-entries.ts";
 
@@ -122,6 +122,7 @@ export function CorrelatedMessagePanel({
       if (sending !== undefined) {
         const isUnserved = cause instanceof CorrelatedMessageUnavailableError && !sending.sentBefore;
         if (isUnserved || nothingDone(cause, sending.sentBefore)) sending.unused();
+        else if (isTaken(cause)) sending.taken();
         else sending.unanswered();
       }
       setFailure(failureOf(cause));

@@ -13,6 +13,8 @@ import type {
 
 const workTasksBasePath = "/api/v1/work-tasks";
 const workTaskCompletionsBasePath = "/api/v1/work-task-completions";
+const claimedTasksBasePath = "/api/v1/claimed-tasks";
+const freedClaimsBasePath = "/api/v1/freed-claims";
 const workAuditBasePath = "/api/v1/work-audit";
 const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 const auditRequestFields = new Set([
@@ -60,6 +62,16 @@ export function workTaskReleasePath(
   return `${workTaskClaimPath(taskId)}?actionId=${encodeURIComponent(decoded.actionId)}&generation=${decoded.generation}`;
 }
 
+/** The operator's list of all tasks that somebody has claimed, with `find` only for those that match it. */
+export function claimedTasksPath(find?: string): string {
+  return listPath(claimedTasksBasePath, find);
+}
+
+/** The operator's retry-safe route that frees a task from whoever has claimed it, keyed by the identity of the action. */
+export function freedClaimPath(actionId: string): string {
+  return `${freedClaimsBasePath}/${encodeIdentifier(actionId, "actionId")}`;
+}
+
 /** Public retry-safe completion route keyed by its content-bound command identity. */
 export function workTaskCompletionPath(actionId: string): string {
   return `${workTaskCompletionsBasePath}/${encodeIdentifier(actionId, "actionId")}`;
@@ -82,6 +94,12 @@ export function workAuditPath(request: WorkAuditRequest = {}): string {
 export function matchWorkTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "Work task collection");
   return pathname === workTasksBasePath ? decodeListQuery(query, "Work task collection") : null;
+}
+
+/** Matches the list of claimed tasks as `matchWorkTasksPath` matches the inbox. */
+export function matchClaimedTasksPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
+  const { pathname, query } = splitPathAndQuery(pathAndQuery, "Claimed task collection");
+  return pathname === claimedTasksBasePath ? decodeListQuery(query, "Claimed task collection") : null;
 }
 
 /** Matches one exact task detail route. */
@@ -136,19 +154,20 @@ export function matchWorkTaskReleasePath(
 
 /** Matches one exact completion action and decodes its percent-encoded identity. */
 export function matchWorkTaskCompletionPath(pathAndQuery: string): string | null {
-  const { pathname, query } = splitPathAndQuery(pathAndQuery, "Work task completion");
-  const segments = pathname.split("/");
-  if (
-    segments.length !== 5 ||
-    segments[0] !== "" ||
-    segments[1] !== "api" ||
-    segments[2] !== "v1" ||
-    segments[3] !== "work-task-completions"
-  ) {
-    return null;
-  }
-  requireNoQuery(query, "Work task completion");
-  return withinIdentifierLimit(decodePathIdentifier(segments[4], "completion actionId"), "actionId");
+  return matchActionPath(pathAndQuery, workTaskCompletionsBasePath, "Work task completion");
+}
+
+/** Matches one exact action that frees a task. */
+export function matchFreedClaimPath(pathAndQuery: string): string | null {
+  return matchActionPath(pathAndQuery, freedClaimsBasePath, "Freed claim");
+}
+
+function matchActionPath(pathAndQuery: string, basePath: string, label: string): string | null {
+  const { pathname, query } = splitPathAndQuery(pathAndQuery, label);
+  const actionId = pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length + 1) : null;
+  if (actionId === null || actionId.includes("/")) return null;
+  requireNoQuery(query, label);
+  return withinIdentifierLimit(decodePathIdentifier(actionId, `${label} actionId`), "actionId");
 }
 
 /** Matches audit search and normalizes its omitted limit to 50. */

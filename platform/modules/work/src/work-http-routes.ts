@@ -14,10 +14,13 @@ import {
   decodeWorkClaimResult,
   decodeWorkCompletionRequest,
   decodeWorkCompletionResult,
+  decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
   isHistoryUnusable,
   isUnreadableAuditEvent,
+  matchClaimedTasksPath,
+  matchFreedClaimPath,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -40,6 +43,7 @@ import type {
   WorkClaimResult,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkFreeRequest,
   WorkReleaseRequest,
   WorkReleaseResult,
   WorkTaskSnapshot,
@@ -54,6 +58,7 @@ import {
   WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
+import { ClaimsForbiddenError } from "./work-task-projection.js";
 
 export { WorkSnapshotUnavailableError } from "./work-service.js";
 
@@ -63,7 +68,7 @@ type ClaimServiceResult =
 
 type ReleaseServiceResult =
   | Readonly<{ kind: "released" | "idempotent"; result: WorkReleaseResult }>
-  | Readonly<{ kind: "conflict" | "notFound" }>;
+  | Readonly<{ kind: "completionUnderway" | "conflict" | "notFound" }>;
 
 type CompletionServiceResult =
   | WorkCompletionResult
@@ -77,9 +82,12 @@ type CompletionServiceResult =
 type WorkTaskOperations = Readonly<{
   /** The list, or with `find` its tasks that match that. */
   listTasks(find?: string): Promise<ProjectionRead<WorkTaskSnapshot>>;
+  /** The same of all tasks that anybody has claimed, for an operator alone. */
+  listClaimedTasks(find?: string): Promise<ProjectionRead<WorkTaskSnapshot>>;
   getTaskDetail(taskId: PublicWorkTaskId): Promise<PublicTaskDetail | null>;
   claimTask(taskId: PublicWorkTaskId, request: WorkClaimRequest): Promise<ClaimServiceResult>;
   releaseTask(taskId: PublicWorkTaskId, request: WorkReleaseRequest): Promise<ReleaseServiceResult>;
+  freeTask(actionId: string, request: WorkFreeRequest): Promise<ReleaseServiceResult>;
   completeTask(actionId: string, request: WorkCompletionRequest): Promise<CompletionServiceResult>;
 }>;
 
@@ -98,14 +106,18 @@ type WorkHttpRoutesOptions = Readonly<{
 const RouteKind = {
   Audit: "audit",
   Claim: "claim",
+  Claimed: "claimed",
   Completion: "completion",
   Detail: "detail",
+  Free: "free",
   Release: "release",
   Tasks: "tasks",
 } as const;
 
 type MatchedRoute =
   | Readonly<{ kind: typeof RouteKind.Tasks; find?: string }>
+  | Readonly<{ kind: typeof RouteKind.Claimed; find?: string }>
+  | Readonly<{ kind: typeof RouteKind.Free; actionId: string }>
   | Readonly<{ kind: typeof RouteKind.Detail; taskId: PublicWorkTaskId }>
   | Readonly<{ kind: typeof RouteKind.Claim; taskId: PublicWorkTaskId }>
   | Readonly<{
@@ -150,7 +162,8 @@ export class WorkHttpRoutes {
         if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable(unavailableMessage(error));
       }
-      if (error instanceof WorkAuditForbiddenError) return forbidden();
+      if (error instanceof WorkAuditForbiddenError) return forbidden("The requested Work audit actor is forbidden.");
+      if (error instanceof ClaimsForbiddenError) return forbidden("Only operators see which tasks others have claimed, and may free one.");
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
       if (isHistoryUnusable(error)) {
         this.#report(request, error);
@@ -181,7 +194,11 @@ export class WorkHttpRoutes {
       case RouteKind.Tasks:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return await this.#tasks(route.find);
+        return await this.#tasks(async () => await this.options.tasks.listTasks(route.find));
+      case RouteKind.Claimed:
+        if (request.method !== "GET") return methodNotAllowed("GET");
+        await requireEmptyBody(request);
+        return await this.#tasks(async () => await this.options.tasks.listClaimedTasks(route.find));
       case RouteKind.Detail:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
@@ -192,7 +209,10 @@ export class WorkHttpRoutes {
       case RouteKind.Release:
         if (request.method !== "DELETE") return methodNotAllowed("DELETE");
         await requireEmptyBody(request);
-        return this.#release(route.taskId, route.request);
+        return releaseResponse(await this.options.tasks.releaseTask(route.taskId, route.request));
+      case RouteKind.Free:
+        if (request.method !== "PUT") return methodNotAllowed("PUT");
+        return releaseResponse(await this.options.tasks.freeTask(route.actionId, await readJson(request, decodeWorkFreeRequest)));
       case RouteKind.Completion:
         if (request.method !== "PUT") return methodNotAllowed("PUT");
         return this.#complete(
@@ -206,10 +226,10 @@ export class WorkHttpRoutes {
     }
   }
 
-  async #tasks(find: string | undefined): Promise<Response> {
+  async #tasks(list: () => Promise<ProjectionRead<WorkTaskSnapshot>>): Promise<Response> {
     // Asked first: an instance taken up between the two reads is then told once too often, and never left out unnoticed.
     const unrecorded = await this.options.hasUnrecordedInstances();
-    const { value, freshness } = await this.options.tasks.listTasks(find);
+    const { value, freshness } = await list();
     return taskSnapshotResponse({ value: unrecorded ? { ...value, unrecordedInstances: true } : value, freshness });
   }
 
@@ -227,19 +247,6 @@ export class WorkHttpRoutes {
         return jsonResponse(201, decodeWorkClaimResult(result.result));
       case "idempotent":
         return jsonResponse(200, decodeWorkClaimResult(result.result));
-      case "conflict":
-        return conflict();
-      case "notFound":
-        return notFound();
-    }
-  }
-
-  async #release(taskId: PublicWorkTaskId, request: WorkReleaseRequest): Promise<Response> {
-    const result = await this.options.tasks.releaseTask(taskId, request);
-    switch (result.kind) {
-      case "released":
-      case "idempotent":
-        return jsonResponse(200, decodeWorkReleaseResult(result.result));
       case "conflict":
         return conflict();
       case "notFound":
@@ -270,6 +277,10 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   const target = `${url.pathname}${url.search}${url.hash}`;
   const completion = matchWorkTaskCompletionPath(target);
   if (completion !== null) return { kind: RouteKind.Completion, actionId: completion };
+  const freed = matchFreedClaimPath(target);
+  if (freed !== null) return { kind: RouteKind.Free, actionId: freed };
+  const claimed = matchClaimedTasksPath(target);
+  if (claimed !== null) return { kind: RouteKind.Claimed, ...claimed };
   const audit = matchWorkAuditPath(target);
   if (audit !== null) return { kind: RouteKind.Audit, request: audit };
   if (url.search.length > 0) {
@@ -356,6 +367,21 @@ async function readBody(request: Request, limit: number): Promise<Uint8Array> {
   return bytes;
 }
 
+function releaseResponse(result: ReleaseServiceResult): Response {
+  switch (result.kind) {
+    case "released":
+    case "idempotent":
+      return jsonResponse(200, decodeWorkReleaseResult(result.result));
+    case "completionUnderway":
+      return errorResponse(409, PublicApiErrorCode.CompletionUnderway,
+        "A completion of this task is on its way, and it is not known yet whether the engine took it. Until that is decided, the task stays with whoever claimed it. Nothing was changed.");
+    case "conflict":
+      return conflict();
+    case "notFound":
+      return notFound();
+  }
+}
+
 function completionResponse(result: WorkCompletionResult): Response {
   const exact = decodeWorkCompletionResult(result);
   return jsonResponse(exact.state === "indeterminate" ? 202 : 200, exact);
@@ -410,8 +436,8 @@ function formValidationFailed(
   }));
 }
 
-function forbidden(): Response {
-  return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
+function forbidden(message: string): Response {
+  return errorResponse(403, PublicApiErrorCode.Forbidden, message);
 }
 
 function snapshotUnavailable(message: string): Response {

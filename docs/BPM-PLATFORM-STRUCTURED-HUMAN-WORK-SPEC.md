@@ -99,7 +99,7 @@ type UserTaskMetadata =
   | Readonly<{ assignment: UserTaskAssignment; form: ExistingM3FormMetadata }>;
 ```
 
-Before the 2026-11-09 profile consolidation, profile admission selected the exact arm: the M3 form-metadata profiles required assignment plus form and M6 required assignment only. The M3 sources now declare `cibseven-2.2.0`, the M6 sources declare `bpmn-2.0.2`, and the kernel reader carries the whole user-task record under either ([`work.ts`](../packages/bpmn-source/src/kernel-reader/work.ts)). An empty metadata object, form-only object, extra key, missing candidate, or multiple candidate remains invalid.
+Before the 2026-11-09 profile consolidation, profile admission selected the exact arm: the M3 form-metadata profiles required assignment plus form and M6 required assignment only. The M3 sources now declare `cibseven-2.2.0`, the M6 sources declare `bpmn-2.0.2`, and the kernel reader carries the whole user-task record under either ([`work.ts`](../packages/bpmn-source/src/kernel-reader/work.ts)). An empty metadata object, an extra key and several candidates remain invalid. Since 2027-01-01 Work also carries a form field without an assignment, for a task [whose model names no group](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group).
 
 ### Structured form definition
 

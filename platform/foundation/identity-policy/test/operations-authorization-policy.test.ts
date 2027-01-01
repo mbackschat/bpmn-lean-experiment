@@ -36,10 +36,12 @@ test("grants every Operations surface to the exact operators group", () => {
     "flowNodeMetrics",
     "operatorAudit",
     "unsupportedTasks",
+    "claimedTasks",
     "timers",
     "unknownInstanceList",
     "unknownInstanceRelease",
     "businessKeys",
+    "instanceStarters",
   ]);
   for (const surface of surfaces) {
     assert.equal(
@@ -50,7 +52,7 @@ test("grants every Operations surface to the exact operators group", () => {
 });
 
 test("does not change Task authorization semantics", () => {
-  const taskPolicy = new TaskAuthorizationPolicy();
+  const taskPolicy = new TaskAuthorizationPolicy("operators");
   const actor = { id: "operator-1", groups: ["reviewers", "operators"] };
   assert.equal(taskPolicy.decideTask(actor, {
     candidateGroupId: "reviewers",

@@ -16,6 +16,7 @@ for (const kind of ["boolean", "string"] as const) {
     if (kind === "boolean") await expect(page.getByRole("radio", { name: "False", exact: true })).toBeChecked();
     else await expect(page.getByRole("textbox", { name: "decision", exact: true })).toHaveValue("Keep my exact draft");
 
+    page.once("dialog", (question) => { void question.accept(); });
     await page.getByRole("button", { name: "Back to tasks" }).click();
     await page.getByRole("button", { name: "Edit task: Review 2", exact: true }).click();
     if (kind === "boolean") {

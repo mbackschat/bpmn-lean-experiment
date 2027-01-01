@@ -76,7 +76,7 @@ async function undeliveredServer() {
   const reportInternalFailure = recorded.reporter;
   const work = new WorkHttpRoutes({
     tasks: {} as never,
-    audit: new WorkAuditService({ actors, authorization: new TaskAuthorizationPolicy(), outbox, audit: new AuditSearchService(workAudit) }),
+    audit: new WorkAuditService({ actors, authorization: new TaskAuthorizationPolicy("operators"), outbox, audit: new AuditSearchService(workAudit) }),
     hasUnrecordedInstances: async () => false, reportInternalFailure,
   });
   const incidents = new IncidentHttpRoutes({

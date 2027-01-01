@@ -48,7 +48,7 @@ test("a direct start of a caller runs into the called process it was deployed wi
   const { host, request } = await calledOnceMore("none");
   const started = await startBpmnDefinitionVersion(startOf(request));
   assert.equal(started.status, EngineDefinitionStartStatus.Started, JSON.stringify(started));
-  assert.deepEqual(await startBpmnDefinitionVersion(startOf(request)), started);
+  assert.deepEqual(await startBpmnDefinitionVersion(startOf(request)), { ...started, found: true });
   const workflowId = engineProcessWorkflowId(testPopulation, "I");
   assert.deepEqual(await waits(host, workflowId), [["T", null]]);
   await complete(host, workflowId);

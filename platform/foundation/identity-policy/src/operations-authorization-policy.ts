@@ -11,10 +11,13 @@ export enum OperationsAuthorizationSurface {
   FlowNodeMetrics = "flowNodeMetrics",
   OperatorAudit = "operatorAudit",
   UnsupportedTasks = "unsupportedTasks",
+  /** Which tasks are claimed and by whom, and the freeing of one. */
+  ClaimedTasks = "claimedTasks",
   Timers = "timers",
   UnknownInstanceList = "unknownInstanceList",
   UnknownInstanceRelease = "unknownInstanceRelease",
   BusinessKeys = "businessKeys",
+  InstanceStarters = "instanceStarters",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -56,10 +59,12 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.FlowNodeMetrics:
       case OperationsAuthorizationSurface.OperatorAudit:
       case OperationsAuthorizationSurface.UnsupportedTasks:
+      case OperationsAuthorizationSurface.ClaimedTasks:
       case OperationsAuthorizationSurface.Timers:
       case OperationsAuthorizationSurface.UnknownInstanceList:
       case OperationsAuthorizationSurface.UnknownInstanceRelease:
       case OperationsAuthorizationSurface.BusinessKeys:
+      case OperationsAuthorizationSurface.InstanceStarters:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

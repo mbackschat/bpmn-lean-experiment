@@ -18,6 +18,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import {
+  ClaimsForbiddenError,
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
   WorkTaskNotFoundError,
@@ -431,6 +432,44 @@ test("maps release, completion, and self-audit closed results", async () => {
   ));
   assert.equal(audit?.status, 200);
   assert.deepEqual(await audit?.json(), { events: [], nextCursor: null, ...wholeHistory });
+});
+
+const claimedUrl = "http://platform.test/api/v1/claimed-tasks";
+const freeing = (body: unknown = { taskId, heldBy: "ada", generation: 1 }, method = "PUT") => new Request("http://platform.test/api/v1/freed-claims/free-1", {
+  method, ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+});
+
+test("the list of claimed tasks takes a search and says what the inbox says of itself, and only operators get it", async () => {
+  const asked: (string | undefined)[] = [];
+  const routes = createRoutes({ listClaimedTasks: async (find?: string) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } }, undefined, undefined, async () => true);
+  const answer = await routes.handle(new Request(`${claimedUrl}?find=ada`));
+  assert.deepEqual([answer?.status, await answer?.json(), asked], [200, { tasks: [], unrecordedInstances: true }, ["ada"]]);
+  assert.equal((await routes.handle(new Request(claimedUrl, { method: "DELETE" })))?.status, 405);
+
+  const closed = createRoutes({ listClaimedTasks: async () => { throw new ClaimsForbiddenError(); }, freeTask: async () => { throw new ClaimsForbiddenError(); } });
+  for (const request of [new Request(claimedUrl), freeing()]) {
+    const refused = await closed.handle(request);
+    assert.deepEqual([refused?.status, await refused?.json()],
+      [403, { error: { code: "forbidden", message: "Only operators see which tasks others have claimed, and may free one." } }]);
+  }
+});
+
+test("the freeing of a task tells each of its ends, and why a claim stays while a completion is on its way", async () => {
+  const asked: unknown[] = [];
+  const answerTo = async (result: unknown, request = freeing()) => await createRoutes({ freeTask: async (...given: unknown[]) => { asked.push(given); return result; } }).handle(request);
+  const result = { taskId, claimGeneration: 2, released: true, heldBy: "ada" };
+  for (const kind of ["released", "idempotent"]) {
+    const done = await answerTo({ kind, result });
+    assert.deepEqual([done?.status, await done?.json()], [200, result]);
+  }
+  assert.deepEqual(asked[0], ["free-1", { taskId, heldBy: "ada", generation: 1 }]);
+  for (const [kind, status, code] of [["conflict", 409, "conflict"], ["completionUnderway", 409, "completionUnderway"], ["notFound", 404, "notFound"]] as const) {
+    const refused = await answerTo({ kind });
+    assert.deepEqual([refused?.status, (await refused?.json() as { error: { code: string } }).error.code], [status, code]);
+  }
+  const before = asked.length;
+  assert.deepEqual([(await answerTo({}, freeing({ taskId, generation: 1 })))?.status, (await answerTo({}, freeing(undefined, "GET")))?.status], [400, 405]);
+  assert.equal(asked.length, before);
 });
 
 test("maps structured validation issues to the closed 422 Work error", async () => {

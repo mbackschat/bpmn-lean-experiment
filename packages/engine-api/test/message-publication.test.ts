@@ -195,6 +195,20 @@ test("several matching instances, none, and another business key change no insta
   assert.equal("kind" in matched && matched.kind, EnginePopulationResolutionKind.Committed);
 });
 
+test("a model under modeled keys takes no criterion from a Message sent by name to a model whose names address", async () => {
+  const host = await waitingOrders();
+  await deploy(host, settlement);
+  const resolution = async (commandId: string, overrides: Partial<EngineMessagePublicationRequest>) => {
+    const published = await publishEngineMessage(request(host, { commandId, ...overrides }));
+    return published.status === EnginePopulationCommandStatus.Resolved ? published.result.resolution : published;
+  };
+  const inOrderB = { criteria: [{ target: { kind: "processInstance" }, expected: text("order-b") }] } as const;
+  const byChannel = await resolution("by-channel", { ...inOrderB, message: { kind: "channel", channel: settlementChannel } });
+  assert.deepEqual(byChannel, { kind: EnginePopulationResolutionKind.Unsupported, code: "profile-message-correlation-api-criteria" });
+  const byName = await resolution("by-name", inOrderB);
+  assert.deepEqual("target" in byName && byName.target, { processInstanceId: "order-b", elementId: "AwaitConfirmation", activation: 1 });
+});
+
 /** A parallel loop over `items`, each instance waiting for a payment: in a catch named by its item, or in a process called under it. */
 const itemLoop = '<multiInstanceLoopCharacteristics camunda:collection="items" camunda:elementVariable="item"/>';
 const between = (prefix: string, step: string, id: string) => `<startEvent id="${prefix}Start"/>${step}<endEvent id="${prefix}End"/>

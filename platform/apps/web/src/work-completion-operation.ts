@@ -287,7 +287,8 @@ function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRe
   switch (error.status) {
     case 404:
     case 409:
-      return "Completion was not accepted because the task claim is no longer current.";
+      return "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it." +
+        (completesWithoutEntries(request) ? "" : " What you entered is still on this page.");
     case 413:
       return `Completion was not accepted because what you entered is too long altogether${excessNote(request)}. Nothing was sent: shorten your longest texts and complete the task again.`;
     case 422:

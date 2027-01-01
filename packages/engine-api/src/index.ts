@@ -88,6 +88,7 @@ export {
   EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, engineStartAddressHolder, engineStartAddressTakenCode, engineStartVerdict,
   type EngineStartReadiness, type EngineStartVerdict,
 } from "./start-dispatch.js";
+export { engineStarterValueCode } from "./starter.js";
 export {
   EngineDefinitionStartIntegrityCode,
   EngineDefinitionStartSelectionCode,
