@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { decodeProjectionFreshness } from "@bpmn-lean/platform-contracts";
 
 import { readAgainAfterMs } from "./read-again.ts";
@@ -79,6 +79,17 @@ function inWords(ms: number): string {
     if (count > 0) return `${count} ${unit}${count === 1 ? "" : "s"}`;
   }
   return "less than a minute";
+}
+
+/** Whether a sentence that comes and goes, and `isShown` now, has not gone before. Assistive technology is told it then and not each time again. */
+export function useIsFirstTime(isShown: boolean): boolean {
+  const wasShown = useRef(false);
+  const [isGone, setIsGone] = useState(false);
+  useEffect(() => {
+    if (isShown) wasShown.current = true;
+    else if (wasShown.current) setIsGone(true);
+  }, [isShown]);
+  return !isGone;
 }
 
 /** Whether `epochMs` has passed by the computer's date, also where it passes while the page is open and nothing else changes. */

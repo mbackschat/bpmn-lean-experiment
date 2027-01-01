@@ -4,6 +4,7 @@ import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsi
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
+import { useIsFirstTime } from "./answer-age.ts";
 import type { OldAge } from "./answer-age.ts";
 import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./unsupported-entries.module.css";
@@ -134,15 +135,17 @@ export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly
 
 /**
  * The line about an old part of a page, with the button to read it again. Its age goes on counting and is not announced; `nothingNewer`
- * is, which therefore stays the same for as long as nothing newer comes, and names no time that moves.
+ * is, which therefore stays the same for as long as nothing newer comes, and names no time that moves. Near the permitted age the line can
+ * come and go, so it is announced only the first time.
  */
 export function OldPart({ old, what, nothingNewer = null, children, onReadAgain }: Readonly<{
   old: OldAge | null; what: string; nothingNewer?: ReactNode; children: ReactNode; onReadAgain: () => void;
 }>) {
+  const isFirstTime = useIsFirstTime(old !== null && nothingNewer !== null);
   return old === null ? null : (
     <div className={styles.notices} data-ui="old-part">
       <p>{what} as of <Since epochMs={old.sinceEpochMs} />, {old.words} ago. {children}</p>
-      {nothingNewer === null ? null : <p role="status">{nothingNewer}</p>}
+      {nothingNewer === null ? null : <p {...(isFirstTime ? { role: "status" } : {})}>{nothingNewer}</p>}
       <div><Button variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
     </div>
   );

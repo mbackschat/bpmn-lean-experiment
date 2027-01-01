@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 
 import { projectionFreshnessResponseHeaders } from "@bpmn-lean/platform-contracts";
 
-import { readAgainWhileFresh, thisInstant, useHasPassed, useNowAmong, useOldAge, useOldSince, withAge } from "../src/answer-age.ts";
+import { readAgainWhileFresh, thisInstant, useHasPassed, useIsFirstTime, useNowAmong, useOldAge, useOldSince, withAge } from "../src/answer-age.ts";
 import type { AnswerAge } from "../src/answer-age.ts";
 import { pageOf } from "./hook-page.ts";
 
@@ -120,6 +120,16 @@ test("the age of an old answer goes on counting while the same answer is shown, 
   age = answered(0);
   page.draw();
   assert.equal(page.result, null);
+  page.leave();
+});
+
+test("a sentence that comes and goes on a page is announced when it comes first, for as long as it stands then, and never again", async () => {
+  let isShown = false;
+  const page = pageOf(() => useIsFirstTime(isShown));
+  const then = async (next: boolean) => { isShown = next; page.draw(); await page.settle(); return page.result; };
+  assert.deepEqual([await then(true), await then(true)], [true, true]);
+  await then(false);
+  assert.deepEqual([await then(true), await then(false), await then(true)], [false, false, false]);
   page.leave();
 });
 
