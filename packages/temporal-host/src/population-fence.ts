@@ -304,9 +304,17 @@ export class RunFence<P, S, M> {
     return this.lacksFor(state, now, updates, load, sender) ?? (later === 0 ? null : this.freshLacks(state, later));
   }
 
-  /** Whether the Run takes an Update of `sender` with `load` that leaves `state`. */
+  /**
+   * Whether the Run takes an Update of `sender` with `load` that leaves `state`. It leaves the walk as it was: validators ask,
+   * a rebuild of the Run runs none, and what one measured may differ by a few bytes from what the Run goes on with.
+   */
   admits(state: IngressState<M>, load: Load, sender: Sender, frame = this.frame): boolean {
-    return this.lacks(state, 1, load, sender, frame) === null && this.historyHolds(load.bytes + this.closing(state), load.events);
+    const { walked } = this;
+    try {
+      return this.lacks(state, 1, load, sender, frame) === null && this.historyHolds(load.bytes + this.closing(state), load.events);
+    } finally {
+      this.walked = walked;
+    }
   }
 
   /** The code of what this Run lacks to reach `receivers` of `state`'s fan-out beside those `updates`. */

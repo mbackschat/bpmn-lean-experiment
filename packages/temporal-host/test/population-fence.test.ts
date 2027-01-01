@@ -314,6 +314,47 @@ for (const [name, begin, short, first] of [
   });
 }
 
+/** The least continuation bound at which the fence that `fenceIn` brings there can carry `state`. */
+function leastBound(fenceIn: (bounded: typeof frame) => Fence, state: State): number {
+  let [lacks, fits] = [0, frame.continuationBytes];
+  while (fits - lacks > 1) {
+    const middle = Math.floor((lacks + fits) / 2);
+    if (fenceIn({ ...frame, continuationBytes: middle }).fits(state)) fits = middle;
+    else lacks = middle;
+  }
+  return fits;
+}
+
+// A rebuild runs no validator, so a fence that kept what one measured would weigh a state otherwise there, by the digits the counts gained.
+for (const [name, outcomes] of [
+  ["the walk of the first receiver a Run reaches", [committed]],
+  ["what a receiver that failed left unmeasured", [{ kind: "failed", failure: port.capacityFailure("host.capacity.publicationBatch") }, committed]],
+] as const) {
+  test(`an Update whose validator asks the fence leaves it as it was: ${name}`, () => {
+    const begun = (state: State): State => population.advance(port, frame, state, 1)[0];
+    let state = begun(scanned(36, 85, 130));
+    const least: (readonly number[])[] = [];
+    // Within these the counts gain a digit.
+    for (let receiver = 0; receiver < 12; receiver += 1) {
+      const states = [state];
+      for (const outcome of outcomes) states.push(begun(reachedAs(fenceOf(states.at(-1)!), states.at(-1)!, outcome) ?? assert.fail()));
+      least.push([true, false].map((validates) => leastBound((bounded) => {
+        const fence = new RunFence(port, bounded, state, () => noLoad);
+        for (const [index, outcome] of outcomes.entries()) {
+          // The main loop asks before each receiver but the first of a Run that goes on with a fan-out.
+          if (index > 0 || outcomes.length > 1) fence.rollsBefore(states[index]!);
+          if (validates && index === outcomes.length - 1) fence.admits(states[index]!, noLoad, "other");
+          // Of the states themselves, since the walk goes on with the object it was told.
+          fence.reachedNext(states[index]!, states[index + 1]!, outcome.kind === "committed");
+        }
+        return fence;
+      }, states.at(-1)!)));
+      state = begun(reached(fenceOf(state), state));
+    }
+    assert.deepEqual(least.map(([asked]) => asked), least.map(([, unasked]) => unasked));
+  });
+}
+
 test("what the ingress comes to remember of failed receivers and cut Signals while a fan-out goes on lengthens nothing that was judged before", () => {
   const state = scanned(36, 85);
   const failure = { deploymentId: 1, code: "unknown-variable", atMs: 1, senderId: "S".repeat(300), receiver: { kind: "waits" as const, processInstanceId: "R".repeat(300) } };
