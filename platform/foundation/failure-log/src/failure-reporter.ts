@@ -32,7 +32,7 @@ export type FailureReporterOptions = Readonly<{
 export type FailureReporter<Family extends string = string> = (family: Family, error: unknown) => void;
 
 /**
- * Tells failures that somebody answered with a value and will meet again. The same failure of a family, by class, listed
+ * Tells failures that somebody answered with a value and will meet again. The same failure of a family, by class, diagnosis, listed
  * code and first location, has one line in five minutes, and its next line says how many were not told since.
  *
  * What is remembered is bounded: when a family has more different failures than it tells apart, those whose five minutes
@@ -59,7 +59,7 @@ export function createFailureReporter<Family extends string = string>(
       }
       const nowMs = now();
       const { known, others } = failuresOf(families, family);
-      const failure = JSON.stringify([rendered.name, rendered.code, rendered.errcode, rendered.stack?.[0]]);
+      const failure = JSON.stringify([rendered.name, rendered.message, rendered.code, rendered.errcode, rendered.stack?.[0]]);
       if (!known.has(failure) && known.size >= failuresPerFamily) makeRoom(known, others, nowMs);
       const own = known.get(failure) ?? (known.size < failuresPerFamily ? neverTold() : null);
       if (own !== null) known.set(failure, own);
