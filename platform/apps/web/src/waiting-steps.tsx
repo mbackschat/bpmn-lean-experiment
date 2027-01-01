@@ -114,7 +114,7 @@ function Instance({ instance: { processInstanceId, definition: { processId, vers
   return (
     <>
       Process <code>{processId}</code> version {version}, instance {openInstance === undefined ? <code>{processInstanceId}</code> : (
-        <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+        <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
           {processInstanceId}
         </Button>
       )}

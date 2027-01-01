@@ -16,7 +16,7 @@ export function NamedInstance({ instance, openInstance }: Readonly<{ instance: P
     <>
       <code>{processId}</code> version {version}{" "}
       {openInstance === undefined ? <code>{processInstanceId}</code> : (
-        <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+        <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
           {processInstanceId}
         </Button>
       )}

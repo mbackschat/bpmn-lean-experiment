@@ -58,7 +58,7 @@ export function ConfirmationDialog({
     <ModalDialog isOpen={isOpen} title={title} onCancel={onCancel}>
       <div className={styles.content}>{children}</div>
       <div className={styles.actions}>
-        <Button autoFocus variant={ButtonVariant.Secondary} onPress={onCancel}>
+        <Button everyPress autoFocus variant={ButtonVariant.Secondary} onPress={onCancel}>
           {cancelLabel}
         </Button>
         <Button variant={ButtonVariant.Danger} onClick={onConfirm}>

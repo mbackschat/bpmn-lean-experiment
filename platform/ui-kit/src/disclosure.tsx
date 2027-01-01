@@ -21,7 +21,7 @@ export function InlineDisclosure({ title, children, isExpanded, onExpandedChange
   }
   return (
     <Disclosure className={styles.disclosure!} data-ui="inline-disclosure" isExpanded={expanded} onExpandedChange={setExpanded}>
-      <Button className={styles.trigger!} slot="trigger" variant={ButtonVariant.Secondary}>
+      <Button everyPress className={styles.trigger!} slot="trigger" variant={ButtonVariant.Secondary}>
         <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
         {expanded ? "Hide" : "Show"} {title}
       </Button>

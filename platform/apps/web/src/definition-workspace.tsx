@@ -146,7 +146,7 @@ export function DefinitionWorkspace({
       </section>
       <section className={styles.addDefinition} aria-label="Add a new definition">
         <p>Or upload a new process model</p>
-        <Button variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
         <form onSubmit={(event) => { void submitDeployment(event); }}>
@@ -188,8 +188,8 @@ export function DefinitionWorkspace({
             {deploying ? <p role="status">Deploying… Please wait for the result before closing this dialog.</p> : null}
           </div>
           <div className={styles.deployActions}>
-            <Button variant={ButtonVariant.Secondary} isDisabled={deploying} onPress={() => setDeployOpen(false)}>Cancel</Button>
-            <Button type="submit" isPending={deploying}>Deploy definition</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} isDisabled={deploying} onPress={() => setDeployOpen(false)}>Cancel</Button>
+            <Button everyPress type="submit" isPending={deploying}>Deploy definition</Button>
           </div>
         </form>
       </ModalDialog>
@@ -366,7 +366,7 @@ export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
   return (
     <div className={styles.notices}>
       <p role="alert">The notices about this version could not be read: {reading.error}</p>
-      <Button variant={ButtonVariant.Secondary} onPress={readAgain}>Read notices again</Button>
+      <Button everyPress variant={ButtonVariant.Secondary} onPress={readAgain}>Read notices again</Button>
     </div>
   );
 }

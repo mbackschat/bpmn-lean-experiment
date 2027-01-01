@@ -146,7 +146,7 @@ export function OldPart({ old, what, nothingNewer = null, children, onReadAgain 
     <div className={styles.notices} data-ui="old-part">
       <p>{what} as of <Since epochMs={old.sinceEpochMs} />, {old.words} ago. {children}</p>
       {nothingNewer === null ? null : <p {...(isFirstTime ? { role: "status" } : {})}>{nothingNewer}</p>}
-      <div><Button variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
+      <div><Button everyPress variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
     </div>
   );
 }

@@ -216,7 +216,7 @@ function DefinitionDiagramContent({
           <p className={styles.status}>{presentationLabel(presentation)}</p>
           <div className={styles.download}>
             <p>Derived presentation copy, not admitted source.</p>
-            <Button
+            <Button everyPress
               onPress={() => {
                 try {
                   downloadDefinitionPresentation(presentation);

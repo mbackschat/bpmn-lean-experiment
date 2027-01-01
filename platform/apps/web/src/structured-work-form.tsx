@@ -34,7 +34,6 @@ import type { StoredChange } from "./stored-value.tsx";
 import styles from "./work-inbox.module.css";
 import type { StructuredCompletionSubmission } from "./work-completion-operation";
 import { tooLongMessage, WorkTextField } from "./work-text-field.tsx";
-import { takesClick } from "./takes-click.ts";
 export { structuredFormStateKey } from "./structured-form-state-key.ts";
 
 export type StructuredWorkFormProps = Readonly<{
@@ -204,7 +203,7 @@ export function StructuredWorkForm({
             type="button"
             variant={buttonVariant(action.intent)}
             isDisabled={isDisabled}
-            onClick={(click) => { if (takesClick(click)) submit(action.id); }}
+            onPress={() => { submit(action.id); }}
           >
             {action.label}
           </Button>

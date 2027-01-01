@@ -56,7 +56,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
           <p>Task actions and operator actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
         </div>
         {shown === null ? null : (
-          <Button onPress={() => { downloadOperatorAudit(shown); }}>
+          <Button everyPress onPress={() => { downloadOperatorAudit(shown); }}>
             {isOperatorAuditWhole(shown.value) ? "Download operator audit" : "Download incomplete operator audit"}
           </Button>
         )}

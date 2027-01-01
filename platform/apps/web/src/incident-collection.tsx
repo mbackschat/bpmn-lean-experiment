@@ -16,7 +16,6 @@ import { incidentKey } from "./incident-key.ts";
 import { scriptFailureText } from "./script-end-texts.ts";
 import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import styles from "./incident-collection.module.css";
-import { takesClick } from "./takes-click.ts";
 
 export type IncidentCollectionProps = Readonly<{
   /** What the table holds, as its name. */
@@ -51,7 +50,7 @@ export function IncidentCollection({
         ref={rowRef(row)}
         variant={ButtonVariant.Plain}
         aria-label={incidentSelectionName(row)}
-        onClick={(click) => { if (takesClick(click)) onSelect(row); }}
+        onPress={() => { onSelect(row); }}
       >
         <code>{row.hostingInstance.definition.processId}</code>
       </Button>

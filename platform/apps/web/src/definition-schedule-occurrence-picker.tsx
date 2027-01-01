@@ -49,12 +49,12 @@ export function OccurrencePicker({ page, paged, busy, markOf, onSelect, onLater,
       )}
       <div className={styles.actions}>
         {paged ? (
-          <Button variant={ButtonVariant.Secondary} isPending={busy} onPress={onFirst}>
+          <Button everyPress variant={ButtonVariant.Secondary} isPending={busy} onPress={onFirst}>
             Next occurrences
           </Button>
         ) : null}
         {page?.laterFrom == null ? null : (
-          <Button variant={ButtonVariant.Secondary} isPending={busy} onPress={() => { onLater(page.laterFrom ?? ""); }}>
+          <Button everyPress variant={ButtonVariant.Secondary} isPending={busy} onPress={() => { onLater(page.laterFrom ?? ""); }}>
             Later occurrences
           </Button>
         )}

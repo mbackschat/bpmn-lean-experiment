@@ -45,7 +45,7 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
   if (definitions.shown === null && definitions.failure === null) return <p role="status">Loading processes…</p>;
   if (definitions.shown === null) return <div className={styles.workspace}>
     <p role="alert">The process list could not be loaded.</p>
-    <Button variant={ButtonVariant.Secondary} onPress={() => { definitions.readNow(); }}>Retry process list</Button>
+    <Button everyPress variant={ButtonVariant.Secondary} onPress={() => { definitions.readNow(); }}>Retry process list</Button>
   </div>;
   if (choices.length === 0) return <div className={styles.workspace}>
     <UnnamedEntries count={definitions.shown.unnamed} one="process" many="processes" />
@@ -81,7 +81,7 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
       : versions.shown === null && versions.failure === null ? <p role="status">Loading process versions…</p>
       : versions.shown === null ? <div className={styles.workspace}>
         <p role="alert">The process versions could not be loaded.</p>
-        <Button variant={ButtonVariant.Secondary} onPress={() => { versions.readNow(); }}>Retry process versions</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={() => { versions.readNow(); }}>Retry process versions</Button>
       </div>
       : selected === undefined ? <p role="alert">This version is unavailable. Choose a retained version above.</p>
       : <FlowNodeMetricsPanel active definition={selected} definitionApi={definitionApi} metricsApi={metricsApi} />}

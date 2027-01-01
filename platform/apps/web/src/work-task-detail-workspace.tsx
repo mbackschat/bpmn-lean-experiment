@@ -37,7 +37,6 @@ import {
 import { MissingForm, MissingValues, TaskWithoutEntries } from "./work-task-without-form.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
-import { submitIfTaken } from "./takes-click.ts";
 
 export { RejectedCompletion } from "./rejected-completion.tsx";
 
@@ -338,7 +337,7 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
       ) : null}
       <p className={styles.helpText}>{changedValuesRule}</p>
       {isDisabled && !isPending ? null : (
-        <Button type="submit" isPending={isPending} onClick={submitIfTaken}>Complete task</Button>
+        <Button type="submit" isPending={isPending}>Complete task</Button>
       )}
     </form>
   );
@@ -357,7 +356,7 @@ function OutdatedNotice({
       return (
         <div className={styles.completionState} role="status">
           <p>The task could not be read again, so this form may be outdated.</p>
-          <Button onPress={onReadAgain}>Read the task again</Button>
+          <Button everyPress onPress={onReadAgain}>Read the task again</Button>
         </div>
       );
   }

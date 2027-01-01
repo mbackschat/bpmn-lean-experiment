@@ -104,7 +104,7 @@ export function FlowNodeMetricsPanel({
             Process metrics are unavailable.
           </p>
           {why === null ? null : <p id={refusal}>{why}</p>}
-          <Button variant={ButtonVariant.Secondary} onPress={readNow}>Retry</Button>
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={readNow}>Retry</Button>
         </div>
       ) : null}
 
@@ -117,7 +117,7 @@ export function FlowNodeMetricsPanel({
               {stoppedInstanceTexts(shown).map((text) => <span key={text}>{text}</span>)}
             </p>
             <div className={styles.modes} role="group" aria-label="Process metric mode">
-              <Button
+              <Button everyPress
                 className={styles.modeButton!}
                 variant={ButtonVariant.Secondary}
                 aria-pressed={mode === FlowNodeMetricMode.Frequency}
@@ -125,7 +125,7 @@ export function FlowNodeMetricsPanel({
               >
                 Frequency
               </Button>
-              <Button
+              <Button everyPress
                 className={styles.modeButton!}
                 variant={ButtonVariant.Secondary}
                 aria-pressed={mode === FlowNodeMetricMode.Duration}

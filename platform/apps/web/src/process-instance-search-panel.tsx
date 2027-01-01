@@ -258,7 +258,7 @@ export function ProcessInstanceSearchPanel({
     return (
       <section className={styles.panel}>
         <h2>Process instance</h2>
-        <Button variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to Process instances</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to Process instances</Button>
         {lookupError === null
           ? <p role="status">Finding the public Process instance…</p>
           : <p role="alert">Process instance unavailable. {lookupError}</p>}
@@ -418,7 +418,7 @@ export function ProcessInstanceSearchPanel({
             <p id="business-key-search-help">{businessKeySearchHelpText}</p>
           </div>
         ) : null}
-        <Button type="submit" isPending={busy !== null}>
+        <Button everyPress type="submit" isPending={busy !== null}>
           {busy === "search" ? "Searching…" : "Search"}
         </Button>
       </form>
@@ -446,7 +446,7 @@ export function ProcessInstanceSearchPanel({
         />
       )}
       {nextCursor === null ? null : (
-        <Button
+        <Button everyPress
           className={styles.loadMore!}
           variant={ButtonVariant.Secondary}
           isPending={busy !== null}
@@ -529,7 +529,7 @@ export function ProcessInstanceSearchTable({
         cell: (instance) => <span>{instance.definition.version}</span>,
       }, {
         id: "action", header: "Action", responsiveLabel: "Action",
-        cell: (instance) => <Button
+        cell: (instance) => <Button everyPress
           variant={ButtonVariant.Secondary}
           ref={(row) => { registerRow(instance.processInstanceId, row); }}
           onPress={(event) => {

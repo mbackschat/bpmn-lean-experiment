@@ -17,7 +17,6 @@ import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
 import styles from "./message-start-publication-panel.module.css";
-import { submitIfTaken } from "./takes-click.ts";
 
 export type MessageStartPublicationPanelProps = Readonly<{
   api: MessageStartPublicationApiClient;
@@ -129,7 +128,7 @@ export function MessageStartPublicationPanel({
           </p>
         </div>
         {isOpen ? null : (
-          <Button
+          <Button everyPress
             variant={ButtonVariant.Secondary}
             isPending={busy !== null}
             onPress={() => { void refresh(); }}
@@ -187,7 +186,7 @@ export function MessageStartPublicationPanel({
             />
           </label>
           <p id={businessKeyHelp}>{businessKeyHelpText}</p>
-          <Button type="submit" isPending={busy !== null} onClick={submitIfTaken}>
+          <Button type="submit" isPending={busy !== null}>
             {busy === "publish" ? "Publishing…" : "Publish Message Start"}
           </Button>
           <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} afterwards={publicationIdField} onForgotten={(id) => {

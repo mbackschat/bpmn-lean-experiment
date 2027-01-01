@@ -160,7 +160,7 @@ function IncidentDetailStatus({
             Incident {incident.incident.id.effectId.elementId}
           </h2>
         </div>
-        <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to incidents</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={onBack}>Back to incidents</Button>
       </div>
       <p
         role={statusRole}
@@ -172,7 +172,7 @@ function IncidentDetailStatus({
       </p>
       {onRetry === undefined ? null : (
         <div>
-          <Button variant={ButtonVariant.Secondary} onPress={onRetry}>Retry incident detail</Button>
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={onRetry}>Retry incident detail</Button>
         </div>
       )}
     </section>

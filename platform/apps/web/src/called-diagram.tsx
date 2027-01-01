@@ -41,7 +41,7 @@ export function CalledDiagramView({ api, called, highlight, onMissingElementIds,
     return (
       <>
         <p role="status">Which file the called process {name} came with could not be read, so no diagram is shown.</p>
-        <Button variant={ButtonVariant.Secondary} onPress={onReadAgain}>Look for the file again</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={onReadAgain}>Look for the file again</Button>
       </>
     );
   }

@@ -11,7 +11,6 @@ import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
-import { takesClick } from "./takes-click.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -41,7 +40,7 @@ export function DefinitionSchedulePanel({
             Every schedule remains bound to {definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isPending={busy !== null}
           onPress={() => { void refreshList(); }}
@@ -88,7 +87,7 @@ export function DefinitionSchedulePanel({
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
-          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned || holder !== null || idHolder !== null ? { "aria-disabled": true } : {})}>
+          <Button everyPress type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned || holder !== null || idHolder !== null ? { "aria-disabled": true } : {})}>
             {busy === "create" ? "Creating…" : "Create schedule"}
           </Button>
           <div className={styles.waiting} role="status">
@@ -134,8 +133,7 @@ export function DefinitionSchedulePanel({
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}
-              onCancel={(click) => {
-                if (!takesClick(click)) return;
+              onCancel={() => {
                 if (schedule.status === DefinitionScheduleStatus.OutcomeUnknown) void cancel(schedule);
                 else setAsked(schedule);
               }}
@@ -149,8 +147,7 @@ export function DefinitionSchedulePanel({
         isOpen={asked !== null}
         title="Cancel this planned start?"
         onCancel={() => { setAsked(null); }}
-        onConfirm={(click) => {
-          if (!takesClick(click)) return;
+        onConfirm={() => {
           setAsked(null);
           if (asked !== null) void cancel(asked);
         }}

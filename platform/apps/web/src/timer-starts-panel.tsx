@@ -15,7 +15,6 @@ import {
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
-import { takesClick } from "./takes-click.ts";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;
@@ -164,7 +163,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
     <section className={styles.panel} data-ui="timer-starts" aria-labelledby="timer-starts-heading">
       <div className={styles.heading}>
         <h2 id="timer-starts-heading">Timers</h2>
-        <Button variant={ButtonVariant.Secondary} isDisabled={busy} onPress={onReload}>Refresh timers</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} isDisabled={busy} onPress={onReload}>Refresh timers</Button>
       </div>
       <p>These processes start instances by themselves at the dates of a timer. A held timer starts none until somebody releases it.</p>
       {notice === null ? null : <p className={styles[notice.tone]} {...(told === undefined ? {} : { ref: told })} role={notice.tone === "error" ? "alert" : "status"} tabIndex={-1}>{notice.message}</p>}
@@ -202,8 +201,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
         isOpen={asked !== null}
         title={question?.title ?? ""}
         onCancel={() => { setAsked(null); }}
-        onConfirm={(click) => {
-          if (!takesClick(click)) return;
+        onConfirm={() => {
           setAsked(null);
           if (asked !== null) onChange(asked.timer, asked.wish);
         }}
@@ -227,7 +225,7 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): reado
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
     cell: ({ timer, entry }) => (
-      <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (takesClick(click)) onDone(timer, entry); }}>
+      <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onDone(timer, entry); }}>
         Mark as done
       </Button>
     ),
@@ -239,7 +237,7 @@ function timerColumns(
   onHoldAgain: (timer: PublicTimerStart) => void,
 ): readonly DataTableColumn<PublicTimerStart>[] {
   const instance = (processInstanceId: string) => openInstance === undefined ? <code>{processInstanceId}</code> : (
-    <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+    <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
       Open instance
     </Button>
   );
@@ -281,18 +279,18 @@ function timerColumns(
       if (timer.engineLacks === TimerStartEngineLack.LaterVersion || timer.engineLacks !== null && timer.state !== TimerStartState.Active) return untilDeployedText;
       switch (timer.state) {
         case TimerStartState.Active:
-          return <Button aria-label={`Hold timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (takesClick(click)) ask(timer, TimerStartWish.Held); }}>Hold timer</Button>;
+          return <Button aria-label={`Hold timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Held); }}>Hold timer</Button>;
         case TimerStartState.Held:
           return timer.pending
             ? (
               <div className={styles.cell}>
                 <span>Can be released once the engine has confirmed that it is held</span>
-                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (takesClick(click)) onHoldAgain(timer); }}>
+                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onHoldAgain(timer); }}>
                   Ask the engine again
                 </Button>
               </div>
             )
-            : <Button aria-label={`Release timer of ${timerName(timer)}`} isDisabled={busy} onClick={(click) => { if (takesClick(click)) ask(timer, TimerStartWish.Active); }}>Release timer</Button>;
+            : <Button aria-label={`Release timer of ${timerName(timer)}`} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Active); }}>Release timer</Button>;
         case TimerStartState.Finished:
         case TimerStartState.Replaced:
         case TimerStartState.Stopped:

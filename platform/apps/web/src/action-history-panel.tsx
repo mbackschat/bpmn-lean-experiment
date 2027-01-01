@@ -58,14 +58,14 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
         <p>Who performed which actions, and their recorded outcomes.</p>
         <p>Review your task claims, releases and completions, alongside operator actions available to you.</p>
       </div>
-      <Button variant={ButtonVariant.Secondary} onPress={() => setRevision((value) => value + 1)}>Refresh history</Button>
+      <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setRevision((value) => value + 1)}>Refresh history</Button>
     </div>
     <form key={filterKey} className={styles.filters} onSubmit={apply}>
       <div className={styles.field}><label htmlFor={typeId}>Activity type</label><select id={typeId} name="type" defaultValue={type}>
         <option value="all">All activity</option><option value="tasks">Task actions</option><option value="incidents">Operator actions</option>
       </select></div>
       <label>Process instance ID<input name="instance" defaultValue={instance} maxLength={4096} placeholder="All process instances" /></label>
-      <Button type="submit">Apply filters</Button>
+      <Button everyPress type="submit">Apply filters</Button>
     </form>
     <p>Each list begins with what was recorded last. Refresh history shows what was recorded since. The two lists do not form a single timeline.</p>
     <div key={`${filterKey}:${revision}`} className={styles.collections}>

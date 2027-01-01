@@ -131,7 +131,7 @@ export function ReplacementChoice({ entry, field, isDisabled, onKeep, stored }: 
   return (
     <>
       <p className={styles.helpText!}>{replacementText(stored, entry, field)}</p>
-      <Button variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onKeep}>
+      <Button everyPress variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onKeep}>
         {storedText !== nothing && isShort(storedText) ? `Keep ${storedText}` : keepStored}
       </Button>
     </>
@@ -168,7 +168,7 @@ export function MisfitNote({ change, entry, field, isDisabled, isRequired, norma
     <div role="note">
       <p className={styles.helpText!}>Stored here: {storedValueText(stored, field)}{reason} {outcome}</p>
       {choices.map(([label, value]) => (
-        <Button key={label} variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={() => onChange(value)}>{label}</Button>
+        <Button everyPress key={label} variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={() => onChange(value)}>{label}</Button>
       ))}
     </div>
   );

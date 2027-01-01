@@ -43,9 +43,9 @@ export function FindEntries({ label, help, find, onFind }: Readonly<{
         {label}
         <input ref={field} type="text" value={typed} aria-describedby={helpId} onChange={(event) => { setTyped(event.currentTarget.value); }} />
       </label>
-      <Button type="submit" variant={ButtonVariant.Secondary}>Search</Button>
+      <Button everyPress type="submit" variant={ButtonVariant.Secondary}>Search</Button>
       {find === undefined ? null : (
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           onPress={() => {
             setTyped("");

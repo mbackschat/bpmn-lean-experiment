@@ -28,7 +28,7 @@ export function DefinitionCalls({ api, definition }: Readonly<{ api: Pick<Defini
   const { view, load } = useCallsOfVersion(api, definition);
   const further = useFurtherCallers(api, definition, view === null || view === "unknown" ? null : view.callersInForce);
   if (view === null) return null;
-  const again = <Button variant={ButtonVariant.Secondary} onPress={() => { void load(); }}>Read the calls again</Button>;
+  const again = <Button everyPress variant={ButtonVariant.Secondary} onPress={() => { void load(); }}>Read the calls again</Button>;
   if (view === "unknown") {
     return (
       <section className={styles.panel} aria-label="Calls between processes">
@@ -198,7 +198,7 @@ function CallersInForce({ answer: { numbers, callersInForce }, further }: Readon
         <>
           <p>{listed.length} of {callersInForce.total} processes are listed, those that use an older version first.</p>
           {further.hasFailed ? <p role="status">The next processes could not be read.</p> : null}
-          <Button variant={ButtonVariant.Secondary} isPending={further.isPending} onPress={() => { void further.load(); }}>Load more processes</Button>
+          <Button everyPress variant={ButtonVariant.Secondary} isPending={further.isPending} onPress={() => { void further.load(); }}>Load more processes</Button>
         </>
       )}
     </>

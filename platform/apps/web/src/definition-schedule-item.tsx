@@ -15,7 +15,7 @@ export type DefinitionScheduleItemProps = Readonly<{
   working: boolean;
   onRefresh: () => void;
   /** Told the click, which says whether it is the second of a pair. */
-  onCancel: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
+  onCancel: () => void;
 }>;
 
 /** A date fires with its next whole second, and the engine needs a moment to answer it. */
@@ -125,7 +125,7 @@ export function DefinitionScheduleItem({ schedule, place, busy, working, onRefre
         </p>
       ) : null}
       <div className={styles.actions}>
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isPending={busy}
           onPress={onRefresh}
@@ -136,7 +136,7 @@ export function DefinitionScheduleItem({ schedule, place, busy, working, onRefre
           <Button
             variant={ButtonVariant.Danger}
             isPending={busy}
-            onClick={onCancel}
+            onPress={onCancel}
           >
             Cancel
           </Button>
@@ -145,7 +145,7 @@ export function DefinitionScheduleItem({ schedule, place, busy, working, onRefre
           <Button
             variant={ButtonVariant.Secondary}
             isPending={busy}
-            onClick={onCancel}
+            onPress={onCancel}
           >
             Remove from the list
           </Button>
