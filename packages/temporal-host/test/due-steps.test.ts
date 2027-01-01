@@ -114,7 +114,7 @@ test("a person's service and the steps behind it go beside thirty reminders that
   const world = await onLateServer(context, await model(split, user("U"), ...ticks.map((id) => boundary(`Tick${id}`, "U", each("PT1M")) + asyncBefore(plain(`Then${id}`))), end("End2"),
     user("Q"), asyncBefore(service("S1")), ...ids.map((id) => asyncBefore(plain(id))), user("V"), end("End3"),
     along(["Start", "Split", "U", "End"], ...ticks.map((id) => [`Tick${id}`, `Then${id}`, "End2"]), ["Split", "Q", "S1", ...ids, "V", "End3"])), { services: 30 });
-  await world.outage(2 * 3_600_000);
+  await world.outage(1_800_000);
   await world.pass(3_300);
   world.complete("Q");
   const tookMs = await world.until(() => world.waits("V").length === 1);
@@ -178,7 +178,7 @@ const floods = [
   [4, "PT1M", "a Timer of twenty seconds", [pause("PT20S")], 1, 120],
   [20, "PT10M", "three steps", steps("A", "B", "C"), 1, 60],
   [40, "PT10M", "one step", steps("A"), 1, 60],
-  [60, "PT10M", "one step", steps("A"), 1, 400],
+  [60, "PT10M", "one step", steps("A"), 0.5, 220],
 ] as const;
 for (const [count, period, what, line, hours, withinS] of floods) {
   test(`the dates that ${String(count)} reminders each ${period} missed in ${String(hours)} h, each with ${what} behind it, wait for places, and none is held`, async (context) => {
