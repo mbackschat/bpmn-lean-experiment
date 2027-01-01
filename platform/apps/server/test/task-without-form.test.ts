@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  candidateGroupOf, decodeDefinitionDeployResult, decodePublicTaskDetail, decodeWorkAuditPage, decodeWorkTaskSnapshot, definitionVersionStartPath, workAuditPath,
+  candidateGroupOf, claimedTasksPath, decodeDefinitionDeployResult, decodePublicTaskDetail, decodeWorkAuditPage, decodeWorkTaskSnapshot, definitionVersionStartPath, freedClaimPath, workAuditPath,
   workTaskClaimPath, workTaskCompletionPath, workTaskPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
@@ -127,6 +127,30 @@ test("a deployment names each task without a group, which operators alone see, c
       assert.deepEqual([completed.status, (completed.body as { state: string }).state], [200, "committed"], JSON.stringify(completed.body));
       assert.deepEqual((await listed()).tasks, []);
     }
+    assert.deepEqual(server.failures.reports, []);
+  });
+});
+
+test("whoever leaves the operations group after the claim of a task without a group completes it no more, and an operator frees it for the others", async () => {
+  await withSilenceableServer(async (server) => {
+    const { send, actAs } = server;
+    await server.deploy("p.bpmn", "cibseven-2.2.0", model('<bpmn:userTask id="Review"/>'));
+    await actAs("operators");
+    const json = async (path: string, body: object) => await send("PUT", path, JSON.stringify(body), "application/json");
+    const { detail: { workTask: { task: { id } } }, complete } = await claimed(server);
+    const listed = async () => decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.map(({ claim }) => claim?.generation ?? null);
+    await actAs("reviewers");
+    const refused = await complete();
+    assert.deepEqual([refused.status, await listed()], [404, []]);
+    assert.equal(JSON.stringify(refused.body).includes("Review"), false, "the answer tells nothing of the task");
+    await actAs("operators");
+    assert.deepEqual(await listed(), [1], "the task is open and claimed as before");
+    const { body } = await send("GET", claimedTasksPath());
+    const [held] = decodeWorkTaskSnapshot(body).tasks;
+    assert.equal((await json(freedClaimPath("free-1"), { taskId: id, heldBy: held!.claim!.actorId, generation: 1 })).status, 200);
+    assert.equal((await json(workTaskClaimPath(id), { actionId: "claim-2", expectedGeneration: 2 })).status, 201);
+    const completed = await json(workTaskCompletionPath("complete-2"), { taskId: id, expectedClaimGeneration: 3, submittedValues: [] });
+    assert.deepEqual([completed.status, (completed.body as { state: string }).state, await listed()], [200, "committed", []]);
     assert.deepEqual(server.failures.reports, []);
   });
 });
