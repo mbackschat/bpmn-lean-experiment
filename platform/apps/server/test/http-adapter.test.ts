@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { request as sendNodeRequest } from "node:http";
 import type { Server } from "node:http";
+import { connect } from "node:net";
 import { test } from "node:test";
 
 import {
@@ -12,7 +14,7 @@ import {
 import {
   OperationsAuthorizationDecision,
 } from "@bpmn-lean/platform-identity-policy";
-import { FailureDiagnosis, reportInternalFailure } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, isRequestBrokenOff, reportInternalFailure } from "@bpmn-lean/platform-contracts";
 import {
   recordingInternalFailures,
   unexpectedInternalFailure,
@@ -456,6 +458,71 @@ test("an upload that breaks off is no failure of the server, wherever a route re
   });
   assert.deepEqual(read, [...begun.keys()]);
   assert.deepEqual(reports.map(({ path, error }) => [path, (error as Error).message]), [["/failed", "store unavailable"]]);
+});
+
+test("whatever a route read of a request before it answered, the next request on the same connection gets its answer", { timeout: 20_000 }, async () => {
+  const read: number[] = [];
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: unexpectedInternalFailure,
+    routes: [async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/next") return new Response("it is the next one");
+      const reader = request.body!.getReader();
+      if (pathname === "/begun") {
+        read.push((await reader.read()).value!.byteLength);
+        await reader.cancel();
+      }
+      if (pathname === "/whole") while (!(await reader.read()).done);
+      return new Response("refused", { status: 403 });
+    }],
+  });
+  await withListeningServer(server, async (port) => {
+    for (const path of ["/untouched", "/begun", "/whole"]) for (const size of [1, 20_000, 300_000, 3_000_000]) for (const isLengthTold of [true, false]) {
+      const connection = connect(port, "127.0.0.1").setEncoding("latin1").setTimeout(2_000, () => { connection.destroy(new Error(`no answer: ${JSON.stringify(received)}`)); });
+      let received = "";
+      const answer = async (body: string): Promise<void> => {
+        while (!received.includes(body)) received += String((await once(connection, "data"))[0]);
+      };
+      const head = (method: string, target: string, framing: string) => `${method} ${target} HTTP/1.1\r\nhost: platform.test\r\n${framing}\r\n`;
+      const body = "a".repeat(size);
+      try {
+        connection.write(head("POST", path, isLengthTold ? `content-length: ${String(size)}\r\n` : "transfer-encoding: chunked\r\n") + (isLengthTold ? body : `${size.toString(16)}\r\n${body}\r\n0\r\n\r\n`));
+        await answer("refused");
+        connection.write(head("GET", "/next", ""));
+        await answer("it is the next one");
+      } catch (error) {
+        throw new Error(`${path}, ${String(size)} bytes, ${isLengthTold ? "length told" : "in chunks"}`, { cause: error });
+      } finally {
+        connection.destroy();
+      }
+    }
+  });
+  assert.equal(read.length, 8);
+});
+
+test("a route that begins to read only after its request was answered finds a broken one and never a shorter one", { timeout: 10_000 }, async () => {
+  const late = Promise.withResolvers<unknown>();
+  const answered = Promise.withResolvers<void>();
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: () => undefined,
+    answerLimitMs: 50,
+    routes: [async (request) => {
+      await answered.promise;
+      await request.arrayBuffer().then(late.resolve, late.resolve);
+      return new Response("late");
+    }],
+  });
+  await withListeningServer(server, async (port) => {
+    const sending = sendNodeRequest({ host: "127.0.0.1", port, method: "POST", path: "/", headers: { "content-length": 300_000 } });
+    const response = Promise.withResolvers<number | undefined>();
+    sending.on("error", response.reject).on("response", (answer) => { answer.resume().on("end", () => { response.resolve(answer.statusCode); }); });
+    sending.end(Buffer.alloc(300_000));
+    assert.equal(await response.promise, 500);
+    answered.resolve();
+    assert.ok(isRequestBrokenOff(await late.promise));
+  });
 });
 
 test("a client that hangs up is no failure of the server, before its answer or within it, and an answer that breaks off is one", { timeout: 10_000 }, async () => {

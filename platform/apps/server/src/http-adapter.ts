@@ -4,7 +4,7 @@ import type {
   IncomingMessage,
   ServerResponse,
 } from "node:http";
-import { Readable } from "node:stream";
+import { Readable, finished } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isReadGivenUp, isRequestBrokenOff, personHeaderName, personHeaderValue, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
@@ -169,6 +169,7 @@ async function serveIncomingRequest(
     });
   };
   let request: Request | undefined;
+  let body: RequestBody | null = null;
   try {
     const url = requestUrl(publicOrigin, incoming.url ?? "/");
     if (url === null || incoming.method === "TRACE") {
@@ -176,11 +177,14 @@ async function serveIncomingRequest(
       await writeFetchResponse(incoming.method ?? "GET", unreadableResponse(url === null), outgoing);
       return;
     }
-    request = createFetchRequest(url, incoming, signal, personal?.signIn.ownHeaders ?? noHeaders);
+    body = isRead(incoming.method) ? null : requestBody(incoming);
+    request = createFetchRequest(url, incoming, body, signal, personal?.signIn.ownHeaders ?? noHeaders);
     const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
+    body?.discard();
     await writeFetchResponse(request.method, response, outgoing);
   } catch (error: unknown) {
+    body?.discard();
     report(error);
     if (outgoing.headersSent || outgoing.writableEnded) {
       if (!outgoing.destroyed) {
@@ -239,7 +243,7 @@ async function answerWithin(
     clearTimeout(timer);
     timer = setTimeout(() => {
       // The stream still flows, so the client is slow with its body, for which Node has a limit of its own
-      // (`Server.requestTimeout`). One nobody reads stops flowing once its buffer is full, and has this limit.
+      // (`Server.requestTimeout`). One that no route reads at the moment does not flow, and has this limit.
       if (incoming.readableFlowing === true && !incoming.readableEnded && !incoming.destroyed) begin();
       else expire();
     }, limitMs);
@@ -275,35 +279,61 @@ const noHeaders: ReadonlySet<string> = new Set();
 function createFetchRequest(
   url: URL,
   incoming: IncomingMessage,
+  body: RequestBody | null,
   signal: AbortSignal | null,
   withheld: ReadonlySet<string>,
 ): Request {
   const method = incoming.method ?? "GET";
   const headers = requestHeaders(incoming.rawHeaders, incoming.headers);
   for (const name of withheld) headers.delete(name);
-  if (isRead(method)) {
+  if (body === null) {
     return new Request(url, { method, headers, signal });
   }
   const init: StreamingRequestInit = {
     method,
     headers,
-    body: requestBody(incoming),
+    body: body.stream,
     duplex: "half",
   };
   return new Request(url, init);
 }
 
-/** The body of `incoming`, whose every end but its last byte is a request that broke off, however a route comes to read it. */
-function requestBody(incoming: IncomingMessage): ReadableStream<Uint8Array> {
-  const reader = (Readable.toWeb(incoming) as ReadableStream<Uint8Array>).getReader();
-  return new ReadableStream<Uint8Array>({
-    pull: async (controller) => {
-      const part = await reader.read().catch((cause: unknown) => { throw new RequestBrokenOffError({ cause }); });
-      if (part.done) controller.close();
-      else controller.enqueue(part.value);
-    },
-    cancel: async (reason) => { await reader.cancel(reason); },
+/** What a route reads of a request, and how the rest is taken and thrown away once the request has its answer. */
+type RequestBody = Readonly<{
+  /** Its every end but the last byte is a request that broke off, however a route comes to read it. */
+  stream: ReadableStream<Uint8Array>;
+  discard: () => void;
+}>;
+
+/**
+ * The body of `incoming`, which flows only while a route waits for some of it. The next request of a connection stands behind the
+ * whole body of this one, and Node takes the rest of a body away by itself only where nobody has touched it. So the rest is
+ * taken here: closing the connection instead could cost a client that still sends its answer. `Server.requestTimeout` limits
+ * how long the rest may take. A route that comes to read only after the answer finds a request that broke off, never a shorter body.
+ */
+function requestBody(incoming: IncomingMessage): RequestBody {
+  let open: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const take = (part: Uint8Array): void => {
+    incoming.pause();
+    open?.enqueue(new Uint8Array(part));
+  };
+  const discard = (cause?: unknown): void => {
+    open?.error(new RequestBrokenOffError({ cause }));
+    open = null;
+    incoming.off("data", take).resume();
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start: (controller) => { open = controller; },
+    pull: () => { incoming.resume(); },
+    cancel: () => { discard(); },
   }, { highWaterMark: 0 });
+  incoming.pause().on("data", take);
+  finished(incoming, { writable: false }, (error) => {
+    if (error) return discard(error);
+    open?.close();
+    open = null;
+  });
+  return { stream, discard: () => { discard(); } };
 }
 
 /** The URL of `target` at this server, `null` where it is no path of it. The URL rules read `\` as `/`, so one can still lead to another host. */
