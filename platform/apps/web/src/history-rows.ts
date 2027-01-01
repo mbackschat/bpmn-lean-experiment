@@ -40,7 +40,7 @@ type StandingMark<Event> = Exclude<HistoryMark<Event>, Readonly<{ kind: EventMar
 
 const notes = {
   oneRecord: "This entry is damaged in one of its two records. It is shown from the other.",
-  notCopied: "This entry is not copied into its second record yet.",
+  notCopied: "This entry is safe and keeps its place. It is not copied into its second record yet.",
 } as const satisfies Record<EventMarkKind, string>;
 
 function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly HistoryRow<Event>[] {
@@ -70,7 +70,7 @@ export function completenessText(completeness: HistoryCompleteness): string {
   const toldTo = "Tell whoever runs the platform.";
   switch (comparison) {
     case HistoryComparison.Compared: {
-      const late = notCopied === 0 ? "" : ` ${counted(notCopied, "not copied into their second record yet")!} and could not be compared. Each is marked. If that stays so, tell whoever runs the platform.`;
+      const late = notCopied === 0 ? "" : ` ${counted(notCopied, "not copied into their second record yet")!} and could not be compared. ${notCopied === 1 ? "It is safe and keeps its place, which is marked." : "They are safe and keep their places, which are marked."} If that stays so, tell whoever runs the platform.`;
       if (damage !== null) return `${damage} ${toldTo}${late}`;
       return notCopied === 0 ? "All entries of this history were compared with their second record and agree with it." : `No entry of this history is damaged or missing.${late}`;
     }
