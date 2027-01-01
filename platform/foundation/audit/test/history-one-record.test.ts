@@ -27,14 +27,17 @@ test("entries that are not copied yet are shown from the first record in their o
   assert.deepEqual(told, [{ ...compared, notCopied: 2 }], "told once");
 });
 
-test("an entry that is damaged before it was copied, and one that is gone, are marked as such among those not copied", async () => {
-  const { records, look } = undelivered(5, 3);
+test("an entry that is damaged before it was copied, and one that is gone, are marked as such among those not copied, and searched for once", async () => {
+  const { records, look, sent } = undelivered(5, 3);
   damage(records.first, 3, "{");
   damage(records.first, 4, null);
-  assert.deepEqual(await look(), {
-    events: [1, 2, 5].map(event), nextCursor: null, completeness: { ...compared, damaged: 1, missing: 1, notCopied: 1 },
-    marks: [{ kind: "unreadable", position: 2, count: 1 }, { kind: "missing", position: 2, count: 1 }, { kind: "notCopied", position: 2 }],
-  });
+  for (const isSearched of [true, false]) {
+    assert.deepEqual(await look(), {
+      events: [1, 2, 5].map(event), nextCursor: null, completeness: { ...compared, damaged: 1, missing: 1, notCopied: 1 },
+      marks: [{ kind: "unreadable", position: 2, count: 1 }, { kind: "missing", position: 2, count: 1 }, { kind: "notCopied", position: 2 }],
+    });
+    assert.equal(sent().includes("search"), isSearched);
+  }
 });
 
 test("the last entries that the first record lost with its head are shown from the second and marked", async () => {
@@ -51,6 +54,7 @@ test("where one record cannot be used, the other is shown alone, and the answer 
       ["its head set back alone", ({ heads }) => { heads[lost] = 1; }],
       ["more than a thousand entries gone", ({ records }) => { for (let ordinal = 1; ordinal <= 1_001; ordinal += 1) records[lost].delete(ordinal); }],
       ["a page of it that the database cannot read", ({ records, unreadable }) => { unreadable.add(records[lost]); }],
+      ["such a page, where its entries are counted without it", ({ records, unreadableTexts }) => { unreadableTexts.add(records[lost]); }],
     ];
     for (const [why, apply] of damages) {
       const made = history(1_010);
@@ -63,6 +67,111 @@ test("where one record cannot be used, the other is shown alone, and the answer 
       assert.equal(made.told.length, 1, "told once");
     }
   }
+});
+
+/** Texts that a search for the entries of an actor does not find, and that say nothing of whom they concern. */
+const silentTexts: readonly (readonly [string, string])[] = [
+  ["empty", "{}"],
+  ["a member under another name", JSON.stringify(event(3)).replace('"actorId"', '"actorIx"')],
+  ["another order than every event is written in", `{"actorId":"somebody else","eventId":"3"}`],
+  ["a value of another kind", JSON.stringify({ ...event(3), actorId: 7 })],
+  ["cut off", JSON.stringify(event(3)).slice(0, -1)],
+];
+const unreadableMark = { kind: "unreadable", position: 2, count: 1 };
+
+test("a damaged entry that waits for its copy and does not tell whom it concerns is never left out without a mark", async () => {
+  for (const [why, text] of silentTexts) {
+    const { records, look, told } = undelivered(4, 2);
+    damage(records.first, 3, text);
+    const { events, marks, completeness } = await look();
+    assert.deepEqual([events, marks, completeness], [[1, 2, 4].map(event), [unreadableMark, { kind: "notCopied", position: 2 }], { ...compared, damaged: 1, notCopied: 1 }], why);
+    await look();
+    assert.equal(told.length, 1, "told once");
+  }
+});
+
+test("a waiting entry whose text names another actor is left out, and one that nobody can read is shown whomever it names", async () => {
+  const { records, look } = undelivered(5, 3);
+  damage(records.first, 3, JSON.stringify({ ...event(3), actorId: "somebody else" }));
+  damage(records.first, 4, JSON.stringify({ ...event(4), actorId: "somebody else", recordedAt: "yesterday" }));
+  const { events, marks, completeness } = await look();
+  assert.deepEqual([events, marks, completeness], [[1, 2, 5].map(event), [unreadableMark, { kind: "notCopied", position: 2 }], { ...compared, damaged: 1, notCopied: 2 }]);
+});
+
+test("a waiting entry is in doubt where the process beside it is another than the one that it names", async () => {
+  const { records, look } = undelivered(4, 2);
+  records.first.set(3, { ...records.first.get(3)!, hosting_process_instance_id: Buffer.from("another") });
+  // An event from before the column was added can have none.
+  records.first.set(4, { ...records.first.get(4)!, hosting_process_instance_id: null });
+  const { events, marks, completeness } = await look();
+  assert.deepEqual([events, marks, completeness], [[1, 2, 4].map(event), [{ kind: "inDoubt", position: 2, versions: [event(3)] }, { kind: "notCopied", position: 2 }], { ...compared, damaged: 1, notCopied: 1 }]);
+});
+
+test("with one usable record too, a damaged entry that does not tell whom it concerns is never left out without a mark", async () => {
+  for (const [lost, kept] of [["first", "second"], ["second", "first"]] as const) {
+    for (const [why, text] of silentTexts) {
+      const { records, unreadable, look } = history(4);
+      unreadable.add(records[lost]);
+      damage(records[kept], 3, text);
+      const { events, marks, completeness } = await look();
+      assert.deepEqual([events, marks, completeness], [[1, 2, 4].map(event), [unreadableMark], { ...alone, damaged: 1 }], `${kept}: ${why}`);
+    }
+  }
+});
+
+test("where the first record was put back alone from an old backup, the longer one is shown, and only if the shorter is exactly its beginning", async () => {
+  const putBack = () => {
+    const made = history(1_200);
+    for (let ordinal = 101; ordinal <= 1_200; ordinal += 1) damage(made.records.first, ordinal, null);
+    made.heads.first = 100;
+    return made;
+  };
+  const { events, marks, completeness } = await putBack().look({ order: "newestFirst" });
+  assert.deepEqual([events.length, events[0], marks, completeness], [50, event(1_200), [], alone]);
+  const another = putBack();
+  damage(another.records.first, 50, JSON.stringify({ ...event(50), recordedAt: "2001-01-01T00:00:00.000Z" }));
+  await assert.rejects(another.look(), standsAtOdds);
+});
+
+test("where the database takes too long for both records, the look fails and nothing else does", async () => {
+  const { heads, late, look } = history(3);
+  heads.first = heads.second = 1;
+  late.add("count");
+  await assert.rejects(look(), /Query read timeout/u);
+  // A rejection that nobody waits for ends the process, and the test runner reports it as a failure of this test.
+  await new Promise((resolve) => { setImmediate(resolve); });
+});
+
+test("where no record can be read, the look is refused with the words for that", async () => {
+  const { records, unreadable, look } = history(3);
+  unreadable.add(records.first).add(records.second);
+  await assert.rejects(look(), standsAtOdds);
+});
+
+test("what is remembered of an entry behind the present end is not counted", async () => {
+  const { records, heads, look } = history(5);
+  damage(records.second, 5, "{");
+  assert.equal((await look()).completeness.damaged, 1);
+  damage(records.first, 5, null);
+  damage(records.second, 5, null);
+  heads.first = heads.second = 4;
+  const { events, marks, completeness } = await look();
+  assert.deepEqual([events, marks, completeness], [[1, 2, 3, 4].map(event), [], compared]);
+});
+
+test("a look keeps to what it remembered at its start, also where another one changes that meanwhile", async () => {
+  const { records, held, look, sent } = history(5);
+  const text = String(records.second.get(2)!.event_json);
+  damage(records.second, 2, "{");
+  await look();
+  damage(records.second, 2, text);
+  let release = () => {};
+  held.push(new Promise<void>((resolve) => { release = resolve; }));
+  const first = look();
+  assert.deepEqual((await look()).completeness, compared);
+  release();
+  assert.deepEqual((await first).completeness, compared);
+  assert.equal(sent().includes("search"), false, "nothing had to be searched for");
 });
 
 test("newer entries that stand in the unusable record alone are counted", async () => {

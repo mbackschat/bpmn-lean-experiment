@@ -1,9 +1,11 @@
+import { HistoryMarkKind } from "@bpmn-lean/platform-contracts";
 import { sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { auditPageSql } from "./audit-filter.js";
-import { maximumDifferingEntries } from "./history-entry.js";
-import type { HistoryCopy, HistorySelection } from "./history-entry.js";
+import { auditPageSql, selectsByHosting, unjudgedSql } from "./audit-filter.js";
+import type { AuditFilter } from "./audit-filter.js";
+import { maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
+import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
 import { decodeAuditInteger, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
 
 /** Whether `error` is PostgreSQL's answer that it cannot read what is stored: damaged pages (class XX) or a disk that fails (class 58). */
@@ -18,10 +20,20 @@ export type AuditRecordSource<Event> = Readonly<{
   headTable: string;
   columnsSql: string;
   copyOf: (row: PostgresqlRow) => HistoryCopy<Event>;
+  /** Where the columns say something else about `filters` than the text. */
+  contradictsSql: (filters: readonly AuditFilter[], parameter: ReturnType<typeof numberedParameters>) => string;
+  /** The process that a row names beside an event, null where `copyOf` has compared it or the row names none. */
+  processOf: (row: PostgresqlRow) => unknown;
 }>;
 
+/** What one record shows of a selection, and every entry in it that is not whole, whomever that concerns. */
+export type RecordReading<Event> = Readonly<{ entries: readonly HistoryEntry<Event>[]; notWhole: readonly HistoryEntry<Event>[] }>;
+
+/** How many entries are read and judged at once. */
+const portionLength = 1_000;
+
 /** One of the two records of a stream read by itself, where the other has nothing to compare it with. */
-export class PostgresqlAuditRecord<Event> {
+export class PostgresqlAuditRecord<Event extends HostedEvent> {
   readonly #database: Pick<PostgresqlRuntime, "query">;
   readonly #source: AuditRecordSource<Event>;
 
@@ -36,8 +48,49 @@ export class PostgresqlAuditRecord<Event> {
     return rows[0] === undefined ? null : decodeAuditInteger(rows[0].own_head, `head of the ${this.#source.name}`);
   }
 
-  /** Whether the record holds every entry up to `head` once, and none behind it. */
-  async isComplete(head: number): Promise<boolean> {
+  /**
+   * Reads and judges every entry behind `after` up to `through`. A filter cannot tell of a damaged entry whom it concerns, and nothing else
+   * tells of it here, so none is left out by its text alone. Null if too many are not whole. `goesOn` throws where nobody waits any more.
+   */
+  async everyEntry(selection: HistorySelection, after: number, through: number, goesOn: () => void): Promise<RecordReading<Event> | null> {
+    let entries: readonly HistoryEntry<Event>[] = [];
+    const notWhole: HistoryEntry<Event>[] = [];
+    for (let from = after + 1; from <= through; from += portionLength) {
+      goesOn();
+      const to = Math.min(from + portionLength - 1, through);
+      const rows = await this.#rows({ text: "ordinal BETWEEN $1::bigint AND $2::bigint", values: [from, to] });
+      const judged = Array.from({ length: to - from + 1 }, (_, index) => this.#judged(from + index, rows.get(from + index), selection));
+      notWhole.push(...judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry]));
+      if (notWhole.length > maximumDifferingEntries) return null;
+      entries = mergedEntries(entries, selectedOf(judged, selection), selection);
+    }
+    return { entries, notWhole };
+  }
+
+  /**
+   * What the record shows without the other, null where it does not hold every entry up to its head once or too many are damaged. Its texts
+   * are read whatever the plan is: PostgreSQL can count entries in the index alone and so say nothing of a page that it cannot read.
+   */
+  async alone(selection: HistorySelection): Promise<RecordReading<Event> & Readonly<{ head: number }> | null> {
+    const head = await this.head();
+    if (head === null || !await this.#holdsEveryEntry(head)) return null;
+    const values: unknown[] = [];
+    const parameter = numberedParameters(values);
+    const { rows: found } = await this.#database.query<PostgresqlRow>({
+      text: `SELECT ordinal::text AS found FROM ${this.#source.table}
+        WHERE ${unjudgedSql(selection.filters, parameter)} OR ${this.#source.contradictsSql(selection.filters, parameter)}
+        LIMIT ${String(maximumDifferingEntries + 1)}`,
+      values,
+    });
+    if (found.length > maximumDifferingEntries) return null;
+    const suspects = found.map(({ found: place }) => requireAuditOrdinal(place, `place of the ${this.#source.name}`));
+    const rows = suspects.length === 0 ? new Map<number, PostgresqlRow>() : await this.#rows({ text: "ordinal = ANY ($1::bigint[])", values: [suspects] });
+    const judged = [...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, suspects)]
+      .map(([ordinal, row]) => this.#judged(ordinal, row, selection));
+    return { head, entries: mergedEntries([], selectedOf(judged, selection), selection), notWhole: judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry]) };
+  }
+
+  async #holdsEveryEntry(head: number): Promise<boolean> {
     const { rows } = await this.#database.query<PostgresqlRow>({
       text: `SELECT count(*)::text AS own_count, min(ordinal)::text AS first, max(ordinal)::text AS last, sum(ordinal)::text AS sum FROM ${this.#source.table}`,
     });
@@ -45,45 +98,40 @@ export class PostgresqlAuditRecord<Event> {
     return totals !== undefined && isPrefix(head, [], totals.own_count, totals.first, totals.last, totals.sum);
   }
 
-  /** The entries behind `after` up to `through` that the record lost, or that are no JSON any more. Null if there are too many. */
-  async lost(after: number, through: number): Promise<readonly number[] | null> {
-    return await this.#found({
-      text: `SELECT place::text AS found FROM generate_series($1::bigint + 1, $2::bigint) AS place LEFT JOIN ${this.#source.table} AS stored_entry ON stored_entry.ordinal = place
-        WHERE stored_entry.event_json IS NULL OR stored_entry.event_json IS NOT JSON OBJECT
-        ORDER BY place LIMIT ${String(maximumDifferingEntries + 1)}`,
-      values: [after, through],
-    });
-  }
-
-  /** The entries of the whole record that are no JSON any more. Null if there are too many. */
-  async unreadable(): Promise<readonly number[] | null> {
-    return await this.#found({
-      text: `SELECT ordinal::text AS found FROM ${this.#source.table} WHERE event_json IS NOT JSON OBJECT LIMIT ${String(maximumDifferingEntries + 1)}`,
-    });
-  }
-
-  /** The entries of `selection` behind `after` up to `through`, by what their texts say, and without those of `but`. */
-  async entries(
-    { filters, order, afterOrdinal, limit }: HistorySelection, after: number, through: number, but: readonly number[],
-  ): Promise<readonly Readonly<{ ordinal: number; event: Event | null }>[]> {
-    const values: unknown[] = [after, through, but];
+  /** The entries whose texts `selection` selects, without those of `but`. */
+  async #page({ filters, order, afterOrdinal, limit }: HistorySelection, but: readonly number[]): Promise<ReadonlyMap<number, PostgresqlRow>> {
+    const values: unknown[] = [but];
     const parameter = numberedParameters(values);
     const tells = filters.reduce((sql, { eventText }) => `${sql} AND strpos(stored.event_json, ${parameter(eventText, null)}) > 0`, "");
     const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
-    const { rows } = await this.#database.query<PostgresqlRow>({
-      // The order names the table, because the text of an ordinal goes by the same name.
-      text: `SELECT ordinal::text AS ordinal, ${this.#source.columnsSql} FROM ${this.#source.table} AS stored
-        WHERE ordinal > $1::bigint AND ordinal <= $2::bigint AND ordinal <> ALL ($3::bigint[])${tells} AND ${begins}
-        ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`,
-      values,
-    });
-    return rows.map((row) => ({ ordinal: requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#source.name}`), event: this.#source.copyOf(row) ?? null }));
+    // The order names the table, because the text of an ordinal goes by the same name.
+    return await this.#rows({ text: `ordinal <> ALL ($1::bigint[])${tells} AND ${begins} ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
   }
 
-  async #found(query: Readonly<{ text: string; values?: readonly unknown[] }>): Promise<readonly number[] | null> {
-    const { rows } = await this.#database.query<PostgresqlRow>(query);
-    return rows.length > maximumDifferingEntries ? null : rows.map(({ found }) => requireAuditOrdinal(found, `place of the ${this.#source.name}`));
+  async #rows({ text, values }: Readonly<{ text: string; values: readonly unknown[] }>): Promise<ReadonlyMap<number, PostgresqlRow>> {
+    const { rows } = await this.#database.query<PostgresqlRow>({
+      text: `SELECT ordinal::text AS ordinal, ${this.#source.columnsSql} FROM ${this.#source.table} AS stored WHERE ${text}`, values,
+    });
+    return new Map(rows.map((row) => [requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#source.name}`), row]));
   }
+
+  #judged(ordinal: number, row: PostgresqlRow | undefined, { filters }: HistorySelection): Judged<Event> {
+    if (row === undefined) return { entry: { ordinal, kind: HistoryMarkKind.Missing }, isSelectedByColumns: false };
+    const event = this.#source.copyOf(row);
+    if (!event) return { entry: { ordinal, kind: HistoryMarkKind.Unreadable }, isSelectedByColumns: false };
+    const process = this.#source.processOf(row);
+    if (namesItsProcess(process, event)) return { entry: { ordinal, kind: "whole", event }, isSelectedByColumns: false };
+    return {
+      entry: { ordinal, kind: HistoryMarkKind.InDoubt, versions: [event] },
+      isSelectedByColumns: process instanceof Uint8Array && selectsByHosting(filters, JSON.stringify(event), process),
+    };
+  }
+}
+
+type Judged<Event> = Readonly<{ entry: HistoryEntry<Event>; isSelectedByColumns: boolean }>;
+
+function selectedOf<Event>(judged: readonly Judged<Event>[], selection: HistorySelection): readonly HistoryEntry<Event>[] {
+  return judged.flatMap(({ entry, isSelectedByColumns }) => selectedEntry(entry, selection, isSelectedByColumns) ?? []);
 }
 
 /** Whether totals are those of every entry up to `head` but `but`, each once. The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
