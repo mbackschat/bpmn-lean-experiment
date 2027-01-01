@@ -1,8 +1,10 @@
 /** Which instances are read after which looks at the engine's list, for the statements over SQLite and over the real database. */
 import assert from "node:assert/strict";
 
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordLook, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+
+import { recordLook } from "./record-look.ts";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlRuntime, "query" | "transaction">;
@@ -188,6 +190,59 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await read("a", 650, "run:3");
     await look(660, { a: "run:2" });
     assert.equal(await lateSince(), 650, "a step of another one is missed as before");
+  },
+
+  "a look counts a step that the list lacks also where another Worker learned of it while this one was being stored": async (store) => {
+    const { session } = store;
+    const { register, look, page, read, lateSince } = driver(store);
+    await register("a", "b");
+    for (const [round, learnedBy] of (["reading", "page"] as const).entries()) {
+      const from = 100 * round;
+      for (const id of ["a", "b"]) await read(id, from + 1, `run:${String(3 * round + 1)}`);
+      const [earlier, later] = [`run:${String(3 * round + 1)}`, `run:${String(3 * round + 2)}`];
+      assert.equal(await look(from + 2, { a: earlier, b: earlier }), true);
+      // Of one instance the list lacks a step for longer than of the other, and only this look shows that step.
+      await read("a", from + 3, later);
+      await page(from + 4, { a: earlier });
+      assert.equal(await lateSince(), from + 3);
+      let [isAsked, isLearned] = [false, false];
+      const learn = async () => {
+        isLearned = true;
+        await read("b", from + 5, later);
+        if (learnedBy === "page") await page(from + 9, { b: earlier });
+      };
+      // The reading comes before the look asks which steps are lacking, and the page after that and before the look counts.
+      const over = {
+        query: async (query: PostgresqlQuery) => {
+          const asks = query.text.includes("AND stored.behind_since_epoch_ms IS NOT NULL");
+          if (asks && learnedBy === "reading" && !isLearned) await learn();
+          const result = await session.query(query);
+          isAsked ||= asks;
+          return result;
+        },
+        transaction: async (run: Parameters<PostgresqlRuntime["transaction"]>[0]) => {
+          if (learnedBy === "page" && isAsked && !isLearned) await learn();
+          return await session.transaction(run);
+        },
+      } as unknown as PostgresqlRuntime;
+      const at = (from + 10) * second;
+      const listed = [["a", later], ["b", earlier]].map(([processInstanceId, mark]) => ({ processInstanceId: processInstanceId!, mark: mark!, listedAtEpochMs: at }));
+      assert.equal(await recordLook(over, (from + 2) * second, { beganAtEpochMs: at, endedAtEpochMs: at, restsUntilEpochMs: at, listed }), true);
+      assert.deepEqual([learnedBy, isLearned, await lateSince()], [learnedBy, true, from + 5]);
+      assert.equal(await look(from + 20, { a: later, b: later }, { after: at }), true);
+      assert.equal(await lateSince(), null);
+    }
+  },
+
+  "an instance that starts and is read while a look is being stored is none that the list lost": async (store) => {
+    const { register, dueAt, read, behindSince } = driver(store);
+    await register("a", "new");
+    await read("a", 0, "run:1");
+    await read("new", 15, "run:1");
+    const listed = [{ processInstanceId: "a", mark: "run:1", listedAtEpochMs: 10 * second }];
+    // Its last page came at 12, and by now storing it has taken until 20.
+    assert.equal(await recordLook(store.session, null, { beganAtEpochMs: 10 * second, endedAtEpochMs: 12 * second, restsUntilEpochMs: 20 * second, listed }, () => 8 * second), true);
+    assert.deepEqual([await dueAt(16), await behindSince("new")], [[], 15]);
   },
 
   "a reading from under a clock that was put back is replaced by the next answer, and until then has no age": async (store) => {

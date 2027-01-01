@@ -98,7 +98,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
 
   // SQLite stores no calculated column that is added later, but it calculates one.
   const due = await readFile(new URL(files.find((name) => name.startsWith("0056_"))!, migrations), "utf8");
-  database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.instance_readings\n[\s\S]*?;$/mu.exec(due)![0]).replace("STORED;", "VIRTUAL;"));
+  database.exec(inSqlite(due.match(/^ALTER TABLE bpmn_platform\.instance_(?:readings|look)\n[\s\S]*?;$/gmu)!.join("\n")).replace("STORED;", "VIRTUAL;"));
 
   // The column that a later migration added; SQLite takes no constraint after that, so its rule on unread instances is not repeated.
   const operateMigrations = new URL("../../../../modules/operate/migrations/", import.meta.url);

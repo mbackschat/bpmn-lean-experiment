@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 
 import { untilOneWaits } from "../../../postgresql-runtime/test/support/lock-waits.ts";
 import { migratedDatabase } from "../../../postgresql-runtime/test/support/migrated-database.ts";
 import { instanceReadingsContract } from "../support/instance-readings-contract.ts";
 import type { InstanceReadingsStore } from "../support/instance-readings-contract.ts";
+import { recordLook } from "../support/record-look.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -100,7 +101,7 @@ if (baseUrl === undefined) {
       assert.equal(beganAtEpochMs, last);
       last = nowEpochMs - beganAgoMs;
       const look = { beganAtEpochMs: last, endedAtEpochMs: last, restsUntilEpochMs: last + restMs, listed: [] };
-      assert.deepEqual([await repository.write(null, look), await repository.write(beganAtEpochMs, look)], [beganAtEpochMs === null, beganAtEpochMs !== null]);
+      assert.deepEqual([await recordLook(runtime, null, look), await recordLook(runtime, beganAtEpochMs, look)], [beganAtEpochMs === null, beganAtEpochMs !== null]);
       assert.equal(await isDue(), expected, String([beganAgoMs, restMs]));
     }
   });
@@ -124,9 +125,10 @@ if (baseUrl === undefined) {
     const over = { ...counting, transaction: async (run) => await run(counting as PostgresqlSession) } as typeof runtime;
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
     assert.equal(await recordLook(over, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
-    // Both slices of the readings, of which the second has none, with the row of the look and the news between them; then the row of the look,
-    // the instances that are behind and their lacking steps, and the row again; and what is owed for ended ones, in either module.
-    assert.deepEqual(changed, [5_000, 1, 50, 0, 1, 50, 1, 1, 0, 0]);
+    // Both slices of the readings, of which the second has none, with the row of the look and the news between them; then, from
+    // where on pages note what they learn, the instances that are behind and their lacking steps; that there was this look; and what is owed
+    // for ended ones, in either module.
+    assert.deepEqual(changed, [5_000, 1, 50, 0, 1, 50, 1, 1, 1, 0, 0]);
 
     // The first page of the next look: only what moved is written until the last whole one, of 5,000, is older than 17 seconds
     // (`confirmedAnewAfterMs`), and then every instance of the page, once.

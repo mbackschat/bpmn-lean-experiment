@@ -4,16 +4,17 @@ import { after, before, test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { recordLook, recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
+import { recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { openLists, readingFamily } from "../support/open-lists.ts";
-import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../support/statement-plans.ts";
-import type { PlanNode } from "../support/statement-plans.ts";
+import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { recordLook } from "../../../../../foundation/recovery-runtime/test/support/record-look.ts";
+import { openLists, readingFamily } from "../../support/open-lists.ts";
+import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
+import type { PlanNode } from "../../support/statement-plans.ts";
 
-const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
+const { InstanceReading } = await import(new URL("../../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../../src/instance-reading.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** The actions that were committed since the readings, `ofOpen` of them for one open instance and the others for instances that ended. */
