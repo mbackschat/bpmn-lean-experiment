@@ -30,6 +30,18 @@
   overflow-wrap: anywhere;
 }
 
+.files .file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+
+.files .file span {
+  min-width: 0;
+  font-weight: 650;
+}
+
 .files dl {
   display: grid;
   gap: var(--ui-space-2);

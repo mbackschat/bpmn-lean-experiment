@@ -413,7 +413,7 @@ test("a version's page names its DMN files, their decisions and who has the same
   const html = list([{ name: "rate 1.dmn", sha256: "a".repeat(64), byteLength: 5, decisions: [
     { id: "rate", elsewhere: [{ processId: "Process_B", version: 3 }, { processId: "Process_C", version: 1 }] }, { id: "discount", elsewhere: [] },
   ] }]);
-  assert.match(html, /<button[^>]*>Download rate 1\.dmn<\/button>/u);
+  assert.match(html, /<span[^>]*>rate 1\.dmn<\/span><button[^>]* aria-label="Download rate 1\.dmn"[^>]*>Download<\/button>/u);
   assert.doesNotMatch(html, /href=/u, "a link would save whatever the server answers, a refusal too");
   assert.match(html, /<code>rate<\/code><p[^>]*>The newest version of 2 other processes has this decision in a different file: <span><code>Process_B<\/code>, version 3<\/span><span>; <code>Process_C<\/code>, version 1<\/span>\.<\/p>/u);
   assert.match(html, /<code>discount<\/code><\/dd>/u);
@@ -432,15 +432,18 @@ test("a DMN file is saved under its name once it has arrived, and a refusal is t
   const asked: unknown[] = [];
   const api = { getDecisionFile: async (wanted: unknown) => { asked.push(wanted); return await answer.promise; } };
   const page = pageOf(() => DecisionFileDownload({ api, processId: "Process/A", version: 2, file }));
-  const shown = (): readonly ReactElement<Readonly<{ children?: ReactNode; isPending?: boolean; role?: string }>>[] =>
-    Children.toArray((page.result.props as Readonly<{ children: ReactNode }>).children).filter((child) => isValidElement<object>(child));
-  const press = (): void => { clickButton(shown()[0]!.props, { detail: 1 }); };
+  type Shown = ReactElement<Readonly<{ children?: ReactNode; isPending?: boolean; role?: string }>>;
+  const within = (element: Shown | ReactElement): readonly Shown[] =>
+    Children.toArray((element.props as Readonly<{ children?: ReactNode }>).children).filter((child) => isValidElement<object>(child));
+  const shown = () => within(page.result);
+  const button = () => within(shown()[0]!)[1]!;
+  const press = (): void => { clickButton(button().props, { detail: 1 }); };
   press();
   await settled();
-  assert.deepEqual([asked, shown()[0]!.props.isPending, saved], [[{ processId: "Process/A", version: 2, ...file }], true, []]);
+  assert.deepEqual([asked, button().props.isPending, saved], [[{ processId: "Process/A", version: 2, ...file }], true, []]);
   answer.resolve(new Blob(["<a/>"]));
   await settled();
-  assert.deepEqual([shown()[0]!.props.isPending, shown().length, saved], [false, 1, [["rate 1.dmn", true]]]);
+  assert.deepEqual([button().props.isPending, shown().length, saved], [false, 1, [["rate 1.dmn", true]]]);
 
   answer = Promise.withResolvers<Blob>();
   press();

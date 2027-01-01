@@ -198,19 +198,7 @@ export class DefinitionApiClient {
     if (response.status !== 200) {
       return await this.#throwApiError(response);
     }
-    requireXml(response, "definition source");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength !== definition.source.byteLength) {
-      throw new DefinitionProtocolError("definition source byte length does not match its deployed identity");
-    }
-    const digest = await sha256(bytes);
-    if (digest !== definition.source.sha256) {
-      throw new DefinitionProtocolError("definition source digest does not match its deployed identity");
-    }
-    if (response.headers.get("etag") !== `"sha256-${digest}"`) {
-      throw new DefinitionProtocolError("definition source ETag does not match its deployed identity");
-    }
-    return bytes.slice();
+    return await deployedBytes(response, definition.source, "definition source");
   }
 
   /** The DMN files of `definition`, which must be the answer for that very version. */
@@ -226,15 +214,10 @@ export class DefinitionApiClient {
   }
 
   /** One DMN file of a version as it was deployed. An answer that is something else, as a page that a proxy puts in between, is refused. */
-  async getDecisionFile({ processId, version, name, byteLength }: Readonly<{ processId: string; version: number; name: string; byteLength: number }>): Promise<Blob> {
+  async getDecisionFile({ processId, version, name, ...identity }: Readonly<{ processId: string; version: number; name: string }> & DeployedIdentity): Promise<Blob> {
     const response = await this.#fetch(this.#url(definitionDecisionFilePath(processId, version, name)), { headers: { accept: "application/xml" } });
     if (response.status !== 200) return await this.#throwApiError(response);
-    requireXml(response, "decision file");
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength !== byteLength) {
-      throw new DefinitionProtocolError("decision file byte length does not match its deployed identity");
-    }
-    return new Blob([bytes], { type: "application/xml" });
+    return new Blob([await deployedBytes(response, identity, "decision file")], { type: "application/xml" });
   }
 
   /** The notices about the model of `definition`, which must be the answer for that very version. */
@@ -452,6 +435,25 @@ function decodeResponse<Result>(
   } catch (cause: unknown) {
     throw new DefinitionProtocolError(`${label} violates the public contract`, { cause });
   }
+}
+
+type DeployedIdentity = Readonly<{ byteLength: number; sha256: string }>;
+
+/** The XML file that `response` brings, refused unless it is byte for byte the one with this `identity`. */
+async function deployedBytes(response: Response, identity: DeployedIdentity, label: string): Promise<Uint8Array<ArrayBuffer>> {
+  requireXml(response, label);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength !== identity.byteLength) {
+    throw new DefinitionProtocolError(`${label} byte length does not match its deployed identity`);
+  }
+  const digest = await sha256(bytes);
+  if (digest !== identity.sha256) {
+    throw new DefinitionProtocolError(`${label} digest does not match its deployed identity`);
+  }
+  if (response.headers.get("etag") !== `"sha256-${digest}"`) {
+    throw new DefinitionProtocolError(`${label} ETag does not match its deployed identity`);
+  }
+  return bytes;
 }
 
 function requireXml(response: Response, label: string): void {

@@ -80,7 +80,10 @@ export function DecisionFileDownload({ api, processId, version, file }: Readonly
   }
   return (
     <>
-      <Button everyPress variant={ButtonVariant.Secondary} isPending={isPending} onPress={() => { void download(); }}>{`Download ${file.name}`}</Button>
+      <div className={styles.file}>
+        <span>{file.name}</span>
+        <Button everyPress variant={ButtonVariant.Secondary} isPending={isPending} aria-label={`Download ${file.name}`} onPress={() => { void download(); }}>Download</Button>
+      </div>
       {failure === null ? null : <p className={styles.error} role="alert">{file.name} could not be downloaded: {failure}</p>}
     </>
   );
