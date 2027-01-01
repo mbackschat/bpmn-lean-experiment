@@ -1,8 +1,11 @@
 import { Activity, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import type { PublicMe } from "@bpmn-lean/platform-contracts";
 
 import styles from "./app-shell.module.css";
 import { otherWebBuild } from "./browser-fetch.ts";
+import { SignInHindranceKind, pagePerson } from "./page-person.ts";
+import type { PagePersonState } from "./page-person.ts";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 
@@ -24,6 +27,8 @@ export type AppShellProps = Readonly<{
   homeHref: string;
   onHome: () => void;
   operations: ReactNode;
+  /** As whom the platform takes the page, `null` while it has not said so. */
+  signedIn: PublicMe | null;
   work: ReactNode;
 }>;
 
@@ -63,6 +68,7 @@ export function AppShell({
   homeHref,
   onHome,
   operations,
+  signedIn,
   work,
 }: AppShellProps) {
   const pageHeading = useRef<HTMLHeadingElement>(null);
@@ -70,6 +76,7 @@ export function AppShell({
   const previousWorkspace = useRef(activeWorkspace);
   const [visited, setVisited] = useState<ReadonlySet<AppWorkspace>>(() => new Set([activeWorkspace]));
   const updated = useSyncExternalStore(otherWebBuild.watch, otherWebBuild.seen, otherWebBuild.seen);
+  const person = useSyncExternalStore(pagePerson.watch, pagePerson.state, pagePerson.state);
   const active = workspaceDetails.find(({ id }) => id === activeWorkspace);
   if (active === undefined) throw new Error("Unknown application workspace.");
   useEffect(() => {
@@ -105,12 +112,12 @@ export function AppShell({
               }}>{label}</a>
           ))}
         </nav>
-        <p className={styles.identity}>Signed in as <strong>demo-user</strong></p>
+        <div className={styles.identity}>{signedIn === null ? null : <Identity me={signedIn} />}</div>
       </aside>
       <main className={styles.content}>
         {/* The region stands before the line comes, or a screen reader may not tell it. It is no status, so that the page has no empty
             one beside the statuses of what it shows, and the line in it is none, which could be told twice. */}
-        <div className={styles.updated} aria-live="polite">{updated
+        <div className={styles.updated} aria-live="polite"><SignInNotice state={person} signInHref={homeHref} />{updated
           ? <p>The platform was updated. Reloading this page loses what you entered and what it knows of actions whose outcome is open. If a start or a Message got no answer, send the same values again after the reload to learn what became of it, unless your browser lets the page store nothing. Copy what you need, then reload the page.</p>
           : null}</div>
         <header className={styles.header}>
@@ -127,6 +134,49 @@ export function AppShell({
       </main>
     </div>
   );
+}
+
+/** As whom the platform takes whoever uses the page, and the way out where there is one. */
+function Identity({ me: { person, signIn } }: Readonly<{ me: PublicMe }>) {
+  switch (signIn.kind) {
+    case "singleUser":
+      return <p>Everyone who opens this page acts as <strong>{person}</strong>.</p>;
+    case "gateway":
+      return <>
+        <p>Signed in as <strong>{person}</strong></p>
+        {signIn.signOutUrl === undefined ? null : <p><a href={signIn.signOutUrl}>Sign out</a></p>}
+      </>;
+  }
+}
+
+/**
+ * Why the platform takes nothing from the page at the moment. The page itself stays as it is, so that nothing typed is lost, and a new
+ * tab is how somebody signs in beside it: the gateway stands in front of that page too, and both tabs share its sign-in.
+ */
+function SignInNotice({ state: { person, hindrance }, signInHref }: Readonly<{ state: PagePersonState; signInHref: string }>) {
+  const newTab = <a href={signInHref} target="_blank" rel="noopener">Sign in in a new tab</a>;
+  switch (hindrance?.kind) {
+    case undefined:
+      return null;
+    case SignInHindranceKind.Ended:
+      return <p>Your sign-in has ended. What you entered is still here. {newTab}, then come back to this one and go on.</p>;
+    case SignInHindranceKind.OtherPerson:
+      return <p>
+        <strong>{nameOf(hindrance.person)}</strong> is signed in now, but this page was opened for <strong>{nameOf(person ?? "")}</strong>. It sends nothing any more, so that nothing is done under the wrong name.
+        {" "}What was entered is still here. Copy what you need, then reload the page. Or sign in as {nameOf(person ?? "")} again in another tab, then come back to this one.
+      </p>;
+    case SignInHindranceKind.NotNamed:
+      return <p>{hindrance.message} What you entered is still here.</p>;
+  }
+}
+
+/** The name that `personHeaderValue` wrote. */
+function nameOf(person: string): string {
+  try {
+    return decodeURIComponent(person);
+  } catch {
+    return person;
+  }
 }
 
 function workspaceContent(

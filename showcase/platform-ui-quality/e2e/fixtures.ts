@@ -201,6 +201,12 @@ async function fulfillPublicRequest(
   const request = route.request();
   const url = new URL(request.url());
   const path = url.pathname;
+  if (request.method() === "GET" && path === "/api/v1/me") {
+    return await route.fulfill({
+      headers: { "Bpmn-Person": "demo-user" },
+      json: { person: "demo-user", groups: ["operators", "reviewers"], isOperator: true, signIn: { kind: "singleUser" } },
+    });
+  }
   if (request.method() === "GET" && path === "/api/v1/definitions") {
     return json(route, { definitions: [definition] });
   }

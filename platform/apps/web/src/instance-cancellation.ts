@@ -98,8 +98,10 @@ function uncertain(sending: string): InstanceCancellationNotice {
   };
 }
 
-function refusalAdvice({ code }: IncidentActionRefusal): string {
+function refusalAdvice({ code, reason }: IncidentActionRefusal): string {
   switch (code) {
+    case null:
+      return reason;
     case "forbidden":
       return "You may not cancel this instance. Ask someone who may operate it.";
     default:

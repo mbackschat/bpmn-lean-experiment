@@ -1,4 +1,5 @@
 import { DefinitionApiError } from "./definitions-api.ts";
+import { NotAdmittedError } from "./page-person.ts";
 import { refusesSubmission } from "./submission-refusal.ts";
 
 export const lookBeforeDeployingAgain =
@@ -16,7 +17,7 @@ export async function adviseUnlessRefused<Answer>(
   try {
     return await sent;
   } catch (cause: unknown) {
-    if (cause instanceof DefinitionApiError && refusesSubmission(cause, submittedBefore)) throw cause;
+    if (cause instanceof NotAdmittedError ? !submittedBefore : cause instanceof DefinitionApiError && refusesSubmission(cause, submittedBefore)) throw cause;
     const message = cause instanceof Error ? cause.message : "Unknown platform failure";
     throw new Error(`${/[.!?]$/u.test(message) ? message : `${message}.`} ${typeof advice === "string" ? advice : advice(cause)}`, { cause });
   }

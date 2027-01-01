@@ -455,7 +455,7 @@ test("where the browser stores nothing for the page, an open start lasts as long
   await page.addInitScript(() => {
     const store = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key: string, value: string) {
-      if (key === "bpmnLean.openRequests") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      if (key.startsWith("bpmnLean.openRequests")) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
       store.call(this, key, value);
     };
   });

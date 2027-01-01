@@ -14,6 +14,7 @@ import type {
 
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { NotAdmittedError } from "./page-person.ts";
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 
 export const IncidentActionView = {
@@ -36,7 +37,8 @@ type IncidentActionRetained = Readonly<{
 /** The server's answer that this submission sent nothing. */
 export type IncidentActionRefusal = IncidentActionRetained & Readonly<{
   state: "refused";
-  code: IncidentOperationsApiError["code"];
+  /** `null` where the platform took nothing because of who is signed in. */
+  code: IncidentOperationsApiError["code"] | null;
   reason: string;
 }>;
 
@@ -82,6 +84,10 @@ export class IncidentActionOperation {
         retained.interaction,
       );
     } catch (cause: unknown) {
+      if (cause instanceof NotAdmittedError && !submittedBefore) {
+        this.#retained = null;
+        return { ...retained, state: "refused", code: null, reason: cause.message };
+      }
       if (
         !(cause instanceof IncidentOperationsApiError) ||
         !refusesSubmission(cause, submittedBefore)
@@ -163,7 +169,8 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
     case "forbidden":
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":
-      return ""; // The server's sentence says when to try again.
+    case null:
+      return ""; // The reason says when to try again.
     default:
       return "Reload the page before you choose an action again.";
   }

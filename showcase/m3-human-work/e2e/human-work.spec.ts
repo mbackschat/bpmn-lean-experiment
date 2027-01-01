@@ -144,6 +144,7 @@ test("claims and completes a Boolean task through the global Human Work panel", 
     .getByRole("link", { name: "Work", exact: true })
     .click();
   await expect(page.getByRole("heading", { name: "Work", level: 1 })).toBeVisible();
+  await expect(page.getByText("Everyone who opens this page acts as demo-user.", { exact: true })).toBeVisible();
   const panel = page.getByRole("region", { name: "Tasks" });
   await expect(panel).toBeVisible();
   const table = panel.getByRole("table", { name: "Current tasks" });

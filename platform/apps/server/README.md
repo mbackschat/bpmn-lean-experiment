@@ -110,7 +110,7 @@ It worked if it prints a line with `"event":"engineRecorded"` and `"temporalName
 
 ### 6. Deploy a model, start it and complete its task
 
-Open `http://127.0.0.1:3000/` in the browser. The page says **Signed in as demo-user**: local mode has this one user and no password, so leave the server on this computer.
+Open `http://127.0.0.1:3000/` in the browser. The page says **Everyone who opens this page acts as demo-user**: local mode has this one user and no password, so leave the server on this computer.
 
 1. Open **Definitions** and choose **Add BPMN definition**.
 2. As **BPMN XML file** choose `scenarios/user-task-assignment-form-metadata/process.bpmn` in the checkout. As **Semantic profile ID** enter `cibseven-2.2.0`. Leave the rest and choose **Deploy definition**. The page says **Admitted and deployed** and shows `Process_UserTaskMetadata`, version 1.

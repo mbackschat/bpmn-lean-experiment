@@ -3,13 +3,16 @@
  * identity under which the same values sent again ask what became of it and do nothing twice.
  *
  * They are kept in the tab's `sessionStorage`, so a reload does not lose them, and nowhere that outlives the tab: somebody else who
- * sends the same values from the same computer means a request of their own, and must not be answered with an old instance. Of the
+ * sends the same values from the same computer means a request of their own, and must not be answered with an old instance. Where
+ * several people sign in one after the other in one tab, each finds only their own. Of the
  * values only a SHA-256 digest is kept, which for a short value can be found by trying, and an ID that the person typed is kept as
  * typed. Where the browser gives no storage, they last as long as the page.
  */
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "./definitions-api.ts";
+import { NotAdmittedError, pagePerson } from "./page-person.ts";
+import type { PagePerson } from "./page-person.ts";
 import { sha256 } from "./sha256.ts";
 import { refusesSubmission } from "./submission-refusal.ts";
 
@@ -34,6 +37,8 @@ export type OpenRequest = Readonly<{
 export type RequestStorage = Readonly<{
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
+  /** Calls `ready` once, as soon as it can hand out what it holds; absent where it can at once. */
+  whenReady?: (ready: () => void) => void;
 }>;
 
 /** One sending of a request; exactly one of its four ends is called with what the answer told. */
@@ -58,16 +63,38 @@ const storageKey = "bpmnLean.openRequests";
 
 /** Whether an error answer to the first sending of an identity says that nothing was done under it. */
 export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
-  !sentBefore && cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false));
+  !sentBefore && (cause instanceof NotAdmittedError || (cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false))));
 
-/** The tab's own storage; none where the browser refuses it, which some do with an exception. */
-export function tabStorage(): RequestStorage | null {
+/**
+ * What the tab keeps for the one `person` of the page; nothing where the browser refuses it, which some do with an exception. Before
+ * the first answer names the person it holds nothing and takes nothing, since it may hold somebody else's.
+ */
+export function tabStorage(person: PagePerson = pagePerson): RequestStorage | null {
+  let storage: RequestStorage | undefined;
   try {
     // Typed by hand, since tests also compile this module where the types of a browser are absent.
-    return (globalThis as typeof globalThis & Readonly<{ sessionStorage?: RequestStorage }>).sessionStorage ?? null;
+    storage = (globalThis as typeof globalThis & Readonly<{ sessionStorage?: RequestStorage }>).sessionStorage;
   } catch {
     return null;
   }
+  if (storage === undefined) return null;
+  const kept = storage;
+  const own = (key: string): string | null => person.state().person === null ? null : `${key}.${person.state().person!}`;
+  return {
+    getItem: (key) => own(key) === null ? null : kept.getItem(own(key)!),
+    setItem: (key, value) => {
+      if (own(key) === null) throw new Error("The page does not know yet for whom it was opened.");
+      kept.setItem(own(key)!, value);
+    },
+    whenReady: (ready) => {
+      if (own("") !== null) return;
+      const end = person.watch(() => {
+        if (own("") === null) return;
+        end();
+        ready();
+      });
+    },
+  };
 }
 
 type Held = OpenRequest & {
@@ -103,6 +130,8 @@ export class OpenRequests {
     this.#now = now;
     this.#isKept = storage !== null;
     this.#takeInKept();
+    // A page without a request writes nothing.
+    storage?.whenReady?.(() => { this.#takeInKept(); if (this.#held.size > 0) this.#changed(); });
     // A page that the browser shows again from its memory, as after "back", would write over what the tab has kept since.
     page?.addEventListener?.("pageshow", (event) => {
       if ((event as Readonly<{ persisted?: boolean }>).persisted !== true) return;

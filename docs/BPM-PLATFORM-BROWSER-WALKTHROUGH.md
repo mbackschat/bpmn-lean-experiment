@@ -155,7 +155,7 @@ docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --reten
 ./scripts/pnpm.sh run evaluation:start
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Signed in as demo-user`.
+Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Everyone who opens this page acts as demo-user.`
 
 Before the first deployment, look at Operations → Incidents: its last section says whether the platform found [the engine of this environment](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment). Which one it is, by the Namespace and the Task Queue in which it was found, stands in the [line `engineRecorded`](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log) of the server's or the recovery Worker's log. With the first deployed version the platform's store belongs to that engine for good.
 

@@ -129,6 +129,16 @@ CIB Seven's Cockpit shows timers in two places, inspected in pristine CIB Seven 
 
 The [scheduling specification](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) owns the contract; [the rendered page's tests](../platform/apps/web/test/timer-starts-panel.test.ts) lock its words.
 
+### Sign-in preflight
+
+CIB Seven's web applications, inspected in pristine CIB Seven `5a45b47`, show the name of the person in their [header](../../oss/cibseven/cibseven/webapps/frontend/camunda-commons-ui/lib/widgets/header/cam-widget-header.html), with the way out in its menu. When a request needs a sign-in, they [go to their own sign-in page](../../oss/cibseven/cibseven/webapps/frontend/camunda-commons-ui/lib/auth/index.js) and afterwards back to the same address; a form of the Tasklist can [save what was entered](../../oss/cibseven/cibseven/webapps/frontend/ui/tasklist/client/scripts/form/directives/cam-tasklist-form-camunda.js) before that.
+
+- Adopted: the name stands in view on every page, the way out beside it, and an ended sign-in costs nobody what they entered.
+- Different by contract: the customer's gateway signs people in, so the page has no sign-in page of its own. It stays as it is and sends the person to a new tab. It is also made for one person: once somebody else signs in, it stops.
+- Excluded: accounts, passwords, a profile page and a list of sessions.
+
+[Who is signed in](#who-is-signed-in) owns the contract; the [tests of the page's person](../platform/apps/web/test/signed-in-person.test.ts) and of [the shell](../platform/apps/web/test/app-shell.test.ts) lock it.
+
 ## Technology and ownership
 
 React Aria Components owns accessible interaction behavior for controls. TanStack Query owns bounded HTTP state, and TanStack Table may own collection row modeling. `platform/ui-kit/` owns shared interaction components, one root-token and document-reset sheet, and co-located CSS Modules for every styled component. `platform/apps/web/` owns workspace composition and feature CSS Modules. A feature may place a shared component through its public `className`, but it may not restyle the component's internal structure or interaction state.
@@ -227,11 +237,23 @@ Modals open with focus on the first useful field or safe decision. Cancel/Close,
 
 The 2026-09-27 application audit covers all five former disclosure sites. Add BPMN definition uses a modal; showcase explanation, exact source/profile, showcase start data and exact History stimulus values use inline Show/Hide controls. The cancellation of a Process, from an incident or from the page of its instance, asks with one dialog that shares the modal foundation and retains its safe initial focus. Browser acceptance must distinguish these patterns: test backdrop/dismissal/focus for a modal, normal-flow expansion and collapse for inline information, plus errors, pending commands and both supported viewport widths.
 
+## Who is signed in
+
+The side of every page says as whom the platform takes whoever uses it, as `GET /api/v1/me` answers: "Everyone who opens this page acts as demo-user." where nobody signs in, else "Signed in as Anna", with **Sign out** where the installation names an address for it. The page asks when it opens and whenever the person comes back to its tab, and until the first answer it names nobody.
+
+A page belongs to the one person whom its first answer names. With every change it says for whom it was opened, and the server refuses the change for anybody else. What can go wrong stands in one line above the page, which stays in view, while the page itself and everything entered stay as they are:
+
+- **The sign-in has ended.** The gateway answered 401 or led to its sign-in page; the page follows no redirect. The line offers a new tab to sign in. After that, a return to the first tab or the next answer takes the line away, and the same entries can be sent again.
+- **Another person is signed in.** The page shows nothing that was answered for that person and sends nothing any more. The line names both and asks to copy what is needed and then to reload. If the first person signs in again in another tab, a return to this one takes it on without a reload.
+- **The gateway does not name the person.** The line has the server's words. To sign in again does not help then.
+
+Of a change that the platform did not take for one of these reasons the page says that it did nothing, and the same entries stay ready. Only where an earlier sending of it had no answer does it stay open what became of that one. A change that was answered in any other way is never told as one that did nothing.
+
 ## Requests without an answer and second presses
 
-A start by hand, a start by Message and a Message to waiting instances go under an identity that the caller owns, so that the same one sent again does nothing twice. The web page keeps the identity of each that it has no final answer for, the last 50 of each kind, in the tab's `sessionStorage`, with its time, its process and version and a SHA-256 digest of its values. The same values sent again, also after a reload or after another version was shown, go under that identity. An ID that the person wrote or asked for goes as it stands, and leaves an open request of the same values where it is. What the page itself refuses to send is not remembered. An answer that says what became of a request, or that nothing was done under its first sending while no other sending of it is on its way or went unanswered, takes it away, unless the panel that sent it is gone by then, as after another version or process was chosen: then nobody saw the answer, and the request stays. `localStorage` is not used: somebody else at the same computer who starts the same values means an instance of their own and must not be answered with an old one.
+A start by hand, a start by Message and a Message to waiting instances go under an identity that the caller owns, so that the same one sent again does nothing twice. The web page keeps the identity of each that it has no final answer for, the last 50 of each kind, in the tab's `sessionStorage`, apart for each person who signs in there, with its time, its process and version and a SHA-256 digest of its values. The same values sent again, also after a reload or after another version was shown, go under that identity. An ID that the person wrote or asked for goes as it stands, and leaves an open request of the same values where it is. What the page itself refuses to send is not remembered. An answer that says what became of a request, or that nothing was done under its first sending while no other sending of it is on its way or went unanswered, takes it away, unless the panel that sent it is gone by then, as after another version or process was chosen: then nobody saw the answer, and the request stays. `localStorage` is not used: somebody else at the same computer who starts the same values means an instance of their own and must not be answered with an old one.
 
-What is stored is not secret from whoever can read the storage. The digest of a short value, such as a business key of four digits, can be found by trying, and an ID that the person typed is stored as typed. Both stay in the storage of this tab until it closes, and a browser that brings a closed tab back may bring them with it. Nobody but the pages of the platform's own address in that tab, and somebody at this computer's browser, can read them.
+What is stored is not secret from whoever can read the storage. The digest of a short value, such as a business key of four digits, can be found by trying, and an ID that the person typed is stored as typed. Both stay in the storage of this tab until it closes, also after somebody else has signed in there, whom the page does not show them, and a browser that brings a closed tab back may bring them with it. Nobody but the pages of the platform's own address in that tab, and somebody at this computer's browser, can read them.
 
 The panel of the version says which requests the page has no final answer for and when each was sent, and that other values are a new request. It offers to forget each, so that a further sending is a new one, and takes a forgotten ID out of the form. The focus goes to the notice, or to the first field of the form once no request is left.
 
