@@ -475,14 +475,15 @@ Stop every recovery Worker of the version before, and start servers only after t
 An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it). No migration belongs to it.
 
 - **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
-- The action `release` in the audit can have the new member `heldBy`, and a refused release or freeing the code `completionUnderway`. A strict reader of the former answers refuses them.
+- The action `release` in the audit can have the new member `heldBy`, and a release that is refused while a completion is on its way has the code `completionUnderway`, with the status 409 as before, where it was `conflict`. A strict reader of the former answers refuses them.
 
 ### Tasks for which the model names no group
 
-The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. No migration belongs to it; replace all servers and recovery Workers together.
+The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. Migration 0059 belongs to it. Stop all servers and recovery Workers, as always.
 
 - Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
-- An instance with a task that has a form field and no group is told as one that could not be read until the recovery Workers have read it again, which begins at once. Nothing is lost and nothing has to be done. A server of the version before says the same of an instance that a new Worker has read.
+- A task that has a form field and no group was only a notice so far. The migration takes these notices out of the stored readings, as a server of this version would take the whole instance for unreadable. The task itself appears once the recovery Workers have read its instance anew, as they do with every open instance after an update. Until then an instance that had no other task and no other notice counts among those that the list says were not read yet. Of one that had others, these stay in the list, and nothing but the age of the list tells that the one task is still missing. Nothing is lost and nothing has to be done.
+- That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
 ## Tests
