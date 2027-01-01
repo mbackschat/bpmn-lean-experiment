@@ -57,12 +57,13 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   let dividing: { readonly children: NonNullable<PartArgs["children"]>; readonly owed: Map<number, readonly [string, HeldEntry]>; readonly opened: Set<string> } | null = null;
 
   /** The rate of entries and of looks with a key, over a minute (rule 19). */
-  let [since, count, isBusy] = [Date.now(), 0, false];
+  let [since, count, isBusy] = [args.counted?.since ?? Date.now(), args.counted?.count ?? 0, false];
   /** What the server suggested as the last Signal came: no condition may read that (`workflow-host.ts`, `mustEnd`). */
   let mustEnd = false;
   let taken = 0;
   const counts = (more: number): void => {
-    mustEnd = workflowInfo().continueAsNewSuggested;
+    const { continueAsNewSuggested, historyLength } = workflowInfo();
+    mustEnd = continueAsNewSuggested || (limits.runEvents !== undefined && limits.runEvents > 0 && historyLength >= limits.runEvents);
     const now = Date.now();
     if (now - since >= 60_000) {
       isBusy ||= count / ((now - since) / 1_000) > limits.perSecond;
@@ -153,7 +154,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
     if (mustEnd) {
       await condition(() => !acks.busy() && !passes.busy());
       // Nothing may have come since that waits for an answer: the SDK takes a Signal before the code behind this.
-      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: [...entries.values()], children, nextId, cleared });
+      if (!acks.busy() && !passes.busy()) await continueAsNew<typeof runIntakePart>({ limits, bit: args.bit, entries: [...entries.values()], children, nextId, cleared, counted: { since, count } });
     }
   }
 }

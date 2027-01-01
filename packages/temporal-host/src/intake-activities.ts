@@ -3,7 +3,7 @@ import { Context } from "@temporalio/activity";
 import { QueryRejectedError, WorkflowClient, WorkflowNotFoundError, type Client } from "@temporalio/client";
 
 import {
-  askQuery, bitOf, entriesSignal, entryKey, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
+  askQuery, asksQuery, bitOf, entriesSignal, entryKey, keyWorkflowId, lookQuery, looksQuery, looksSignal, noEffort, partId, sidesOf, wantSignal, wayQuery,
   type AskAnswer, type Children, type Effort, type Found, type HeldEntry, type IntakeActivities, type IntakeLocalActivities, type Look, type PartLimits,
 } from "./intake.js";
 import type { runIntakeKey, runIntakePart } from "./intake-workflows.js";
@@ -12,7 +12,8 @@ import { populationPort } from "./population-port.js";
 
 const setting = (name: string, otherwise: number): number => Number(process.env[name] ?? otherwise);
 /** Rule 19, lowered by a trial that has to see a division. */
-const limits: PartLimits = { most: setting("INTAKE_MOST", 700), rest: setting("INTAKE_REST", 500), perSecond: setting("INTAKE_PER_SECOND", 10), brakeMs: setting("INTAKE_BRAKE_MS", 0) };
+const limits: PartLimits = { most: setting("INTAKE_MOST", 700), rest: setting("INTAKE_REST", 500), perSecond: setting("INTAKE_PER_SECOND", 10), brakeMs: setting("INTAKE_BRAKE_MS", 0),
+  runEvents: setting("INTAKE_RUN_EVENTS", 0) };
 
 /** The signposts that this process met; one never becomes a part that holds entries again. */
 const signposts = new Map<string, Children>();
@@ -105,18 +106,21 @@ const places = new Places();
 type Counts = { refused: number; unanswered: number };
 type Shared = { readonly children: Children } | { readonly entries: readonly HeldEntry[] } | null;
 type LooksAnswer = { readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] } | null;
-interface Waiting { readonly look: Look; readonly heard: (told: { readonly answer: Shared; readonly refused: number; readonly unanswered: number; readonly together: number }) => void; readonly fail: (error: unknown) => void }
+interface Heard<One> extends Readonly<Counts> { readonly answer: One; readonly together: number }
+interface Waiting<Item, One> { readonly look: Item; readonly heard: (told: Heard<One>) => void; readonly fail: (error: unknown) => void }
 
-/** The looks of one Worker process into one part: one question at a time, and a look joins only a question that is not sent yet. */
-export class Line {
-  readonly #waiting: Waiting[] = [];
+/** What one Worker process asks one Workflow: one question at a time, and who comes joins only a question that is not sent yet. */
+export class Turns<Item, All, One> {
+  readonly #waiting: Waiting<Item, One>[] = [];
   #isAsking = false;
-  readonly #question: (looks: readonly Look[], counts: Counts) => Promise<LooksAnswer>;
-  constructor(question: (looks: readonly Look[], counts: Counts) => Promise<LooksAnswer>) { this.#question = question; }
+  readonly #question: (looks: readonly Item[], counts: Counts) => Promise<All>;
+  readonly #own: (answer: All, at: number) => One;
+  constructor(question: (looks: readonly Item[], counts: Counts) => Promise<All>, own: (answer: All, at: number) => One) { [this.#question, this.#own] = [question, own]; }
+  get isAsking(): boolean { return this.#isAsking; }
 
-  look(look: Look, untilMs: number): Promise<Parameters<Waiting["heard"]>[0]> {
-    let own: Waiting | undefined;
-    const answer = new Promise<Parameters<Waiting["heard"]>[0]>((heard, fail) => { own = { look, heard, fail }; this.#waiting.push(own); });
+  look(look: Item, untilMs: number): Promise<Heard<One>> {
+    let own: Waiting<Item, One> | undefined;
+    const answer = new Promise<Heard<One>>((heard, fail) => { own = { look, heard, fail }; this.#waiting.push(own); });
     if (!this.#isAsking) void this.#ask();
     return orLater(untilMs, answer).catch((error: unknown) => {
       answer.catch(() => undefined);
@@ -135,7 +139,7 @@ export class Line {
       try {
         const answer = await this.#question(asking.map(({ look }) => look), counts);
         for (const [at, { heard }] of asking.entries()) {
-          heard({ answer: answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [] }, together: asking.length, ...at === 0 ? counts : { refused: 0, unanswered: 0 } });
+          heard({ answer: this.#own(answer, at), together: asking.length, ...at === 0 ? counts : { refused: 0, unanswered: 0 } });
         }
       } catch (error) {
         for (const { fail } of asking) fail(error);
@@ -144,7 +148,25 @@ export class Line {
     this.#isAsking = false;
   }
 }
+/** The looks into one part. */
+export class Line extends Turns<Look, LooksAnswer, Shared> {
+  constructor(question: (looks: readonly Look[], counts: Counts) => Promise<LooksAnswer>) {
+    super(question, (answer, at) => answer === null || "children" in answer ? answer : { entries: answer.entries[at] ?? [] });
+  }
+}
 const linesTo = new Map<string, Line>();
+
+type Ask = readonly [name: string, publication: Wire];
+type Asks = Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>;
+/** The questions to one instance, kept only while one is under way. */
+const asksTo = new Map<string, Asks>();
+/** An instance that answered nothing for `quietMs`, and when one question may try it again. It never counts as "no". */
+interface Silence { readonly pauseMs: number; readonly againMs: number }
+const silences = new Map<string, Silence>();
+const silenceAfter = (earlier: Silence | undefined): Silence => {
+  const pauseMs = earlier === undefined ? 1_000 : Math.min(30_000, 2 * earlier.pauseMs);
+  return { pauseMs, againMs: Date.now() + pauseMs };
+};
 
 /** One question with its own repeats, which hold no place while they wait; `null` for a chain that is not open. */
 async function asked<T>(client: Client, to: string, until: () => number, counts: Counts, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
@@ -168,9 +190,11 @@ class Search {
   readonly #client: Client;
   /** Whether it follows the rules for a busy part. */
   readonly #isCured: boolean;
+  /** Whether the commands of this process share their questions to an instance. */
+  readonly #sharesAsks: boolean;
   readonly #endMs = Date.now() + searchMs;
   #heardMs = Date.now();
-  constructor(client: Client, isCured: boolean) { [this.#client, this.#isCured] = [client, isCured]; }
+  constructor(client: Client, isCured: boolean, sharesAsks: boolean) { [this.#client, this.#isCured, this.#sharesAsks] = [client, isCured, isCured && sharesAsks]; }
   readonly #until = (): number => Math.min(this.#endMs, this.#heardMs + quietMs);
   add(more: Partial<Effort>): void {
     this.effort = Object.fromEntries(Object.entries(this.effort).map(([name, value]) => [name, value + (more[name as keyof Effort] ?? 0)])) as unknown as Effort;
@@ -199,6 +223,39 @@ class Search {
     this.#heardMs = Date.now();
     this.add(counts);
     return answer;
+  }
+  /** One question to an instance together with those of the other commands of this process. */
+  async #besides(instance: string, ask: Ask): Promise<AskAnswer | null> {
+    const line = asksTo.get(instance) ?? new Turns<Ask, readonly AskAnswer[] | null, AskAnswer | null>(async (asks, counts) => {
+      const silence = silences.get(instance);
+      // Those that waited behind the question that found it silent.
+      if (silence !== undefined && Date.now() < silence.againMs) throw new Later();
+      const untilMs = Date.now() + quietMs;
+      try {
+        const answer = await asked(this.#client, instance, () => untilMs, counts, (chains) => chains.getHandle(instance).query(asksQuery, asks));
+        silences.delete(instance);
+        return answer;
+      } catch (error) {
+        // What was refused meanwhile the server's own counter tells.
+        if (error instanceof Later) silences.set(instance, silenceAfter(silence));
+        throw error;
+      }
+    }, (answer, at) => answer === null ? null : answer[at] ?? { kind: "again" });
+    const silence = silences.get(instance);
+    if (silence !== undefined && (Date.now() < silence.againMs || line.isAsking)) {
+      this.add({ metSilent: 1 });
+      throw new Later();
+    }
+    asksTo.set(instance, line);
+    try {
+      // The question itself ends after `quietMs`; a command waits for the one before it and for its own.
+      const { answer, together, ...counts } = await line.look(ask, Math.min(this.#endMs, Date.now() + 2 * quietMs + 500));
+      this.#heardMs = Date.now();
+      this.add({ ...counts, beside: together });
+      return answer;
+    } finally {
+      if (!line.isAsking) asksTo.delete(instance);
+    }
   }
   async #asks<T>(to: string, what: (chains: WorkflowClient) => Promise<T>): Promise<T | null> {
     if (!this.#isCured) return this.ask(() => what(openChains(this.#client)));
@@ -237,7 +294,7 @@ class Search {
   async question(instance: string, name: string, publication: Wire): Promise<AskAnswer> {
     for (let pauseMs = 20; ; pauseMs = Math.min(1_000, pauseMs * 2)) {
       this.add({ questions: 1 });
-      const answer = await this.#asks(instance, (chains) => chains.getHandle(instance).query(askQuery, name, publication));
+      const answer = this.#sharesAsks ? await this.#besides(instance, [name, publication]) : await this.#asks(instance, (chains) => chains.getHandle(instance).query(askQuery, name, publication));
       if (answer === null) return { kind: "ended" };
       if (answer.kind !== "again") return answer;
       this.add({ again: 1 });
@@ -291,7 +348,7 @@ async function found(search: Search, population: string, command: Wire, look: Lo
 }
 
 /** `quick` asks without the library's own repeats, which wait 1, 2, 4, 8 and 10 s (`retry.rs`, SDK 1.27.0); absent over the stand-in. */
-export function createIntakeActivities(quick?: Client): IntakeActivities {
+export function createIntakeActivities(quick?: Client, sharesAsks = process.env["INTAKE_ASKS"] === "1"): IntakeActivities {
   const client = (): Client => Context.current().client;
   return {
     openPart: async (id, bit, message) => {
@@ -308,7 +365,7 @@ export function createIntakeActivities(quick?: Client): IntakeActivities {
       });
     },
     findReceivers: async ({ population, command, look, search: queue }) => {
-      const search = new Search(queue === undefined ? client() : quick ?? client(), queue !== undefined);
+      const search = new Search(queue === undefined ? client() : quick ?? client(), queue !== undefined, sharesAsks);
       try {
         return await found(search, population, command, look);
       } catch (error) {

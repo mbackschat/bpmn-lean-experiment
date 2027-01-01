@@ -5,8 +5,9 @@ import { test } from "node:test";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 
 import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
-import type { CommandOutcome } from "../../src/intake.ts";
+import type { CommandOutcome, Found, HeldEntry, Look } from "../../src/intake.ts";
 import type { EffectResult, JsonValue } from "../../src/port.ts";
+import { queryClient } from "../fixtures/query-service.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "../temporal-stand-in.ts";
 import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, suffixesOf, waiter, type Kind } from "./throughput-model.ts";
 
@@ -29,11 +30,11 @@ const shuffled = (seed: number): Scheduler => {
 };
 
 /** A population of its own name, since a Worker process remembers the way to its parts. */
-function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder, isCured = false) {
+function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder, isCured = false, sharesAsks = false) {
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort), runIntakePart: workflows.runIntakePart, runIntakeKey: workflows.runIntakeKey, runIntakeCommand: workflows.runIntakeCommand },
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => ({ kind: "success", outputs: [] }) as unknown as EffectResult }),
-      ...createIntakeActivities(), ...createIntakeLocalActivities() } as never,
+      ...createIntakeActivities(undefined, sharesAsks), ...createIntakeLocalActivities() } as never,
     scheduler,
   });
   const client = temporal.client();
@@ -106,10 +107,10 @@ for (const [kind, isCured] of [["message", false], ["message", true], ["plain", 
   });
 }
 
-for (const isCured of [false, true]) for (const seed of [0, 1, 2, 3, 4, 5]) {
-  test(`a part that holds too many divides, and each Message still finds its one instance, ${isCured ? "looks together, " : ""}order ${String(seed)}`, async () => {
-    const population = `crowd-${String(isCured)}-${String(seed)}`;
-    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed), isCured);
+for (const [isCured, sharesAsks] of [[false, false], [true, false], [true, true]] as const) for (const seed of [0, 1, 2, 3, 4, 5]) {
+  test(`a part that holds too many divides, and each Message still finds its one instance, ${isCured ? "looks together, " : ""}${sharesAsks ? "questions together, " : ""}order ${String(seed)}`, async () => {
+    const population = `crowd-${String(isCured)}-${String(sharesAsks)}-${String(seed)}`;
+    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed), isCured, sharesAsks);
     const ids = Array.from({ length: 16 }, (_, at) => `I${String(at)}`);
     const starts = ids.slice(0, 10).map((id) => all.start(id));
     // Some Messages are on their way while the part divides.
@@ -167,4 +168,52 @@ test("64 pairs of Message names have 128 parts", () => {
   const suffixes = suffixesOf(64, partNumber);
   assert.equal(suffixes.length, 64);
   assert.equal(new Set([paid, confirmed].flatMap((name) => suffixes.map((suffix) => partNumber(name + suffix)))).size, 128);
+});
+
+test("commands share a question to an instance, pause at once at a silent one, and it is asked again until it answers", async () => {
+  const look: Look = { name: paid, vars: [] };
+  const part = partId("silence", paid);
+  const entry: HeldEntry = { instance: "silent", revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null };
+  let [isSilent, questions, mostAtOnce] = [true, 0, 0];
+  const activities = createIntakeActivities(queryClient(async (id, name, args) => {
+    if (id === part) return { entries: (args[0] as readonly Look[]).map(() => [entry]) };
+    assert.deepEqual([id, name], ["silent", "intakeAskTogether"]);
+    questions += 1;
+    const asks = args[0] as readonly unknown[];
+    mostAtOnce = Math.max(mostAtOnce, asks.length);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    if (isSilent) throw Object.assign(new Error("busy"), { code: 8 });
+    return asks.map(() => ({ kind: "waits", waits: [["Waits 1 ", 1]], accepts: [] }));
+  }), true);
+  const find = (): Promise<Found> => activities.findReceivers({ population: "silence", command: populationPort.decodeCommand("publish", publicationOf("m", paid, "nobody")).command, look, turn: null, search: "s" });
+  const some = await Promise.all(Array.from({ length: 30 }, find));
+  assert.deepEqual([...new Set(some.map(({ kind }) => kind))], ["later"], "silence is never a no");
+  assert.ok(questions < 25, `one command's questions, not those of 30: ${String(questions)}`);
+  const before = questions;
+  const beganMs = Date.now();
+  const met = await find();
+  assert.deepEqual([met.kind, met.kind === "later" && met.effort.metSilent, questions], ["later", 1, before]);
+  assert.ok(Date.now() - beganMs < 500);
+  isSilent = false;
+  await new Promise((resolve) => { setTimeout(resolve, 1_100); });
+  // The first tries it alone; the others pause meanwhile, and then all are heard.
+  const tried = await Promise.all([find(), find(), find()]);
+  assert.deepEqual(tried.map(({ kind }) => kind), ["none", "later", "later"]);
+  const last = await Promise.all(Array.from({ length: 10 }, find));
+  assert.deepEqual([...new Set(last.map(({ kind }) => kind))], ["none"]);
+  assert.ok(mostAtOnce >= 8, `they share: ${String(mostAtOnce)}`);
+});
+
+test("a part begins a new Run at the number of Events that is set, and its count and entries go along", async () => {
+  const all = world("short-runs", await waiter(paid, "Short"));
+  const id = partId("short-runs", paid);
+  const limits = { most: 700, rest: 500, perSecond: 1_000, runEvents: 12 };
+  const send = (at: number) => all.sent(async () => all.temporal.client().workflow.signalWithStart("runIntakePart", { workflowId: id, taskQueue: "q", signal: "intakeEntries",
+    signalArgs: [{ from: "nobody", removals: [], puts: [{ id: at, entry: { instance: `I${String(at)}`, revision: 1, wait: "Waits 1 ", name: paid, key: null, vars: null } }] }],
+    args: [{ limits, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 }], workflowIdReusePolicy: "REJECT_DUPLICATE", workflowIdConflictPolicy: "USE_EXISTING" }));
+  for (let at = 0; at < 40; at += 1) { const sent = send(at); await all.quiet(); assert.equal(sent.error, null); }
+  const runs = all.temporal.executions.get(id) ?? [];
+  assert.ok(runs.length >= 3, `it changed its Run: ${JSON.stringify(runs.map(({ status, info }) => [status, info.historyLength]))}`);
+  assert.equal(all.standing(id).entries, 40);
+  all.fine();
 });

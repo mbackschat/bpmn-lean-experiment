@@ -37,6 +37,8 @@ export interface PartLimits {
   readonly perSecond: number;
   /** Only to prove that the measurement sees a passage that all share: the pause before each word that an entry is stored, one after the other. */
   readonly brakeMs?: number;
+  /** A new Run at so many Events of the part's own, 0 or absent where it waits until Temporal suggests it. */
+  readonly runEvents?: number;
 }
 
 /** Where a signpost points: an entry whose bit number `bit` is 0 went to the first child, one with 1 to the second. */
@@ -51,6 +53,8 @@ export interface PartArgs {
   readonly nextId: number;
   /** How often this part divided or dropped what had ended, for the measurement. */
   readonly cleared: number;
+  /** What the Run before had counted for rule 19, or a busy part that changes its Run more than once a minute would never divide. */
+  readonly counted?: { readonly since: number; readonly count: number };
 }
 
 /** What excludes an entry. `key` is absent where the command names none. */
@@ -115,8 +119,10 @@ export interface CommandArgs {
 /** What the command did to find its receivers, for the measurement. */
 export interface Effort { readonly looks: number; readonly parts: number; readonly questions: number; readonly again: number; readonly rounds: number; readonly unanswered: number;
   /** Questions that Temporal refused, searches given up, and the looks that went with each of the questions to a part, its own included. */
-  readonly refused: number; readonly givenUp: number; readonly together: number }
-export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0 };
+  readonly refused: number; readonly givenUp: number; readonly together: number;
+  /** The commands that went in one question to an instance, and how often one met an instance that counts as silent and did not ask. */
+  readonly beside: number; readonly metSilent: number }
+export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0, beside: 0, metSilent: 0 };
 export interface CommandOutcome { readonly kind: string; readonly code: string | null; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
 
 export type Found =
@@ -139,6 +145,8 @@ export const lookQuery = defineQuery<LookAnswer, [Look]>("intakeLook");
 export const looksQuery = defineQuery<{ readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] }, [looks: readonly Look[]]>("intakeLookTogether");
 export const wayQuery = defineQuery<Children | null>("intakeWay");
 export const askQuery = defineQuery<AskAnswer, [name: string, publication: Wire]>("intakeAsk");
+/** The same for several commands, each answer in the place of its question. */
+export const asksQuery = defineQuery<readonly AskAnswer[], [asks: readonly (readonly [name: string, publication: Wire])[]]>("intakeAskTogether");
 /** For the measurement: `taken` counts the entries of this Run, `isBusy` tells that some receiver has not heard yet that its entry is stored. */
 export const standingQuery = defineQuery<Readonly<{ entries: number; children: Children | null; cleared: number; taken: number; isBusy: boolean }>>("intakeStanding");
 export const trialNumberSignal = defineSignal<[number: number]>("trialNumber");

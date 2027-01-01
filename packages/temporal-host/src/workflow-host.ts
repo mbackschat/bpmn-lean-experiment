@@ -121,7 +121,7 @@ import {
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
-import { answerSignal, askQuery, deliverSignal, entriesSignal, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
+import { answerSignal, askQuery, asksQuery, deliverSignal, entriesSignal, storedSignal, type AskAnswer, type EntriesMessage, type IntakeActivities, type IntakeLocalActivities } from "./intake.js";
 import { told as toldTo, wordMs } from "./intake-workflows.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -485,14 +485,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || over() ? { kind: "receivers", receivers: [] }
     : populationPort.messageReceivers(program, instance.state, publication)));
   // PROBE: a command's question (rule 7). What is not stored yet is not told, so the asker comes again (rule 15).
-  setHandler(askQuery, (name, publication): AskAnswer => {
+  const asked = (name: string, publication: Parameters<typeof populationPort.messageReceivers>[2]): AskAnswer => {
     if (instance === null || (!over() && populationOwed())) return { kind: "again" };
     if (over()) return { kind: "ended" };
     const scan = populationPort.messageReceivers(program, instance.state, publication);
     if (scan.kind === "refused") return { kind: "refused", code: "criteria-refused" };
     return { kind: "waits", waits: [...stored].flatMap(([id, { entry, revision }]) => entry.name === name && entriesDue().has(id) ? [[entry.wait, revision] as const] : []),
       accepts: scan.receivers.map(([target, channel]) => [populationPort.waitOf(target), target, channel] as const) };
-  });
+  };
+  setHandler(askQuery, asked);
+  setHandler(asksQuery, (asks) => asks.map(([name, publication]) => asked(name, publication)));
   setHandler(pendingIntentsQuery, (revision, from) =>
     textPage(held.emits.find((emit) => emit.revision === revision)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
