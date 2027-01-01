@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { timerInstanceId } from "@bpmn-lean/kernel";
-import { ChainState, processInstanceWorkflowId, sendLimitEpochMs, sendingBefore } from "@bpmn-lean/temporal-host/host";
+import { ChainState, processInstanceWorkflowId, sendLimitEpochMs, sendingBefore, type CommandAnswer, type TimerFiringOutcome } from "@bpmn-lean/temporal-host/host";
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionScheduleIntegrityCode,
@@ -34,7 +34,7 @@ import {
   type EngineReservedDefinitionScheduleRequest,
 } from "@bpmn-lean/engine-api";
 
-import { deployed, limits, pendingSchedule, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
+import { deployed, firingWorkflowId, limits, pendingSchedule, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
 /** The memory host deploys at 1,000 ms, so the PT1S start's one occurrence is due at 2,000 ms. */
 const due = 2_000;
@@ -210,6 +210,129 @@ test("a Schedule read while its action runs is firing, and unanswered for good o
   if (lost.status === EngineDefinitionScheduleStatus.IntegrityFailure) {
     assert.equal(lost.failure.code, EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase);
   }
+});
+
+/** Two minutes after its action instant a Schedule can record its firing no longer. */
+const late = due + 600_000;
+
+/**
+ * Two live Schedules of one date. Temporal gives their firing Workflow's one ID once, so the action of the one that comes
+ * second is taken up and counted nowhere, however late it is read (hosted reading of Server 1.31.2, 2027-01-01).
+ */
+async function twins() {
+  const clock = { now: 1_000 };
+  const host = testHost(undefined, () => clock.now);
+  const first = await request(host);
+  const second = { ...first, scheduleId: `${first.scheduleId}-twin` };
+  for (const planned of [first, second]) await createBpmnDefinitionSchedule(planned);
+  const { stored } = host.schedules;
+  host.schedules.stored = (created) => {
+    const record = stored(created);
+    return record === null || created.scheduleId === first.scheduleId || clock.now < due ? record : { ...record, remainingActions: 0, nextActionEpochMs: [] };
+  };
+  return { clock, host, first, second };
+}
+
+const withoutInstances = (host: TestHost) => ({ ...host, processes: { ...host.processes, describe: async () => null } });
+
+/** What a reading tells where nothing says what became of the date. */
+async function assertUnconfirmed(answer: Promise<EngineDefinitionScheduleResult>, why?: string): Promise<void> {
+  const told = await answer;
+  assert.equal(told.status === EngineDefinitionScheduleStatus.IntegrityFailure && told.failure.code, EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, why);
+}
+
+test("two Schedules of one date both end as started with its one instance, and the reading changes nothing", async () => {
+  const { clock, host, first, second } = await twins();
+  clock.now = due;
+  await host.schedules.fire(first.scheduleId);
+  assert.deepEqual(await inspectBpmnDefinitionSchedule(second), { status: EngineDefinitionScheduleStatus.Firing, paused: false }, "its own start may be under way still");
+  clock.now = late;
+  host.population.command = async () => assert.fail("a reading starts nothing");
+  const before = [[...host.schedules.created], [...host.schedules.paused], [...host.schedules.deleted]];
+  for (const planned of [first, second]) {
+    const told = await inspectBpmnDefinitionSchedule({ ...planned, host: withoutInstances(host) });
+    assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, first.processInstanceId, "the firing's own answer, whatever became of the instance");
+  }
+  assert.deepEqual([host.schedules.created, host.schedules.paused, host.schedules.deleted], before);
+});
+
+test("a Schedule whose date the other one's firing is still asking about is firing, however late that is", async () => {
+  const { clock, host, second } = await twins();
+  clock.now = late + 30 * 24 * 3_600_000;
+  const asked: string[] = [];
+  host.schedules.firing = async (workflowId) => { asked.push(workflowId); return { kind: "running" }; };
+  assert.deepEqual(await inspectBpmnDefinitionSchedule(second), { status: EngineDefinitionScheduleStatus.Firing, paused: false });
+  const [created] = host.schedules.created;
+  assert.ok(created !== undefined);
+  assert.deepEqual(asked, [firingWorkflowId(created)], "the Workflow ID that Temporal gives both actions");
+});
+
+test("a date that the population refused the other Schedule is refused for both", async () => {
+  const { clock, host, first, second } = await twins();
+  await request(host, undefined, 2);
+  clock.now = due;
+  await host.schedules.fire(first.scheduleId);
+  clock.now = late;
+  const refused = await inspectBpmnDefinitionSchedule(second);
+  assert.equal(refused.status === EngineDefinitionScheduleStatus.Refused && refused.failure.code, "timer-start-superseded");
+});
+
+for (const began of [true, false]) {
+  test(`a date whose firing failed, was terminated, answered nothing readable or is forgotten is ${began ? "told by its instance" : "not confirmed without one"}`, async () => {
+    const { clock, host, first, second } = await twins();
+    clock.now = due;
+    if (began) await host.schedules.fire(first.scheduleId);
+    clock.now = late;
+    const outcomes: readonly (TimerFiringOutcome | null)[] = [
+      { kind: "failed", evidence: "The firing Workflow closed as FAILED." },
+      { kind: "failed", evidence: "The firing Workflow closed as TERMINATED." },
+      { kind: "answered", answer: { commandId: "c", resolution: { kind: "other" } } as unknown as CommandAnswer },
+      { kind: "answered", answer: undefined as unknown as CommandAnswer },
+      null,
+    ];
+    for (const outcome of outcomes) {
+      host.schedules.firing = async () => outcome;
+      const why = JSON.stringify(outcome);
+      if (!began) await assertUnconfirmed(inspectBpmnDefinitionSchedule(second), why);
+      else {
+        const told = await inspectBpmnDefinitionSchedule(second);
+        assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, second.processInstanceId, why);
+      }
+    }
+  });
+}
+
+test("a date that Temporal does not answer for is no finding, and the next reading asks again", async () => {
+  const { clock, host, first, second } = await twins();
+  clock.now = due;
+  await host.schedules.fire(first.scheduleId);
+  clock.now = late;
+  const { firing } = host.schedules;
+  host.schedules.firing = () => Promise.reject(new Error("Temporal does not answer"));
+  await assert.rejects(inspectBpmnDefinitionSchedule(second), /does not answer/u);
+  host.schedules.firing = async () => null;
+  const unread = { ...host, processes: { ...host.processes, describe: () => Promise.reject(new Error("Temporal does not answer")) } };
+  await assert.rejects(inspectBpmnDefinitionSchedule({ ...second, host: unread }), /does not answer/u, "nor for the instance");
+  host.schedules.firing = firing;
+  assert.equal((await inspectBpmnDefinitionSchedule(second)).status, EngineDefinitionScheduleStatus.Started);
+});
+
+test("a cancellation that came after the date tells the same of it, and stays unconfirmed where nothing tells", async () => {
+  const { clock, host, first, second } = await twins();
+  clock.now = due;
+  await host.schedules.fire(first.scheduleId);
+  clock.now = late;
+  const { firing } = host.schedules;
+  for (const stop of [pauseBpmnDefinitionSchedule, holdBpmnDefinitionSchedule]) {
+    host.schedules.firing = firing;
+    const told = await stop(second);
+    assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, second.processInstanceId);
+    host.schedules.firing = async () => ({ kind: "running" });
+    assert.deepEqual(await stop(second), { status: EngineDefinitionScheduleStatus.Firing, paused: true });
+    host.schedules.firing = async () => null;
+    await assertUnconfirmed(stop({ ...second, host: withoutInstances(host) }));
+  }
+  assert.deepEqual(host.schedules.paused, [second.scheduleId], "once, as its cancellation asks, and never the other's");
 });
 
 test("a stored Schedule whose action no longer matches the definition is drift; an absent one is missing", async () => {

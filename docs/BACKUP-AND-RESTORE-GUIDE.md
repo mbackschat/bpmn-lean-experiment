@@ -534,7 +534,7 @@ The database that was put back still has such a start as waiting, while Temporal
 
 Somebody may have planned its date again since the backup, under another ID. That start is one of those that nothing here shows, and it still fires. So look in Temporal's Schedules for one that is not paused and runs next at this date, at the first whole second not before it. If there is one, plan nothing: its instance gets into the lists about half a minute after it began.
 
-If you cannot tell, plan the date again: it begins one instance, however many starts are planned for it. Where two are, the one you planned can become “Not confirmed” some minutes after its date although the instance runs. So look for the instance in the lists before you start anything by hand. Leave such an entry alone: “Cancel” does not end the instance, and the entry then stays. Otherwise Temporal forgets its Schedule seven days after the date, and the entry says that it started, or “Outcome no longer known” if Temporal has deleted the instance as well.
+If you cannot tell, plan the date again: it begins one instance, however many starts are planned for it, and the entry you made ends as started with that instance. Where two are planned, this can take some minutes longer than usual, so wait for it before you start anything by hand.
 
 If you do not know which versions have such starts, this query only reads; run it on the database that was put back, with `psql -X --dbname="$DATABASE"`. It names every start that waits:
 

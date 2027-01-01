@@ -445,6 +445,74 @@ export function registerScheduleCancellationContract(
       error instanceof DefinitionScheduleConflictError && error.conflict === DefinitionScheduleConflict.DateHeld);
   });
 
+  /**
+   * The row's Schedule beside another one of its date that no row names, as after an older database was put back. Temporal let
+   * the other one's action begin the date's firing Workflow, whose ID both have, and never counts the row's.
+   */
+  const besideAnother = async (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => {
+    await fixture.service().put({ ...fixture.reference, dueAt });
+    const { schedules } = fixture.host;
+    const [own] = schedules.created;
+    assert(own !== undefined);
+    await schedules.create({ ...own, scheduleId: "host-other" });
+    const { stored } = schedules;
+    schedules.stored = (request) => {
+      const record = stored(request);
+      return record === null || request.scheduleId !== hostScheduleId ? record : { ...record, remainingActions: 0, nextActionEpochMs: [] };
+    };
+    fixture.at(longAfter);
+    return { otherFires: async () => { await schedules.fire("host-other"); } };
+  };
+
+  for (const cancelled of [false, true]) {
+    scenario(`a schedule whose date another Schedule started ${cancelled ? "is past cancelling and " : ""}is recovered as started with the date's one instance`, async (fixture) => {
+      const { otherFires } = await besideAnother(fixture);
+      await otherFires();
+      if (cancelled) await fixture.schedules.requestCancellation(fixture.reference);
+      assert.deepEqual(await fixture.recover(), []);
+      assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Started, "absent"]);
+      assert.equal((await fixture.service().get(fixture.reference))?.instance?.processInstanceId, await fixture.instanceId());
+      assert.equal((await fixture.host.processes.instancesSince(fixture.host.taskQueue, null, null)).chains.length, 1);
+      assert.deepEqual(fixture.host.schedules.deleted, [hostScheduleId], "the other Schedule is nobody's here");
+    });
+
+    scenario(`a ${cancelled ? "cancelled " : ""}schedule that recovery gave up as not confirmed ends as started at the first reading once its date has an answer`, async (fixture) => {
+      const { otherFires } = await besideAnother(fixture);
+      if (cancelled) await fixture.schedules.requestCancellation(fixture.reference);
+      const given = await fixture.recover();
+      assert.deepEqual(given.map((failure) => diagnosisOf(fixture.causeOf(failure))), [FailureDiagnosis.PlannedStartUnconfirmed]);
+      await fixture.isTold(definitionScheduleUnconfirmed, cancelled);
+      await otherFires();
+      const told = await fixture.service().get(fixture.reference);
+      assert.deepEqual([told?.status, told?.instance?.processInstanceId], [DefinitionScheduleState.Started, await fixture.instanceId()]);
+    });
+  }
+
+  scenario("a schedule whose date another Schedule's firing still asks about stays scheduled and is asked for again, however late", async (fixture) => {
+    const { otherFires } = await besideAnother(fixture);
+    const { firing } = fixture.host.schedules;
+    fixture.host.schedules.firing = async () => ({ kind: "running" });
+    assert.deepEqual(await fixture.recover(), []);
+    assert.equal((await fixture.service().get(fixture.reference))?.status, DefinitionScheduleState.Scheduled);
+    fixture.host.schedules.firing = firing;
+    await otherFires();
+    assert.deepEqual(await fixture.recover(), []);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Started);
+  });
+
+  scenario("a schedule whose date Temporal does not answer for is not given up, and the next recovery settles it", async (fixture) => {
+    const { otherFires } = await besideAnother(fixture);
+    await otherFires();
+    const { firing } = fixture.host.schedules;
+    fixture.host.schedules.firing = () => Promise.reject(new Error("Temporal does not answer"));
+    const [failure, ...others] = await fixture.recover();
+    assert.deepEqual([fixture.waitsLonger(failure), String(fixture.causeOf(failure)), others], [true, "Error: Temporal does not answer", []]);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Scheduled);
+    fixture.host.schedules.firing = firing;
+    assert.deepEqual(await fixture.recover(), []);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Started);
+  });
+
   scenario("a deployment that stopped serving the program creates no missing Schedule, and still cancels the reservation", async (fixture) => {
     await fixture.reserveInterrupted();
     fixture.serve({ timers: false });
@@ -489,6 +557,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   const waiting: Array<Readonly<{ step: () => Promise<void>; answered: boolean }>> = [];
   const schedules: EngineHostRuntime["host"]["schedules"] = {
     ...host.schedules,
+    firing: (workflowId) => host.schedules.firing(workflowId),
     create: async (request) => {
       const next = waiting.shift();
       await next?.step();

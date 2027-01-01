@@ -11,7 +11,8 @@
  * A Schedule whose action ran reports the firing's verdict: the instance it started under the kernel-derived identity,
  * or the kernel's refusal (a redeploy supersedes the deployment, `timer-start-superseded`; another firing consumed the
  * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
- * `firing`.
+ * `firing`. An occurrence has one firing, whichever of its Schedules Temporal let begin it, so one that recorded none is told
+ * by that firing as well (`unrecordedFiring`).
  */
 import { timerInstanceId } from "@bpmn-lean/kernel";
 import {
@@ -23,6 +24,7 @@ import {
   isForeignSchedule,
   scheduleHold,
   sendingBefore,
+  timerCommandId,
   timerFiringWorkflowId,
   timerFiringWorkflowType,
   type CommandAnswer,
@@ -356,6 +358,9 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
       return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift, assessment.evidence);
     case SchedulePhase.InvalidPhase:
       return integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, assessment.evidence);
+    case SchedulePhase.Unrecorded:
+      return await unrecordedFiring(host, prepared, paused) ??
+        integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, assessment.evidence);
     case SchedulePhase.Pending:
     case SchedulePhase.Firing:
     case SchedulePhase.Started:
@@ -401,6 +406,28 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
 }
 
 /**
+ * What became of an occurrence whose Schedule took its action up and recorded no Workflow: what the one firing Workflow of the
+ * occurrence answers, and without an answer what the occurrence's instance tells. `null` when neither says anything. A read
+ * that Temporal does not answer fails the call, so nothing is concluded from it.
+ */
+async function unrecordedFiring(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult | null> {
+  const outcome = await host.schedules.firing(timerCommandId(prepared.firing, prepared.firing.dueMs));
+  switch (outcome?.kind) {
+    case "running":
+      return { status: EngineDefinitionScheduleStatus.Firing, paused };
+    case "answered": {
+      const told = fired(host.population.population, outcome.answer, paused);
+      if (told.status !== EngineDefinitionScheduleStatus.IntegrityFailure) return told;
+      break;
+    }
+    case "failed":
+    case undefined:
+      break;
+  }
+  return await startedInstance(host, prepared, paused);
+}
+
+/**
  * What the instance of the occurrence says of its firing when the Schedule cannot: the kernel names it, so its chain is
  * found whatever Temporal still knows of the Schedule. `null` when no committed or open start of it is retained, which
  * proves nothing, since a chain is forgotten too.
@@ -425,7 +452,7 @@ async function startedInstance(host: EngineHost, { firing }: PreparedSchedule, p
 
 /** The firing's verdict: the root start entry of a committed fan-out, its failure, or the command's rejection. */
 function fired(population: string, answer: CommandAnswer, paused: boolean): EngineDefinitionScheduleResult {
-  const resolution = answer.resolution;
+  const resolution = member(answer, "resolution");
   const code = (json: unknown): string | null => {
     const value = member(json, "code");
     return typeof value === "string" ? value : null;
