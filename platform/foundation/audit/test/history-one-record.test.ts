@@ -126,6 +126,30 @@ test("where more than a thousand waiting entries are damaged, the second record 
   assert.deepEqual([events.length, marks, completeness], [10, [], { ...alone, notCopied: 1_001 }]);
 });
 
+test("a record that goes on behind its own head is found out at once, and no entry of the other counts as waiting", async () => {
+  for (const [lost, kept] of [["second", "first"], ["first", "second"]] as const) {
+    const { heads, late, look, sent } = history(3_000);
+    heads[lost] = 1;
+    // Each of these would read the whole history, and "late" has the look fail where one of them is sent.
+    for (const kind of ["portion", "search"]) late.add(kind);
+    const { events, completeness } = await look();
+    assert.deepEqual([events.length, completeness], [50, alone], kept);
+    assert.ok(sent().length <= 8, `${kept}: ${String(sent())}`);
+  }
+});
+
+test("where very many entries wait, those behind the first ten thousand are judged by the database, and it leaves out none that it cannot judge", async () => {
+  const { records, look, sent } = undelivered(12_010, 12_000);
+  const unreadable = JSON.stringify({ ...event(1), actorId: "somebody else", recordedAt: "yesterday" });
+  // Read one by one, and then the first and another one of those that are not.
+  for (const ordinal of [10_010, 10_011]) damage(records.first, ordinal, unreadable);
+  damage(records.first, 11_000, "{}");
+  damage(records.first, 12_000, null);
+  const { events, marks, completeness } = await look({ order: "newestFirst" });
+  assert.deepEqual([events.length, marks.find(({ kind }) => kind === "missing"), completeness], [49, { kind: "missing", position: 10, count: 1 }, { ...compared, damaged: 2, missing: 1, notCopied: 11_997 }]);
+  assert.equal(sent().filter((kind) => kind === "portion").length, 10);
+});
+
 test("a look whose request ends reads no further portion of the waiting entries, and no second record", async () => {
   const waiting = undelivered(3_000, 2_500);
   const ends = new AbortController();

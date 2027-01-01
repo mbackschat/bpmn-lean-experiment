@@ -120,7 +120,8 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const { heads } = delivered.page;
     // Where the source lost its last entries with its head, they stand in the sink alone and belong to the history all the same.
     const copied = heads.sink > heads.source ? heads.sink : delivered.copied;
-    const waiting = await this.#first.everyEntry(selection, copied, delivered.throughHead, () => { this.#requireGoingOn(signal); });
+    if (heads.sink > heads.source) await this.#requireNothingBehindHead(this.#first);
+    const waiting = await this.#first.entriesBehind(selection, copied, delivered.throughHead, () => { this.#requireGoingOn(signal); });
     if (waiting === null) throw this.#disagrees("holds too many damaged entries that are not copied yet");
     let [page, suspects] = [delivered.page, known];
     if (copied !== delivered.copied || !isWhole(this.#stream, page, suspects)) {
@@ -146,13 +147,23 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     let throughHead: number | null = null;
     for (;;) {
       const page = await this.#page(selection, suspects, throughHead);
+      const isFirst = throughHead === null;
       throughHead ??= page.heads.source;
       if (page.heads.sink >= throughHead) return { page, copied: throughHead, throughHead };
+      if (isFirst) await this.#requireNothingBehindHead(this.#second);
       const leftMs = endsAtMs - performance.now();
       const copied = page.heads.sink;
       if (leftMs <= 0) return { page: await this.#page(selection, suspects, copied), copied, throughHead };
       if (!await pausedFor(Math.min(leftMs, this.#wait.intervalMs), signal)) throw this.#stream.unavailable(signal?.reason);
     }
+  }
+
+  /**
+   * Ends the comparison at once where the record with the lower head goes on behind it. No delivery repairs that, and without this its
+   * entries would count as not copied: a whole history would be waited for and then read for nothing.
+   */
+  async #requireNothingBehindHead(record: PostgresqlAuditRecord<Event>): Promise<void> {
+    if (await record.goesOnBehindHead()) throw this.#disagrees("has a record that goes on behind its own head");
   }
 
   async #page(selection: HistorySelection, suspects: readonly number[], throughHead: number | null): Promise<Page<Row>> {

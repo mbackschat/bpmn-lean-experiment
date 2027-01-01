@@ -60,16 +60,18 @@ export function history(head: number) {
     const refuse = () => { throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
     // A statement about one record alone names the rows that it reads, and any other reads every row.
     const readsRows = /AS stored\b/u.test(text);
-    const readsIndex = /AS own_(?:head|count)\b/u.test(text);
+    const readsIndex = /AS (?:own_head|own_count|goes_on)\b/u.test(text);
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
       if (unreadable.has(asked) || (unreadableEntries.has(asked) && !readsRows && !readsIndex)) refuse();
     }
-    const isBoundedByHead = text.includes("AND ordinal <= $");
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
       rows.some(({ ordinal }) => Number(ordinal) === unreadableEntries.get(record)) ? refuse() : answers(kind, rows);
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
+    }
+    if (text.includes("AS goes_on")) {
+      return answers("end", [{ goes_on: [...record.keys()].some((ordinal) => ordinal > (record === first ? heads.first : heads.second)) }]);
     }
     if (readsIndex) {
       const { count, ...totals } = totalsOf(record);
@@ -77,10 +79,13 @@ export function history(head: number) {
       return answers(text.includes("own_count") ? "count" : "head", [{ own_head: String(ownHead), own_count: count, ...totals }]);
     }
     if (text.includes("IS NOT JSON OBJECT")) {
-      // Only the looks for an actor are asked here: the beginning of an event, and the member that names its actor.
-      const [beginning, member] = values as readonly string[];
-      const isSilent = (ordinal: number) => !textOf(record, ordinal)!.endsWith("}") || !textOf(record, ordinal)!.startsWith(beginning!) || !textOf(record, ordinal)!.includes(member!);
-      return answers("unjudged", sorted(record.keys()).filter((ordinal) => ordinal <= (isBoundedByHead ? values.at(-1) as number : Infinity) && isSilent(ordinal)).map((ordinal) => ({ found: String(ordinal) })));
+      // Only the looks for an actor are asked here: behind the places, the beginning of an event and the member that names its actor.
+      const [from, to, beginning, member] = values as readonly [number, number, string, string];
+      const isUnjudged = (ordinal: number) => {
+        const stored = textOf(record, ordinal);
+        return stored === undefined ? text.includes("generate_series") : !stored.endsWith("}") || !stored.startsWith(beginning) || !stored.includes(member);
+      };
+      return answers("unjudged", Array.from({ length: to - from + 1 }, (_, index) => from + index).filter(isUnjudged).map((ordinal) => ({ found: String(ordinal) })));
     }
     if (/AS found\b/u.test(text)) {
       const last = Math.min(heads.first, values[1] as number);
@@ -93,8 +98,8 @@ export function history(head: number) {
       return stored("suspects", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [record.get(ordinal)!] : []));
     }
     if (/AS stored\b/u.test(text)) {
-      const end = isBoundedByHead ? values.at(-2) as number : Infinity;
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal <= end && !(values[0] as readonly number[]).includes(ordinal) && textOf(record, ordinal)!.includes(String(values[1])));
+      const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
     if (!text.includes("WITH heads")) {
