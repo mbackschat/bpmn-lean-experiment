@@ -22,6 +22,7 @@ import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { servedBy, until } from "../fixtures/live-instance.ts";
 import { bundleOfRelease } from "../fixtures/other-release.ts";
+import { published, whileSending } from "../fixtures/sent.ts";
 import { startedBy } from "../fixtures/boundary-sequence.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
@@ -114,16 +115,16 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
   silenceLimit.ms = 10_000;
   try {
     const began = Date.now();
+    let sending: Promise<void> | undefined;
     await brokenDuring(queue, async () => {
-      // Its caller may hear that the population stands; what became of the Message its record tells.
-      population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-      const [stand, ...others] = await listed("the step that waits", async () => (await population.standing()).stands, (told) => told.length > 0, 60_000);
+      sending = published(population, { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" });
+      const [stand, ...others] = await whileSending(sending, listed("the step that waits", async () => (await population.standing()).stands, (told) => told.length > 0, 60_000));
       assert.deepEqual([stand?.cause, others], [PopulationStandCause.StepWaits, []]);
       assert.ok(stand!.sinceMs! >= began - 1_000 && stand!.sinceMs! < began + 20_000, String(stand!.sinceMs! - began));
       assert.deepEqual((await processes.failing(queue)).population.parts, [], "a failed Query is no failed Task");
     });
     await servedBy(environment.nativeConnection, queue, [], async () => {
-      const told = await listed("the Message's answer", () => population.result("m1"), ({ kind }) => kind === "settled", 90_000);
+      const told = await whileSending(sending!, listed("the Message's answer", () => population.result("m1"), ({ kind }) => kind === "settled", 90_000));
       assert.ok(told.kind === "settled");
       const { kind, entries } = told.answer.resolution as { readonly kind: string; readonly entries: readonly { readonly kind: string; readonly deploymentId: number }[] };
       assert.deepEqual([kind, entries.map((entry) => [entry.kind, entry.deploymentId])], ["fanOut", [["started", 1]]], "it started one instance of what was broken");
