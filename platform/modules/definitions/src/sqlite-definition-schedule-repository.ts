@@ -1,4 +1,4 @@
-import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
+import { definitionSchedulesIndexesSql, definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
 import { exactRows, readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
@@ -16,11 +16,10 @@ import {
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
 import {
-  DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
+import { dateHeld, isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 import type {
@@ -67,15 +66,10 @@ implements DefinitionScheduleRepository {
         this.#database.exec("COMMIT");
         return { inserted: false, record: existing };
       }
-      if (
-        this.#database.prepare(
-          "SELECT 1 FROM definition_schedules WHERE process_instance_id = ?",
-        ).get(record.identity.processInstanceId) !== undefined
-      ) {
-        throw new DefinitionScheduleConflictError(
-          "the occurrence's process instance already belongs to another schedule",
-        );
-      }
+      const holder = this.#database.prepare(
+        "SELECT process_id, version, schedule_id, state FROM definition_schedules WHERE process_instance_id = ? AND state <> 'cancelled'",
+      ).get(record.identity.processInstanceId);
+      if (holder !== undefined) throw dateHeld(record.reference, decodeReference(holder), holder.state);
       this.#insert(record);
       const inserted = this.#require(record.reference);
       this.#database.exec("COMMIT");
@@ -297,6 +291,7 @@ FROM definition_schedules`;
 
 function initializeSchema(database: DatabaseSync): void {
   database.exec(definitionSchedulesTableSql);
+  database.exec(definitionSchedulesIndexesSql);
 }
 
 function decodeReference(row: Record<string, SQLOutputValue>): DefinitionScheduleReference {

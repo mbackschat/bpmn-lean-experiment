@@ -9,6 +9,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHttpRoutes,
   DefinitionScheduleIntegrityError,
@@ -234,7 +235,7 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
 
   const cases = [
     {
-      error: new DefinitionScheduleConflictError("private conflict detail"),
+      error: new DefinitionScheduleConflictError("private conflict detail", DefinitionScheduleConflict.DateHeld, "evening"),
       status: 409,
       code: PublicApiErrorCode.Conflict,
     },
@@ -272,6 +273,27 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
       status === 500 ? [error] : [],
     );
   }
+});
+
+test("every conflict with a planned start that is stored names it, what is so and a way on", async () => {
+  const words: Readonly<Record<DefinitionScheduleConflict, string>> = {
+    dateHeld: 'The planned start "evening" has this date already, and a date of a version takes only one at a time. Read how it stands. To plan a further one, choose another date and another ID.',
+    dateNotFreed: 'The planned start "evening" still has this date: its cancellation is stored, but not confirmed, so it may still start its instance. Read it again: that confirms the cancellation as soon as the engine answers. When it is told as cancelled, the date can be planned again with another ID.',
+    idUsed: 'The planned start "evening" has another date. An ID keeps its date for good, also after a cancellation, so nothing was planned now. Choose another ID for this date.',
+    pastCancelling: 'The planned start "evening" cannot be cancelled any more, since its date has come. Read it again: it tells whether it started an instance, and that instance can be cancelled by itself. While it is still told as scheduled, the engine has not answered yet, so ask again after a moment.',
+    notRemovableYet: 'The planned start "evening" cannot be removed yet, because a late request for it may still reach the engine. Remove it again in a few minutes.',
+    removed: 'The planned start "evening" was removed by another request in the meantime. Read the planned starts of this version again before you plan anew.',
+  };
+  const refused = async (conflict: DefinitionScheduleConflict, scheduleId: string | null): Promise<string> => {
+    const error = new DefinitionScheduleConflictError("private conflict detail", conflict, scheduleId);
+    const response = await createFixture({ putError: error }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.Conflict);
+    return message;
+  };
+  for (const conflict of Object.values(DefinitionScheduleConflict)) assert.equal(await refused(conflict, "evening"), words[conflict]);
+  assert.match(await refused(DefinitionScheduleConflict.DateHeld, null), /^Another planned start, which the list of this version does not show, has this date already/u);
 });
 
 test("an ID of the engine that another installation holds has a code of its own, what is so and who can end it, and fills no log", async () => {

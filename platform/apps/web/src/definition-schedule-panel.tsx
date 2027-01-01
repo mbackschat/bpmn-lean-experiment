@@ -1,13 +1,17 @@
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
-import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
+import { DefinitionScheduleStatus } from "@bpmn-lean/platform-contracts";
+import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { Button, ButtonVariant, ConfirmationDialog } from "@bpmn-lean/platform-ui-kit";
+import { useState } from "react";
 
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import { ScheduleCreationKind, scheduleCreation } from "./definition-schedule-creation.ts";
+import { holdsItsDate, plansByDate } from "./definition-schedule-dates.ts";
 import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
+import { takesClick } from "./takes-click.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -21,8 +25,11 @@ export function DefinitionSchedulePanel({
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
-    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder, freed, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
+  /** The start whose cancellation waits for the person's word. */
+  const [asked, setAsked] = useState<DefinitionSchedule | null>(null);
+  const plans = plansByDate(schedules);
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">
@@ -76,13 +83,36 @@ export function DefinitionSchedulePanel({
             page={page}
             paged={pageFrom !== null}
             busy={busy !== null}
+            markOf={(dueAt) => schedules.some((schedule) => schedule.dueAt === dueAt && holdsItsDate(schedule)) ? "already planned" : null}
             onSelect={select}
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
-          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null}>
+          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned || holder !== null || idHolder !== null ? { "aria-disabled": true } : {})}>
             {busy === "create" ? "Creating…" : "Create schedule"}
           </Button>
+          <div className={styles.waiting} role="status">
+            {isPlanned ? (
+              <p>{isStoredOnly ? "A schedule for this date is stored. Read the message below before you count on it." : "The schedule for this date is created."} Choose another date to create a further one.</p>
+            ) : holder !== null && "cancelling" in holder && holder.cancelling ? (
+              <p>
+                The planned start <code>{holder.scheduleId}</code> still has this date, since its cancellation is not confirmed yet. Refresh it in the list below. Once
+                it is told as cancelled, the date can be planned again.
+              </p>
+            ) : holder !== null ? (
+              <p>
+                This version already has the planned start <code>{holder.scheduleId}</code> for this date, and a date takes only one. The list below tells how it
+                stands. If somebody may have cancelled it since, choose “Refresh schedules”. To plan a further one, choose another date.
+              </p>
+            ) : idHolder !== null ? (
+              <p>
+                Nothing is planned with this ID: it belongs to the {holdsItsDate(idHolder) ? "" : "cancelled "}planned start for <time dateTime={idHolder.dueAt}>{idHolder.dueAt}</time> and
+                stays with it. Enter another ID to plan the chosen date.
+              </p>
+            ) : freed === null ? null : (
+              <p>The planned start <code>{freed.scheduleId}</code> for this date was cancelled. You can plan the date again.</p>
+            )}
+          </div>
         </form>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
@@ -96,18 +126,41 @@ export function DefinitionSchedulePanel({
       {isKnownEmpty ? <p className={styles.empty}>No schedules exist for this exact definition version.</p> : null}
       {schedules.length === 0 ? null : (
         <ul className={styles.list} aria-label="Definition schedules">
-          {schedules.map((schedule) => (
+          {plans.map(({ schedule, place }) => (
             <DefinitionScheduleItem
               key={schedule.scheduleId}
               schedule={schedule}
+              place={place}
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}
-              onCancel={() => { void cancel(schedule); }}
+              onCancel={(click) => {
+                if (!takesClick(click)) return;
+                if (schedule.status === DefinitionScheduleStatus.OutcomeUnknown) void cancel(schedule);
+                else setAsked(schedule);
+              }}
             />
           ))}
         </ul>
       )}
+      <ConfirmationDialog
+        cancelLabel="Keep it planned"
+        confirmLabel="Cancel planned start"
+        isOpen={asked !== null}
+        title="Cancel this planned start?"
+        onCancel={() => { setAsked(null); }}
+        onConfirm={(click) => {
+          if (!takesClick(click)) return;
+          setAsked(null);
+          if (asked !== null) void cancel(asked);
+        }}
+      >
+        <p style={{ overflowWrap: "anywhere" }}>
+          Planned start <code>{asked?.scheduleId}</code> of {definition.processId}, version {String(definition.version)}, for <time dateTime={asked?.dueAt}>{asked?.dueAt}</time>.
+        </p>
+        <p>Once its cancellation is confirmed, it starts no instance on this date, and the date can be planned again with another ID.</p>
+        <p>If the timer of the process itself is active, it still starts an instance on this date. Operations, Timers, shows whether it is.</p>
+      </ConfirmationDialog>
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import {
   decodeCanonicalOperatorAuditExport,
+  isOperatorAuditWhole,
   decodePublicProcessInstanceIdentity,
   matchOperatorAuditExportPath,
   OperatorAuditUnavailableMessage,
@@ -95,13 +96,13 @@ export class OperatorAuditExportHttpRoutes {
 
     try {
       const bytes = await this.options.exports.create(instance, request.signal);
-      decodeCanonicalOperatorAuditExport(bytes, instance);
+      const isWhole = isOperatorAuditWhole(decodeCanonicalOperatorAuditExport(bytes, instance));
       return new Response(bytes, {
         status: 200,
         headers: {
           "content-type": "application/json; charset=utf-8",
           "content-disposition":
-            `attachment; filename="${operatorAuditExportFilename(processInstanceId)}"`,
+            `attachment; filename="${operatorAuditExportFilename(processInstanceId, isWhole)}"`,
         },
       });
     } catch (error: unknown) {

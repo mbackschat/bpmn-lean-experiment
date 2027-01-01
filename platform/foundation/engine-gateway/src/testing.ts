@@ -8,7 +8,7 @@ import { createMemoryEngineHost, type MemoryEngineHost, type MemoryEngineHostOpt
 
 import type { EngineHostRuntime } from "@bpmn-lean/engine-api";
 
-export { ChainState, EndedUnreadableError, EngineFailingReason, EnginePart, EngineSightingKind, EngineStandCause, sendingOnce } from "@bpmn-lean/engine-api/testing";
+export { ChainState, EndedUnreadableError, EngineFailingReason, EnginePart, EngineSightingKind, EngineStandCause, firingWorkflowId, sendingOnce } from "@bpmn-lean/engine-api/testing";
 
 export { FactUse, formFieldFacts, incidentEffectFacts, incidentFacts, userTaskFacts } from "./entry-facts.js";
 

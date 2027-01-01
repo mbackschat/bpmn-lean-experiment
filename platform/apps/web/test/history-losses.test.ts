@@ -19,7 +19,7 @@ const day = 86_400_000;
 const listed = (count: number): PublicHistoryInstances => ({
   count, first: Array.from({ length: Math.min(count, 50) }, (_, index) => ({ processInstanceId: `order-${index + 1}`, definition: { processId: "Order", version: 3 } })) as unknown as PublicHistoryInstances["first"],
 });
-const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0) };
+const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0), actionHistory: null };
 const losses = (over: Partial<Recovery> = {}, rest: Partial<PublicHistoryLosses> = {}): PublicHistoryLosses =>
   ({ withGap: listed(0), recovery: { ...recovery, ...over }, retentionMs: 7 * day, ...rest });
 const render = (view: View, openInstance?: (id: string) => void): string =>
@@ -82,6 +82,17 @@ test("an instance whose record cannot be read is counted and told as missing, an
 
 test("local mode says that it does not warn", () => {
   assert.match(render(losses({}, { withGap: listed(1), recovery: null })), /can no longer reach[\s\S]*Local mode does not tell in advance/u);
+});
+
+test("the daily check of the action history tells what it found, and nothing where it found nothing in time", () => {
+  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1 };
+  const text = (over: Partial<typeof check>) => render(losses({ actionHistory: { ...check, ...over } })).replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
+  assert.match(text({}), /The last check of the action history, at .*, found 2 damaged entries and 1 missing among 1,200\. The history marks them in their place and shows all others/u);
+  assert.match(text({ damaged: 1, missing: 0 }), /found 1 damaged entry among 1,200\./u);
+  assert.match(text({ damaged: 0, missing: 3 }), /found 3 missing entries among 1,200\./u);
+  assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action/u);
+  assert.match(text({ isLate: true, damaged: 0, missing: 0 }), /was last checked at .*, which should happen every day\. Check that a recovery Worker of the platform is running/u);
+  assert.equal(text({ damaged: 0, missing: 0 }), "");
 });
 
 test("no loss shows nothing, and a question without an answer is no such answer", () => {

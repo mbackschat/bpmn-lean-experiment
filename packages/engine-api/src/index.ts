@@ -236,6 +236,7 @@ export {
 } from "./process-observation.js";
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
+export { endWhenHung, type WatchedProgram } from "@bpmn-lean/temporal-host/host";
 export { WaitingCause as EngineWaitingCause, type WaitingStep as EngineWaitingStep, type WaitingSteps as EngineWaitingSteps } from "@bpmn-lean/temporal-host/host";
 export {
   engineComputedValueCodes, engineEntriesExpectedCode, engineInstanceFullCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineKeyUnreadableCodes, engineNoLongerWaitingCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,

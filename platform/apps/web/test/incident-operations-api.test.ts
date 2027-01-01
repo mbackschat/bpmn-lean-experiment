@@ -5,6 +5,7 @@ import {
   IncidentOperationsApiClient,
   IncidentOperationsProtocolError,
 } from "../src/incident-operations-api.ts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const source = {
   kind: "bpmnSource",
@@ -51,7 +52,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
     { incidents: [incident] },
     incident,
     { state: "indeterminate", actionId: "action-1", interaction: retry },
-    { events: [], nextCursor: null },
+    { events: [], nextCursor: null, ...wholeHistory },
     { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
     { count: 4, named: [], nextCursor: "v1.W10", everyInstance: true },

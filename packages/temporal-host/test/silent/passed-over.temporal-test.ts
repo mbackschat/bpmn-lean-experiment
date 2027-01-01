@@ -31,6 +31,7 @@ import { quiet } from "../fixtures/closed-receiver.ts";
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
 import { bundleOfRelease } from "../fixtures/other-release.ts";
+import { published, whileSending } from "../fixtures/sent.ts";
 import { flows, timer, user } from "../fixtures/service-tasks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -153,16 +154,15 @@ async function listened(...names: readonly string[]) {
   });
 
   /** What the Message `messageName` did, once the population answers it, and after how many milliseconds, read once a second. */
-  const published = async (commandId: string, messageName: string): Promise<readonly [Resolution, number]> => {
+  const publishes = async (commandId: string, messageName: string): Promise<readonly [Resolution, number]> => {
     const began = performance.now();
-    // Its caller may hear that the population stands; what became of the Message its record tells.
-    population.command("publish", { commandId, address: { name: messageName }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
+    const sending = published(population, { commandId, address: { name: messageName }, criteria: [], variables: [], mode: "any" });
     // Without a cache each reading replays the ingress, beside the instances whose time is measured here.
-    const told = await until(`the answer of ${commandId}`, async () => {
+    const told = await whileSending(sending, until(`the answer of ${commandId}`, async () => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       return population.result(commandId);
       // The rounds of a look beside Workers that never answer take 122 s by themselves; the limit of the test itself ends what hangs.
-    }, ({ kind }) => kind === "settled", 160_000);
+    }, ({ kind }) => kind === "settled", 160_000));
     assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
     return [told.answer.resolution as unknown as Resolution, Math.round(performance.now() - began)];
   };
@@ -178,7 +178,7 @@ async function listened(...names: readonly string[]) {
   };
   const views = new ProcessClient(environment.client, queue);
   const wentOn = (instanceId: string): Promise<unknown> => until(`${instanceId} went on`, () => views.hostView(chains.get(instanceId)!), hasUserTask("Next"));
-  return { queue, hangingQueue, chains, population, published, looks, wentOn };
+  return { queue, hangingQueue, chains, population, publishes, looks, wentOn };
 }
 
 /** How a Query of `workflowId` ends that is sent as the engine's Worker sends it, over its connection and without a limit of its own: after how long, and with which failures. */
@@ -223,8 +223,8 @@ const deliveredTo = ({ entries }: Resolution): readonly (string | undefined)[] =
   entries.flatMap(({ kind, target }) => kind === "delivered" ? [target?.processInstanceId] : []).sort();
 
 /** That the population takes a Message as if nothing had been. */
-async function goesOn(context: TestContext, { published }: Awaited<ReturnType<typeof listened>>): Promise<void> {
-  const [{ kind, entries }, tookMs] = await published("behind", "M");
+async function goesOn(context: TestContext, { publishes }: Awaited<ReturnType<typeof listened>>): Promise<void> {
+  const [{ kind, entries }, tookMs] = await publishes("behind", "M");
   context.diagnostic(`a Message behind it is answered after ${String(tookMs)} ms`);
   assert.deepEqual([kind, entries.map((entry) => [entry.kind, entry.deploymentId])], ["fanOut", [["started", 3]]]);
 }
@@ -237,7 +237,7 @@ test("a thrown Signal reaches the healthy instances beside one no Worker can rep
       assert.equal(failed, instanceId === "silent");
       assert.ok(tookMs < 10_000, "a failure within a third of the time of a call came by itself");
     }
-    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world)]);
+    const [[resolution, tookMs], named] = await Promise.all([world.publishes("throws", "N"), toldWhile(context, world)]);
     assert.equal(named, world.chains.get("silent"));
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);
     assert.deepEqual(deliveredTo(resolution), ["one", "two"]);
@@ -259,7 +259,7 @@ test("so it does beside two whose Worker never answers as well, at rest or with 
   const taken = await hangingDuring(context, world.hangingQueue, () => impatient(() => releaseDuring(world.queue, unreplayable, async () => {
     // Beside the one of `busy` the server takes no Query of the look's first round.
     const direct = Promise.all(hanging.map((instanceId) => asked(context, instanceId, world.chains.get(instanceId)!)));
-    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world)]);
+    const [[resolution, tookMs], named] = await Promise.all([world.publishes("throws", "N"), toldWhile(context, world)]);
     // Of the others only their time ran out, or the server had no room, which a healthy one behind a slow Worker shows too.
     assert.equal(named, world.chains.get("silent"));
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);

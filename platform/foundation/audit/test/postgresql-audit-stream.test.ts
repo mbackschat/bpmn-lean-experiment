@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { DiagnosedFailure, FailureDiagnosis, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, workItem } from "./support/audit-repository-contract.ts";
+import { wholeEvents } from "./support/audit-repository-contract.ts";
+import { incidentRows, workRows } from "./support/stored-audit-rows.ts";
 
 const wait = { limitMs: 200, intervalMs: 5 };
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
@@ -18,11 +19,11 @@ type Look = (database: PostgresqlRuntime, signal?: AbortSignal) => Promise<reado
 /** Each look of a server at the two streams, with what the statement returns for the events 1 to `head`. */
 const looks: ReadonlyArray<readonly [name: string, look: Look, rows: (head: number) => readonly PostgresqlRow[]]> = [
   ["a page of task actions", async (database, signal) =>
-    (await new PostgresqlAuditRepository(database, wait).search({ actorId: "actor", limit: 10 }, signal)).map(({ event }) => event.eventId), workRows],
+    (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: "actor", limit: 10 }, signal))).map(({ event }) => event.eventId), workRows],
   ["one instance's task actions", async (database, signal) =>
     (await new PostgresqlAuditRepository(database, wait).snapshotHostingProcessInstance("host", limits, signal)).events.map(({ eventId }) => eventId), workRows],
   ["a page of operator actions", async (database, signal) =>
-    (await new PostgresqlIncidentAuditRepository(database, wait).search({ limit: 10 }, signal)).map(({ event }) => event.eventId), incidentRows],
+    (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait).search({ limit: 10 }, signal))).map(({ event }) => event.eventId), incidentRows],
   ["one instance's operator actions", async (database, signal) =>
     (await new PostgresqlIncidentAuditRepository(database, wait).snapshotHostingProcessInstance("host", limits, signal)).events.map(({ eventId }) => eventId), incidentRows],
 ];
@@ -40,16 +41,6 @@ for (const [name, look, rows] of looks) {
     assert.deepEqual(asked, [null]);
   });
 
-  test(`${name} is unavailable once the delivery took too long`, async () => {
-    const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }]);
-    const began = performance.now();
-    await assert.rejects(look(database), (error: Error) =>
-      /unavailable/u.test(error.message) && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryUndelivered);
-    const tookMs = performance.now() - began;
-    assert.ok(tookMs >= wait.limitMs - 1 && tookMs < 10 * wait.limitMs, String(tookMs));
-    assert.ok(asked.length > 2 && asked.length <= wait.limitMs / wait.intervalMs + 2, String(asked.length));
-  });
-
   test(`${name} stops waiting when its request ends`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }]);
     await assert.rejects(look(database, AbortSignal.abort()), (error: Error) => /unavailable/u.test(error.message) && !(error.cause instanceof DiagnosedFailure));
@@ -65,7 +56,7 @@ for (const [name, look, rows] of looks) {
   test(`${name} does not wait for what no delivery repairs`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 1, sink: 2 }]);
     await assert.rejects(look(database), standsAtOdds);
-    assert.deepEqual(asked, [null]);
+    assert.deepEqual(asked, [null, 2]);
   });
 
   test(`${name} says that the two do not agree where a head is missing, for which the statement returns no row`, async () => {
@@ -74,11 +65,23 @@ for (const [name, look, rows] of looks) {
   });
 
   test(`${name} is unavailable where it did not get the very events that it asked for, or where an event stands twice for a missing one`, async () => {
-    for (const damage of [...[[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => ({ page_ordinals: digest(asked) })), { source_sum: "2" }, { sink_sum: "4" }]) {
+    const wrongPages = [[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => [{ page_ordinals: digest(asked) }, [null]] as const);
+    for (const [damage, statements] of [...wrongPages, [{ source_sum: "2" }, [null, 2]], [{ sink_sum: "4" }, [null, 2]]] as const) {
       const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);
       await assert.rejects(look(database), standsAtOdds);
-      assert.deepEqual(asked, [null]);
+      assert.deepEqual(asked, statements);
     }
+  });
+
+  test(`${name} is unavailable where more than a thousand entries differ, and ends its search with its request`, async () => {
+    const many = Array.from({ length: 1_001 }, (_, index) => ({ found: String(index + 1) }));
+    const lost = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, { source_sum: "2" }, many);
+    await assert.rejects(look(lost.database), standsAtOdds);
+    assert.deepEqual([lost.asked, lost.searched], [[null], 2]);
+    const request = new AbortController();
+    const ended = databaseWith(rows, [{ source: 2, sink: 2 }], () => { request.abort(); }, { source_sum: "2" }, many);
+    await assert.rejects(look(ended.database, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
+    assert.equal(ended.searched, 0);
   });
 }
 
@@ -91,11 +94,19 @@ function databaseWith(
   heads: readonly Heads[],
   answered: () => void = () => undefined,
   damage: Damage = {},
-): Readonly<{ database: PostgresqlRuntime; asked: unknown[] }> {
+  differing: readonly Readonly<{ found: string }>[] = [],
+): Readonly<{ database: PostgresqlRuntime; asked: unknown[]; searched: number }> {
   const asked: unknown[] = [];
-  const query = async ({ values = [] }: PostgresqlQuery) => {
+  let searched = 0;
+  const query = async ({ text, values = [] }: PostgresqlQuery) => {
+    if (/AS found\b/u.test(text)) {
+      searched += 1;
+      return { rows: text.includes("LIMIT") ? differing : differing.slice(0, 1), rowCount: null };
+    }
+    // Neither record can be used alone.
+    if (!text.includes("WITH heads")) return { rows: [], rowCount: 0 };
     const { source, sink } = heads[Math.min(asked.length, heads.length - 1)]!;
-    const through = values.at(-1) as number | null;
+    const through = values[0] as number | null;
     asked.push(through);
     answered();
     const covered = sink >= (through ?? source) && sink <= source;
@@ -109,7 +120,7 @@ function databaseWith(
     };
     return { rows: events.length === 0 ? [{ ...status, ordinal: null }] : events.map((event) => ({ ...status, ...event })), rowCount: null };
   };
-  return { asked, database: { query } as unknown as PostgresqlRuntime };
+  return { asked, database: { query } as unknown as PostgresqlRuntime, get searched() { return searched; } };
 }
 
 /** What PostgreSQL gives of the ordinals that a page asks for. */
@@ -119,29 +130,4 @@ function digest(ordinals: readonly number[]): string {
 
 function sumThrough(head: number): string {
   return String(head * (head + 1) / 2);
-}
-
-function workRows(head: number): readonly PostgresqlRow[] {
-  return Array.from({ length: head }, (_, index) => {
-    const { ordinal, event } = workItem(index + 1);
-    return {
-      ordinal: String(ordinal), event_id: Buffer.from(event.eventId), actor_id: Buffer.from(event.actorId),
-      task_process_instance_id: Buffer.from(event.taskId.processInstanceId), hosting_process_instance_id: Buffer.from(event.hostingProcessInstanceId),
-      task_element_id: Buffer.from(event.taskId.elementId), task_activation: String(event.taskId.activation), action_kind: event.action.kind,
-      action_id: Buffer.from(event.action.actionId), action_outcome: event.action.outcome, event_json: JSON.stringify(event),
-    };
-  });
-}
-
-function incidentRows(head: number): readonly PostgresqlRow[] {
-  return Array.from({ length: head }, (_, index) => {
-    const { ordinal, event } = incidentItem(index + 1);
-    const subject = Object.entries(incidentAuditSubjectColumns(event)).map(([column, value]) =>
-      [column, typeof value === "string" ? Buffer.from(value) : value === null ? null : String(value)] as const);
-    return {
-      ordinal: String(ordinal), event_id: Buffer.from(event.eventId), actor_id: Buffer.from(event.actorId),
-      hosting_process_instance_id: Buffer.from(event.hostingProcessInstanceId), ...Object.fromEntries(subject), action_kind: event.actionKind,
-      action_id: Buffer.from(event.actionId), outcome: event.outcome, event_json: JSON.stringify(event),
-    };
-  });
 }

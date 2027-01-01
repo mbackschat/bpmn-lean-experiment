@@ -38,7 +38,7 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
   const elements = new Map(mvpCapabilityCatalog.capabilities.map(({ id, element }) => [id, element]));
   const outsideTarget = Map.groupBy(outsideTargetFeatures, ({ capability }) => capability);
   const areas = new Map([...Map.groupBy(mvpBpmnRestrictions, ({ basis }) => restrictionArea(basis))]
-    .sort(([left], [right]) => left.localeCompare(right, "en")));
+    .sort(([left], [right]) => (left < right ? -1 : 1)));
 
   return (
     <section className={styles.panel} aria-labelledby="capabilities-heading">

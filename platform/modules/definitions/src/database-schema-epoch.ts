@@ -1,6 +1,6 @@
 import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
 import {
-  definitionEngineRegistrationsTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartBusinessKeySqliteColumn, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartBusinessKeySqliteColumn, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
 } from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -16,7 +16,9 @@ const timerFreeDefinitionDatabaseSchemaEpoch = 9;
 const keylessDefinitionDatabaseSchemaEpoch = 10;
 /** Before a version told what it calls; its tables are the current ones without `definition_processes` and the two that follow from it. */
 const callFreeDefinitionDatabaseSchemaEpoch = 11;
-const currentDefinitionDatabaseSchemaEpoch = 12;
+/** Before the date of a cancelled planned start was free again; its tables are the current ones, but for `definition_schedules`, where an instance belonged to its first entry for good. */
+const dateKeepingDefinitionDatabaseSchemaEpoch = 12;
+const currentDefinitionDatabaseSchemaEpoch = 13;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -88,6 +90,7 @@ export const definitionSqliteStore = Object.freeze({
     timerFreeDefinitionDatabaseSchemaEpoch,
     keylessDefinitionDatabaseSchemaEpoch,
     callFreeDefinitionDatabaseSchemaEpoch,
+    dateKeepingDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -115,6 +118,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
       if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
       else if (epoch < callFreeDefinitionDatabaseSchemaEpoch) addBusinessKeyColumn(database);
       if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
+      if (rebuildTable(database, "definition_schedules", definitionSchedulesTableSql)) database.exec(definitionSchedulesIndexesSql);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -224,19 +228,21 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
 
 /** Rebuilds both tables of starts with every row, because SQLite cannot widen what a CHECK admits. */
 function rebuildStarts(database: DatabaseSync): void {
-  for (const [name, sql] of [
-    ["confirmed_process_instances", confirmedProcessInstancesTableSql],
-    ["message_start_publications", messageStartPublicationsTableSql],
-  ] as const) {
-    if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) === undefined) continue;
-    const columns = database.prepare(`PRAGMA table_info(${name})`).all().map((column) => `"${String(column.name)}"`).toString();
-    database.exec(`
-      ALTER TABLE ${name} RENAME TO ${name}_before;
-      ${sql};
-      INSERT INTO ${name} (${columns}) SELECT ${columns} FROM ${name}_before;
-      DROP TABLE ${name}_before;
-    `);
-  }
+  rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
+  rebuildTable(database, "message_start_publications", messageStartPublicationsTableSql);
+}
+
+/** Gives the table called `name` the definition `sql` with every row it has; `false` where the store has none of that name. */
+function rebuildTable(database: DatabaseSync, name: string, sql: string): boolean {
+  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) === undefined) return false;
+  const columns = database.prepare(`PRAGMA table_info(${name})`).all().map((column) => `"${String(column.name)}"`).toString();
+  database.exec(`
+    ALTER TABLE ${name} RENAME TO ${name}_before;
+    ${sql};
+    INSERT INTO ${name} (${columns}) SELECT ${columns} FROM ${name}_before;
+    DROP TABLE ${name}_before;
+  `);
+  return true;
 }
 
 function addBusinessKeyColumn(database: DatabaseSync): void {

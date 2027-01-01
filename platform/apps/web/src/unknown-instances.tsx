@@ -15,6 +15,7 @@ import { releaseOf, submitInstanceRelease } from "./unknown-instance-release.ts"
 import type { InstanceReleaseNotice } from "./unknown-instance-release.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import styles from "./unknown-instances.module.css";
+import { takesClick } from "./takes-click.ts";
 
 const heading = "Instances Temporal does not know";
 
@@ -185,7 +186,7 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
             </>
           )}
           <div>
-            <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onPress={() => { setAsked(chosen); }}>
+            <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onClick={(click) => { if (takesClick(click)) setAsked(chosen); }}>
               {chosen.length === 0 ? "Release" : `Release ${instances(chosen.length)}`}
             </Button>
           </div>
@@ -197,7 +198,8 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
         isOpen={asked !== null}
         title={`Release ${instances(asked?.length ?? 0)} for good?`}
         onCancel={() => { setAsked(null); }}
-        onConfirm={() => {
+        onConfirm={(click) => {
+          if (!takesClick(click)) return;
           setAsked(null);
           if (asked !== null) releases.release(releaseOf(asked, olderSince !== null));
         }}

@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { SqliteAuditRepository } from "@bpmn-lean/platform-audit";
 import {
-  AuditDeliveryStandsStillMessage, DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, incidentActionPath, incidentAuditPath, incidentsPath, isUnreadableAuditEvent, processInstancesPath,
+  ActionHistoryUnusableMessage, AuditDeliveryStandsStillMessage, DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, incidentActionPath, incidentAuditPath, incidentsPath, isUnreadableAuditEvent, processInstancesPath,
   workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import { FakeActorResolver } from "@bpmn-lean/platform-identity-policy";
@@ -239,7 +239,7 @@ test("the local server starts and shows its lists beside an audit event that can
     }
     told.length = 0;
     for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
-    for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
+    for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), [503, "operatorNeeded", ActionHistoryUnusableMessage], path);
     assert.deepEqual(told.map((error) => ((error as Error).cause as DiagnosedFailure).diagnosis), Array(2).fill(FailureDiagnosis.ActionHistoryDisagrees));
   } finally {
     await runtime.close();

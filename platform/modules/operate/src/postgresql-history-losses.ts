@@ -5,6 +5,9 @@ import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./hi
 import type { HistoryLossesReading } from "./history-losses-http-routes.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 
+/** Without the action history, which this module does not keep. */
+type InstanceHistoryLosses = Pick<HistoryLossesReading, "withGap"> & Readonly<{ recovery: Omit<NonNullable<HistoryLossesReading["recovery"]>, "actionHistory"> }>;
+
 const processes = "bpmn_platform.operate_process_instances";
 const gaps = "bpmn_platform.operate_execution_history_gaps";
 
@@ -15,7 +18,7 @@ const gaps = "bpmn_platform.operate_execution_history_gaps";
  * by its last one, and so does one whose execution and steps were both given up. Where only the steps were, the execution is
  * still read, so it can be at risk as well.
  */
-export async function readPostgresqlHistoryLosses(session: PostgresqlSession, atRiskAfterMs: number): Promise<HistoryLossesReading> {
+export async function readPostgresqlHistoryLosses(session: PostgresqlSession, atRiskAfterMs: number): Promise<InstanceHistoryLosses> {
   const { rows: [row] } = await session.query({
     text: `
       WITH with_gap AS (

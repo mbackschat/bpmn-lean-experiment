@@ -79,7 +79,7 @@ test("a timer is held and released after a question, and each change names the r
 test("dates without an instance leave their list once somebody is done with them @responsive", async ({ page }) => {
   const sent = await openTimers(page);
   const missed = page.getByRole("table", { name: "Dates without an instance", exact: true });
-  await expect(missed).toContainText("No instance started at 3 dates");
+  await expect(missed).toContainText("The timer started no instance at 3 dates");
   await missed.getByRole("button", { name: `Mark as done: skipped dates of ${processId}, version 4`, exact: true }).click();
   await expect(missed).toHaveCount(0);
   await expect(told(page, "The entry comes back at the next date without an instance.")).toBeFocused();
@@ -119,7 +119,8 @@ test("a hold that the engine has not confirmed is no success, and the page tells
   await page.getByRole("dialog").getByRole("button", { name: "Hold timer", exact: true }).click();
   await expect(told(page, "Not held yet.")).toBeFocused();
   await expect(timers).toContainText("Can be released once the engine has confirmed that it is held");
-  await timers.getByRole("button", { name: `Ask the engine again to hold the timer of ${processId}, version 4`, exact: true }).click();
+  // By keyboard: a pointer takes nothing right after a change, and the page's clock here is not the one a click's time is on.
+  await timers.getByRole("button", { name: `Ask the engine again to hold the timer of ${processId}, version 4`, exact: true }).press("Enter");
   await expect(told(page, "Not held yet.")).toBeFocused();
   expect(sent).toEqual([{ state: "held", revision: 7 }, { state: "held", revision: 8 }]);
   const refresh = page.getByRole("button", { name: "Refresh timers", exact: true });

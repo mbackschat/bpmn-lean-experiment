@@ -23,7 +23,14 @@ export const RULE_TESTS: readonly string[] = [
     compose-engine-deployment deep-assert-budget extension-option-readers kernel-invariant-checks mue-preview-beta
     occurrence-role-schema pipeline-budget publication-statistics row-closure-consistency scenario-incident-options
     strict-json compensation-start-policy shape-ledger shape-ledger-register kernel-vocabulary lean-ci-pin
-    lean-proof-escapes lean-test-lane-policy cib-evidence-shards rc-showcase-catalog hub-census`),
+    lean-proof-escapes lean-test-lane-policy cib-evidence-shards rc-showcase-catalog hub-census
+    a12-boundary a12-preservation bpmn-schema-table canonical-ordering cib-declared-harness-failures cib-evidence-branch
+    cib-variable-value-projection cibseven-population-evidence contract-artifact-projections contract-artifacts
+    contract-schema-coverage engine-population-artifacts engine-population-contract execution-publication-contract-coverage
+    flow-node-occurrence-publication-contract-schema java-home kernel-build-budget lean-native-driver live-demo
+    message-payload-catch-scenario-contract message-start-contract-schema normative-reference-resolution pinned-toolchain
+    playwright-loopback-ports portable-business-value-contract probe-cibseven-scenario schedule-boundary
+    service-task-incident-cancellation-contract-schema service-task-incident-contract-schema structured-human-work-contract`),
   ...platformScripts(`ui-quality-boundary test-feedback-efficiency backup-guide-commands platform-harness-policy
     platform-http-json-boundary platform-shared-runtime-policy release-journey-coverage postgresql-migration-composition
     local-mode-quick-start`),
@@ -34,18 +41,10 @@ export const LEFT_OUT: ReadonlyMap<string, readonly string[]> = new Map([
   ["tests a script on examples of its own", scripts(`cib-bpmn-breadth cibseven-maven-budget cibseven-maven-build
     evaluation-distribution-restart kernel-guard-scan lean-declarations lean-source-header markdown-link-lexer
     scenario-binding-order time-budget-warnings`)],
-  ["starts processes, or needs a build, another checkout or a server", [
-    ...scripts(`a12-boundary a12-preservation bpmn-corpus-policy bpmn-schema-table bpmn-xml-validation canonical-ordering
-      cib-declared-harness-failures cib-evidence-branch cib-variable-value-projection cibseven-maven-java-home
-      cibseven-population-evidence clean-committed-head contract-artifact-projections contract-artifacts
-      contract-schema-coverage contributor-setup engine-population-artifacts engine-population-contract
-      execution-publication-contract-coverage flow-node-occurrence-publication-contract-schema java-home
-      kernel-build-budget lean-full-gate lean-native-driver live-demo memory-brake
-      message-payload-catch-scenario-contract message-start-contract-schema normative-reference-resolution
-      pinned-toolchain playwright-loopback-ports pnpm-project-config portable-business-value-contract
-      probe-cibseven-scenario project-tags replace-cibseven-evidence run-command run-every run-guard schedule-boundary
-      service-task-incident-cancellation-contract-schema service-task-incident-contract-schema
-      structured-human-work-contract summarize-command-receipts`),
+  ["starts pnpm, Lean, Maven or other programs, or needs another checkout", [
+    ...scripts(`bpmn-corpus-policy bpmn-xml-validation cibseven-maven-java-home clean-committed-head contributor-setup
+      lean-full-gate memory-brake pnpm-project-config project-tags replace-cibseven-evidence run-command run-every run-guard
+      summarize-command-receipts`),
     ...platformScripts(`backup-guide-blocks evaluation-distribution platform-license-policy walkthrough-screenshot-refresh`),
   ]],
 ]);

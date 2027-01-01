@@ -1,0 +1,72 @@
+import { useEffect, useId, useRef, useSyncExternalStore } from "react";
+import type { RefObject } from "react";
+
+import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
+
+import styles from "./open-request-notice.module.css";
+import { OpenRequestKind } from "./open-requests.ts";
+import type { OpenRequests } from "./open-requests.ts";
+import { takesClick } from "./takes-click.ts";
+
+const told = {
+  [OpenRequestKind.Start]: {
+    one: "start",
+    again: "Enter the same values and start again: that asks what became of it and gives no second instance. With other values it is a new start.",
+    forget: "Forget it: a further start is a new one",
+  },
+  [OpenRequestKind.MessageStart]: {
+    one: "publication",
+    again: "Enter the same business key and publish again: that asks what became of it and starts no second instance. With another business key it is a new publication.",
+    forget: "Forget it: a further publication is a new one",
+  },
+  [OpenRequestKind.CorrelatedMessage]: {
+    one: "Message",
+    again: "Choose the same Message, enter the same value and publish again: that asks what became of it and, as long as the engine keeps its answer to the command, does not deliver it twice. With another Message or value it is a new one.",
+    forget: "Forget it: a further publication is a new one",
+  },
+} as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; forget: string }>>;
+
+/**
+ * What this tab sent for one version and knows no outcome of, also after a reload, so that the person decides whether to ask after it
+ * or to send anew.
+ */
+export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten }: Readonly<{
+  requests: OpenRequests;
+  kind: OpenRequestKind;
+  definition: DeployedDefinitionVersion;
+  /** What the focus goes on to when no request is left: the first field of the panel's form. */
+  afterwards: RefObject<HTMLElement | null>;
+  /** Told which identity the person gave up, which a field may still hold. */
+  onForgotten?: (id: string) => void;
+}>) {
+  const open = useSyncExternalStore(requests.watch, () => requests.open(kind, definition), () => requests.open(kind, definition));
+  const entries = useId();
+  const notice = useRef<HTMLDivElement>(null);
+  const hasForgotten = useRef(false);
+  useEffect(() => {
+    if (!hasForgotten.current) return;
+    hasForgotten.current = false;
+    (open.length > 0 ? notice : afterwards).current?.focus();
+  }, [open]);
+  if (open.length === 0) return null;
+  const { one, again, forget } = told[kind];
+  return (
+    <div ref={notice} className={styles.notice} role="status" tabIndex={-1}>
+      {open.map(({ id, sentAt, digest }, index) => (
+        <div key={`${digest}:${id}`}>
+          <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
+          <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onClick={(click) => {
+            if (!takesClick(click)) return;
+            hasForgotten.current = true;
+            requests.drop(kind, definition, id, digest);
+            onForgotten?.(id);
+          }}>{forget}</Button>
+        </div>
+      ))}
+      <p>{requests.isKept()
+        ? "Only this tab remembers it, also over a reload. Once the tab is closed, and in another tab or browser, sending it again may do it a second time."
+        : "The browser did not let the page store it, so this page remembers it only until it is reloaded or closed. After that, and in another tab or browser, sending it again may do it a second time."}</p>
+    </div>
+  );
+}

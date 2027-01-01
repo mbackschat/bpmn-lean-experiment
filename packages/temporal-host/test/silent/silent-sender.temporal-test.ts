@@ -30,6 +30,7 @@ import { startedBy, wireProgram } from "../fixtures/boundary-sequence.ts";
 import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { published, whileSending } from "../fixtures/sent.ts";
 import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, user } from "../fixtures/service-tasks.ts";
 
@@ -45,6 +46,14 @@ const listening = await wireProgram("signal", ["S"], [signal("intermediateCatchE
   flows(["Start", "Heard"], ["Heard", "Next"], ["Next", "End"])].join(""));
 const throwing = await wireProgram("signal", ["S"], [user("Before"), signal("intermediateThrowEvent", "Throw"), user("Next"),
   flows(["Start", "Before"], ["Before", "Throw"], ["Throw", "Next"], ["Next", "End"])].join(""));
+/** Waits for the event `definition` at `id`. */
+const catching = (id: string, definition: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definition}</bpmn:intermediateCatchEvent>`;
+/** Throws `S` after its task `Before` and `T` after `Middle`. Beside these it waits for the Message `M`, upon which it throws too, so that it refuses `M` while it owes a hand-off. */
+const throwingTwice = await wireProgram("message", ["M"], [`<bpmn:parallelGateway id="Fork"/>`, catching("Asked", `<bpmn:messageEventDefinition id="AskedD" messageRef="M"/>`),
+  signal("intermediateThrowEvent", "Third"), user("Before"), signal("intermediateThrowEvent", "First"), user("Middle"),
+  signal("intermediateThrowEvent", "Second").replace(`signalRef="S"`, `signalRef="T"`), user("Next"),
+  flows(["Start", "Fork"], ["Fork", "Asked"], ["Asked", "Third"], ["Third", "End"], ["Fork", "Before"], ["Before", "First"], ["First", "Middle"], ["Middle", "Second"], ["Second", "Next"], ["Next", "End"])].join(""),
+  "S", { beside: `<bpmn:signal id="T" name="T"/>` });
 
 let environment: TestWorkflowEnvironment;
 /** What the Workers of this file wrote into their log, from a warning on. */
@@ -65,8 +74,6 @@ async function completing(processes: ProcessClient, workflowId: string, task: st
   const answer = await processes.command(workflowId, stimulus, inputUpdateId("command", stimulus));
   assert.equal(answer.outcome, "committed", JSON.stringify(answer));
 }
-/** What `seen` shows of what `sending` does. A sending that fails first ends the test with its reason, in place of a wait for what cannot come. */
-const effectOf = <T>(sending: Promise<unknown>, seen: Promise<T>): Promise<T> => Promise.race([seen, sending.then(() => seen)]);
 
 test("the Signal of an instance that no Worker can replay once it offered it reaches its receiver, and the population goes on", { timeout: 170_000 }, async (context) => {
   const id = randomUUID();
@@ -96,7 +103,7 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
   // Nobody serves the ingress while the Signal is thrown, so it stands in the instance's offer alone.
   await servedBy(connection, throwersQueue, [], async () => {
     // Its answer waits for the ingress to take the offer, and who sent it may hear that its Worker went. The offer proves the commit.
-    await effectOf(completing(throwers, thrower, "Before"),
+    await whileSending(completing(throwers, thrower, "Before"),
       reached("the offer", async () => (await chain.describe()).raw.pendingActivities ?? [], (pending) => pending.some(({ activityType }) => activityType?.name === "offerEmit")));
   });
 
@@ -110,9 +117,9 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
       const after = (): string => `after ${String(Math.round(performance.now() - began))} ms`;
       await reached("the listener went on", () => processes.hostView(listener), hasUserTask("Next"));
       context.diagnostic(`the Signal arrived ${after()}`);
-      // Sent only now, since one sent before the offer came again could go first. Its caller may hear that the population stands; its record tells what became of it.
-      population.command("publish", { commandId: "behind", address: { name: "M" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-      const told = await reached("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "settled");
+      // Sent only now, since one sent before the offer came again could go first.
+      const told = await whileSending(published(population, { commandId: "behind", address: { name: "M" }, criteria: [], variables: [], mode: "any" }),
+        reached("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "settled"));
       context.diagnostic(`the Message behind it was answered ${after()}`);
       assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
       assert.equal((told.answer.resolution as { readonly kind?: string }).kind, "fanOut");
@@ -130,16 +137,9 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
   assert.equal((await chain.describe()).status.name, "RUNNING", "it goes on once a Worker can replay it");
 });
 
-/** Waits for the event `definition` at `id`. */
-const catching = (id: string, definition: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definition}</bpmn:intermediateCatchEvent>`;
+/** Waits for one `name` alone. */
 const asksFor = (event: "message" | "signal", name: string) => wireProgram(event, [name],
   [catching("Heard", `<bpmn:${event}EventDefinition id="HeardD" ${event}Ref="${name}"/>`), user("Next"), flows(["Start", "Heard"], ["Heard", "Next"], ["Next", "End"])].join(""));
-/** Throws `S` after its task `Before` and `T` after `Middle`. Beside these it waits for the Message `M`, upon which it throws too, so that it refuses `M` while it owes a hand-off. */
-const throwingTwice = await wireProgram("message", ["M"], [`<bpmn:parallelGateway id="Fork"/>`, catching("Asked", `<bpmn:messageEventDefinition id="AskedD" messageRef="M"/>`),
-  signal("intermediateThrowEvent", "Third"), user("Before"), signal("intermediateThrowEvent", "First"), user("Middle"),
-  signal("intermediateThrowEvent", "Second").replace(`signalRef="S"`, `signalRef="T"`), user("Next"),
-  flows(["Start", "Fork"], ["Fork", "Asked"], ["Asked", "Third"], ["Third", "End"], ["Fork", "Before"], ["Before", "First"], ["First", "Middle"], ["Middle", "Second"], ["Second", "Next"], ["Next", "End"])].join(""),
-  "S", { beside: `<bpmn:signal id="T" name="T"/>` });
 
 /** The commands that the backup guide prints for such an instance, in their order: the deletion, and by which one sees that it is over. */
 async function guidesCommands(): Promise<readonly [string, string]> {
@@ -231,10 +231,10 @@ test("the guide's deletion ends the wait for a Signal that neither a Query nor t
     await serving.runUntil(answering.runUntil(letGo(async () => {
       const owed = await present.runUntil(async () => {
         for (const [done, next] of [["Before", "Middle"], ["Middle", "Next"]] as const) {
-          await effectOf(completing(throwers, thrower, done), reached(`the commit of ${done}`, () => throwers.hostView(thrower), hasUserTask(next)));
+          await whileSending(completing(throwers, thrower, done), reached(`the commit of ${done}`, () => throwers.hostView(thrower), hasUserTask(next)));
         }
         const naming = population.command("publish", { commandId: "names-it", address: { name: "M" }, criteria: [], variables: [], mode: "any" });
-        return Promise.race([effectOf(naming, asked.promise), new Promise<never>((_resolve, reject) => { setTimeout(() => { reject(new Error("the ingress never asked for the second hand-off")); }, 60_000).unref(); })]);
+        return Promise.race([whileSending(naming, asked.promise), new Promise<never>((_resolve, reject) => { setTimeout(() => { reject(new Error("the ingress never asked for the second hand-off")); }, 60_000).unref(); })]);
       });
       assert.equal(await offers(), 1, "the history holds the offer of the first Signal alone");
       await reached("the receiver of the first Signal went on", () => processes.hostView(hearsS), hasUserTask("Next"));
@@ -249,8 +249,8 @@ test("the guide's deletion ends the wait for a Signal that neither a Query nor t
         assert.deepEqual(named.flatMap((stand) => stand.cause === PopulationStandCause.InstanceSilent ? [[stand.chain.workflowId, stand.others]] : []), [[thrower, 0]]);
         const line = (says: string) => logged.find(({ message, meta }) => message.startsWith(says) && meta?.["workflowId"] === thrower);
         assert.ok(line("an instance does not say which Signals it threw") !== undefined, "the log names the Workflow, by which the guide has it deleted");
-        population.command("publish", { commandId: "behind", address: { name: "B" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-        await reached("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "pending");
+        const behind = published(population, { commandId: "behind", address: { name: "B" }, criteria: [], variables: [], mode: "any" });
+        await whileSending(behind, reached("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "pending"));
 
         const values = { ADDRESS: environment.address, NAMESPACE: client.options.namespace, "WORKFLOW ID": thrower };
         const began = performance.now();
@@ -270,7 +270,7 @@ test("the guide's deletion ends the wait for a Signal that neither a Query nor t
         context.diagnostic(`Temporal holds it no more ${after()}: ${gone.output.trim()}`);
         assert.match(gone.output, /not found/iu);
 
-        await reached("the receiver of the Message behind it went on", () => processes.hostView(hearsB), hasUserTask("Next"));
+        await whileSending(behind, reached("the receiver of the Message behind it went on", () => processes.hostView(hearsB), hasUserTask("Next")));
         context.diagnostic(`the population went on ${after()}`);
         assert.equal(line("Temporal holds an instance no more whose Signals were to be delivered")?.meta?.["revision"], owed);
         assert.deepEqual((await reached("the end of the standing", () => population.standing(), ({ stands }) => stands.length === 0)).stands, []);

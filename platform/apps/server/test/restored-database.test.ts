@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
-  decodeProcessInstanceSearchPage, decodePublicInstanceSearch, decodeWorkTaskSnapshot, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath, executionPublicationExportPath,
+  decodeProcessInstanceSearchPage, decodePublicInstanceSearch, decodeWorkTaskSnapshot, definitionScheduleOccurrencesPath, definitionSchedulePath, definitionVersionStartPath, instanceSearchPath, messageStartPublicationPath, executionPublicationExportPath,
   processInstancesPath,
 } from "@bpmn-lean/platform-contracts";
 import type { ProcessInstanceSearchPage, PublicInstanceSearch, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
@@ -18,6 +18,8 @@ import { createPlatformServer } from "@bpmn-lean/platform-server";
 const root = new URL("../../../../", import.meta.url);
 const source = await readFile(new URL("scenarios/user-task-preserved-notation/process.bpmn", root), "utf8");
 const messageSource = await readFile(new URL("scenarios/message-start-event/process.bpmn", root), "utf8");
+const timerSource = (await readFile(new URL("scenarios/open-rows/timer-start-population/bounded-cycle-start.bpmn", root), "utf8"))
+  .replace('<userTask id="ReviewCycleBatch"', '<userTask xmlns:camunda="http://camunda.org/schema/1.0/bpmn" camunda:candidateGroups="operators" id="ReviewCycleBatch"');
 const processId = "Process_SequentialUserTask";
 const profile = "restored-database-profile";
 
@@ -145,6 +147,45 @@ test("an instance that the engine began by itself gets into the lists with its U
   }
 });
 
+test("the instance of a date gets into the lists with its User Task, whatever became of the starts that were planned for it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-date-started-"));
+  const clock = { now: Date.now() };
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
+  try {
+    await withPlatform(memory, directory, clock, async (platform) => {
+      await platform.searched();
+      const version = await platform.deploy(timerSource);
+      const { body } = await platform.send("GET", definitionScheduleOccurrencesPath(version.processId, version.version));
+      const [cancelled, waiting] = (body as { occurrences: readonly { dueAt: string }[] }).occurrences.map(({ dueAt }) => dueAt);
+      assert.ok(cancelled !== undefined && waiting !== undefined);
+      const plan = (scheduleId: string) => definitionSchedulePath(version.processId, version.version, scheduleId);
+      for (const [scheduleId, dueAt] of [["cancelled", cancelled], ["waiting", waiting]] as const) {
+        assert.equal((await platform.send("PUT", plan(scheduleId), JSON.stringify({ dueAt }))).status, 201);
+      }
+      assert.equal(((await platform.send("DELETE", plan("cancelled"))).body as { status: string }).status, "cancelled");
+      const { firing } = memory.host.schedules.created[0]!;
+      // The process's own timer starts both dates; nobody else tells the platform of them.
+      for (const [index, dueAt] of [cancelled, waiting].entries()) {
+        const dueMs = Date.parse(dueAt);
+        clock.now = dueMs + 1_000;
+        const answer = await memory.host.population.command("timerStart", { commandId: `own timer ${index}`, deploymentId: firing.deploymentId, startEvent: firing.startEvent, dueMs });
+        assert.ok(!("refused" in answer));
+      }
+    });
+    clock.now += 40_000;
+    await withPlatform(memory, directory, clock, async ({ listed, tasks, searched }) => {
+      await searched();
+      for (let asked = 0; asked < 200 && (await listed()).instances.length < 2; asked += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+      const { instances, takenUp } = await listed();
+      assert.deepEqual([instances.length, takenUp], [2, []]);
+      const { tasks: open, unrecordedInstances } = await tasks();
+      assert.deepEqual([open.map(({ task }) => task.name), unrecordedInstances], [["Review the cycle batch", "Review the cycle batch"], undefined]);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 type Started = Readonly<{ status: number; body: { status?: string; contentCompared?: boolean; error?: { message: string } } }>;
 type Deployed = Readonly<{ processId: string; version: number; startCapabilities: { messageStarts: readonly unknown[] } }>;
 
@@ -260,6 +301,7 @@ test("a Message start repeated after the loss of its publication is found again,
 });
 
 type Platform = Readonly<{
+  send: (method: string, path: string, body?: string) => Promise<Readonly<{ status: number; body: unknown }>>;
   deploy: (bpmn: string) => Promise<Deployed>;
   start: (version: number, startId: string, value: string) => Promise<Started>;
   publish: (publicationId: string, definition: Deployed) => Promise<Started>;
@@ -292,6 +334,7 @@ async function withPlatform(memory: ReturnType<typeof createMemoryEngineHostRunt
   try {
     await runtime.listen();
     await use({
+      send,
       deploy: async (bpmn) => {
         const { status, body } = await send("POST", `/api/v1/definitions?sourceId=order.bpmn&semanticProfile=${profile}`, bpmn, "application/bpmn+xml");
         assert.ok(status < 300, JSON.stringify(body));

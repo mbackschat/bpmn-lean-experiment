@@ -28,8 +28,8 @@ test("a date is told in UTC and in the zone of the reader, with its day where th
 
 test("a state that the engine has not confirmed is never told as if it held already", () => {
   assert.equal(stateText({ state: "held", pending: false, engineLacks: null }), "Automatic starts are paused. Starts by hand are available.");
-  assert.match(stateText({ state: "held", pending: true, engineLacks: null }), /^Held\. The engine has not confirmed it yet; if this version already runs, an instance can still start by itself\.$/u);
-  assert.match(stateText({ state: "active", pending: true, engineLacks: null }), /not confirmed it yet, so a start may not come\.$/u);
+  assert.match(stateText({ state: "held", pending: true, engineLacks: null }), /^Held\. The engine has not confirmed it yet; until then an instance can still start by itself, of this version if it already runs, or of a version before it\.$/u);
+  assert.match(stateText({ state: "active", pending: true, engineLacks: null }), /not confirmed it yet, so a start may not come\. Until then a version before it goes on starting instances if its timer is active\.$/u);
   for (const state of ["finished", "replaced", "stopped"] as const) assert.notEqual(stateText({ state, pending: false, engineLacks: null }), pausedText);
 });
 
@@ -97,7 +97,7 @@ test("a requested start is not told as an instance", () => {
 
 test("each reason of a date without an instance says what became of it, and who is done with how many", () => {
   assert.equal(notMadeText(skipped, "UTC"),
-    "No instance started at 3 dates, from 29 December 2026, 02:00 UTC to 29 December 2026, 23:30 UTC, because another date was late or its start still under way. These dates are not made up.");
+    "The timer started no instance at 3 dates, from 29 December 2026, 02:00 UTC to 29 December 2026, 23:30 UTC, because another date was late or its start still under way. These dates are not made up.");
   assert.match(notMadeText({ ...skipped, reason: "refused", refusal: "some-code", count: 1, atLeast: true }, "UTC"), /^The engine refused to start the process at 1 date or more, on 29 December 2026, 23:30 UTC\. Tell whoever maintains the process model, with the code some-code\.$/u);
   assert.doesNotMatch(notMadeText({ ...skipped, reason: "refused", refusal: "timer-start-superseded" }, "UTC"), /Plan a date/u);
   assert.match(notMadeText({ ...skipped, reason: "refused", refusal: "host.capacity.pendingTimers", refusalReason: CompletionRefusalReason.TooManyTimers }, "UTC"),

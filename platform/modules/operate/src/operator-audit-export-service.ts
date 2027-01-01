@@ -35,7 +35,7 @@ const snapshotLimits = {
   maxStoredBytes: OperatorAuditMaximumStoredJsonBytesPerStream,
 } as const;
 
-/** Reconciles and captures two complete independent audit streams for one confirmed instance, and its release. */
+/** Reconciles and captures two independent audit streams for one confirmed instance, each with its marks, and its release. */
 export class OperatorAuditExportService {
   constructor(private readonly options: OperatorAuditExportServiceOptions) {}
 

@@ -11,7 +11,6 @@ import { DamagedEntryKind, UndecodableValueError } from "@bpmn-lean/platform-con
 import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { DefinitionReference } from "./contracts.js";
 import {
-  DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
@@ -24,7 +23,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
+import { dateHeld, isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -41,6 +40,9 @@ import {
 } from "./postgresql-definition-values.js";
 import { DefinitionsRecoveryFamily, definitionScheduleLeaseKey } from "./postgresql-definitions-recovery-candidate-source.js";
 
+/** How often a reservation is tried whose date or ID was held, and was free by the time its holder was looked up. */
+const reservationAttempts = 3;
+
 /** Shared immutable Schedule intents and compare-and-set lifecycle storage. */
 export class PostgresqlDefinitionScheduleRepository
   implements DefinitionScheduleRepository {
@@ -54,63 +56,61 @@ export class PostgresqlDefinitionScheduleRepository
     record: NewDefinitionScheduleRecord,
   ): Promise<DefinitionScheduleReservation> {
     const exact = snapshotNewRecord(record);
-    try {
-      const result = await this.#runtime.query({
-        text: `
-          INSERT INTO bpmn_platform.definition_schedules (
-            process_id, version, schedule_id, source_kind, source_id,
-            source_sha256, source_byte_length, source_declared_encoding,
-            source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
-            timer_start_event_id, timer_duration_ms, due_at,
-            process_instance_id, host_schedule_id,
-            state, cleanup_complete, cancellation_origin,
-            process_locator, refusal_code
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'creating', false, NULL, NULL, NULL)
-          ON CONFLICT (process_id, version, schedule_id) DO NOTHING
-          RETURNING *
-        `,
-        values: [
-          encodePostgresqlText(exact.reference.processId),
-          exact.reference.version,
-          encodePostgresqlText(exact.reference.scheduleId),
-          ...metadataSqlValues(exact.definition),
-          encodePostgresqlText(exact.timerStart.startEventId),
-          exact.timerStart.durationMs,
-          exact.dueAt,
-          encodePostgresqlText(exact.identity.processInstanceId),
-          encodePostgresqlText(exact.identity.hostScheduleId),
-        ],
-      });
-      const inserted = result.rows[0];
-      if (inserted !== undefined) {
-        return { inserted: true, record: requireOwnSchedule(exact.reference, decodeRecord(inserted)) };
-      }
-      const existing = await this.get(exact.reference);
-      if (existing === null) {
-        throw new DefinitionScheduleIntegrityError(
-          "schedule conflict winner disappeared",
-        );
-      }
-      return { inserted: false, record: existing };
-    } catch (error: unknown) {
-      if (hasPostgresqlCode(error, "23505")) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.#insertOrFind(exact);
+      } catch (error: unknown) {
+        if (!hasPostgresqlCode(error, "23505")) throw error;
         const holder = await this.#holderOf(exact.identity.processInstanceId);
-        if (
-          holder !== null &&
-          (holder.reference.processId !== exact.reference.processId ||
-            holder.reference.version !== exact.reference.version ||
-            holder.reference.scheduleId !== exact.reference.scheduleId)
-        ) {
-          throw new DefinitionScheduleConflictError(
-            "the occurrence's process instance already belongs to another schedule",
+        if (holder !== null && !isDeepStrictEqual(holder.reference, exact.reference)) throw dateHeld(exact.reference, holder.reference, holder.state);
+        // None holds the date: its holder was cancelled or removed in between, or it is the other private identity that is in use.
+        if (attempt === reservationAttempts) {
+          throw new DefinitionScheduleIntegrityError(
+            "schedule private identity collides with another durable schedule",
           );
         }
-        throw new DefinitionScheduleIntegrityError(
-          "schedule private identity collides with another durable schedule",
-        );
       }
-      throw error;
     }
+  }
+
+  async #insertOrFind(exact: NewDefinitionScheduleRecord): Promise<DefinitionScheduleReservation> {
+    const result = await this.#runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.definition_schedules (
+          process_id, version, schedule_id, source_kind, source_id,
+          source_sha256, source_byte_length, source_declared_encoding,
+          source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
+          timer_start_event_id, timer_duration_ms, due_at,
+          process_instance_id, host_schedule_id,
+          state, cleanup_complete, cancellation_origin,
+          process_locator, refusal_code
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'creating', false, NULL, NULL, NULL)
+        ON CONFLICT (process_id, version, schedule_id) DO NOTHING
+        RETURNING *
+      `,
+      values: [
+        encodePostgresqlText(exact.reference.processId),
+        exact.reference.version,
+        encodePostgresqlText(exact.reference.scheduleId),
+        ...metadataSqlValues(exact.definition),
+        encodePostgresqlText(exact.timerStart.startEventId),
+        exact.timerStart.durationMs,
+        exact.dueAt,
+        encodePostgresqlText(exact.identity.processInstanceId),
+        encodePostgresqlText(exact.identity.hostScheduleId),
+      ],
+    });
+    const inserted = result.rows[0];
+    if (inserted !== undefined) {
+      return { inserted: true, record: requireOwnSchedule(exact.reference, decodeRecord(inserted)) };
+    }
+    const existing = await this.get(exact.reference);
+    if (existing === null) {
+      throw new DefinitionScheduleIntegrityError(
+        "schedule conflict winner disappeared",
+      );
+    }
+    return { inserted: false, record: existing };
   }
 
   async get(
@@ -123,7 +123,7 @@ export class PostgresqlDefinitionScheduleRepository
     const result = await this.#runtime.query({
       text: `
         SELECT * FROM bpmn_platform.definition_schedules
-        WHERE process_instance_id = $1
+        WHERE process_instance_id = $1 AND state <> 'cancelled'
       `,
       values: [encodePostgresqlText(processInstanceId)],
     });

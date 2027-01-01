@@ -1,0 +1,2 @@
+.whole { color: var(--ui-color-muted); }
+.damaged { border-inline-start: 4px solid var(--ui-color-error); padding-inline-start: var(--ui-space-3); color: var(--ui-color-error); }

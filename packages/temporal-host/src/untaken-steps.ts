@@ -46,6 +46,8 @@ export interface PendingStep {
   readonly notBegun: boolean;
   /** Whether its handler let the time of the attempt before this one pass (`handlerTimeoutType`). */
   readonly unanswered: boolean;
+  /** Whether the Worker of the attempt before this one gave no sign of life any more: it ended, hung or was cut off, which the server does not tell apart. */
+  readonly lost: boolean;
 }
 
 export enum UntakenReason {
@@ -57,6 +59,8 @@ export enum UntakenReason {
   NotBegun = "notBegun",
   /** Workers called its handler again and again, and the last call that ended got no answer in its time. */
   Unanswered = "unanswered",
+  /** Workers took it again and again without a result, and the last one gave no sign of life any more. */
+  WorkerLost = "workerLost",
 }
 
 /** A step of a model. `calledProcessId` is the called Process it belongs to, `null` for one of the instance's own Process. */
@@ -92,7 +96,7 @@ export interface UntakenReading {
 export const untakenAfterMs = 300_000;
 
 /**
- * How many attempts of a handler's Activity must have ended before the last one's silence counts. With the 30 seconds of a handler
+ * How many attempts of a handler's Activity must have ended before the last one's silence, or the loss of its Worker, counts. With the 30 seconds of a handler
  * that names no time that is three minutes, which a service that restarts seldom needs, and with up to eleven minutes for a call it
  * is within the hour after which attempts count from 1 again. A judgement of 2026-12-31. Where calls take longer, the slot that comes back tells.
  */
@@ -130,7 +134,7 @@ function calledProcessId({ id, definition }: WaitView): string | null {
  * instance also tells whether a Worker had it before. Where the server leaves open which steps of a handler wait, as many as
  * can be are told as such, since of one of them its handler may have acted.
  *
- * A step whose handler does not answer is told from the answers there are: what it says was so at the first of them, though the step
+ * A step whose handler does not answer, or whose Workers are lost at each call, is told from the answers there are: what it says was so at the first of them, though the step
  * may have ended just after. Once it gave a slot back the instance's word counts, until nobody takes its new Activity any more.
  */
 export async function readUntakenSteps(first: readonly PendingStep[] | null, { view, holds, slots: { givenBack } }: HostSnapshot, engineQueue: string, nowMs: number,
@@ -160,11 +164,11 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   }
   /** By queue, the steps that gave a slot back; only the `certain` ones have that queue for sure. */
   const returned = new Map<string, { readonly sinceMs: number; readonly taken: boolean; readonly certain: boolean }[]>();
-  /** By queue, the Activities whose handler was called often enough without an answer, but for those that nobody takes any more. */
+  /** By queue, the Activities whose handler was called often enough without an answer or lost its Worker, but for those that nobody takes any more. */
   const silent = new Map<string, PendingStep[]>();
   for (const step of second) {
     const begun = step.stand === PendingStand.Taken || step.stand === PendingStand.Waiting && nowMs - step.scheduledAtMs < untakenAfterMs;
-    if (!begun || !step.unanswered || step.attempt <= unansweredCalls || !first.some(({ id }) => id === step.id)) continue;
+    if (!begun || !(step.unanswered || step.lost) || step.attempt <= unansweredCalls || !first.some(({ id }) => id === step.id)) continue;
     silent.set(step.taskQueue, [...silent.get(step.taskQueue) ?? [], step]);
   }
   /** By queue, how many steps gave a slot back that a Worker had to the last, which only a handler that did not answer does. */
@@ -217,10 +221,12 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     // Those that waited shortest, so that the time told is not too early.
     const had = still === 0 ? [] : back.filter((step) => step.taken).map(({ sinceMs }) => sinceMs).slice(-still);
     const alone = unmoved.slice(had.length);
-    const calledOften = silent.get(at) ?? [];
+    const calledOften = (silent.get(at) ?? []).filter((step) => step.unanswered);
+    const workerLost = (silent.get(at) ?? []).filter((step) => step.lost);
     // Each Activity that nobody takes any more may be that of such a step, which then has its line already, whatever ended the attempt before.
-    const gaveBack = Math.max(0, (unanswered.get(at) ?? 0) - called.length - later.length);
-    const noAnswer = Math.min(Math.max(calledOften.length, gaveBack), opened.elements.length - notBegun.length - later.length - called.length - still);
+    const gaveBack = Math.max(0, (unanswered.get(at) ?? 0) - called.length - later.length - workerLost.length);
+    const others = opened.elements.length - notBegun.length - later.length - called.length - still;
+    const noAnswer = Math.min(Math.max(calledOften.length, gaveBack), others);
     const noAnswerSince = calledOften.map(pausedSinceMs);
     if (gaveBack > 0) {
       const there = second.filter((step) => place(step.activity, step.taskQueue) === at).map(pausedSinceMs);
@@ -232,6 +238,7 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
       [UntakenReason.NextAttemptNotTaken, later.length + had.length + called.length, [...later, ...had, ...called]],
       [UntakenReason.NotBegun, notBegun.length, notBegun],
       [UntakenReason.Unanswered, noAnswer, noAnswerSince],
+      [UntakenReason.WorkerLost, Math.min(workerLost.length, others - noAnswer), workerLost.map(pausedSinceMs)],
     ] as const) {
       if (count <= 0) continue;
       untaken.push({ handler: opened.handler, reason, steps: count, sinceMs: Math.min(...since),

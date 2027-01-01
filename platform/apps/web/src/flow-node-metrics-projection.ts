@@ -69,11 +69,14 @@ function leftOutText({ population: { processInstances, withoutSteps, notYetCount
   }
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
   const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
-  const unread = notYetCounted === 0 ? null : `${instances(notYetCounted, "new")}, whose steps have not been read yet`;
+  const unread = notYetCounted === 0 ? null : `${notYetCounted} Process instance${notYetCounted === 1 ? "" : "s"}, whose steps the platform cannot count at the moment`;
   const unknown = released === 0 ? "" : ` (${released} of them ${released === 1 ? "was" : "were"} unknown to Temporal and released by an operator)`;
   const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, whose steps the platform could not count in full${unknown}`;
   const left = [stopped, gap, unread].filter((text) => text !== null);
   if (left.length === 0) return null;
   const last = left.pop()!;
-  return `Every number below is incomplete: it leaves out ${left.length === 0 ? last : `${left.reduce((all, next) => `${all}, ${next}`)}, and ${last}`}.`;
+  const all = left.length === 0 ? last : `${left.reduce((before, next) => `${before}, ${next}`)}, and ${last}`;
+  // What becomes of these, which stand last, is told of no other kind: the others stay out for good.
+  const passes = unread === null ? "" : ` ${left.length === 0 ? "This" : "The last"} usually passes by itself while the engine answers. If one ${left.length === 0 ? "" : "of those "}stays left out, the Incidents page or the platform's log names it.`;
+  return `${withoutSteps + notYetCounted + withGap === processInstances ? "There are no numbers: the platform" : "Every number below is incomplete: it"} leaves out ${all}.${passes}`;
 }

@@ -46,6 +46,7 @@ import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { useOldSince } from "./answer-age.ts";
+import { takesClick } from "./takes-click.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -269,7 +270,7 @@ export function WorkInboxPanel({
     cell: (row) => row.claim === null ? (
       <Button
         isPending={claim.isPending}
-        onPress={() => claim.mutate(row)}
+        onClick={(click) => { if (takesClick(click)) claim.mutate(row); }}
       >
         Claim
       </Button>
@@ -281,8 +282,8 @@ export function WorkInboxPanel({
             if (element === null) taskButtonRefs.current.delete(taskId);
             else taskButtonRefs.current.set(taskId, element);
           }}
-          onPress={() => {
-            if (completionOperation !== null) return;
+          onClick={(click) => {
+            if (!takesClick(click) || completionOperation !== null) return;
             lastSelectedTaskIdRef.current = workTaskRowId(row);
             completionOperationRef.current = null;
             if (navigation === undefined) setSelected(row);
@@ -297,7 +298,7 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onPress={() => release.mutate(row)}
+          onClick={(click) => { if (takesClick(click)) release.mutate(row); }}
         >
           Release
         </Button>

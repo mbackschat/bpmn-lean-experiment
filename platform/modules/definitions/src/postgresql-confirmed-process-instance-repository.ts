@@ -55,9 +55,10 @@ export class PostgresqlConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has a record of: a confirmed start, an accepted Message start or the identity that a
-   * schedule keeps for the instance it begins. A start whose end is `open` is none yet, since the instance at its address may be that
-   * of another start, and a failed one is none at all.
+   * Which of `processInstanceIds` the platform has a record of: a confirmed start or an accepted Message start. A start whose end is
+   * `open` is none yet, since the instance at its address may be that of another start, and a failed one is none at all. A planned
+   * start is none in any state: its identity belongs to the date, whose instance the process's own timer or another planned start may
+   * have begun. One that did begin it confirms it as every start does.
    */
   async recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> {
     if (processInstanceIds.length === 0) return { recorded: new Set(), open: new Set() };
@@ -68,7 +69,6 @@ export class PostgresqlConfirmedProcessInstanceRepository
         CROSS JOIN LATERAL (
           SELECT state = 'confirmed' AS decided FROM bpmn_platform.confirmed_process_instances
           WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
-          UNION ALL SELECT true FROM bpmn_platform.definition_schedules WHERE process_instance_id = asked.process_instance_id
           UNION ALL SELECT state = 'accepted' FROM bpmn_platform.message_start_publications
           WHERE process_instance_id = asked.process_instance_id AND state NOT IN ('integrityFailure', 'addressTaken')
         ) AS one

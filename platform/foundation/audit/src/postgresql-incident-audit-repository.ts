@@ -10,7 +10,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
-import { AuditSnapshotLimitError } from "./bounded-audit-snapshot.js";
+import { boundedSnapshot } from "./bounded-audit-snapshot.js";
 import type {
   AuditSnapshotLimits,
   AuditStreamSnapshot,
@@ -26,8 +26,9 @@ import type {
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
 import { hostingProcessInstanceFilter, incidentAuditFilters } from "./audit-filter.js";
-import { defaultAuditDeliveryWait, readPostgresqlAuditStream } from "./postgresql-audit-stream.js";
-import type { AuditDeliveryWait, AuditStreamSelection, PostgresqlAuditStream } from "./postgresql-audit-stream.js";
+import { defaultAuditDeliveryWait, PostgresqlHistoryReader } from "./postgresql-audit-stream.js";
+import type { HistoryDamageReport, HistoryReading } from "./history-entry.js";
+import type { AuditDeliveryWait, PostgresqlAuditStream } from "./postgresql-audit-stream.js";
 import {
   decodeAuditInteger,
   decodeAuditText,
@@ -37,7 +38,7 @@ import {
   requireAuditOrdinal,
 } from "./postgresql-audit-values.js";
 
-type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
+export type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
   ordinal: unknown;
   event_id: unknown;
   actor_id: unknown;
@@ -58,11 +59,13 @@ type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
 export class PostgresqlIncidentAuditRepository implements IncidentAuditRepository {
   readonly #database: Pick<PostgresqlRuntime, "query" | "transaction">;
 
-  readonly #wait: AuditDeliveryWait;
+  readonly #reader: PostgresqlHistoryReader<IncidentAuditEvent, IncidentRow>;
 
-  constructor(database: Pick<PostgresqlRuntime, "query" | "transaction">, wait: AuditDeliveryWait = defaultAuditDeliveryWait) {
+  constructor(
+    database: Pick<PostgresqlRuntime, "query" | "transaction">, wait: AuditDeliveryWait = defaultAuditDeliveryWait, reportDamage: HistoryDamageReport = () => undefined,
+  ) {
     this.#database = database;
-    this.#wait = wait;
+    this.#reader = new PostgresqlHistoryReader(database, incidentStream, wait, reportDamage);
   }
 
   async record(item: StoredIncidentAuditEvent): Promise<number> {
@@ -158,18 +161,18 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
   async search(
     query: IncidentAuditRepositoryQuery,
     signal?: AbortSignal,
-  ): Promise<ReadonlyArray<StoredIncidentAuditEvent>> {
+  ): Promise<HistoryReading<IncidentAuditEvent>> {
     requireQuery(query);
     const incidentId = query.incidentId === undefined
       ? undefined
       : decodePublicEffectIncidentId(query.incidentId, "incident audit query incidentId");
-    const rows = await this.#read({
+    return await this.#reader.read({
       filters: incidentAuditFilters({ ...query, ...(incidentId === undefined ? {} : { incidentId }) }),
       ...(query.order === undefined ? {} : { order: query.order }),
       ...(query.afterOrdinal === undefined ? {} : { afterOrdinal: query.afterOrdinal }),
       limit: query.limit,
+      isSelfOnly: false,
     }, signal);
-    return rows.map(decodeRow);
   }
 
   async snapshotHostingProcessInstance(
@@ -179,25 +182,16 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
   ): Promise<AuditStreamSnapshot<IncidentAuditEvent>> {
     encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
     requireAuditLimits(limits);
-    const rows = await this.#read({
+    return boundedSnapshot(await this.#reader.read({
       filters: [hostingProcessInstanceFilter(hostingProcessInstanceId)],
       // One more than allowed tells that there are too many.
       limit: limits.maxEvents + 1,
-    }, signal);
-    const storedBytes = rows.reduce((sum, { event_json: encoded }) => sum + Buffer.byteLength(String(encoded)), 0);
-    if (rows.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) {
-      throw new AuditSnapshotLimitError();
-    }
-    const events = rows.map((row) => decodeRow(row).event);
-    return { headEventId: events.at(-1)?.eventId ?? null, events };
-  }
-
-  async #read(selection: AuditStreamSelection, signal: AbortSignal | undefined): Promise<readonly IncidentRow[]> {
-    return await readPostgresqlAuditStream<IncidentRow>(this.#database, incidentStream, selection, this.#wait, signal);
+      isSelfOnly: false,
+    }, signal), limits);
   }
 }
 
-const incidentStream: PostgresqlAuditStream = {
+export const incidentStream: PostgresqlAuditStream<IncidentAuditEvent, IncidentRow> = {
   name: "incident audit",
   source: "bpmn_platform.operate_incident_action_audit_outbox",
   sourceHead: "bpmn_platform.operate_incident_action_audit_source_head",
@@ -207,8 +201,10 @@ const incidentStream: PostgresqlAuditStream = {
   columnsSql: `event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
         incident_activation::text AS incident_activation, incident_generation::text AS incident_generation, held_step_life,
         held_step_number::text AS held_step_number, action_kind, action_id, outcome, event_json`,
+  decodeEvent: (value) => decodeIncidentAuditEvent(value),
+  identityOf: (event) => ({ eventId: event.eventId, actionId: event.actionId, outcome: event.outcome }),
+  decodeRow,
   unavailable: (cause) => new IncidentAuditStreamUnavailableError(cause),
-  contradicted: (cause) => new IncidentAuditStoredValueError(cause),
 };
 
 type ExactItem = Readonly<{

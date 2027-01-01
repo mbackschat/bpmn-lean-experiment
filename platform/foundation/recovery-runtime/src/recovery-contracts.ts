@@ -152,8 +152,6 @@ export type RecoveryHandlerContext = Readonly<{
   signal: AbortSignal;
   /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
-  /** Told when the item is of no more use to anybody, whatever becomes of this attempt: a growing pause ends then at the latest, and after it each has the family's first length. */
-  askAgainBy?: (epochMs: number) => void;
 }>;
 
 declare const pagedByRecoveryRuntime: unique symbol;
@@ -176,6 +174,8 @@ export type RecoveryLoopOptions = Readonly<{
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
+  /** At least 0 and less than 1, `Math.random` without it. */
+  random?: () => number;
   listCandidateKeys: () => Promise<RecoveryCandidatePage>;
   /**
    * Which items wait for work that may take long for each of them, so that the ones of `listCandidateKeys` must not wait behind them. One of
@@ -199,12 +199,25 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
+  /**
+   * The moment by which an item has to be done, after which its work is lost or means something else, as a start planned for a date, and
+   * `null` where there is none. It is asked before each pause longer than the family's first one. A pause then ends one attempt's time
+   * before that moment at the latest. An item that ends its Workers so gets one attempt earlier and no more, as its lease then lasts longer
+   * than what is left. So with `isLeftBehind`, where the pause is for such an item, name no moment that others follow, as the dates of a timer
+   * do: each would end the pause anew, and one Worker after another. Where it fails, its error is told and the pause keeps its length.
+   */
+  neededBy?: (itemKey: Uint8Array, isLeftBehind: boolean) => Promise<number | null>;
   /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
   confirmStore?: () => Promise<void>;
   /**
+   * Whether `handle` itself sees to an item with `leftBehind`, for a family that stores how many attempts in a row settled nothing.
+   * For any other the loop has such an item wait from the third attempt on.
+   */
+  handlesLeftBehind?: boolean;
+  /**
    * Told each error the loop or a handler caught, before the item is settled, and a `RecoveryItemGivenUpError` once for each
    * item that is given up for good, after that is stored; the error behind it is then its cause and has no report of its
-   * own. What it throws changes nothing.
+   * own. Told a `RecoveryItemLeftBehindError` each time the loop has an item wait that was left behind. What it throws changes nothing.
    */
   reportFailure: FailureReport;
 }>;
@@ -240,6 +253,19 @@ export class RecoveryItemGivenUpError extends Error {
     this.name = "RecoveryItemGivenUpError";
     this.itemKey = Uint8Array.from(itemKey);
     this.reason = reason;
+  }
+}
+
+/** That an item waits because the attempt before wrote nothing until its lease ran out. `claims` is how often it was taken before since it last completed, also where it then only waited. */
+export class RecoveryItemLeftBehindError extends Error {
+  readonly itemKey: Uint8Array;
+  readonly claims: number;
+
+  constructor(itemKey: Uint8Array, claims: number) {
+    super("an attempt at a recovery item wrote nothing until its lease ran out");
+    this.name = "RecoveryItemLeftBehindError";
+    this.itemKey = Uint8Array.from(itemKey);
+    this.claims = claims;
   }
 }
 

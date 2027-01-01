@@ -111,6 +111,23 @@ export function nextOrder(timer: StoredTimerStart, isSuperseded: boolean): Defin
   return { state: timer.engine === null && timer.beginsHeld ? TimerStartWish.Held : timer.wanted, revision };
 }
 
+/**
+ * The first date still to come of a timer that the engine is yet to be told of: by then it has to know a hold, or the date starts what
+ * nobody wants, and an activation or a registration, or the date starts nothing. An active timer counts too while a newer version waits for
+ * its registration, which ends it: until then the old version starts. Its dates move on with each start, so for an item that was left behind
+ * (`RecoveryLoopOptions`) it counts only if it has a single one. Of a schedule that the engine never answered for, only that of one
+ * date tells it. No later date is worked out, so a timer names each date that the engine told of once.
+ */
+export function neededBy({ running, newest, timers }: ProcessTimerStarts, nowEpochMs: number, isLeftBehind = false): number | null {
+  const isEndedByNewest = ({ reference, engine, schedule }: StoredTimerStart): boolean =>
+    (!isLeftBehind || schedule?.kind === "date" || schedule?.kind === "duration") &&
+    running !== null && newest !== null && newest > running && reference.version === running && engine?.state === TimerStartState.Active;
+  const dates = timers.filter((timer) => isEndedByNewest(timer) || nextOrder(timer, running !== null && timer.reference.version < running) !== null)
+    .map(({ engine, schedule }) => engine?.nextDueAt ?? (schedule?.kind === "date" ? schedule.at : null))
+    .flatMap((at) => at !== null && Date.parse(at) > nowEpochMs ? [Date.parse(at)] : []);
+  return dates.length === 0 ? null : Math.min(...dates);
+}
+
 /** After a loss the engine's timer tells the state it had before. */
 function isForEngineToSay({ setBy, readAtEpochMs }: StoredTimerStart): boolean {
   return setBy === TimerStartSetter.Recovered && readAtEpochMs === null;

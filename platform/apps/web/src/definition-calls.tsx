@@ -20,6 +20,7 @@ import styles from "./definition-calls.module.css";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { usePagePart } from "./page-part.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { versionBeforeText } from "./timer-start-texts.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 
 /** Which versions of other files' processes a version calls, and who calls its own. A version with neither shows nothing, as do its first moments. */
@@ -109,11 +110,11 @@ export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: De
 }
 
 /** What holds a version up and what ends it: by itself, by a deployment of another process, or by a later version of this one. */
-function PendingVersion({ answer: { processId, waitsFor, refusal, needsOperator, areProcessesKnown, pendingCallers: { listed, more } } }: Readonly<{ answer: DefinitionCallsResponse }>) {
+function PendingVersion({ answer: { processId, version, waitsFor, refusal, needsOperator, areProcessesKnown, pendingCallers: { listed, more } } }: Readonly<{ answer: DefinitionCallsResponse }>) {
   return (
     <>
       <p>
-        The engine has not taken this version yet, so it cannot be started or called.
+        The engine has not taken this version yet, so it cannot be started or called.{version === 1 ? null : ` ${versionBeforeText}`}
         {refusal === null ? null : <> It cannot be taken with the processes it calls as they are now.</>}
         {!areProcessesKnown || (needsOperator !== true && refusal !== null) ? null
           : needsOperator === true ? <> The file is saved, so do not send it again. But the platform cannot read a record that it needs before the engine can take the version, and waiting alone does not change that. Tell whoever runs the platform: the log of the platform server names the record.</>

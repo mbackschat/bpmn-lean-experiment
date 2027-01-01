@@ -1,5 +1,5 @@
 import { decodeFlowNodeMetricsResult, FlowNodeMetricsResultKind, ProcessStop } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion, FlowNodeMetric, FlowNodeMetricsResult } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, FlowNodeMetric, FlowNodeMetricsResult, PublicAgedReadings } from "@bpmn-lean/platform-contracts";
 
 import type { StepContribution, StepCounts } from "./step-contribution.js";
 
@@ -58,14 +58,14 @@ export class FlowNodeMetricsTally {
     else this.#addSteps(steps, stopped === null ? "running" : "stopped");
   }
 
-  /** Adds an instance whose steps nobody has read yet: it is one of the population and adds nothing else. */
+  /** Adds an instance whose steps cannot be counted at the moment: it is one of the population and adds nothing else. */
   addUnread(): void {
     this.#instances += 1;
     this.#notYetCounted += 1;
   }
 
-  /** The sum, which can be wrong by `lostRecords` instances. */
-  result(definition: DeployedDefinitionVersion, lostRecords = 0): Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }> {
+  /** The sum, which can be wrong by `lostRecords` instances and counts some as they were too long ago where it is `aged`. */
+  result(definition: DeployedDefinitionVersion, { lostRecords = 0, aged = null }: Readonly<{ lostRecords?: number; aged?: PublicAgedReadings | null }> = {}): Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }> {
     const result = decodeFlowNodeMetricsResult({
       kind: FlowNodeMetricsResultKind.Available,
       snapshot: {
@@ -81,6 +81,7 @@ export class FlowNodeMetricsTally {
           ...(lostRecords === 0 ? {} : { lostRecords }),
         },
         flowNodes: publicMetrics(this.#metrics),
+        ...(aged === null ? {} : { aged }),
       },
     } satisfies FlowNodeMetricsResult, definition);
     if (result.kind !== FlowNodeMetricsResultKind.Available) throw new TypeError("flow-node metrics did not aggregate");

@@ -29,7 +29,7 @@ export type InstanceOfRead = Readonly<{
 
 /**
  * Whether the read of an instance is to ask recovery for a new reading. It is asked for at half of the maximum age already, so
- * that a page which was available stays so. A wish that stands keeps its place, however often the page asks, and one that a reading
+ * that a page which was current stays so. A wish that stands keeps its place, however often the page asks, and one that a reading
  * has fulfilled can be followed by another. No reading helps the page of an instance that is closed, released, ended
  * outside the engine or unknown to it, or whose history has a gap: recovery itself finds out when that changes.
  */

@@ -2,7 +2,9 @@ import { Buffer } from "node:buffer";
 
 import {
   decodeDeployedDefinitionVersion,
+  ProcessStatus,
   ProcessStop,
+  publicAgedReadings,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -15,7 +17,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
+import { readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationProjectionStatus,
@@ -34,8 +36,9 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
-  requireConfirmedState,
   requireProjectionMaximumAge,
+  stateConfirmedAt,
+  stateConfirmedAtSql,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
@@ -45,14 +48,13 @@ import type { StepContribution } from "./step-contribution.js";
 
 /** How many instances that the totals do not hold one statistics answer takes. */
 export const maximumOpenStoredInstances = 1_000;
-const oneOpen = "at least one open Process instance of this version";
-const notWhole = "The platform has not read the whole history of at least one Process instance of this version yet.";
+const nothingKnown = "The platform cannot count the steps of any Process instance of this version at the moment. This usually passes by itself while the engine answers. Where it does not, the Incidents page or the platform's log names the instances.";
 
 /** Configuration for one exact-definition PostgreSQL metrics reader. */
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
   /** Caller-owned runtime. Constructing or closing the reader never changes its lifecycle. */
   runtime: PostgresqlRuntime;
-  /** How long ago the steps of an instance that has not ended may have been confirmed last, a positive safe integer. */
+  /** From which age on the steps of an instance that has not ended are told as old, and for how long one that nobody read counts as new, a positive safe integer. */
   maxAgeMs: number;
 }>;
 
@@ -60,14 +62,15 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * Answers the statistics of one exact definition version from one SQL statement, and so from one PostgreSQL snapshot.
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
- * comes with its stored contribution, whose steps must be whole at its revision and confirmed there within the maximum age. So each
- * counts at one moment of its own. No history is read: while recovery has not counted an instance, there is no answer. An instance
+ * comes with its stored contribution, whose steps must be whole at its revision and confirmed there. So each counts at one moment of its
+ * own, however long ago: the age of the answer is that of the oldest one, and `aged` says how many are older than the maximum age. No history is read. An instance
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
- * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. One of
- * whose steps some can no longer be reached is only told of too, however long ago that was. An
+ * steps were not read in full, or not counted yet by recovery, which cannot count damaged ones and then names the instance, or were last confirmed at a time that is not known, as after an update, or still to come, adds nothing and is
+ * only told of, so that it does not take away the numbers of the others; where that is so of each, there is no answer, unless all are new. One of whose steps some can no longer be reached is only
+ * told of too, however long ago that was. One that is closed without a stored end counts as it was read last. An
  * empty exact population is available with empty metrics. Records of instances that are lost are told of by their number, with
  * every version, since nobody knows which one they ran, until somebody has dealt with the loss. A version goes on telling of those
- * that its totals still count: they may stand in them twice. Other missing, stale, future-dated, incomplete, corrupt, or
+ * that its totals still count: they may stand in them twice. Other missing, corrupt, or
  * over-limit retained facts fail closed as `Unavailable`; a database query failure still propagates as infrastructure
  * failure. The result carries the cause of what nobody expects, a stored value no writer leaves, which is judged for
  * every member first, so that it is reported also while another member is only not current. Damage in the history of an
@@ -154,7 +157,9 @@ const metricsReadSql = `
       occurrence.status AS occurrence_status,
       occurrence.head_revision AS occurrence_head_revision,
       occurrence.producer_head_revision AS occurrence_producer_head_revision,
-      ${historyConfirmedAtSql("p")} AS confirmed_at_epoch_ms
+      execution.current_process_status AS execution_process_status,
+      execution.current_stopped AS execution_stopped,
+      ${stateConfirmedAtSql("p", "execution")} AS confirmed_at_epoch_ms
     FROM open_population AS p
     LEFT JOIN ${contributions} AS contribution
       ON contribution.process_instance_id = p.process_instance_id
@@ -168,6 +173,7 @@ const metricsReadSql = `
     control.population_head::text,
     (SELECT count(*)::text FROM bpmn_platform.operate_process_instances) AS registration_count,
     (SELECT operate_records::text FROM bpmn_platform.lost_instance_records) AS lost_records,
+    (SELECT readings.last_answer_at_epoch_ms::text FROM (${readingsContextSql}) AS readings) AS last_answer_at_epoch_ms,
     (
       SELECT count(*)::text
       FROM bpmn_platform.operate_process_instances AS exact
@@ -208,6 +214,8 @@ const metricsReadSql = `
     p.registered_at_epoch_ms::text,
     p.contribution_json,
     p.execution_status,
+    p.execution_process_status,
+    p.execution_stopped,
     p.execution_head_revision::text,
     p.execution_producer_head_revision::text,
     p.occurrence_status,
@@ -247,25 +255,37 @@ function decodeMetricsRead(
     return { ...member, row };
   });
   const tally = new FlowNodeMetricsTally(totals);
+  const confirmed: number[] = [];
+  let isAnyCounted = totals.instances > 0;
+  let isAnyLeftOutForLong = false;
   let observedAfterEpochMs = nowEpochMs;
   for (const { registration, contribution, row } of members) {
     if (registration.observation === "indeterminate") {
       throw new ProjectionNotCurrentError("Nobody knows whether one of the Process instances of this version is still open.");
     }
-    if (contribution === null) {
-      if (!stepsWereNeverRead(row)) throw new ProjectionNotCurrentError(notWhole);
-      // Nothing is known of it since its registration, so that is how old the answer is, and its age limit is the answer's.
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireConfirmedState(row.registered_at_epoch_ms, nowEpochMs, maxAgeMs, oneOpen));
+    const isWhole = contribution !== null && isReadInFull(row, registration, contribution);
+    const confirmedAt = !isWhole || isSettled(contribution) ? null : stateConfirmedAt(row.confirmed_at_epoch_ms, nowEpochMs);
+    if (!isWhole || typeof confirmedAt === "string") {
       tally.addUnread();
+      const newSinceEpochMs = contribution === null ? registrationOfNew(row, nowEpochMs, maxAgeMs) : null;
+      // Nothing is known of a new one since its registration. The age of an old one is not that of the sum, which goes on without it.
+      if (newSinceEpochMs === null) isAnyLeftOutForLong = true;
+      else observedAfterEpochMs = Math.min(observedAfterEpochMs, newSinceEpochMs);
       continue;
     }
-    // Nothing can be added to a final instance or to one with a gap.
-    if (!contribution.final && contribution.gap === undefined) {
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs, maxAgeMs));
-    }
+    if (confirmedAt !== null) confirmed.push(confirmedAt);
+    isAnyCounted = true;
     tally.add(contribution);
   }
-  return available(tally.result(definition, Math.max(nonnegative(first.lost_records), withoutRecord)), { observedAfterEpochMs, nowEpochMs, maxAgeMs });
+  if (isAnyLeftOutForLong && !isAnyCounted) throw new ProjectionNotCurrentError(nothingKnown);
+  observedAfterEpochMs = confirmed.reduce((oldest, epochMs) => Math.min(oldest, epochMs), observedAfterEpochMs);
+  const aged = publicAgedReadings(confirmed, {
+    openInstances: members.filter(({ contribution, registration }) => contribution === null ? registration.observation !== "closed" : !contribution.final).length,
+    // What is counted was read, so nothing is told as read earlier than that.
+    lastReadingEpochMs: confirmed.reduce((last, epochMs) => Math.max(last, epochMs), Math.min(nowEpochMs, nonnegative(first.last_answer_at_epoch_ms))),
+    nowEpochMs, maxAgeMs,
+  });
+  return available(tally.result(definition, { lostRecords: Math.max(nonnegative(first.lost_records), withoutRecord), aged }), { observedAfterEpochMs, nowEpochMs, maxAgeMs });
 }
 
 function decodeTotals(row: MetricsReadRow): StepTotals {
@@ -300,35 +320,34 @@ function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProc
   };
 }
 
-/** An execution that was read and has a fault, or steps that were read in part, are not the same as nothing read yet. */
-function stepsWereNeverRead(row: MetricsReadRow): boolean {
-  return row.occurrence_status === null &&
+/** When an instance was registered of which nothing could be read yet, `null` where that is too long ago, or where a fault or nobody tells when. */
+function registrationOfNew(row: MetricsReadRow, nowEpochMs: number, maxAgeMs: number): number | null {
+  const isWithoutFault = row.occurrence_status === null &&
     (row.execution_status === null || row.execution_status === ExecutionPublicationProjectionStatus.Healthy);
+  if (!isWithoutFault || row.registered_at_epoch_ms === null) return null;
+  const registeredAtEpochMs = nonnegative(row.registered_at_epoch_ms);
+  return registeredAtEpochMs <= nowEpochMs && nowEpochMs - registeredAtEpochMs <= maxAgeMs ? registeredAtEpochMs : null;
+}
+
+/** Nothing can be added to a final instance or to one with a gap. */
+function isSettled(contribution: StepContribution): boolean {
+  return contribution.final || contribution.gap !== undefined;
 }
 
 /**
- * When a running instance was last confirmed at the revision that `contribution` was counted at, which its steps still stand at.
- * The execution may have gone on since, even to its end: the instance then counts as it was, no longer ago than any other.
+ * Whether the steps of an instance were whole at the revision that `contribution` was counted at, which they still stand at. The execution may
+ * have gone on since, even to its end: the instance then counts as it was, and so does one that is closed and whose end was never read. One
+ * whose end is stored at that revision lacks the end of a step.
  */
-function requireCurrentSteps(
-  row: MetricsReadRow,
-  registration: OperateProcessRegistration,
-  { headRevision }: StepContribution,
-  nowEpochMs: number,
-  maxAgeMs: number,
-): number {
-  if (
-    row.execution_status !== ExecutionPublicationProjectionStatus.Healthy ||
-    row.occurrence_status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
-    row.execution_head_revision === null || nonnegative(row.execution_head_revision) < headRevision ||
-    [row.occurrence_head_revision, row.occurrence_producer_head_revision].some((head) => head === null || nonnegative(head) !== headRevision)
-  ) {
-    throw new ProjectionNotCurrentError(notWhole);
-  }
-  if (registration.observation === "closed" && nonnegative(row.execution_head_revision) === headRevision) {
-    throw new ProjectionNotCurrentError(notWhole);
-  }
-  return requireConfirmedState(row.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs, oneOpen);
+function isReadInFull(row: MetricsReadRow, registration: OperateProcessRegistration, contribution: StepContribution): boolean {
+  if (isSettled(contribution)) return true;
+  const { headRevision } = contribution;
+  const executionHead = row.execution_head_revision === null ? 0 : nonnegative(row.execution_head_revision);
+  const isOver = row.execution_process_status !== ProcessStatus.Running || row.execution_stopped !== null;
+  return row.execution_status === ExecutionPublicationProjectionStatus.Healthy && row.occurrence_status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+    executionHead >= headRevision &&
+    [row.occurrence_head_revision, row.occurrence_producer_head_revision].every((head) => head !== null && nonnegative(head) === headRevision) &&
+    !(registration.observation === "closed" && isOver && executionHead === headRevision);
 }
 
 function requireExactRegistration(
@@ -422,6 +441,7 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   now_epoch_ms: unknown;
   population_head: unknown;
   registration_count: unknown;
+  last_answer_at_epoch_ms: unknown;
   exact_population_count: unknown;
   population_totals: unknown;
   step_totals: unknown;
@@ -434,6 +454,8 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   registered_at_epoch_ms: unknown;
   contribution_json: unknown;
   execution_status: unknown;
+  execution_process_status: unknown;
+  execution_stopped: unknown;
   execution_head_revision: unknown;
   execution_producer_head_revision: unknown;
   occurrence_status: unknown;

@@ -75,14 +75,16 @@ test("a Schedule whose one action ran names the one Workflow it started", () => 
   });
 });
 
-test("a Schedule read while its action runs is firing until its start can no longer be under way", () => {
+test("a Schedule read while its action runs is firing until its start can no longer be under way, and then tells nothing of the date", () => {
   // Temporal has spent the remaining action and not yet counted it as taken.
   const takenUp: StoredSchedule = { ...pending, remainingActions: 0, nextActionEpochMs: [], observedAtEpochMs: due + 200 };
   assert.deepEqual(assessSchedule(takenUp, expected), { phase: SchedulePhase.Firing, paused: false });
   assert.deepEqual(assessSchedule({ ...takenUp, paused: true }, expected), { phase: SchedulePhase.Firing, paused: true });
   const last = due + 2 * scheduleCatchupWindowMs;
   assert.equal(assessSchedule({ ...takenUp, observedAtEpochMs: last }, expected).phase, SchedulePhase.Firing);
-  assert.equal(assessSchedule({ ...takenUp, observedAtEpochMs: last + 1 }, expected).phase, SchedulePhase.InvalidPhase);
+  for (const paused of [false, true]) {
+    assert.equal(assessSchedule({ ...takenUp, paused, observedAtEpochMs: last + 1 }, expected).phase, SchedulePhase.Unrecorded);
+  }
   assert.equal(assessSchedule({ ...takenUp, actionsSkipped: 1 }, expected).phase, SchedulePhase.InvalidPhase);
 });
 

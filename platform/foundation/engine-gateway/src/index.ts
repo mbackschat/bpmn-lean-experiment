@@ -246,6 +246,9 @@ export { engineCallersOf as instanceCallersOf, engineCallersWithin as instanceCa
 
 export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, populationTrouble } from "./diagnosed-population.js";
 
+/** Ends the program that calls it, never a library, if its main thread hangs. */
+export { endWhenHung } from "@bpmn-lean/engine-api";
+
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
 

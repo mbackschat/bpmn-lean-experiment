@@ -138,7 +138,7 @@ export const definitionSchedulesTableSql = `
       timer_start_event_id TEXT NOT NULL,
       timer_duration_ms INTEGER CHECK (timer_duration_ms IS NULL OR timer_duration_ms > 0),
       due_at TEXT NOT NULL,
-      process_instance_id TEXT NOT NULL UNIQUE,
+      process_instance_id TEXT NOT NULL,
       host_schedule_id TEXT NOT NULL UNIQUE,
       state TEXT NOT NULL CHECK (state IN (
         'creating', 'creatingHost', 'scheduled', 'cancelling',
@@ -168,6 +168,12 @@ export const definitionSchedulesTableSql = `
         state IN ('started', 'refused', 'missed', 'cancelled') OR cleanup_complete = 0
       )
     ) STRICT
+  `;
+
+/** The instance of a date belongs to one planned start, and to none that is stored as cancelled: such a one starts nothing any more, so its date is free. */
+export const definitionSchedulesIndexesSql = `
+    CREATE UNIQUE INDEX IF NOT EXISTS definition_schedules_live_process_instance_id
+      ON definition_schedules (process_instance_id) WHERE state <> 'cancelled'
   `;
 
 export const messageStartBusinessKeySqliteColumn = "business_key TEXT CHECK (length(CAST(business_key AS BLOB)) > 0)";
@@ -223,7 +229,7 @@ export const definitionSqliteTables = [
   { name: "message_start_publications", sql: messageStartPublicationsTableSql },
 ] as const;
 
-/** Prior admission contained no overlay columns and no business key; all other table meaning is identical. */
+/** Prior admission contained no overlay columns and no business key, and a date belonged to its first planned start for good; all other table meaning is identical. */
 export function priorDefinitionSqliteTableSql(currentSql: string): string {
-  return withoutAddressTaken(currentSql).replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "");
+  return withoutAddressTaken(currentSql).replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,").replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "");
 }

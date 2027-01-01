@@ -4,12 +4,13 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import type { PublicTimerStart, TimerStartListResponse } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { TimerStartsApiClient, failedChangeText } from "../src/timer-starts-api.ts";
+import { pageOf } from "./hook-page.ts";
 
 type PanelModule = typeof import("../src/timer-starts-panel.tsx");
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
@@ -142,3 +143,69 @@ async function loadPanel(): Promise<PanelModule> {
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as PanelModule;
 }
+
+type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
+
+/** A mouse click at this moment, as the browser counts it; `detail` 2 is the second of a pair. */
+const mouseClick = (detail: number): Click => ({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
+type Row = Readonly<{ entry: Readonly<{ reason: string }> }>;
+type Table = Readonly<{
+  children?: ReactNode;
+  rows?: readonly Row[];
+  columns?: readonly Readonly<{ id: string; cell: (row: Row) => ReactNode }>[];
+}>;
+const elementsOf = (node: ReactNode): readonly Table[] => Array.isArray(node) ? node.flatMap(elementsOf)
+  : isValidElement<Table>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+
+test("a click directly after an entry went marks the next date as done, and the second click of a pair none", async () => {
+  const open = { ...timer, notMade: [{ ...timer.notMade[0]!, done: null }, timer.notMade[1]!] };
+  let list: TimerStartListResponse = { timerStarts: [open], more: false };
+  const done: string[] = [];
+  const page = pageOf(() => (TimerStarts as unknown as (props: object) => ReactElement)({
+    list, nowMs: Date.parse(at), notice: null, unread: null, busy: false, onChange: () => undefined, onReload: () => undefined,
+    onDone: (_timer: unknown, entry: Readonly<{ reason: string }>) => { done.push(entry.reason); },
+  }));
+  await page.settle();
+  const click = (detail = 1): void => {
+    const table = elementsOf(page.result).find(({ columns }) => columns?.some(({ id }) => id === "action"))!;
+    const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
+    const { onClick, onPress } = elementsOf(cell as ReactNode)
+      .find((props) => (props as { children?: unknown }).children === "Mark as done") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
+    (onClick ?? onPress)!(mouseClick(detail));
+  };
+  click();
+  list = { timerStarts: [{ ...open, notMade: [timer.notMade[1]!] }], more: false };
+  page.draw();
+  await page.settle();
+  click(2);
+  assert.deepEqual(done, ["skipped"]);
+  click();
+  page.leave();
+  assert.deepEqual(done, ["skipped", "refused"]);
+});
+
+test("a click directly after a date went asks the engine again, and the second click of a pair does not", async () => {
+  const held: PublicTimerStart = { ...timer, state: "held", pending: true, notMade: [{ ...timer.notMade[0]!, done: null }] };
+  let list: TimerStartListResponse = { timerStarts: [held], more: false };
+  const asked: string[] = [];
+  const page = pageOf(() => (TimerStarts as unknown as (props: object) => ReactElement)({
+    list, nowMs: Date.parse(at), notice: null, unread: null, busy: false, onReload: () => undefined, onDone: () => undefined,
+    onChange: (_timer: unknown, wish: string) => { asked.push(wish); },
+  }));
+  await page.settle();
+  list = { timerStarts: [{ ...held, notMade: [] }], more: false };
+  page.draw();
+  await page.settle();
+  const click = (detail = 1): void => {
+    const table = elementsOf(page.result).find((props) => (props as { "aria-label"?: string })["aria-label"] === "Timers")!;
+    const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
+    const { onClick, onPress } = elementsOf(cell as ReactNode)
+      .find((props) => (props as { children?: unknown }).children === "Ask the engine again") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
+    (onClick ?? onPress)!(mouseClick(detail));
+  };
+  click(2);
+  assert.deepEqual(asked, []);
+  click();
+  page.leave();
+  assert.deepEqual(asked, ["held"]);
+});

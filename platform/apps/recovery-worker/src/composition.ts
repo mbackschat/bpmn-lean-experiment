@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import {
+  ActionHistoryCheck,
   AuditEventFactory,
+  dueActionHistoryChecksSql,
   IncidentAuditEventFactory,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
@@ -69,6 +71,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  columnKey,
   instanceLookDueSql,
   InstanceLookService,
   PostgresqlInstanceLookRepository,
@@ -96,6 +99,7 @@ import type {
 } from "./config.js";
 import {
   createRecoveryLoops,
+  handleActionHistoryCheck,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
   handleInstanceLook,
@@ -342,6 +346,8 @@ function createDomainRecoveryBindings(
     everyMs: config.projectionRefreshAfterMs,
     reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
   });
+  const actionHistoryCheck = new ActionHistoryCheck(database);
+  const checkCandidates = new RecoveryCandidatePager();
   const lookCandidates = new RecoveryCandidatePager();
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
@@ -435,6 +441,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       engineRegistration.prepare.bind(engineRegistration),
       config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsConfirmedRegistration,
@@ -442,6 +449,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       confirmed.prepare.bind(confirmed),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsDirectStart,
@@ -449,6 +457,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       directStart.prepare.bind(directStart),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsSchedule,
@@ -456,6 +465,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       schedules.prepare.bind(schedules),
       config.candidateLimit,
+      schedules.neededBy.bind(schedules),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsMessageStart,
@@ -463,6 +473,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       messageStart.prepare.bind(messageStart),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsTimerStart,
@@ -470,9 +481,11 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       timerStarts.prepare.bind(timerStarts),
       config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAction,
         config.candidateLimit,
@@ -485,6 +498,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateIncidentAudit,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAudit,
         config.candidateLimit,
@@ -499,6 +513,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateEnginePopulation,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.EnginePopulation,
         config.candidateLimit,
@@ -507,6 +522,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateInstanceSearch,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.InstanceSearch,
         config.candidateLimit,
@@ -515,6 +531,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.StepStatistics,
         config.candidateLimit,
@@ -523,6 +540,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.WorkAudit,
+      neededBy: null,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkAudit,
         config.candidateLimit,
@@ -534,6 +552,8 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.WorkCompletion,
+      // A deadline in the engine can overtake the completion, but the platform does not know its date.
+      neededBy: null,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkCompletion,
         config.candidateLimit,
@@ -542,16 +562,26 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.InstancesLook,
+      neededBy: null,
       listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
       handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
     },
     {
       family: RecoveryWorkerFamily.InstancesReading,
+      neededBy: null,
       listCandidateKeys: async () => await instanceReading.listDue(),
       listBacklog: async () => await instanceReading.listHistories(),
       listWished: async () => await instanceReading.listWished(),
       listAtRest: async () => await instanceReading.listTurn(),
       handle: async (lease, context) => await instanceReading.handle(lease, context),
+    },
+    {
+      family: RecoveryWorkerFamily.ActionsHistoryCheck,
+      neededBy: null,
+      listCandidateKeys: async () => await checkCandidates.page(
+        database, { family: RecoveryWorkerFamily.ActionsHistoryCheck, text: dueActionHistoryChecksSql, key: columnKey("candidate_key") }, config.candidateLimit,
+      ),
+      handle: async (lease, context) => await handleActionHistoryCheck(actionHistoryCheck, lease.itemKey, context),
     },
   ];
 }
@@ -562,9 +592,11 @@ function definitionsBinding(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
+  neededBy: RecoveryFamilyBinding["neededBy"],
 ): RecoveryFamilyBinding {
   return {
     family,
+    neededBy,
     listCandidateKeys: async () => await source.listCandidateKeys(sourceFamily, limit),
     handle: async (lease, context) => await handleDefinitionsRecoveryStep(
       prepare,

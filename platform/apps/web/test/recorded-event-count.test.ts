@@ -13,7 +13,7 @@ test("a history counts its rows as events, never as actions", async () => {
   assert.equal(recordedEventCountText(0), "0 recorded events shown.");
   for (const view of ["action-history-stream.tsx", "incident-audit-panel.tsx"]) {
     const source = await readFile(new URL(`../src/${view}`, import.meta.url), "utf8");
-    assert.match(source, /recordedEventCountText\(events\.length\)/u, view);
+    assert.match(source, /recordedEventCountText\(history\.events\.length\)/u, view);
     assert.doesNotMatch(source, /actions shown/u, view);
   }
 });

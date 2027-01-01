@@ -191,6 +191,16 @@ type PublicationSnapshot = Readonly<{
   request: PutDefinitionCorrelatedMessagePublicationRequest;
 }>;
 
+/** Refuses what `publish` refuses before it sends anything. */
+export function requireSendable(
+  commandId: string,
+  capabilities: DefinitionCorrelatedMessageCapabilities,
+  correlatedMessage: PublicCorrelatedMessageCapability,
+  payload: PublicCorrelatedMessagePayload,
+): void {
+  snapshotPublication(commandId, capabilities, correlatedMessage, payload);
+}
+
 function snapshotPublication(
   commandId: string,
   capabilities: DefinitionCorrelatedMessageCapabilities,

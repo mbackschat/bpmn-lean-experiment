@@ -491,7 +491,7 @@ test("a process says first how many still use an older version and what that mea
 test("a version that the engine cannot take says why, what ends it and who waits for it", () => {
   const evidence = "`Score` version 1 was deployed with other profile options than `Check` has now. Deploy `Score` again with the profile of `Check`, then `Check`.";
   const text = callsText({ state: "pending", numbers: [], refusal: { code: "host.call.options", evidence }, pendingCallers: { listed: [{ processId: "Order", version: 2 }, { processId: "Shop", version: 1 }], more: 3 } });
-  assert.match(text, /cannot be started or called\. It cannot be taken with the processes it calls as they are now\.\n`Score` version 1 was deployed with other profile options/u);
+  assert.match(text, /cannot be started or called\.(?: Until then .* is active\.)? It cannot be taken with the processes it calls as they are now\.\n`Score` version 1 was deployed with other profile options/u);
   assert.match(text, /This version need not be sent again: once the reason is gone, the platform takes it by itself, which can take five minutes\. To give it up, deploy a later version of Check, which takes its place\.\n/u);
   assert.match(text, /Other versions wait for this one: Order version 2 and Shop version 1 and 3 more\.\n/u);
 });
@@ -587,6 +587,8 @@ test("an older version gives no advice, a waiting one says for what it waits, an
   const waiting = callsText({ state: "pending", numbers: [], waitsFor: { processId: "Score", file: "Score", version: 1 } });
   assert.match(waiting, /The engine has not taken this version yet[\s\S]*It waits for Score, which it calls: version 1 of Score was sent earlier and is not taken yet either\./u);
   assert.match(waiting, /The platform asks for it again by itself\. This can take up to five minutes\./u);
+  assert.match(waiting, /cannot be started or called\. Until then a version before it goes on starting instances if its timer is active\./u);
+  assert.doesNotMatch(callsText({ state: "pending", version: 1, numbers: [], waitsFor: { processId: "Score", file: "Score", version: 1 } }), /a version before it/u);
   const evidence = "Version 1 of `Bundle`, which was sent later and contains `Check`, is in use already.";
   assert.equal(callsText({ state: "refused", numbers: [], refusal: { code: "platform.version.replaced", evidence } }),
     `Calls between processes\nThis version cannot come into use any more. ${evidence} If this one is to be the current one, send its file again.\n`);
@@ -596,4 +598,26 @@ test("an older version gives no advice, a waiting one says for what it waits, an
   const numbered = callsText({ numbers: [{ processId: "Check", version: 5, newest: 5 }], callersInForce: inForce({
     caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, changes: all(), steps: steps() }) });
   assert.match(numbered, /In the engine this upload is Check version 5\.[\s\S]*Order version 2 \(your upload 1 of Credit\) →calls Check version 5 \(your upload 3\)/u);
+});
+
+test("while no version is shown, as between two processes, no panel is there to take an answer", () => {
+  type Requests = Readonly<{ show: (kind: string, panel: object) => void; stillShown: (kind: string) => () => boolean }>;
+  type Child = Readonly<{ props?: Readonly<{ startAttempts?: Readonly<{ requests: Requests }> }> }> | null;
+  let selected: DeployedDefinitionVersion | null = review;
+  const unused = {} as never;
+  const draw = DefinitionWorkspace as unknown as (props: object) => Readonly<{ props: Readonly<{ children: readonly Child[] }> }>;
+  const page = pageOf(() => draw({
+    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    definitions: [], versions: [], pendingVersions: [], selected, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
+    onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined, deployment: null,
+  }));
+  const requests = page.result.props.children.flatMap((child) => child?.props?.startAttempts?.requests ?? [])[0]!;
+  requests.show("start", {});
+  const isStillShown = requests.stillShown("start");
+  page.draw();
+  assert.equal(isStillShown(), true);
+  selected = null;
+  page.draw();
+  assert.equal(isStillShown(), false);
+  page.leave();
 });

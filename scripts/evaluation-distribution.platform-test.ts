@@ -411,10 +411,12 @@ test("the BPMN Worker's health check allows for the Workflow bundle it builds fi
   assert.match(healthcheck, /^ {6}start_period: (?:[3-9][0-9]|[1-9][0-9]{2,})s$/mu, "start_period must cover the measured bundle build with a margin");
 });
 
-test("the BPMN Worker can end itself: it is not the first process of its container, and Docker starts it again", async () => {
-  const worker = serviceBlock(await readFile(composePath, "utf8"), "bpmn-worker");
-  assert.match(worker, /^ {4}init: true$/mu);
-  assert.match(worker, /^ {4}restart: unless-stopped$/mu);
+test("the BPMN Worker and the recovery Worker can end themselves: neither is the first process of its container, and Docker starts them again", async () => {
+  const compose = await readFile(composePath, "utf8");
+  for (const service of ["bpmn-worker", "platform-recovery-worker"]) {
+    assert.match(serviceBlock(compose, service), /^ {4}init: true$/mu, service);
+    assert.match(serviceBlock(compose, service), /^ {4}restart: unless-stopped$/mu, service);
+  }
   assert.doesNotMatch(await readFile(publishedComposePath, "utf8"), /^ {4}(?:init|restart):/mu, "the published stack keeps both");
 });
 

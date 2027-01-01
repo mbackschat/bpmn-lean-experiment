@@ -52,6 +52,11 @@ export enum SchedulePhase {
   Pending = "pending",
   /** The one action was taken up and its result is not recorded yet; a later read tells what became of it. */
   Firing = "firing",
+  /**
+   * The one action was taken up, and the Schedule can no longer record what it started. That is no finding about the occurrence:
+   * the action of a second Schedule of it ends so where the first one's firing Workflow, whose ID it has as well, still runs.
+   */
+  Unrecorded = "unrecorded",
   Started = "started",
   Missed = "missed",
   /**
@@ -75,7 +80,7 @@ export type ScheduleAssessment =
   | { readonly phase: SchedulePhase.Started; readonly paused: boolean; readonly workflowId: string }
   | { readonly phase: SchedulePhase.Missed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Foreign }
-  | { readonly phase: SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
+  | { readonly phase: SchedulePhase.Unrecorded | SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
 
 /** What `assessSchedule` reads of a stored Schedule; `ScheduleClient.describe` projects the SDK description onto it. */
 export interface StoredSchedule {
@@ -150,8 +155,8 @@ function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): str
  * passed without it. Temporal looks for actions only after the instant it last processed, which is its creation at first,
  * and skips the time it spent paused without counting it (Server 1.31.2, `service/worker/scheduler/workflow.go`, `run` and
  * `processTimeRange`), so an instant passed either way leaves the action unspent with none to come. Temporal spends the remaining action before it starts the Workflow and counts the action as taken
- * only after, so a read between the two shows neither; an action whose start failed shows the same for good, and
- * only the time tells them apart.
+ * only after, so a read between the two shows neither; an action whose start failed shows the same for good
+ * (`Unrecorded`), and only the time tells them apart.
  *
  * Counters speak for the Schedule that holds the identifier now. Until Temporal can have forgotten one that fired, no
  * other held it before; both instants compared for that are Temporal's own, so a late reader changes nothing.
@@ -171,7 +176,7 @@ export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedul
       stored.nextActionEpochMs.length === 0) {
     return stored.observedAtEpochMs <= scheduleActionAtMs(expected.dueAtEpochMs) + scheduleTakeUpBoundMs
       ? { phase: SchedulePhase.Firing, paused: stored.paused }
-      : { phase: SchedulePhase.InvalidPhase, evidence: "The Schedule took its action up but never recorded a started Workflow." };
+      : { phase: SchedulePhase.Unrecorded, evidence: "The Schedule took its action up but never recorded a started Workflow." };
   }
   if (stored.remainingActions === 0 && stored.actionsTaken === 1 && stored.actionsMissed === 0 && quiet &&
       stored.nextActionEpochMs.length === 0) {
@@ -212,7 +217,8 @@ export function scheduleHold(stored: StoredSchedule): ScheduleHold {
 
 /**
  * What a started action's firing Workflow reached: still running, the population's answer to its `timerStart`, or a
- * failure before any answer (a refusal before acceptance, such as a configuration conflict).
+ * failure, either before any answer (a refusal before acceptance, such as a configuration conflict) or because the answer
+ * cannot be read.
  */
 export type TimerFiringOutcome =
   | { readonly kind: "running" }
@@ -224,7 +230,7 @@ export interface ScheduleHost {
   create(request: OneShotScheduleRequest): Promise<ScheduleCreation>;
   /** `null` when no Schedule has the identifier. */
   describe(scheduleId: string): Promise<StoredSchedule | null>;
-  /** The outcome of the firing Workflow a started action names; `null` when no such Workflow is retained. */
+  /** The outcome of the firing Workflow `workflowId`, which a started action names; `null` when no such Workflow is retained. */
   firing(workflowId: string): Promise<TimerFiringOutcome | null>;
   /** Pausing a paused Schedule makes the service process the time that passed since. */
   pause(scheduleId: string): Promise<void>;

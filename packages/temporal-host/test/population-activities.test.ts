@@ -70,9 +70,13 @@ test("a wake gives its place back before Temporal gives it up, one that waited f
   const now = Date.now();
   for (const [scheduledMs, least, most] of [[now, 8_000, 9_000], [now - 9_500, 900, 1_100], [now - 3_600_000, 900, 1_100], [now + 3_600_000, 8_900, 9_100]] as const) {
     const until: number[] = [];
-    const client = { ...unansweredClient(), withDeadline: async (deadline: number) => { until.push(deadline - Date.now()); } } as unknown as Client;
+    const sent = Promise.withResolvers<void>();
+    const client = { ...unansweredClient(), withDeadline: async (deadline: number) => {
+      until.push(deadline - Date.now());
+      sent.resolve();
+    } } as unknown as Client;
     const wake = new MockActivityEnvironment({ currentAttemptScheduledTimestampMs: scheduledMs }, { client }).run(createPopulationActivities().wakePopulationEmit, requests.wakePopulationEmit);
-    await Promise.race([wake, new Promise((resolve) => { setTimeout(resolve, 100); })]);
+    await Promise.race([wake, sent.promise]);
     assert.ok(until.length === 1 && until[0]! >= least && until[0]! <= most, `${String(scheduledMs - now)}: ${String(until)}`);
   }
 });

@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
+import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
 import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -53,11 +53,11 @@ const identity = (name: string) => `convert_to('${name}-' || ordinal, 'UTF8')`;
 const looks: readonly Look[] = [
   {
     name: "a person's task actions", stream: streams.work,
-    read: async (database) => (await new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "a filter that nothing of a person matches", stream: streams.work,
-    read: async (database) => (await new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, actionKind: "release", ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, actionKind: "release", ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one instance's task actions", stream: streams.work,
@@ -65,11 +65,11 @@ const looks: readonly Look[] = [
   },
   {
     name: "all operator actions", stream: streams.incident,
-    read: async (database) => (await new PostgresqlIncidentAuditRepository(database, wait).search(page)).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait).search(page))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one operator's actions", stream: streams.incident,
-    read: async (database) => (await new PostgresqlIncidentAuditRepository(database, wait).search({ actorId: lastPerson, ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait).search({ actorId: lastPerson, ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one instance's operator actions", stream: streams.incident,
@@ -124,15 +124,15 @@ if (baseUrl === undefined) {
   });
   after(async () => { await database.drop(); });
 
-  /** The first statement of `read` as the product sends it, and what its plan does after `setting`, which is undone. */
-  const carriedOut = async ({ stream, read }: Look, setting = "SELECT 1") => {
+  /** The first statement of `read` with `part` as the product sends it, and what its plan does after `setting`, which is undone. */
+  const carriedOut = async ({ stream, read }: Pick<Look, "stream" | "read">, setting = "SELECT 1", part = "") => {
     const sent: PostgresqlQuery[] = [];
     const watched = {
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await database.runtime.query<Row>(query); },
       transaction: async () => assert.fail("a look opens no transaction"),
     } as unknown as PostgresqlRuntime;
     const answer = await read(watched).catch((error: unknown) => error);
-    const { text, values = [] } = sent[0]!;
+    const { text, values = [] } = sent.find(({ text: statement }) => statement.includes(part))!;
     const explained = await database.runtime.withDedicatedSession(async (session) => {
       await session.query({ text: "BEGIN" });
       try {
@@ -184,6 +184,20 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("the daily check reads no more than the last entry of each table to learn whether one stands behind the head", async (context) => {
+    for (const [history, stream] of Object.entries(streams)) {
+      const read = async (database: PostgresqlRuntime) => {
+        await new ActionHistoryCheck(database).step(Buffer.from(history), { deadlineEpochMs: Date.now(), signal: new AbortController().signal });
+        return [];
+      };
+      for (const setting of settings) {
+        const { source, sink, told } = await carriedOut({ stream, read }, setting, "AS exceeds");
+        context.diagnostic(told);
+        assert.ok(source <= 2 && sink <= 2, told);
+      }
+    }
+  });
+
   test("a look shows the newest events of a long history", async () => {
     const { work, incident } = streams;
     const shown = [
@@ -193,12 +207,14 @@ if (baseUrl === undefined) {
     for (const [index, look] of looks.entries()) assert.deepEqual(await look.read(database.runtime), shown[index], look.name);
   });
 
-  test("a look that has to wait reads neither table, and no index that lacks an entry hides an event", async (context) => {
+  test("a look that has to wait reads neither table until then, and neither what is not copied nor an index that lacks an entry hides an event", async (context) => {
     for (const stream of Object.values(streams)) await storeSource(stream, stream.events + 1, stream.events + 1);
+    const shows = (events: readonly number[], { stream }: Look) => events.length === 0 || events.includes(stream.events + 1);
     for (const look of looks) {
       const { answer, statements, source, sink, told } = await carriedOut(look);
       context.diagnostic(`${look.name}: ${told}`);
-      assert.match(String(answer), /unavailable/u);
+      if (Array.isArray(answer)) assert.ok(shows(answer, look), look.name);
+      else assert.match(String(answer), /notCopied/u);
       assert.ok(statements > 1);
       assert.deepEqual([source, sink], [0, 0], told);
     }
@@ -207,10 +223,9 @@ if (baseUrl === undefined) {
     await setReady(false);
     for (const stream of Object.values(streams)) await deliver(stream, stream.events + 1, stream.events + 1);
     await setReady(true);
-    const shows = (events: readonly number[], { stream }: Look) => events.length === 0 || events.includes(stream.events + 1);
     for (const look of looks) {
       const answer: unknown = await look.read(database.runtime).catch((error: unknown) => error);
-      if (Array.isArray(answer)) assert.deepEqual(answer, [], look.name);
+      if (Array.isArray(answer)) assert.ok(shows(answer, look), look.name);
       else assert.match(String(answer), /unavailable/u);
     }
     // The other indexes stay as they are: no look relies on them.

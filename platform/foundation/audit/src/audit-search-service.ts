@@ -4,6 +4,7 @@ import type {
   AuditRepository,
   AuthorizedAuditSearchRequest,
 } from "./audit-contracts.js";
+import { markedEvents } from "./history-entry.js";
 import { decodeAuditCursor, encodeAuditCursor } from "./audit-cursor.js";
 
 const maximumLimit = 100;
@@ -17,7 +18,7 @@ export class AuditSearchService {
     const afterOrdinal = request.cursor === undefined
       ? undefined
       : decodeAuditCursor(request.cursor, request.order);
-    const rows = await this.repository.search({
+    const { entries, completeness } = await this.repository.search({
       actorId: request.actorId,
       ...(request.taskProcessInstanceId === undefined
         ? {}
@@ -30,12 +31,12 @@ export class AuditSearchService {
       ...(afterOrdinal === undefined ? {} : { afterOrdinal }),
       limit: request.limit + 1,
     }, signal);
-    const hasNext = rows.length > request.limit;
-    const page = hasNext ? rows.slice(0, request.limit) : rows;
+    const page = entries.slice(0, request.limit);
     const last = page.at(-1);
     return {
-      events: page.map(({ event }) => event),
-      nextCursor: hasNext && last !== undefined ? encodeAuditCursor(last.ordinal, request.order) : null,
+      ...markedEvents(page),
+      completeness,
+      nextCursor: entries.length > page.length && last !== undefined ? encodeAuditCursor(last.ordinal, request.order) : null,
     };
   }
 }

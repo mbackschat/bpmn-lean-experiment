@@ -9,7 +9,7 @@ const stand = (ms: number): void => { for (const end = performance.now() + ms; p
 const helper = does === "hangsWithHelper" ? new HelperProcess(new URL("../../../dist/script-process.js", import.meta.url), 64) : null;
 if (helper !== null) await new Promise((resolve) => helper.child.once("message", resolve));
 const other = process.argv[5];
-endWhenHung((error) => { process.stderr.write(`the watch ended: ${String(error)}\n`); }, { tickMs, ticks }, ...other === undefined ? [] : [new URL(other)]);
+endWhenHung({ name: "A watched Worker", repeated: "Somebody repeats what it had taken." }, { tickMs, ticks }, ...other === undefined ? [] : [new URL(other)]);
 setTimeout(() => process.exit(0), 20_000);
 process.on("message", (forMs: number) => {
   if (does === "busy") {

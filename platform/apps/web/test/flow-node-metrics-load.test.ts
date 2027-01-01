@@ -8,6 +8,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import type { TestContext } from "node:test";
 
+import type { Aging } from "../src/answer-age.ts";
 import { FlowNodeMetricsApiClient, FlowNodeMetricsApiError } from "../src/flow-node-metrics-api.ts";
 import { useFlowNodeMetrics, whyNoMetrics } from "../src/flow-node-metrics-load.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -23,8 +24,8 @@ const nothing = { shown: null, failure: undefined, isRefused: false, isRefreshin
 function opened(t: TestContext) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
   visibleBrowser(t);
-  const asked: (PromiseWithResolvers<FlowNodeMetricsResult> & Readonly<{ of: DeployedDefinitionVersion }>)[] = [];
-  const api = { get: (of: DeployedDefinitionVersion) => { const request = { ...Promise.withResolvers<FlowNodeMetricsResult>(), of }; asked.push(request); return request.promise; } };
+  const asked: (PromiseWithResolvers<Aging<FlowNodeMetricsResult>> & Readonly<{ of: DeployedDefinitionVersion }>)[] = [];
+  const api = { get: (of: DeployedDefinitionVersion) => { const request = { ...Promise.withResolvers<Aging<FlowNodeMetricsResult>>(), of }; asked.push(request); return request.promise; } };
   const client = createQueryClient();
   let [version, isActive] = [first, true];
   const draw = () => pageOf(() => useFlowNodeMetrics(api, version, isActive), (inner) => createElement(QueryClientProvider, { client, children: inner }));
@@ -123,6 +124,24 @@ test("metrics that never came tell so, and are read once more for whoever asks",
   leave();
 });
 
+test("whoever asks for old metrics again sees that they are read, and not at each reading that the page makes by itself", async (t) => {
+  const { asked, settle, shown, readNow, leave } = opened(t);
+  await settle();
+  asked[0]!.resolve({ ...available(first), age: { oldestEpochMs: 1, ageMs: 360_000, freshForMs: -330_000, cameAt: { steadyMs: 0, dateMs: 0 } } });
+  await settle();
+  await settle(30_000);
+  assert.deepEqual([asked.length, shown().isRefreshing], [2, false]);
+  readNow();
+  await settle();
+  readNow();
+  await settle();
+  assert.deepEqual([asked.length, shown().isRefreshing], [4, true]);
+  asked[3]!.reject(new Error("away"));
+  await settle();
+  assert.equal(shown().isRefreshing, false);
+  leave();
+});
+
 test("what is minutes old is told so from the first moment of its reading, and as not read again from the first failure", async (t) => {
   const { asked, settle, shown, look, leave } = opened(t);
   await settle();
@@ -143,6 +162,39 @@ test("what is minutes old is told so from the first moment of its reading, and a
   asked[2]!.resolve(available(first, 2));
   await settle();
   assert.deepEqual(shown(), { ...nothing, shown: available(first, 2).snapshot });
+  leave();
+});
+
+test("metrics that came old are read again every 30 seconds until they are fresh, and stay with the time of their answer while none comes", async (t) => {
+  const { asked, settle, shown, leave } = opened(t);
+  const old = { oldestEpochMs: 1, ageMs: 360_000, freshForMs: -330_000, cameAt: { steadyMs: 0, dateMs: 0 } };
+  const fresh = { ...old, ageMs: 0, freshForMs: 30_000 };
+  await settle();
+  asked[0]!.resolve({ ...available(first), age: old });
+  await settle();
+  const read = { ...nothing, shown: { ...available(first).snapshot, age: old } };
+  for (let minute = 1; minute <= 2; minute += 1) {
+    await settle(30_000);
+    assert.equal(asked.length, minute + 1, "time passes, and nobody presses a button");
+    assert.deepEqual(shown(), read, "no note comes and goes with each reading");
+    asked[minute]!.resolve({ ...available(first), age: old });
+    await settle();
+    assert.deepEqual(shown(), read);
+  }
+  await settle(30_000);
+  asked[3]!.reject(new TypeError("fetch failed"));
+  await settle();
+  assert.deepEqual(shown(), read, "a server that is started anew");
+  await settle(5_000);
+  asked[4]!.reject(new TypeError("fetch failed"));
+  await settle();
+  assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs + 60_000 });
+  await settle(5_000);
+  asked[5]!.resolve({ ...available(first, 2), age: fresh });
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: { ...available(first, 2).snapshot, age: fresh } });
+  await settle(3_600_000);
+  assert.equal(asked.length, 6, "fresh ones are read again by the person");
   leave();
 });
 

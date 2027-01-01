@@ -4,6 +4,8 @@ import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsi
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
+import { useIsFirstTime } from "./answer-age.ts";
+import type { OldAge } from "./answer-age.ts";
 import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./unsupported-entries.module.css";
 
@@ -131,14 +133,27 @@ export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly
   );
 }
 
-/** The line about a part of a page that is not read again by itself and has become old there, with the button to do so. */
-export function OldPart({ sinceEpochMs, what, children, onReadAgain }: Readonly<{ sinceEpochMs: number | null; what: string; children: ReactNode; onReadAgain: () => void }>) {
-  return sinceEpochMs === null ? null : (
+/**
+ * The line about an old part of a page, with the button to read it again. Its age goes on counting and is not announced; `nothingNewer`
+ * is, which therefore stays the same for as long as nothing newer comes, and names no time that moves. Near the permitted age the line can
+ * come and go, so it is announced only the first time.
+ */
+export function OldPart({ old, what, nothingNewer = null, children, onReadAgain }: Readonly<{
+  old: OldAge | null; what: string; nothingNewer?: ReactNode; children: ReactNode; onReadAgain: () => void;
+}>) {
+  const isFirstTime = useIsFirstTime(old !== null && nothingNewer !== null);
+  return old === null ? null : (
     <div className={styles.notices} data-ui="old-part">
-      <p>{what} as of <Since epochMs={sinceEpochMs} />. {children}</p>
+      <p>{what} as of <Since epochMs={old.sinceEpochMs} />, {old.words} ago. {children}</p>
+      {nothingNewer === null ? null : <p {...(isFirstTime ? { role: "status" } : {})}>{nothingNewer}</p>}
       <div><Button variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
     </div>
   );
+}
+
+/** What `OldPart` announces where the server itself gave no answer since `sinceMs`, which is later than the time that the old part is from. `why` is the server's own reason. */
+export function NoNewerAnswer({ sinceMs, what, why = null }: Readonly<{ sinceMs: number; what: "answer" | "numbers"; why?: string | null }>) {
+  return <>The platform has given no newer {what} since <Since epochMs={sinceMs} />. {why === null ? null : `It says: ${why} `}This page tries again by itself.</>;
 }
 
 /** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */
@@ -211,7 +226,7 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
   );
 }
 
-function Since({ epochMs }: Readonly<{ epochMs: number }>) {
+export function Since({ epochMs }: Readonly<{ epochMs: number }>) {
   const since = new Date(epochMs);
   return <time dateTime={since.toISOString()}>{since.toLocaleString()}</time>;
 }

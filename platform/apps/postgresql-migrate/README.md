@@ -97,11 +97,11 @@ After migration 0030 the incident list says for every open instance that it is n
 
 Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by it but by migration 0052, which drops their tables.
 
-Migration 0032 also builds an index over the instances. Across it all servers and all recovery Workers must stop first: an earlier Worker stores pages without counting them for the [step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so an instance that a new Worker has counted while it ran, and whose end an earlier one stores, keeps the metrics of its version unavailable for good. No wrong number is shown.
+Migration 0032 also builds an index over the instances. Across it all servers and all recovery Workers must stop first: an earlier Worker stores pages without counting them for the [step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so an instance that a new Worker has counted while it ran, and whose end an earlier one stores, is left out of the metrics of its version for good. No wrong number is shown.
 
-After migration 0032 the step metrics of a definition version with instances from before it that have ended, or that were read in full, stay unavailable until the recovery Workers have counted them all. They count one instance after the other, so this takes the longer the more such instances there are, and passes by itself.
+After migration 0032 the step metrics of a definition version with instances from before it that have ended, or that were read in full, leave out each of these and say so until the recovery Workers have counted it, and are unavailable while none is counted or more than 1,000 are not. They count one instance after the other, so this takes the longer the more such instances there are, and passes by itself.
 
-Migration 0033 stores the time of each registration from then on. An earlier server or Worker that is still running does no harm across it, since the database sets the time by itself; as with every migration it is replaced afterwards, because it cannot start again at the new epoch. The migration reads the table of the instances once and holds up every write to it meanwhile. The instances that exist have none, so one of them whose steps were never read keeps the step metrics of its version unavailable until they are.
+Migration 0033 stores the time of each registration from then on. An earlier server or Worker that is still running does no harm across it, since the database sets the time by itself; as with every migration it is replaced afterwards, because it cannot start again at the new epoch. The migration reads the table of the instances once and holds up every write to it meanwhile. The instances that exist have none, so one of them whose steps were never read does not count as new: the step metrics of its version leave it out and say so, and are unavailable where nothing was read of any other.
 
 Check the address, the Namespace and the Task Queue before the first start after migration 0035: an installation that has versions already takes [the engine it then meets](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) for its own.
 
@@ -134,7 +134,7 @@ Migration 0040 brings the instances that [the engine began by itself](../../../d
 
 - After the update every such instance that Temporal still keeps is recorded, ended ones included, up to 100 a step. The lists of instances and tasks and the step metrics of its version therefore grow at once, by what was missing in them before. Where there are many, start the recovery Workers at a quiet time; how long it takes was not measured.
 - These instances are in the lists of tasks and incidents from now on. The lists hold [any number of open instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), but a round over more instances takes longer, and the lists say how old they are where that is longer than the permitted age.
-- The step metrics of a version can be unavailable until the histories of its instances that were recorded now are read. An ended one that Temporal removes before its turn keeps them unavailable until an operator [releases it](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which migration 0041 brings.
+- The step metrics of a version can be unavailable until the histories of its instances that were recorded now are read. An ended one that Temporal removes before its turn is left out or counted as it was read last until an operator [releases it](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which migration 0041 brings.
 - The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
 - The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
 
@@ -202,7 +202,7 @@ HAVING count(*) > 1;
 
 Delete no row by hand. Stay with the version before, or put back a backup of the database from before the damage.
 
-**Damage in an old part of a stored history is no longer searched for.** Until now the Worker came upon it with the next steps and gave the steps of the instance up. It now looks only at where the history goes on, and gives the steps up only for damage there. What lies before in the stored execution is found by whoever reads it: the page and the export then say that the history is not available, and never show it as right. The stored steps beside it are read by no page, they are only counted, once and with each new step. If the steps of an instance have to be counted anew, a damaged one leaves the metrics of its version unavailable, but a row that somebody deleted is not missed, and the count is then too low. A count that was made before the damage stays right, since each new step is only added to it. No count on the Incidents page tells of either. [The backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-stored-history-is-damaged) says what an operator can do. Steps that the version before gave up over such damage stay given up.
+**Damage in an old part of a stored history is no longer searched for.** Until now the Worker came upon it with the next steps and gave the steps of the instance up. It now looks only at where the history goes on, and gives the steps up only for damage there. What lies before in the stored execution is found by whoever reads it: the page and the export then say that the history is not available, and never show it as right. The stored steps beside it are read by no page, they are only counted, once and with each new step. If the steps of an instance have to be counted anew, the metrics of its version leave a damaged one out and say so, but a row that somebody deleted is not missed, and the count is then too low. A count that was made before the damage stays right, since each new step is only added to it. No count on the Incidents page tells of either. [The backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-stored-history-is-damaged) says what an operator can do. Steps that the version before gave up over such damage stay given up.
 
 **The step metrics no longer read histories.** The steps of an instance are counted by the recovery Workers alone. While one of a version is not counted, the metrics of that version are not available. This concerns instances from before migration 0032 that no Worker has counted yet, and those that still run at a later migration that changes what is counted. The Workers count one instance after the other; one with 100,000 steps took the database 0.36 seconds.
 
@@ -290,7 +290,7 @@ Another installation in the same Namespace, or your own from before an update, c
 
 - `GET` and the list have the new status `idTaken`, with the field `cancelling`: a program that reads statuses has to take it.
 - `PUT` and `DELETE` answer 409 with the new error code `scheduleIdTaken`. The planned date or its cancellation is stored all the same.
-- A second `scheduleId` for the same date is refused, since the first one keeps the date, also once it is cancelled. Start the process by hand then, or plan another date.
+- A second `scheduleId` for the same date is refused while the first one's cancellation is [not confirmed](#planned-dates-that-were-cancelled), which here is until the ID is free. Start the process by hand then, or plan another date.
 - A recovery Worker asks for such a date again, where it gave it up for good before. The log names it by `PlannedStartIdTaken` and says what to do.
 
 No migration belongs to it.
@@ -376,7 +376,7 @@ The recovery Workers no longer ask the engine about every open instance again an
 - The migration also writes the instance into every stored audit event of a committed action and builds two indexes over them. Both tables are read once for it.
 - From then on the database refuses a committed action's event without its instance (`work_audit_outbox_hosting_check` and `operate_incident_action_audit_outbox_hosting_check`). Both rules are `NOT VALID`: they hold for every row that is written from now on, the rows of before are not checked, and nothing ever validates them. No version of the platform stored such an event without its action or deletes an action, so an old row breaks the rule only where somebody deleted from `work_completions` by hand. The update leaves it as it is. It stays in the audit history and marks no instance as acted on, as before. If its event was not delivered yet, its delivery is refused from then on: the event never gets marked as delivered, and the recovery log has a `recoveryFailure` of `work.audit` with the code 23514 again and again. Look for such rows after the update. Without a result there is nothing to do; otherwise write the instance that `event_json` names into each: `SELECT ordinal, delivered, event_json FROM bpmn_platform.work_audit_outbox WHERE action_outcome = 'committed' AND hosting_process_instance_id IS NULL`.
 - Rows of instances that an earlier version gave up for the lists are deleted, so those instances are read again.
-- **The histories are kept.** Until an open instance was read for the first time after the update, its page and the step metrics of its version are unavailable; those of ended instances are there at once. From then on they no longer go away while many instances run: a look at Temporal's list confirms all that did not change.
+- **The histories are kept.** Until an open instance was read for the first time after the update, its page is unavailable and the step metrics of its version leave it out and say so; ended instances are there at once. Only where a version has no instance that was read or has ended are its metrics unavailable until then. From then on they no longer go away while many instances run: a look at Temporal's list confirms all that did not change.
 - An execution or steps that an earlier version gave up stay given up and stay on the Incidents page. Their reason and evidence move from `recovery_leases` to the new table `operate_history_faults`. Such an instance no longer stands still in the lists: its tasks and incidents are read on.
 
 ### Services that do not answer
@@ -404,7 +404,18 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 ### A look at the action history that cannot be answered
 
-`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds, and where it is damaged or says something else than the stored actions. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+
+### Damaged entries of the action history are marked
+
+One damaged entry no longer closes the action history, the operator history of an instance and its export. Every whole entry is shown, [each damaged or missing one is marked](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#when-entries-of-the-action-history-are-damaged) and a sentence on top counts them. Entries that the recovery Worker has not copied in time are shown and marked too, where 503 came before.
+
+Migration 0054 adds the small table `action_history_checks` for the daily check. It touches no table of the history and locks none. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. The recovery Workers begin the first check as soon as they start, and it reads the whole history once.
+
+- `GET` of the incident audit and of the Work audit, and both lists of the operator audit export, have the new mandatory members `marks` and `completeness`. A strict reader of the former answers refuses them, and a reader that ignores them takes an incomplete history for a whole one.
+- The name of an export with gaps begins with `operator-audit-INCOMPLETE-`.
+- `recovery` in `GET /api/v1/history-losses` has the new mandatory member `actionHistory`.
+- Reload the pages that are open, since one from before the update refuses these answers.
 
 ### Messages refused because an instance did not answer
 
@@ -412,6 +423,34 @@ The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFO
 
 - Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
 - `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `asked` and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
+
+### Steps whose Worker is lost at each call
+
+The Incidents page now names the steps whose calls end again and again [because the program behind the handler ended or hangs](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken). No migration belongs to it.
+
+- In `GET /api/v1/incidents` a line of `untakenSteps` can have the new `reason` `workerLost`. A strict reader of the former four refuses the answer, and so does a page that was opened before the update until it is reloaded.
+- The recovery Worker now [ends itself when it hangs](../recovery-worker/README.md#when-it-hangs). `compose.yaml` gives it an init process for that. A container of your own needs one too, and [more time to stop](../recovery-worker/README.md#stopping-it) than Docker's 10 seconds, or an update can cut off what the Worker has under way.
+- Replace all servers and recovery Workers together. A server of the version before cannot read what a new recovery Worker stored of such an instance, and its list tells the instance as one whose state cannot be read, until that server is replaced.
+
+### Instances and step metrics while the engine is silent
+
+With a shared database `GET` of the execution of an instance and of the step metrics answer 200 with the last state that was read, however old it is. Above `PLATFORM_PROJECTION_MAX_AGE_MS` that was 503. No migration belongs to it.
+
+- A program that took a 200 for a present state must now compare the three headers `Bpmn-Projection-Now-Epoch-Ms`, `Bpmn-Projection-Observed-After-Epoch-Ms` and `Bpmn-Projection-Max-Age-Ms`, which each such answer had before too ([contract](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#projection-backed-read-contract)). An export is still refused above that age, and so is the page of an instance whose history was never read whole.
+- The step metrics are no longer 503 because of one instance whose steps were not read in full, that nobody has read since an update, or whose stored steps are damaged or not counted yet: they leave it out, and `notYetCounted` in their population counts it, which until now counted new instances alone. Whoever adds up these numbers has to look at it.
+- The step metrics have the new optional field `aged` in their snapshot while an instance that goes on is so old. A strict reader of the former answer refuses it, and so does a page that was opened before the update until it is reloaded.
+
+### Planned dates that were cancelled
+
+Migration 0055 frees the date of every planned start that was cancelled, those of before the update too: it [can be planned again](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#planning-a-date-again) with a new `scheduleId`. That was 409 `conflict` before. It changes no row and builds one small index in the place of another. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
+
+- A program that plans its dates with a new `scheduleId` at each run now plans a date again that somebody cancelled. Give each date a `scheduleId` of its own: then `PUT` answers `cancelled` for it and plans nothing.
+- The list of a version can hold several entries with the same `dueAt`, at most one of which is not `cancelled`. A program that looks a date up has to read `status` as well.
+- The messages of 409 `conflict` now say what to do in each case. Status and code are as before.
+
+**Instances that no list showed.** Where the timer of a process is active, it also starts the dates for which somebody had planned a start and cancelled it. Until now such an instance ran unseen: it was in no list, its tasks were in no inbox, its incidents were not told, and no page said that anything was missing. The same happened where a planned start was refused, missed or not confirmed while the timer or another planned start began the instance of its date. Now it stands in the lists about half a minute after it began, like every [instance the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself).
+
+If you [go on all the same](#if-you-go-on-all-the-same), such an instance that began within about the last two days gets into the lists within a day. For older ones [begin the search for instances anew](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-the-search-for-instances-anew). Old tasks can appear in the inbox then. If somebody started the process by hand because the instance seemed to be missing, there are two: compare them before anybody works on their tasks, and use **Cancel Process** for the one too many.
 
 ## Tests
 

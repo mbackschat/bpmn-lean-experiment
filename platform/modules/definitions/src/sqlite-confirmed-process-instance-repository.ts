@@ -72,15 +72,15 @@ export class SqliteConfirmedProcessInstanceRepository
   }
 
   /**
-   * Which of `processInstanceIds` the platform has a record of: a confirmed start, an accepted Message start or the identity that a
-   * schedule keeps for the instance it begins. A start whose end is `open` is none yet, since the instance at its address may be that
-   * of another start, and a failed one is none at all.
+   * Which of `processInstanceIds` the platform has a record of: a confirmed start or an accepted Message start. A start whose end is
+   * `open` is none yet, since the instance at its address may be that of another start, and a failed one is none at all. A planned
+   * start is none in any state: its identity belongs to the date, whose instance the process's own timer or another planned start may
+   * have begun. One that did begin it confirms it as every start does.
    */
   async recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> {
     const decided = this.#database.prepare(`
       SELECT max(decided) AS decided FROM (
         SELECT state = 'confirmed' AS decided FROM confirmed_process_instances WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken')
-        UNION ALL SELECT 1 FROM definition_schedules WHERE process_instance_id = ?1
         UNION ALL SELECT state = 'accepted' FROM message_start_publications WHERE process_instance_id = ?1 AND state NOT IN ('integrityFailure', 'addressTaken')
       )
     `);

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 
 import { assumedRetentionMs, maximumCountedHistories } from "@bpmn-lean/platform-contracts";
-import type { PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
+import type { PublicActionHistoryCheck, PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
@@ -38,8 +38,9 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   }
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
-  const { givenUp } = recovery ?? withoutRecovery;
-  if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0) return null;
+  const { givenUp, actionHistory } = recovery ?? withoutRecovery;
+  const isHistoryDamaged = actionHistory !== null && (actionHistory.isLate || !actionHistory.isCompared || actionHistory.damaged + actionHistory.missing > 0);
+  if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0 && !isHistoryDamaged) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
       <h3>{heading}</h3>
@@ -63,6 +64,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
           <InstanceList title="the instances that lack steps" listed={withGap} openInstance={openInstance} />
         </>
       )}
+      {isHistoryDamaged ? <ActionHistory check={actionHistory} /> : null}
       {recovery === null ? <p>Local mode does not tell in advance which histories may come to lack steps.</p> : null}
     </section>
   );
@@ -70,7 +72,45 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
 
 type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 
-const withoutRecovery: Pick<Recovery, "givenUp"> = { givenUp: { count: 0, first: [] } };
+const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: null };
+
+/** What the daily check of who did what found, and that it is late. */
+function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing } }: Readonly<{ check: PublicActionHistoryCheck }>) {
+  const at = <time dateTime={checkedAt}>{moment(new Date(checkedAt))}</time>;
+  return (
+    <>
+      {isLate ? (
+        <p role="status">
+          The action history was last checked at {at}, which should happen every day. Check that a recovery Worker of the platform is running and reaches
+          the database.
+        </p>
+      ) : null}
+      {isCompared ? null : (
+        <p role="status">
+          The last check of the action history, at {at}, could not compare the two records that the platform keeps of each action: one of them cannot be
+          read, or too many entries differ. The history shows what it still can and says so on top. Every action goes on.
+        </p>
+      )}
+      {isCompared && damaged + missing > 0 ? (
+        <p role="status">
+          The last check of the action history, at {at}, found {foundText(damaged, missing)} among {entries.toLocaleString("en")}. The history marks them
+          in their place and shows all others. Every action goes on.
+        </p>
+      ) : null}
+      {isCompared && damaged + missing === 0 ? null : (
+        <p>That does not pass by itself. Have the disk of the database checked, and keep the backups from before the damage.</p>
+      )}
+    </>
+  );
+}
+
+/** As "2 damaged entries and 1 missing". */
+function foundText(damaged: number, missing: number): string {
+  const entry = (count: number) => count === 1 ? "entry" : "entries";
+  const [ofDamaged, ofMissing] = [damaged, missing].map((count) => count.toLocaleString("en"));
+  if (damaged === 0) return `${ofMissing} missing ${entry(missing)}`;
+  return `${ofDamaged} damaged ${entry(damaged)}${missing === 0 ? "" : ` and ${ofMissing} missing`}`;
+}
 
 type AtRiskProps = Readonly<{ atRisk: Recovery["atRisk"]; retentionMs: number | null }>;
 

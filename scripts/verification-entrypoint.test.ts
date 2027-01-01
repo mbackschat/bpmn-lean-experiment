@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
 
 import { builtTargets } from "./kernel-build-budget.ts";
 
@@ -783,5 +785,54 @@ test("every hosted Temporal suite bounds each test, so a hang fails by name inst
     // A timed-out test leaves its await pending, which keeps the file's process alive: the file never reports and the
     // suites after it never run (Verify run 43409989365).
     assert.match(command, /--test-force-exit /u, `${name} ends a file whose timed-out test left work pending`);
+  }
+});
+
+/**
+ * The line of the first top-level await in `source` from the statement on that registers its first test, or `null`. A loop or a
+ * function that registers tests counts as that statement whole, so an await in the loop's head is one too.
+ *
+ * Node's own parser tells: a static block takes every top-level statement but no await outside an async function.
+ */
+function awaitAfterFirstTest(source: string): number | null {
+  const lines = stripTypeScriptTypes(source).split("\n");
+  const registers = lines.findIndex((line) => /^\s*(?:test|it|describe|suite)(?:\.\w+)*\(/u.test(line));
+  assert.ok(registers !== -1, "the file registers a test");
+  const begins = lines.findLastIndex((line, index) => index <= registers && /^[^\s})\]]/u.test(line));
+  const rest = `${"\n".repeat(begins)}class Rest { static { ${lines.slice(begins).join("\n")}\n} }`.replaceAll("import.meta", "importMeta");
+  try {
+    new Script(rest, { filename: "rest" });
+    return null;
+  } catch (error) {
+    assert.ok(error instanceof SyntaxError);
+    assert.equal(error.message, "Unexpected reserved word", "nothing but an await is refused");
+    return Number(/^rest:(\d+)$/mu.exec(error.stack ?? "")?.[1]);
+  }
+}
+
+test("no hosted Temporal test is registered only after an await, as Node ends the file once the tests registered before are done", async () => {
+  // Seen on Node 26.14.0: with `--test-force-exit` such a test never runs and the file is green.
+  const scripts = (JSON.parse(await readFile(rootPackageManifestPath, "utf8")) as { scripts: Record<string, string> }).scripts;
+  const root = path.dirname(rootPackageManifestPath);
+  const files = Object.values(scripts).filter((command) => command.includes("--test-force-exit"))
+    .flatMap((command) => globSync(command.split(" ").filter((word) => word.endsWith(".ts") && !word.startsWith("./")), { cwd: root })).sort();
+  for (const suite of ["differential/test/", "engine-api/test/", "temporal-host/test/", "temporal-host/test/silent/"]) {
+    assert.ok(files.some((file) => path.dirname(file) === path.normalize(`packages/${suite}.`)), `the files of ${suite} are found`);
+  }
+  const found = files.flatMap((file) => {
+    const line = awaitAfterFirstTest(readFileSync(path.join(root, file), "utf8"));
+    return line === null ? [] : [`${file}:${String(line)}`];
+  });
+  assert.deepEqual(found, [], "move the await above the file's first test, or into the test");
+});
+
+test("the guard of a late await finds one wherever it stands between the tests, and none within a function", () => {
+  const first = `const model: object = await read();\ntest("first", async () => { await model; });\n`;
+  for (const late of ["const next = await read();", "await (ready);", "for (const one of await all()) {\n  test(one, run);\n}", "for await (const one of all) test(one, run);", "if (slow) {\n  await ready;\n}"]) {
+    assert.equal(awaitAfterFirstTest(`${first}${late}`), late.startsWith("if") ? 4 : 3, late);
+  }
+  assert.equal(awaitAfterFirstTest("for (const one of [1, 2]) {\n  test(one, run);\n  await ready;\n}"), 3);
+  for (const fine of ["const read = async (id: string) => (await get(id)).value;", "async function read(): Promise<void> {\n  await (ready);\n}", "const url = new URL(\".\", import.meta.url);", "// await nothing\nconst text = `\nawait ready`;"]) {
+    assert.equal(awaitAfterFirstTest(`${first}${fine}`), null, fine);
   }
 });

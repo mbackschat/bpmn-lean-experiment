@@ -16,6 +16,8 @@ const incidents = [{ eventId: "incident-1", actorId: "operator", recordedAt: "20
   incidentId: { effectId: { processInstanceId: "service-instance-002", elementId: "RecordOrder", activation: 1 }, generation: 1 },
   actionId: "retry-1", actionKind: "retryIncident", outcome: "committed" }];
 
+const whole = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } };
+
 async function fixtures(page: Page, options: { empty?: boolean; failWork?: boolean } = {}) {
   await installPublicApiFixtures(page);
   const requests: URL[] = [];
@@ -29,6 +31,7 @@ async function fixtures(page: Page, options: { empty?: boolean; failWork?: boole
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({
       events: options.empty ? [] : task ? (url.searchParams.has("cursor") ? rows.slice(1) : rows.slice(0, 1)) : rows,
       nextCursor: !options.empty && task && rows.length > 1 && !url.searchParams.has("cursor") ? "v1.MQ" : null,
+      ...whole,
     }) });
   });
   return requests;
@@ -52,6 +55,23 @@ test("Action history includes task and operator actions with independent paging 
   expect(await horizontalOverflowFindings(page.locator("html"))).toEqual([]);
   expect(await horizontalOverflowFindings(history)).toEqual([]);
   await history.screenshot({ path: test.info().outputPath("action-history.png") });
+});
+
+test("a damaged history shows every whole action, its marks in their places and a sentence on top @responsive", async ({ page }) => {
+  await fixtures(page);
+  await page.route("**/api/v1/work-audit?**", async (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({
+    events: work, nextCursor: null, completeness: { comparison: "compared", damaged: 1, missing: 2, notCopied: 0 },
+    marks: [{ kind: "missing", position: 1, count: 2 }, { kind: "oneRecord", position: 1 }],
+  }) }));
+  await page.goto("/#/operations?tab=audit");
+  const history = page.getByRole("region", { name: "Action history", exact: true });
+  await expect(history).toContainText("This history is incomplete: 1 entry is damaged and 2 entries are missing.");
+  await expect(history).toContainText("All entries of this history were compared with their second record and agree with it.");
+  expect(await history.getByRole("table", { name: "Your task actions" }).locator("tbody tr").allTextContents()).toEqual([
+    expect.stringContaining("Claim task"), expect.stringContaining("2 entries are missing here."), expect.stringMatching(/damaged in one of its two records.*Complete task/su),
+  ]);
+  expect(await horizontalOverflowFindings(history)).toEqual([]);
+  await history.screenshot({ path: test.info().outputPath("action-history-damaged.png") });
 });
 
 test("history filters survive reload and browser history without sharing cursors", async ({ page }) => {
@@ -152,7 +172,7 @@ test("repeated pages fail visibly and Refresh recovers without duplicating actio
   await fixtures(page);
   await page.route("**/api/v1/work-audit?**", async (route) => {
     if (!new URL(route.request().url()).searchParams.has("cursor")) return route.fallback();
-    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ events: work.slice(0, 1), nextCursor: "v1.MQ" }) });
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({ events: work.slice(0, 1), nextCursor: "v1.MQ", ...whole }) });
   });
   await page.goto("/#/operations?tab=audit");
   await page.getByRole("button", { name: "Load more task actions" }).click();

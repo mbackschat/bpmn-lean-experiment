@@ -23,6 +23,10 @@ export type { WorkAuditEventSeed } from "./audit-event-factory.js";
 export { SqliteAuditRepository, workAuditSqliteStore } from "./sqlite-audit-repository.js";
 export { PostgresqlAuditRepository } from "./postgresql-audit-repository.js";
 export type { AuditDeliveryWait } from "./postgresql-audit-stream.js";
+export { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "./postgresql-history-check.js";
+export type { ActionHistoryCheckResult } from "./postgresql-history-check.js";
+export { historyFailure, markedEvents } from "./history-entry.js";
+export type { HistoryDamageReport, HistoryEntry, HistoryReading } from "./history-entry.js";
 export {
   IncidentAuditEventIntegrityError,
   IncidentAuditSchemaResetRequiredError,

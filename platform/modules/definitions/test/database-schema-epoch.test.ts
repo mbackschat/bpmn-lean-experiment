@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
+  DefinitionScheduleConflictError,
   DefinitionSchemaResetRequiredError,
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionRepository,
@@ -13,7 +14,7 @@ import {
   SqliteDefinitionTimerStartRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
-import type { NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type { NewDefinitionMetadata, NewDefinitionScheduleRecord } from "@bpmn-lean/platform-definitions";
 
 test("rejects a prior-epoch database before old definition or terminal schedule decoding", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-old-"));
@@ -78,7 +79,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 12);
+      assert.equal(row?.user_version, 13);
     } finally {
       database.close();
     }
@@ -164,7 +165,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 12);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 13);
     } finally {
       migrated.close();
     }
@@ -285,7 +286,7 @@ test("opens an epoch-11 store, whose versions tell no calls, and keeps those of 
     }
     // An earlier version of the platform would store versions without their calls into it.
     const now = new DatabaseSync(databaseFile);
-    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 12);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 13);
     now.close();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -328,7 +329,7 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 12);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 13);
       const [directBefore = [], messageBefore = []] = before;
       assert.deepEqual(migrated.prepare("SELECT * FROM confirmed_process_instances").all(), directBefore);
       assert.deepEqual(migrated.prepare("SELECT * FROM message_start_publications").all().map((row) => ({ ...row })), messageBefore.map((row) => ({ ...row, business_key: null })));
@@ -343,6 +344,56 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
       migrated.close();
       publications.close();
       starts.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+for (const epoch of [4, 12]) test(`frees the date of each cancelled planned start of an epoch-${String(epoch)} store and keeps every entry and every other date`, async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-dates-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const timerStart = { startEventId: "S", durationMs: 1_000 };
+  const reference = (scheduleId: string) => ({ processId: "Process", version: 1, scheduleId });
+  const planned = (scheduleId: string, date: string): NewDefinitionScheduleRecord => ({
+    reference: reference(scheduleId), timerStart, dueAt: "2026-08-11T12:00:01.000Z", identity: { processInstanceId: `instance:${date}`, hostScheduleId: `host:${scheduleId}` },
+    definition: { processId: "Process", version: 1, semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [timerStart] }, sourceOverlay: null,
+      source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" } },
+  });
+  try {
+    const earlier = new SqliteDefinitionScheduleRepository(databaseFile);
+    await earlier.reserve(planned("cancelled", "Monday"));
+    await earlier.requestCancellation(reference("cancelled"));
+    await earlier.reserve(planned("live", "Tuesday"));
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    const { sql } = prior.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'definition_schedules'").get() as { sql: string };
+    // Until epoch 12 a date belonged to its first entry for good.
+    const forGood = sql.replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,");
+    prior.exec(`ALTER TABLE definition_schedules RENAME TO present; ${forGood}; INSERT INTO definition_schedules SELECT * FROM present; DROP TABLE present`);
+    if (epoch === 4) for (const column of ["source_overlay_id", "source_overlay_sha256"]) prior.exec(`ALTER TABLE definition_schedules DROP COLUMN ${column}`);
+    prior.exec(`PRAGMA user_version = ${String(epoch)}`);
+    prior.close();
+
+    // Whichever repository opens the store first brings all of its tables on.
+    new SqliteConfirmedProcessInstanceRepository(databaseFile).close();
+    const schedules = new SqliteDefinitionScheduleRepository(databaseFile);
+    try {
+      assert.deepEqual((await schedules.listForDefinition(reference(""))).map((entry) => [entry.reference.scheduleId, entry.state, entry.identity.processInstanceId]),
+        [["cancelled", "cancelled", "instance:Monday"], ["live", "creating", "instance:Tuesday"]]);
+      await assert.rejects(schedules.reserve(planned("second", "Tuesday")), DefinitionScheduleConflictError);
+      assert.equal((await schedules.reserve(planned("again", "Monday"))).inserted, true);
+      await assert.rejects(schedules.reserve(planned("third", "Monday")), DefinitionScheduleConflictError);
+    } finally {
+      schedules.close();
+    }
+    const now = new DatabaseSync(databaseFile);
+    try {
+      assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 13);
+      // The store itself refuses it, also to a program that did not look first.
+      assert.throws(() => now.exec("UPDATE definition_schedules SET state = 'creating', cleanup_complete = 0 WHERE schedule_id = 'cancelled'"), /UNIQUE constraint failed/u);
+    } finally {
+      now.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });

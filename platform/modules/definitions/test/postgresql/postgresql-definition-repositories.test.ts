@@ -214,12 +214,8 @@ if (baseUrl === undefined) {
     });
     await locked;
     try {
-      const unrelated = await Promise.race([
-        repository.allocateNext(metadata("Unrelated_Process"), null, []),
-        new Promise<never>((_resolve, reject) => {
-          setTimeout(() => reject(new Error("unrelated allocation blocked")), 1_000);
-        }),
-      ]);
+      // The lock is held until this ends, so one that needed it would fail by the server's own limit for the wait for a lock.
+      const unrelated = await repository.allocateNext(metadata("Unrelated_Process"), null, []);
       assert.equal(unrelated.version, 1);
     } finally {
       releaseLock?.();

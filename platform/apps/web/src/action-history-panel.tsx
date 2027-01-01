@@ -5,6 +5,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ActionHistoryStream, incidentHistoryRow, taskHistoryRow } from "./action-history-stream.tsx";
+import { mappedHistory } from "./history-rows.ts";
 import styles from "./action-history.module.css";
 
 type Props = Readonly<{
@@ -26,14 +27,14 @@ export function ActionHistoryPanel({ workApi, incidentApi, navigation }: Props) 
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
-    return { ...page, events: page.events.map(taskHistoryRow) };
+    return { ...page, ...mappedHistory(page, taskHistoryRow) };
   }, [workApi, instance]);
   const readIncidents = useCallback(async (cursor?: string) => {
     const page = await incidentApi.readAudit({ order: "newestFirst", limit: 25,
       ...(instance === "" ? {} : { hostingProcessInstanceId: instance }),
       ...(cursor === undefined ? {} : { cursor }),
     });
-    return { ...page, events: page.events.map(incidentHistoryRow) };
+    return { ...page, ...mappedHistory(page, incidentHistoryRow) };
   }, [incidentApi, instance]);
 
   function apply(event: FormEvent<HTMLFormElement>) {

@@ -19,6 +19,9 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
+import { takesClick } from "./takes-click.ts";
+import { OpenRequestNotice } from "./open-request-notice.tsx";
+import { OpenRequestKind } from "./open-requests.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
@@ -38,6 +41,7 @@ export function DefinitionStartPanel({
   const [result, setResult] = useState<ProcessInstanceStartResult | null>(null);
   const [starting, setStarting] = useState(false);
   const [undecided, setUndecided] = useState(false);
+  const [isRepeat, setRepeat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
   const [businessKey, setBusinessKey] = useState("");
@@ -46,22 +50,28 @@ export function DefinitionStartPanel({
   const besideTimer = useId();
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
+  const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
+  /** This mounting of the panel, which stays the same while the panel is only hidden. */
+  const [panel] = useState(() => ({}));
+  useEffect(() => { attempts.requests.show(OpenRequestKind.Start, panel); }, [attempts, panel]);
   const alphaStart = resolveMuePreviewAlphaStart(definition);
   const showcase = findProcessShowcase(definition);
   const preset = showcase?.showcase?.start ?? alphaStart?.command ?? null;
 
   async function start(): Promise<void> {
+    // No second start while one is under way, also for a press that arrives before the button is drawn as pending.
     if (startPending.current) return;
     startPending.current = true;
     const navigationGeneration = automaticNavigation.current.begin();
     setStarting(true);
     setError(null);
     setResult(null);
+    setRepeat(false);
     try {
-      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); });
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); }, () => { setRepeat(true); });
       setResult(started);
       // An instance whose start data could not be verified is not opened by itself: its warning stands here.
       if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
@@ -86,16 +96,17 @@ export function DefinitionStartPanel({
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onClick={(click) => { if (takesClick(click)) void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       <div className={styles.businessKey}>
         <label>
           Business key (optional)
-          <input type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
+          <input ref={businessKeyField} type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
         </label>
         <p id={businessKeyHelp}>{businessKeyHelpText}</p>
       </div>
@@ -104,7 +115,7 @@ export function DefinitionStartPanel({
           <h3>Start inputs</h3>
           <p>Add named String values when this definition requires initial data. Values are supplied exactly as entered.</p>
           {inputs.map((input, index) => (
-            <fieldset className={styles.inputRow} key={input.id} disabled={starting}>
+            <fieldset key={input.id} className={styles.inputRow} disabled={starting}>
               <legend>Input {index + 1} · String</legend>
               <label>
                 Name
@@ -120,7 +131,8 @@ export function DefinitionStartPanel({
                   setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
                 }} />
               </label>
-              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onPress={() => {
+              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
+                if (!takesClick(click)) return;
                 setInputs((rows) => rows.filter((row) => row.id !== input.id));
                 addInputButton.current?.focus();
               }}>Remove input</Button>
@@ -152,7 +164,7 @@ export function DefinitionStartPanel({
         </div>
       )}
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      <StartResult result={result} />
+      <StartResult result={result} isRepeat={isRepeat} />
       {result?.status === ProcessInstanceStartStatus.Started ? (
         <div className={styles.nextSteps}>
           <h3>What happens next</h3>
@@ -169,7 +181,7 @@ export function DefinitionStartPanel({
 }
 
 /** What became of the start; an instance whose own start data the platform does not know is told as such. */
-export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult | null }>) {
+export function StartResult({ result, isRepeat = false }: Readonly<{ result: ProcessInstanceStartResult | null; isRepeat?: boolean }>) {
   if (result === null) {
     return null;
   }
@@ -188,7 +200,7 @@ export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartR
     case ProcessInstanceStartStatus.Rejected:
       return (
         <div className={`${styles.result} ${styles.rejected}`} aria-live="polite">
-          <strong>Process instance not started</strong>
+          <strong>{isRepeat ? "This repeat started nothing" : "Process instance not started"}</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
           <code>{result.failure.code}</code>
           <p>{result.failure.evidence}</p>

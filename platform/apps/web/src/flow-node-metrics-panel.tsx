@@ -7,10 +7,11 @@ import {
   useState,
 } from "react";
 
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, FlowNodeMetricsSnapshot } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
-import { useOldSince } from "./answer-age.ts";
+import { useOldAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
@@ -23,7 +24,7 @@ import {
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NotReadAgain, OldPart, OldReading } from "./unread-instances.tsx";
+import { NoNewerAnswer, NotReadAgain, OldPart, OldReading, Since } from "./unread-instances.tsx";
 import styles from "./flow-node-metrics-panel.module.css";
 
 export type FlowNodeMetricsPanelProps = Readonly<{
@@ -40,7 +41,6 @@ export function FlowNodeMetricsPanel({
   metricsApi,
 }: FlowNodeMetricsPanelProps) {
   const { shown, failure, isRefused, isRefreshing, oldSinceMs, notReadSinceMs, readNow } = useFlowNodeMetrics(metricsApi, definition, active);
-  const oldSinceEpochMs = useOldSince(shown?.age);
   const heading = useRef<HTMLHeadingElement>(null);
   const unavailableAlert = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState<FlowNodeMetricMode>(FlowNodeMetricMode.Frequency);
@@ -90,14 +90,9 @@ export function FlowNodeMetricsPanel({
       </header>
 
       {isRefreshing ? <RefreshNote>Loading later metrics…</RefreshNote> : null}
-      <OldReading sinceMs={oldSinceMs} what="This set of metrics" />
-      <NotReadAgain sinceMs={notReadSinceMs} what="This set of metrics" />
-      <OldPart
-        sinceEpochMs={oldSinceMs === null && notReadSinceMs === null ? oldSinceEpochMs : null}
-        what="These metrics are"
+      {shown === null ? null
         // The button goes with the answer, and the focus is not to go with it.
-        onReadAgain={() => { heading.current?.focus(); readNow(); }}
-      >Process instances may have gone on since.</OldPart>
+        : <OldMetricsNote metrics={shown} oldSinceMs={oldSinceMs} notReadSinceMs={notReadSinceMs} onReadAgain={() => { heading.current?.focus(); readNow(); }} />}
 
       {loadState === "loading" ? (
         <p className={styles.loading} role="status">Loading process metrics…</p>
@@ -210,5 +205,33 @@ export function FlowNodeMetricsPanel({
         </>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Says that metrics are old. They add up many instances, so where the server tells it, the line says how many of them are old: a single one
+ * that cannot be read for days is not to have the whole sum taken for as old. `oldSinceMs` and `notReadSinceMs` are when the answer came, which
+ * is not as of when its numbers are, so they are told of numbers alone that were fresh then or have no age.
+ */
+export function OldMetricsNote({ metrics: { age, aged }, oldSinceMs = null, notReadSinceMs = null, onReadAgain }: Readonly<{
+  metrics: Aging<Pick<FlowNodeMetricsSnapshot, "aged">>; oldSinceMs?: number | null; notReadSinceMs?: number | null; onReadAgain: () => void;
+}>) {
+  const old = useOldAge(age);
+  const unanswered = notReadSinceMs === null ? null : <NoNewerAnswer sinceMs={notReadSinceMs} what="numbers" />;
+  if (old === null) {
+    return <><OldReading sinceMs={oldSinceMs} what="This set of metrics" /><NotReadAgain sinceMs={notReadSinceMs} what="This set of metrics" /></>;
+  }
+  if (aged === undefined) {
+    return <OldPart old={old} what="These metrics are" nothingNewer={unanswered} onReadAgain={onReadAgain}>Process instances may have gone on since.</OldPart>;
+  }
+  const { processInstances, ofProcessInstances, nothingReadSinceEpochMs } = aged;
+  const isOne = processInstances === 1;
+  return (
+    <OldPart
+      old={old}
+      what={`${processInstances} of ${ofProcessInstances} open Process instances ${isOne ? "counts here as it was read last," : "count here as they were read last, the oldest"}`}
+      nothingNewer={unanswered ?? (nothingReadSinceEpochMs === null ? null : <>Nothing has been read from the engine since <Since epochMs={nothingReadSinceEpochMs} />.</>)}
+      onReadAgain={onReadAgain}
+    >{isOne ? "It" : "They"} may have gone on since.</OldPart>
   );
 }

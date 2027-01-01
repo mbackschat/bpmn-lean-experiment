@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
@@ -168,6 +169,38 @@ export function registerDefinitionScheduleRepositoryContract(
       assert.deepEqual(cleaned, { ...refused, cleanupComplete: true });
       assert.deepEqual(await schedules.listForReconciliation((error) => { throw error; }), []);
       assert.deepEqual(await schedules.get(record.reference), cleaned);
+    });
+  });
+
+  test(`${label}: only a confirmed cancellation frees the date of a schedule, and one schedule at a time holds it`, async () => {
+    await usingFixture(createFixture, async ({ definitions, schedules }) => {
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
+      const sameDate = (scheduleId: string, place: number) => {
+        const planned = schedule(definition, scheduleId, place);
+        Object.assign(planned.identity, { processInstanceId: "instance-of-the-date" });
+        return planned;
+      };
+      const refusal = async (scheduleId: string, place: number): Promise<readonly unknown[]> => {
+        const refused: unknown = await schedules.reserve(sameDate(scheduleId, place)).then(() => null, (error: unknown) => error);
+        assert.ok(refused instanceof DefinitionScheduleConflictError);
+        return [refused.conflict, refused.scheduleId];
+      };
+      const { record } = await schedules.reserve(sameDate("first", 1));
+      assert.deepEqual(await refusal("second", 2), [DefinitionScheduleConflict.DateHeld, "first"]);
+      await schedules.compareAndSet(record, { state: DefinitionScheduleState.CreatingHost });
+      const cancelling = (await schedules.requestCancellation(record.reference))!;
+      assert.deepEqual(await refusal("second", 2), [DefinitionScheduleConflict.DateNotFreed, "first"]);
+      const cancelled = (await schedules.compareAndSet(cancelling, { state: DefinitionScheduleState.Cancelled }))!;
+
+      assert.equal((await schedules.reserve(sameDate("second", 2))).inserted, true);
+      assert.deepEqual(await refusal("third", 3), [DefinitionScheduleConflict.DateHeld, "second"]);
+      assert.deepEqual(await schedules.reserve(sameDate("first", 1)), { inserted: false, record: cancelled }, "its ID is final");
+      // Never sent to the host, so this cancellation needs no confirmation.
+      await schedules.requestCancellation(scheduleReference(definition, "second"));
+      const atOnce = await Promise.allSettled([schedules.reserve(sameDate("third", 3)), schedules.reserve(sameDate("fourth", 4))]);
+      assert.deepEqual(atOnce.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+      assert.equal((await schedules.listForDefinition(definition)).filter(({ state }) => state === DefinitionScheduleState.Cancelled).length, 2);
+      assert.deepEqual(await schedules.get(record.reference), cancelled);
     });
   });
 

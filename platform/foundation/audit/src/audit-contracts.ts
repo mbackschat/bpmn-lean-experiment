@@ -5,6 +5,7 @@ import type {
   WorkAuditRequest,
 } from "@bpmn-lean/platform-contracts";
 
+import type { HistoryReading } from "./history-entry.js";
 import type {
   AuditSnapshotLimits,
   AuditStreamSnapshot,
@@ -29,7 +30,7 @@ export type StoredAuditEvent = Readonly<{
 export interface AuditRepository {
   record(item: StoredAuditEvent): Promise<number>;
   /** `signal` ends a wait for the delivery of events, and the read with it. */
-  search(query: AuditRepositoryQuery, signal?: AbortSignal): Promise<ReadonlyArray<StoredAuditEvent>>;
+  search(query: AuditRepositoryQuery, signal?: AbortSignal): Promise<HistoryReading<WorkAuditEvent>>;
   snapshotHostingProcessInstance(
     hostingProcessInstanceId: string,
     limits: AuditSnapshotLimits,

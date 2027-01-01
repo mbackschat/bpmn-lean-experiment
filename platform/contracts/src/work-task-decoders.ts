@@ -16,6 +16,7 @@ import type {
   WorkClaimResult,
   WorkReleaseResult,
 } from "./work-tasks.js";
+import { decodeMarkedHistory } from "./history-marks.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 
 export {
@@ -98,7 +99,7 @@ export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
 
 export function decodeWorkAuditPage(value: unknown): WorkAuditPage {
   requireObject(value, "Work audit page");
-  requireExactKeys(value, "Work audit page", ["events", "nextCursor"]);
+  requireExactKeys(value, "Work audit page", ["completeness", "events", "marks", "nextCursor"]);
   const eventsValue = readOwn(value, "events");
   if (!Array.isArray(eventsValue)) {
     throw new UndecodableValueError("Work audit page.events must be an array");
@@ -115,6 +116,7 @@ export function decodeWorkAuditPage(value: unknown): WorkAuditPage {
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueWorkAuditCursor(nextCursor, "Work audit page.nextCursor"),
+    ...decodeMarkedHistory(value, "Work audit page", events.length, decodeWorkAuditEvent),
   };
 }
 

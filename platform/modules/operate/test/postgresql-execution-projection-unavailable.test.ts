@@ -197,7 +197,6 @@ test("stays quiet about a projection that is only not current", async () => {
 test("reports damaged batches and records of a projection that is not current, and blames no caller for its cursor", async () => {
   for (const [name, notCurrent] of Object.entries<Row>({
     "nobody knows when it was confirmed": { confirmed_at_epoch_ms: null },
-    "too old": { now_epoch_ms: "9000" },
     "no occurrences yet": { occurrence_status: null },
     "marked unavailable": { status: "unavailable" },
     "its producer is ahead": { producer_head_revision: "4", ...behind },
@@ -226,26 +225,54 @@ test("reports damaged batches and records of a projection that is not current, a
   }
 });
 
+test("shows a state that was confirmed too long ago, judges what is stored of it as ever, and exports none", async () => {
+  const old = { now_epoch_ms: "9000" };
+  const whole = rowsOf([first!, second!], old);
+  const target = `${path}?afterRevision=0`;
+  assert.deepEqual(await answer(whole, target), [200, 0]);
+  assert.deepEqual(await answer(rowsOf([], old), `${path}?afterRevision=3`), [200, 0], "the head alone, which an open page asks for");
+  assert.deepEqual(await answer(whole, `${path}/export`), [503, 0]);
+  assert.deepEqual(await answer(rowsOf([first!, foreign(second!)], old), target), [503, 1], "a batch of another form");
+  assert.deepEqual(await answer(whole.slice(1), target), [503, 1], "the first record is lost");
+  assert.deepEqual(await answer(rowsOf([first!, second!], { ...old, export_records: "2" }).slice(1), `${path}/export`), [503, 1], "the first record is lost, for the export");
+  assert.deepEqual(await answer(around(first!, old, [second!], old), `${path}?afterRevision=1`), [400, 0], "a cursor inside a batch");
+  assert.deepEqual(await answer(rowsOf([], old), `${path}?afterRevision=4`), [400, 0], "a cursor past the head");
+});
+
+const readerOf = (changed: Row) =>
+  new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rowsOf([first!, second!], changed)) }) } as never, maxAgeMs: 1_000 });
 const freshnessOf = async (changed: Row) => {
-  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rowsOf([first!, second!], changed)) }) } as never, maxAgeMs: 1_000 });
-  const read = await reader.export(registration.instance.processInstanceId);
+  const read = await readerOf(changed).export(registration.instance.processInstanceId);
+  return read.kind === "available" ? read.read.freshness : read;
+};
+const pageFreshnessOf = async (changed: Row) => {
+  const read = await readerOf(changed).page(registration.instance.processInstanceId, { afterRevision: 0 });
   return read.kind === "available" ? read.read.freshness : read;
 };
 
-test("names the time at which the history was confirmed last", async () => {
-  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, nowEpochMs: 1_940, maxAgeMs: 1_000 });
-  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1941", confirmed_at_epoch_ms: "940" }),
-    { kind: "unavailable", why: "The state of this Process instance was last confirmed 2 seconds ago, and none older than 1 second is shown." });
+test("names the time at which the history was confirmed last, however long ago for the page and within the permitted age for an export", async () => {
+  const young = { now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" };
+  for (const read of [freshnessOf, pageFreshnessOf]) assert.deepEqual(await read(young), { observedAfterEpochMs: 940, nowEpochMs: 1_940, maxAgeMs: 1_000 });
+  const old = { now_epoch_ms: "1941", confirmed_at_epoch_ms: "940" };
+  assert.deepEqual(await freshnessOf(old),
+    { kind: "unavailable", why: "The state of this Process instance was last confirmed 2 seconds ago, and none older than 1 second is exported." });
+  assert.deepEqual(await pageFreshnessOf(old), { observedAfterEpochMs: 940, nowEpochMs: 1_941, maxAgeMs: 1_000 });
+  assert.deepEqual(await pageFreshnessOf({ now_epoch_ms: "1798723380000", confirmed_at_epoch_ms: "1" }), { observedAfterEpochMs: 1, nowEpochMs: 1_798_723_380_000, maxAgeMs: 1_000 });
 });
 
-test("says why an instance is not shown where nothing is damaged, and nothing of what is", async () => {
-  const why = async (changed: Row) => { const read = await freshnessOf(changed); return read !== null && "kind" in read && read.kind === "unavailable" ? read.why : assert.fail("it is shown"); };
-  assert.match((await why({ now_epoch_ms: "3721000", confirmed_at_epoch_ms: "1000" })) ?? "", /last confirmed 62 minutes ago/u);
-  assert.match((await why({ confirmed_at_epoch_ms: null })) ?? "", /does not know when the state of this Process instance was last confirmed/u);
-  assert.equal(await why({ now_epoch_ms: "1798723380000", confirmed_at_epoch_ms: "0" }), "The platform has not read the whole history of this Process instance yet.");
-  assert.match((await why({ confirmed_at_epoch_ms: "1001" })) ?? "", /confirmed at a time that is still to come/u);
-  assert.match((await why(behind)) ?? "", /has not read the whole history of this Process instance yet/u);
-  assert.equal(await why({ confirmed_at_epoch_ms: "-1" }), undefined);
+test("says why an instance is neither shown nor exported where nothing is damaged, and nothing of what is", async () => {
+  for (const read of [freshnessOf, pageFreshnessOf]) {
+    const why = async (changed: Row) => { const answered = await read(changed); return answered !== null && "kind" in answered && answered.kind === "unavailable" ? answered.why : assert.fail("it is shown"); };
+    assert.match((await why({ confirmed_at_epoch_ms: null })) ?? "", /does not know when the state of this Process instance was last confirmed/u);
+    for (const now_epoch_ms of ["1000", "1798723380000"]) {
+      assert.equal(await why({ now_epoch_ms, confirmed_at_epoch_ms: "0" }), "The platform has not read the whole history of this Process instance yet.", now_epoch_ms);
+    }
+    assert.match((await why({ confirmed_at_epoch_ms: "1001" })) ?? "", /confirmed at a time that is still to come/u);
+    assert.match((await why(behind)) ?? "", /has not read the whole history of this Process instance yet/u);
+    assert.equal(await why({ confirmed_at_epoch_ms: "-1" }), undefined);
+  }
+  const exported = await freshnessOf({ now_epoch_ms: "3721000", confirmed_at_epoch_ms: "1000" });
+  assert.match(exported !== null && "why" in exported ? exported.why ?? "" : "", /last confirmed 62 minutes ago/u);
 });
 
 // Recovery asks no more for one whose history is stored to its end, and nothing it could read would change it.

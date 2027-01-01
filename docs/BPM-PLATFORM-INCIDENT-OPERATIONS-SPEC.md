@@ -295,7 +295,20 @@ An old reading decides nothing. Every action and every opened entry goes [by its
 
 `aged` tells how old a list was when the server gave it. Where no newer answer comes, the list grows older on the page, and the page says so itself as soon as its oldest reading passes the permitted age: since when what it shows may have changed, without the number of instances, which only the server can count. The time and the permitted age come [with the answer](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#projection-backed-read-contract), and the page counts on from the server's own time, so a computer whose time is wrong all along changes nothing. It looks once a second and takes the clock that shows more time since the answer, because one of the two may stand still while the computer sleeps. Where somebody sets the time of the computer forward meanwhile, the page therefore says too early that a list is old, until the next answer. The line stands only where no other line tells that the list is old.
 
-The page of a Process instance that still runs and the metrics of a version are not read again by themselves while they are open. They say from the same moment as of when they are shown, with a button that reads them again. Nothing is said of an instance that is over. In local mode an answer carries no such time, because the server reads the engine for it, and the pages say nothing of the kind.
+The page of a Process instance that still runs and the metrics of a version are not read again by themselves while they are open, except where the answer [came old](#an-instance-and-step-metrics-while-nothing-newer-comes) or none came. They say from the same moment as of when they are shown and how long ago that was, with a button that reads them again. Nothing is said of an instance that is over. In local mode an answer carries no such time, because the server reads the engine for it, and the pages say nothing of the kind; while the engine is silent they show an instance that still runs only where the page was open already, as it was read last and since when it could not be read again.
+
+#### An instance and step metrics while nothing newer comes
+
+While the engine is silent, or the platform is behind with its reading, the page of an instance and the metrics of a version show the last known state (owner, 2027-01-01). The line with the age stands at the top, above all tabs: as of when, and for example `6 minutes ago`, which goes on counting. The Overview then calls the state the last known one and not the present one.
+
+- **Why nothing newer comes** is not claimed for one instance: the server cannot tell a silent engine from a reading that is late for this instance alone, so the page names both, and that the engine may no longer know the instance. The metrics say that nothing was read from the engine since a time exactly where that is so (`nothingReadSinceEpochMs`).
+- **The pages read again by themselves** while the server has nothing newer: that of an instance every 5 seconds, and every 30 seconds once its state is older than 10 minutes, and the metrics every 30 seconds. The line goes with the first fresh answer.
+- **A reading without an answer takes nothing away**, as while the server is started anew or has no whole state at the moment. What is shown stays with its age, the line says "The platform has given no newer answer since" and the time of the last one, with the platform's own reason where it gives one, such as "This Process instance has ended, and the platform has not read the end of each of its steps yet.", and the page tries again after 2, 4 and then every 8 seconds, the metrics after 5. After an internal failure of the server, which its log tells each time, the page of an instance waits 30 seconds. Only an answer about the instance takes its place, as that it was not found.
+- **Assistive technology** is told once a page that nothing newer can be read, also where the line comes and goes, and never the age, which changes every minute.
+- **An instance that was never read whole**, or that nobody has read since an update, or of which a reading broke off half stored, has no state that can be shown with its age, and its page says so. The metrics are shown without it: "Every number below is incomplete: it leaves out 1 Process instance, whose steps the platform cannot count at the moment. This usually passes by itself while the engine answers. If one stays left out, the Incidents page or the platform's log names it." Where others are left out for good, as stopped ones, the sentence says so of "the last" alone. So they are without an instance whose stored steps are not counted yet or are damaged: the log of the recovery Workers names a damaged one as `recoveryFailure` with the reason `storedCorruption`. Where that is so of every instance of the version they are refused.
+- **An instance that is over and whose end was never read**, as one that Temporal deleted before, is shown as it was read last. Its time may lie up to ten minutes before that reading. Where no time is known, its page says so instead and the metrics leave it out.
+- **An old state decides nothing.** `Cancel Process` stays offered, and the server and the engine decide it by the state the instance then has. Where it was over already, the answer says so.
+- **The export is refused** above the permitted age and says why, because a file is kept without its age.
 
 ### Incidents Product 2 cannot present
 
@@ -440,6 +453,8 @@ A step whose handler no Worker serves waits without an error: nothing refuses it
 
 The same table tells the steps whose service is called again and again without an answer in time, since for a person they are the same: nothing has failed, and the step waits. They are told after five calls, or after an hour where calls take long ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)), with "At least since" before the time, because only its latest possible beginning is known. The repair is the service or its handler. Where the process must not wait for it, there is [**Cancel Process**](#cancelling-an-instance) for the instance and an interrupting boundary Timer for the model ([what a person can do](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#a-service-that-never-answers)). CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
 
+It also tells the steps whose Workers are lost at each call, after five calls, so after about five and a half minutes ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). The program that serves the handler ended, hangs or lost its connection to Temporal, so the repair is to look at it and restart it. A single call can be the cause, as where a handler never comes to the end of a loop for one input: then the restarted program hangs again, and so does a second one that gets the call. Every other call under way in that program is lost with it, so steps of other handlers and instances can have the same line, and neither the line nor the instance it opens is known to be the cause. Which call it was only the program's own log can tell, where the handler [writes a line when a call begins](../packages/effect-handlers/README.md#writing-a-handler). A corrected handler ends that for all. [**Cancel Process**](#cancelling-an-instance) cannot be undone, so the page advises it only for an instance that is known to be the cause.
+
 ```ts
 type PublicUntakenSteps = DeepReadonly<{
   /** At most 100, the longest wait first. */
@@ -451,11 +466,11 @@ type PublicUntakenSteps = DeepReadonly<{
 type PublicUntakenHandler = DeepReadonly<{
   /** `null` for Scripts, which every Worker of the engine evaluates. */
   handler: { protocol: string; operation: string } | null;
-  /** `notBegun` only for Scripts: Workers take them again and again but get no process to evaluate them in. `unanswered` never for Scripts. */
-  reason: "notTaken" | "nextAttemptNotTaken" | "notBegun" | "unanswered";
+  /** `notBegun` only for Scripts: Workers take them again and again but get no process to evaluate them in. `unanswered` and `workerLost` never for Scripts. */
+  reason: "notTaken" | "nextAttemptNotTaken" | "notBegun" | "unanswered" | "workerLost";
   steps: number;
   instances: number;
-  /** For `notBegun` and `unanswered` a time at which the step surely waited already. */
+  /** For `notBegun`, `unanswered` and `workerLost` a time at which the step surely waited already. */
   since: string;
   /** The first three; `among` says that only some of the open steps it is told with wait. */
   places: [PublicUntakenPlace, ...PublicUntakenPlace[]];
@@ -747,7 +762,7 @@ type PublicInstanceSearch = DeepReadonly<{
 }>;
 ```
 
-An instance counts as recorded when a confirmed direct start, a Timer start or an accepted Message start here has its identity. A direct start or a Message start whose outcome is open decides nothing yet: its instance is kept in mind and looked at again in every round, and what the page told of it stays, but it is told anew only once the start failed. One that failed is no record, since it began no instance: another start holds [its address](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored), or none does. Of each other one the engine is asked whether its start went through, since a start that never came through is no instance. One that Temporal has removed is told no longer.
+An instance counts as recorded when a confirmed start or an accepted Message start here has its identity. A planned start is no record of its date's instance in any state, since [an active timer](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) or another planned start may have begun that one; a planned start that began it confirms it. A direct start or a Message start whose outcome is open decides nothing yet: its instance is kept in mind and looked at again in every round, and what the page told of it stays, but it is told anew only once the start failed. One that failed is no record, since it began no instance: another start holds [its address](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored), or none does. Of each other one the engine is asked whether its start went through, since a start that never came through is no instance. One that Temporal has removed is told no longer.
 
 | What the page says of a version | What to do |
 |---|---|
@@ -859,6 +874,18 @@ type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
+    /** What the last daily check of the two action histories found together, `null` before the first has ended for both. */
+    actionHistory: {
+      /** The older of the two times. */
+      checkedAt: string;
+      /** Whether none has ended for two days. */
+      isLate: boolean;
+      /** Whether the two records could be compared entry by entry. If not, the numbers are what was found until then. */
+      isCompared: boolean;
+      entries: number;
+      damaged: number;
+      missing: number;
+    } | null;
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
   retentionMs: number | null;
@@ -870,6 +897,8 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
 `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good): the execution of an instance, its steps, or both, and the instance counts once. The tasks and incidents of such an instance stay current. Where only the steps were given up, the execution is still read, so the instance can stand in `atRisk` too, and in `withGap`. The history of an instance in `givenUp` may not be available, nor the step metrics of its definition version. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
+
+`actionHistory` is what the [daily check](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#the-daily-check-of-the-action-history) of who did what found. The section speaks of it only where the check is late, could not compare, or found damage, and repeats that until a later check finds none.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
@@ -930,16 +959,16 @@ A release is final for the platform and sends nothing to Temporal:
 - The platform goes on asking for the instance by its ID, also where its record cannot be read. If it runs again, it is counted in `runningAgain` and told as `unnamed` there.
 - The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays as it is and is sent no more, also when its user asks again.
 - What was read whole of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read, or that was not read to its last known step, there is no history to show.
-- The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps. Step counts stored of it that cannot be read keep nobody from releasing it, since the sums of the version hold only instances with a stored end; the log names it once. Should the sums hold it all the same, by counts that nobody can read, it is `unreadable`, for the sums would count it twice for good.
+- In the step metrics of its version it counts in `withGap` and in `released` of the population, and adds no steps. Until then they count it as it was read last, or leave it out and say so. Step counts stored of it that cannot be read keep nobody from releasing it, since the sums of the version hold only instances with a stored end; the log names it once. Should the sums hold it all the same, by counts that nobody can read, it is `unreadable`, for the sums would count it twice for good.
 - The list of instances and the page of the instance say that Temporal did not know it, and when it was released. Who released it stands in the section and in the [operator history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) of the instance.
 
 For 30 days the platform asks Temporal once a day for each released instance, and again after an hour where no answer came. One that runs there after all is named in the section until it has ended, and stays released: the platform does not show its tasks. An operator has to end it in Temporal.
 
-An instance whose end was read, but not all its steps, before Temporal deleted it cannot be released, since its end is known, and needs no release. Once the engine has been found for an hour, the platform gives up the missing steps by itself. A look right after the answer has to show the engine again, and while Temporal shows an older state nothing is given up. The instance then counts in `withGap`, and the step metrics of its version are available again if nothing else keeps them back.
+An instance whose end was read, but not all its steps, before Temporal deleted it cannot be released, since its end is known, and needs no release. Once the engine has been found for an hour, the platform gives up the missing steps by itself. A look right after the answer has to show the engine again, and while Temporal shows an older state nothing is given up. The instance then counts in `withGap`. Until then the step metrics of its version count it as it was read last, or leave it out and say so.
 
 An instance whose history was [given up](#incomplete-histories) is asked for as well: every ten minutes each recovery Worker asks for up to 100 of them, chosen at random. One that Temporal does not know can be released like the others an hour later.
 
-Two cases have no remedy, and in both the step metrics of the version stay unavailable:
+Two cases have no remedy, and in both the step metrics of the version go on counting the instance as it was read last, or leave it out and say so:
 
 - An ended instance whose steps contradict what Temporal tells of it, or of which one is open after the end, though the engine ends all open steps with their instance. They are given up, but not as missing ones. The instance stays in `givenUp`, and the log names the reason.
 - An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
@@ -1084,7 +1113,7 @@ type IncidentAuditEvent = DeepReadonly<{
 
 Action transition and exact event snapshot commit in one `BEGIN IMMEDIATE` transaction. A globally unique `eventId` makes sink insertion idempotent and changed content under the same ID an integrity failure. Unique `(actionId, outcome)` prevents equivalent retries or repeated indeterminate reconciliation from adding another logical event, while a later terminal outcome remains distinct. In shared mode neither a server nor the recovery Worker waits for a delivery, as [for tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#platform-audit): each event commits with its transition, and the `operate.incident-audit` family delivers it. In local mode the start and every action deliver the pending events once, after what they had to do, and every look at the audit does so first. A delivery that fails is told in the log and ends neither the start nor an action, only the look. While another program holds the history's file, each delivery waits five seconds for it, and with it the whole local server. A history file that is damaged, missing beside the other files, or held while the start opens it still ends the start. Authorization denial and pre-reservation conflict create no event.
 
-An event that cannot be read ends the delivery there: it and all behind it stay pending in their order, and none is ever passed over. Until it can be read, every look at the audit is refused, since it would lack events without a word. No action is held back by it in either mode, also not the one whose own request the event is: its row holds the whole binding, and its outcome is a later event with the same actor (the root's decision, 2026-12-31). Before, one such event kept back every later action, and a cancellation went out when it could be read, also at an instance that somebody had repaired meanwhile.
+An event that cannot be read ends the delivery there: it and all behind it stay pending in their order, and none is ever passed over. Until it can be read, a look at the audit in shared mode marks it `unreadable` and those behind it [`notCopied`](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), and in local mode every look is refused, since it would lack events without a word. No action is held back by it in either mode, also not the one whose own request the event is: its row holds the whole binding, and its outcome is a later event with the same actor (the root's decision, 2026-12-31). Before, one such event kept back every later action, and a cancellation went out when it could be read, also at an instance that somebody had repaired meanwhile.
 
 The strict public audit transport is:
 
@@ -1104,9 +1133,13 @@ type IncidentAuditRequest = DeepReadonly<{
 
 type IncidentAuditPage = DeepReadonly<{
   events: IncidentAuditEvent[];
+  marks: HistoryMark<IncidentAuditEvent>[];
+  completeness: HistoryCompleteness;
   nextCursor: string | null;
 }>;
 ```
+
+`HistoryMark` and `HistoryCompleteness` are those of the [Work audit](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness).
 
 The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use a private, monotonically increasing insertion ordinal, ascending or, with `order` `newestFirst`, descending; a cursor resumes exclusively after the last returned ordinal in that order and is refused in the other one, so later insertion cannot duplicate or reorder an earlier page. The [rules of the two orders](BPM-PLATFORM-HUMAN-WORK-SPEC.md#audit-search) are those of the Work audit. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
 
@@ -1127,7 +1160,7 @@ The public routes are:
 - `GET /api/v1/stopped-instances` for the [instances that stopped without an end](#an-instance-that-stopped-without-an-end), the ones noticed last first and with `?cursor=` the ones before them, with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` while what was done before is not delivered to it: in local mode where an event cannot be read, in shared mode where the recovery Worker has not delivered it two seconds after the look began, for that reason or because no Worker runs. It is the same in both modes while the audit is damaged or contradicts what the platform stored of the actions, which does not pass by itself. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` in local mode while an event that cannot be read waits for its delivery, and in both modes where nobody can tell [which record is right](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), which does not pass by itself. Single damaged entries, and in shared mode those that are not delivered two seconds after the look began, are marked instead. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 

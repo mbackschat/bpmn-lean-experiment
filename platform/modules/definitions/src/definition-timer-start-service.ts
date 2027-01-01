@@ -10,8 +10,8 @@ import type {
   DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
 } from "./definition-timer-start-contracts.js";
 import {
-  DefinitionTimerRejectedError, answered, hasEnded, heldAfterLoss, heldByEngine, isHeldIn, isKnownLoss, markedTimer, needsNewAttention, nextOrder, standingIn,
-  toPublicTimerStart, wasReplacedByOrder, wishWithoutRecord, withoutActors,
+  DefinitionTimerRejectedError, answered, hasEnded, heldAfterLoss, heldByEngine, isHeldIn, isKnownLoss, markedTimer, neededBy, needsNewAttention, nextOrder,
+  standingIn, toPublicTimerStart, wasReplacedByOrder, wishWithoutRecord, withoutActors,
 } from "./definition-timer-start-rules.js";
 
 type DefinitionTimerStartServiceOptions = Readonly<{
@@ -119,6 +119,11 @@ export class DefinitionTimerStartService {
       more: timers.length + unnamed > maximumListedTimerStarts,
       ...unnamed === 0 ? {} : { unnamed },
     };
+  }
+
+  /** The first date of the process's timers that needs the engine to be told something before it (`neededBy` of the rules). `settle` tells of those that cannot be read. */
+  async neededBy(processId: string, isLeftBehind = false): Promise<number | null> {
+    return neededBy(await this.options.repository.ofProcess(processId, () => undefined), this.options.now(), isLeftBehind);
   }
 
   /**

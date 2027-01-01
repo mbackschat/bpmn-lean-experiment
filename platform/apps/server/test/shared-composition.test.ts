@@ -142,6 +142,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         query: async (asked) => {
           const answer = await readiness.query(asked);
           if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
+          if (asked.text.includes("action_history_checks")) return { rows: [{ histories: "2", checked_at: "1000", is_late: false, is_compared: true, entries: "9", damaged: "1", missing: "0" }], rowCount: 1 } as never;
           if (asked.text.includes("AS stopped_count")) return { rows: [{ stopped_count: "3", process_instance_id: null, public_identity_json: null, stopped: null, stop_reason: null }], rowCount: 1 } as never;
           if (asked.text.includes("operate_engine_population")) return { rows: [], rowCount: 1 };
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
@@ -163,9 +164,10 @@ test("shared composition tells the instances the engine keeps failing at, and as
     // 0 is a time that nobody knows; it comes out where the store was asked for half the retention period.
     assert.deepEqual(decodePublicHistoryLosses(await losses.json()), {
       withGap: { count: 0, first: [] }, retentionMs: 604_800_000,
-      recovery: { atRisk: { instances: 2, oldestReadAt: null }, givenUp: { count: 0, first: [] } },
+      recovery: { atRisk: { instances: 2, oldestReadAt: null }, givenUp: { count: 0, first: [] },
+        actionHistory: { checkedAt: "1970-01-01T00:00:01.000Z", isLate: false, isCompared: true, entries: 9, damaged: 1, missing: 0 } },
     });
-    assert.equal(statements.length, 2);
+    assert.equal(statements.length, 3);
     const stopped = await fetch(`${origin}${stoppedInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.deepEqual(decodePublicStoppedInstances(await stopped.json()), { count: 3, named: [], nextCursor: null, everyInstance: true });
     const engineOf = await fetch(`${origin}${enginePopulationPath()}`, { signal: AbortSignal.timeout(2_000) });

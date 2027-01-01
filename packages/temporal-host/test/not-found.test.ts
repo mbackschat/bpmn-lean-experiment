@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ScheduleNotFoundError, WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { ScheduleNotFoundError, ServiceError, ValueError, WorkflowNotFoundError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
@@ -119,6 +119,21 @@ test("a Timer driver and a firing count as missing only with the server's word",
   await assert.rejects(timers("unsaid").read(name));
   assert.equal(await new ScheduleClient(findingNothing(() => "absent"), "q").firing("firing"), null);
   await assert.rejects(new ScheduleClient(findingNothing(() => "unsaid"), "q").firing("firing"));
+});
+
+test("a firing whose answer cannot be read has none for good, and one that the server did not hand out is asked for again", async () => {
+  const reading = (stands: Stands, error: Error) => {
+    const client = findingNothing(() => stands);
+    const handle = { describe: async () => ({ status: { name: "COMPLETED" } }), result: () => Promise.reject(error) };
+    return new ScheduleClient({ ...client, workflow: { getHandle: () => handle } } as unknown as Client, "q").firing("firing");
+  };
+  for (const undecodable of [new ValueError("Unknown encoding: other"), new SyntaxError("Unexpected token")]) {
+    assert.deepEqual(await reading("closed", undecodable), { kind: "failed", evidence: "The firing Workflow's answer cannot be read." });
+  }
+  await assert.rejects(reading("closed", new ServiceError("Failed to get Workflow execution history")), ServiceError);
+  const forgotten = new WorkflowNotFoundError("workflow not found", "firing", undefined);
+  assert.equal(await reading("absent", forgotten), null, "deleted between the two reads");
+  await assert.rejects(reading("unsaid", forgotten));
 });
 
 test("a Schedule counts as missing or deleted only with the server's word, since its row is given up and it would go on firing", async () => {

@@ -124,7 +124,7 @@ export type DefinitionScheduleTransition = Readonly<{
 export interface DefinitionScheduleRepository {
   /**
    * Inserts the record, or returns the one its public identity already holds; throws
-   * `DefinitionScheduleConflictError` when another schedule identity already holds its process-instance identity.
+   * `DefinitionScheduleConflictError` when another schedule holds its process-instance identity; one that is stored as cancelled holds none.
    */
   reserve(
     record: NewDefinitionScheduleRecord,
@@ -337,9 +337,33 @@ export type PutDefinitionScheduleResult = Readonly<{
   schedule: DefinitionSchedule;
 }>;
 
+export const DefinitionScheduleConflict = {
+  /** Another planned start has the date. */
+  DateHeld: "dateHeld",
+  /** Another one has it whose cancellation is stored and not confirmed, so it may still start the instance of the date. */
+  DateNotFreed: "dateNotFreed",
+  /** The ID belongs to a planned start of another date. */
+  IdUsed: "idUsed",
+  /** The one to cancel has its outcome, or its action ran and waits for the engine's answer. */
+  PastCancelling: "pastCancelling",
+  /** The one to take away still has to refuse a create call that may be under way. */
+  NotRemovableYet: "notRemovableYet",
+  /** Another request took the planned start away meanwhile. */
+  Removed: "removed",
+} as const;
+
+export type DefinitionScheduleConflict = typeof DefinitionScheduleConflict[keyof typeof DefinitionScheduleConflict];
+
+/** The request cannot be met beside a planned start that is stored. */
 export class DefinitionScheduleConflictError extends Error {
-  constructor(message: string) {
+  readonly conflict: DefinitionScheduleConflict;
+  /** The planned start in the way, `null` where it is none of the version asked about. */
+  readonly scheduleId: string | null;
+
+  constructor(message: string, conflict: DefinitionScheduleConflict, scheduleId: string | null) {
     super(message);
+    this.conflict = conflict;
+    this.scheduleId = scheduleId;
     this.name = "DefinitionScheduleConflictError";
   }
 }

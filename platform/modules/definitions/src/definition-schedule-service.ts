@@ -36,6 +36,7 @@ import {
   requireScheduleReference,
 } from "./definition-schedule-values.js";
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleIntegrityError,
@@ -78,8 +79,8 @@ class OutcomeUnknownError extends DiagnosedFailure {
 
 /** Another request took the row away while this one worked on it. */
 class ScheduleRemovedError extends DefinitionScheduleConflictError {
-  constructor() {
-    super("the schedule was taken away meanwhile");
+  constructor({ scheduleId }: DefinitionScheduleReference) {
+    super("the schedule was taken away meanwhile", DefinitionScheduleConflict.Removed, scheduleId);
     this.name = "DefinitionScheduleRemovedError";
   }
 }
@@ -106,6 +107,8 @@ export class DefinitionScheduleService {
     if (previous !== null && previous.dueAt !== dueAt) {
       throw new DefinitionScheduleConflictError(
         "schedule identity is already bound to another occurrence",
+        DefinitionScheduleConflict.IdUsed,
+        reference.scheduleId,
       );
     }
     if (previous === null && Date.parse(dueAt) <= this.#dependencies.now()) {
@@ -240,10 +243,12 @@ export class DefinitionScheduleService {
       case DefinitionScheduleState.Missed:
         throw new DefinitionScheduleConflictError(
           `schedule action already reached ${record.state}`,
+          DefinitionScheduleConflict.PastCancelling,
+          record.reference.scheduleId,
         );
       case DefinitionScheduleState.Cancelling:
         // Only a firing the engine has not answered yet leaves cancellation undecided; the action won the race.
-        throw new DefinitionScheduleConflictError("schedule action already fired");
+        throw new DefinitionScheduleConflictError("schedule action already fired", DefinitionScheduleConflict.PastCancelling, record.reference.scheduleId);
       default:
         throw new DefinitionScheduleIntegrityError(
           `cancellation reconciliation stopped in ${record.state}`,
@@ -254,7 +259,11 @@ export class DefinitionScheduleService {
   /** Takes away a row of unknown outcome with the Schedule its cancellation may have created; `false` when the row is another by now. */
   async #takeAway(record: DefinitionScheduleRecord): Promise<boolean> {
     if (!await this.#dependencies.host.delete(await this.#hostInput(record))) {
-      throw new DefinitionScheduleConflictError("the stopped Schedule must still refuse a create that may be under way");
+      throw new DefinitionScheduleConflictError(
+        "the stopped Schedule must still refuse a create that may be under way",
+        DefinitionScheduleConflict.NotRemovableYet,
+        record.reference.scheduleId,
+      );
     }
     return await this.#dependencies.schedules.remove(record);
   }
@@ -550,7 +559,7 @@ export class DefinitionScheduleService {
       throw error;
     }
     if (answer.status === "rejected") throw answer.reason;
-    if (current === null) throw new ScheduleRemovedError();
+    if (current === null) throw new ScheduleRemovedError(record.reference);
     return isDeepStrictEqual(current, record)
       ? await this.#applyHostResult(current, answer.value, input, paused)
       : await this.#reconcileLifecycle(current, input.bytes);
@@ -732,7 +741,7 @@ export class DefinitionScheduleService {
     reference: DefinitionScheduleReference,
   ): Promise<DefinitionScheduleRecord> {
     const current = await this.#dependencies.schedules.get(reference);
-    if (current === null) throw new ScheduleRemovedError();
+    if (current === null) throw new ScheduleRemovedError(reference);
     return current;
   }
 }

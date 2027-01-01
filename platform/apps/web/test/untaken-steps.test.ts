@@ -76,6 +76,15 @@ test("a service that does not answer is told as that, with a time that is only t
   assert.doesNotMatch(render({ handlers: [line()] }), /At least since/u);
 });
 
+test("a step whose calls are lost with their program is told with what to do, and as one that need not be the cause", () => {
+  const html = render({ handlers: [line({ reason: "workerLost" })] }).replaceAll("&#x27;", "'");
+  const inOrder = ["At the last call that ended, the program behind this handler gave no sign of life any more", "Restart it.",
+    "this step need not be the cause", "The program's log can show which call began and did not end.", "Use Cancel Process only for an instance that is known to be the cause."];
+  assert.deepEqual(inOrder.map((text) => html.indexOf(text)).toSorted((left, right) => left - right), inOrder.map((text) => html.indexOf(text)));
+  for (const text of [...inOrder, "At least since <time", "or the Workers that take them are lost"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /no Worker has taken|<button/iu);
+});
+
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {
   const html = render({ unknownInstances: 3 });
   assert.match(html, /is not known for (?:<!-- -->)?3 Process instances/u);

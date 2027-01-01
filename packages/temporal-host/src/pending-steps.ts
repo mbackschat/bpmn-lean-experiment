@@ -33,6 +33,12 @@ const stands: Readonly<Record<number, PendingStand>> = {
 };
 
 /**
+ * `temporal.api.enums.v1.TimeoutType` of a missed heartbeat. The server keeps it as the last failure through the pause and the next
+ * attempt, for a Worker that ended as for one that hangs (Server 1.31.2, `service/history/timer_queue_active_task_executor.go`, `processSingleActivityTimeoutTask`).
+ */
+const heartbeatTimeout = 4;
+
+/**
  * The Activities among `raw` that do the work of a step, all of them, since the server leaves none out (1.31.2,
  * `service/history/api/describeworkflow/api.go`); `null` when one lacks what this reads or is of a kind this host does not schedule.
  */
@@ -49,7 +55,8 @@ export function pendingSteps(raw: RawActivities): readonly PendingStep[] | null 
     if (!activityId || !taskQueue || seconds == null || !attempt) return null;
     steps.push({ id: activityId, activity, taskQueue, stand: stands[state ?? 0] ?? PendingStand.Unknown, attempt,
       scheduledAtMs: seconds.toNumber() * 1_000 + Math.floor((scheduledTime?.nanos ?? 0) / 1_000_000),
-      notBegun: activity === "evaluateScript" && failed === scriptNotBegunType, unanswered: activity === "executeEffect" && failed === handlerTimeoutType });
+      notBegun: activity === "evaluateScript" && failed === scriptNotBegunType, unanswered: activity === "executeEffect" && failed === handlerTimeoutType,
+      lost: activity === "executeEffect" && lastFailure?.timeoutFailureInfo?.timeoutType === heartbeatTimeout });
   }
   return steps;
 }

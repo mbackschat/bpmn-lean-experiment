@@ -270,6 +270,9 @@ async function fulfillIncidentCollection(
       }, {
         handler: descriptor, reason: "unanswered", steps: 1, instances: 1, since: "2026-12-28T01:00:00.000Z",
         places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
+      }, {
+        handler: descriptor, reason: "workerLost", steps: 1, instances: 1, since: "2026-12-28T02:00:00.000Z",
+        places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
       }] } });
     }
     case FixtureIncidentCollectionState.Waiting: {
@@ -390,11 +393,13 @@ async function fulfillIncidentAudit(
     case FixtureIncidentAuditState.Error:
       return json(route, apiError("Incident audit is unavailable.", "internalFailure"), 500);
     case FixtureIncidentAuditState.Empty:
-      return json(route, { events: [], nextCursor: null });
+      return json(route, { events: [], nextCursor: null, ...wholeHistory });
     case FixtureIncidentAuditState.Normal:
       return json(route, auditPage(url));
   }
 }
+
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } };
 
 function auditPage(url: URL) {
   const secondPage = url.searchParams.has("cursor");
@@ -403,6 +408,7 @@ function auditPage(url: URL) {
       ? "committed"
       : "reserved")],
     nextCursor: secondPage ? null : "v1.cGFnZS0y",
+    ...wholeHistory,
   };
 }
 

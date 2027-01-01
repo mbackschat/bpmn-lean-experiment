@@ -11,6 +11,8 @@ import { withDeadline } from "../src/host-worker.ts";
 import type { TemporalEnvironment } from "../src/host-worker.ts";
 
 const operationDeadlineMs = 10_000;
+/** Ends a wait for what never comes. How fast Temporal, its Worker and the platform are is not under test, so no wait ends after a number of looks. */
+export const giveUpAfterMs = 30_000;
 
 type TemporalClient = TemporalEnvironment["client"];
 type ScheduleHandle = ReturnType<TemporalClient["schedule"]["getHandle"]>;
@@ -91,7 +93,7 @@ export async function waitForExactScheduleAction(
     await delay(waitMs);
   }
   let latest: ScheduleDescription | undefined;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await withDeadline(
       handle.describe(),
       operationDeadlineMs,
@@ -141,7 +143,7 @@ export async function waitForScheduleCleanup(
   client: TemporalClient,
   hostScheduleId: string,
 ): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     if (!(await listScheduleIds(client)).includes(hostScheduleId)) {
       return;
     }
@@ -155,11 +157,11 @@ export async function waitForOpenUserTask(
   expectedName: string,
 ): Promise<OpenUserTaskSnapshot> {
   let latest: unknown;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     try {
       latest = await withDeadline(
         observationOf(handle),
-        1_000,
+        operationDeadlineMs,
         "scheduled Process state observation Query",
       );
       const tasks = decodeOpenUserTasks(latest);

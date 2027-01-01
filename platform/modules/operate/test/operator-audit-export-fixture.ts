@@ -7,6 +7,7 @@ import type {
   PublicProcessInstanceIdentity,
   WorkAuditEvent,
 } from "@bpmn-lean/platform-contracts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 export const operatorAuditInstance = {
   processInstanceId: "Instance/1",
@@ -65,10 +66,12 @@ export function operatorAuditExport(): OperatorAuditExport {
     work: {
       headEventId: operatorAuditWorkEvent.eventId,
       events: [operatorAuditWorkEvent],
+      ...wholeHistory,
     },
     incidentActions: {
       headEventId: operatorAuditIncidentEvent.eventId,
       events: [operatorAuditIncidentEvent],
+      ...wholeHistory,
     },
     release: null,
   };

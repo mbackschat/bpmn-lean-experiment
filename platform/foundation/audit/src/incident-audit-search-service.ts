@@ -7,6 +7,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { decodeAuditCursor, encodeAuditCursor } from "./audit-cursor.js";
+import { markedEvents } from "./history-entry.js";
 import type {
   IncidentAuditRepository,
   NormalizedIncidentAuditSearchRequest,
@@ -28,7 +29,7 @@ export class IncidentAuditSearchService {
       ? undefined
       : decodeAuditCursor(decoded.cursor, decoded.order);
     const incidentId = completeIncidentId(decoded);
-    const rows = await this.repository.search({
+    const { entries, completeness } = await this.repository.search({
       ...(decoded.actorId === undefined ? {} : { actorId: decoded.actorId }),
       ...(decoded.hostingProcessInstanceId === undefined
         ? {}
@@ -41,12 +42,12 @@ export class IncidentAuditSearchService {
       ...(afterOrdinal === undefined ? {} : { afterOrdinal }),
       limit: limit + 1,
     }, signal);
-    const hasNext = rows.length > limit;
-    const page = hasNext ? rows.slice(0, limit) : rows;
+    const page = entries.slice(0, limit);
     const last = page.at(-1);
     return {
-      events: page.map(({ event }) => event),
-      nextCursor: hasNext && last !== undefined
+      ...markedEvents(page),
+      completeness,
+      nextCursor: entries.length > page.length && last !== undefined
         ? encodeAuditCursor(last.ordinal, decoded.order)
         : null,
     };

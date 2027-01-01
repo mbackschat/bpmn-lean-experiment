@@ -42,7 +42,7 @@ test("uses the approved Operations information architecture and complete respons
   assert.match(workspace, /ProcessInstanceSearchPanel/u);
   assert.match(collection, /label = "Current incidents"/u);
   assert.match(collection, /DataTableResponsiveMode\.Cards/u);
-  assert.doesNotMatch(collection, /Retry[^\n]*onPress|Cancel Process[^\n]*onPress/u);
+  assert.doesNotMatch(collection, /Retry[^\n]*on(?:Press|Click)|Cancel Process[^\n]*on(?:Press|Click)/u);
 });
 
 test("uses the Operations container width for embedded detail and audit reflow", () => {

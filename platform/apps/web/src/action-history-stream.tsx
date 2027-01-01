@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
-import type { IncidentAuditEvent, IncidentAuditSubject, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import type { HistoryCompleteness, HistoryMark, IncidentAuditEvent, IncidentAuditSubject, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { auditedSubjectLabel, unknownIncidentOutcomeText } from "./incident-action-operation.ts";
+import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
+import { historyRows, joinedHistory } from "./history-rows.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { recordedEventCountText } from "./recorded-event-count.ts";
 import styles from "./action-history.module.css";
 
-type HistoryRow = Readonly<{
+type ActionRow = Readonly<{
   eventId: string;
   actorId: string;
   recordedAt: string;
@@ -18,11 +20,14 @@ type HistoryRow = Readonly<{
   outcome: string;
   technical: WorkAuditEvent | IncidentAuditEvent;
 }>;
-type HistoryPage = Readonly<{ events: readonly HistoryRow[]; nextCursor: string | null }>;
+type HistoryPage = Readonly<{
+  events: readonly ActionRow[]; marks: readonly HistoryMark<ActionRow>[]; completeness: HistoryCompleteness; nextCursor: string | null;
+}>;
 type Props = Readonly<{ kind: "task" | "incident"; read: (cursor?: string) => Promise<HistoryPage> }>;
 
 export function ActionHistoryStream({ kind, read }: Props) {
-  const [events, setEvents] = useState<readonly HistoryRow[]>([]);
+  const [history, setHistory] = useState<Pick<HistoryPage, "events" | "marks">>({ events: [], marks: [] });
+  const [completeness, setCompleteness] = useState<HistoryCompleteness | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -44,14 +49,15 @@ export function ActionHistoryStream({ kind, read }: Props) {
     try {
       const page = await read(next);
       if (!requests.current.isCurrent(generation)) return;
-      const combined = next === undefined ? page.events : [...events, ...page.events];
-      if (new Set(combined.map((event) => event.eventId)).size !== combined.length
+      const combined = next === undefined ? page : joinedHistory(history, page);
+      if (new Set(combined.events.map((event) => event.eventId)).size !== combined.events.length
         || (next !== undefined && page.nextCursor !== null && (page.nextCursor === next || cursors.current.has(page.nextCursor)))) {
         throw new Error("The history response repeats a page or event. Refresh history to try again.");
       }
       if (next === undefined) cursors.current.clear();
       else cursors.current.add(next);
-      setEvents(combined);
+      setHistory({ events: combined.events, marks: combined.marks });
+      setCompleteness(page.completeness);
       setCursor(page.nextCursor);
       setLoaded(true);
     } catch (cause: unknown) {
@@ -71,19 +77,21 @@ export function ActionHistoryStream({ kind, read }: Props) {
     return () => { requests.current.invalidate(); };
   }, [read]);
 
+  const rows = historyRows(history);
   return <section className={styles.stream} aria-labelledby={headingId}>
     <h3 id={headingId}>{title}</h3>
     <p>{kind === "task" ? "Only your task actions are shown here. Open a process to inspect its full action history."
       : "Recorded operator actions do not indicate whether an incident is still current."}</p>
-    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(events.length)}</p>
+    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(history.events.length)}</p>
+    {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} />}
     {error === null ? null : <div className={styles.error}>
       <p role="alert">{kind === "task" ? "Task" : "Operator"} actions unavailable. {error}</p>
       <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Load {family} actions again</Button>
     </div>}
-    {loaded && events.length > 0 ? <DataTable aria-label={title} columns={columns}
-      rows={events} rowId={(event) => event.eventId} responsiveMode={DataTableResponsiveMode.Cards}
-      rowDetails={{ title: "details", content: (row) => <ActionDetails event={row.technical} /> }} /> : null}
-    {loaded && !loading && error === null && events.length === 0 ? <div>
+    {loaded && rows.length > 0 ? <DataTable aria-label={title} columns={historyColumns(columns, rows)}
+      rows={rows} rowId={(row) => row.id} responsiveMode={DataTableResponsiveMode.Cards}
+      rowDetails={{ title: "details", content: (row) => row.event === null ? <p>{row.note}</p> : <ActionDetails event={row.event.technical} /> }} /> : null}
+    {loaded && !loading && error === null && rows.length === 0 ? <div>
       <p>No {family} actions match these filters.</p>
       {kind === "task" ? <p>Claim, release or complete a task, then refresh this history. <Link className={styles.link} to="/work" search={{}}>Open task inbox</Link></p>
         : <p>Operator actions appear after someone retries a failed service, cancels a process or allows a held step one more attempt.</p>}
@@ -92,7 +100,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
   </section>;
 }
 
-const columns: readonly DataTableColumn<HistoryRow>[] = [
+const columns: readonly DataTableColumn<ActionRow>[] = [
   { id: "action", header: "Action", responsiveLabel: "Action", cell: (row) => row.action },
   { id: "outcome", header: "Outcome", responsiveLabel: "Outcome", cell: (row) => row.outcome },
   { id: "actor", header: "Person", responsiveLabel: "Person", cell: (row) => row.actorId },
@@ -139,7 +147,7 @@ function OccurrenceFacts({ label, occurrence }: Readonly<{ label: string; occurr
   </>;
 }
 
-export function taskHistoryRow(event: WorkAuditEvent): HistoryRow {
+export function taskHistoryRow(event: WorkAuditEvent): ActionRow {
   let action: string;
   switch (event.action.kind) {
     case "claim": action = "Claim task"; break;
@@ -149,7 +157,7 @@ export function taskHistoryRow(event: WorkAuditEvent): HistoryRow {
   return { ...event, action, outcome: outcomeLabel(event.action.outcome), technical: event };
 }
 
-export function incidentHistoryRow(event: IncidentAuditEvent): HistoryRow {
+export function incidentHistoryRow(event: IncidentAuditEvent): ActionRow {
   let action: string;
   switch (event.actionKind) {
     case "retryIncident": action = "Retry service"; break;
