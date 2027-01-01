@@ -61,7 +61,8 @@ export type DefinitionMessageStartPreparationResult =
   | Readonly<{ status: DefinitionMessageStartStatus.IntegrityFailure; evidence: string }>;
 
 export type DefinitionMessageStartResult =
-  | Readonly<{ status: DefinitionMessageStartStatus.Started }>
+  /** `found`: the engine held this very start already (`EngineStartedDefinition`). */
+  | Readonly<{ status: DefinitionMessageStartStatus.Started; found?: true }>
   | Readonly<{ status: DefinitionMessageStartStatus.AddressTaken }>
   | (Exclude<DefinitionMessageStartPreparationResult, { status: DefinitionMessageStartStatus.Admitted }> & RefusedStart);
 
@@ -149,7 +150,7 @@ function mapPreparation(result: EngineDefinitionMessageStartPreparationResult): 
 function mapStart(result: EngineDefinitionMessageStartResult): DefinitionMessageStartResult {
   switch (result.status) {
     case EngineDefinitionMessageStartStatus.Started:
-      return { status: DefinitionMessageStartStatus.Started };
+      return { status: DefinitionMessageStartStatus.Started, ...(result.found === undefined ? {} : { found: result.found }) };
     case EngineDefinitionMessageStartStatus.Rejected:
       return { status: DefinitionMessageStartStatus.Rejected, evidence: result.failure.evidence, ...refusedStart(result) };
     case EngineDefinitionMessageStartStatus.IntegrityFailure:

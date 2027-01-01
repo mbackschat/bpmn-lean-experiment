@@ -169,7 +169,7 @@ export class PostgresqlMessageStartRecoveryStep {
         }
         switch (result.status) {
           case "started":
-            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting));
+            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting), result.found === true);
           case "addressTaken":
             return endDispatched(starting, MessageStartPublicationState.AddressTaken, null);
           case "rejected":
@@ -245,14 +245,15 @@ function endDispatched(
   starting: MessageStartPublicationRecord,
   next: Exclude<MessageStartState, "reserved" | "starting" | "indeterminate">,
   confirmation: Parameters<typeof applyMessageStartRecovery>[3],
+  isFound = false,
 ): PostgresqlDefinitionsRecoveryStepResult {
   const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      const ended = await applyMessageStartRecovery(session, starting, next, confirmation) ||
-        await applyMessageStartRecovery(session, undecided, next, confirmation);
+      const ended = await applyMessageStartRecovery(session, starting, next, confirmation, isFound) ||
+        await applyMessageStartRecovery(session, undecided, next, confirmation, isFound);
       if (ended && isGivenUp(next)) return startGivenUp;
     },
   };

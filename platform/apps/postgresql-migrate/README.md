@@ -470,6 +470,15 @@ With migration 0057 a model whose Message start names its Message without an Ope
 
 Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation, nor a start by hand or a planned start of a version that begins with such a Message. It gives up the recovery of each for good as `storedCorruption`, and no new Worker takes that up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its own identifier (`publicationId`, `startId` or `scheduleId`). In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
 
+### Who started an instance
+
+With migration 0058 the platform stores who started an instance, and its page tells the operations group. Nobody knows that of an instance from before, so its page says "Who started it is not known". That is not the same as an instance that a date or a Timer began, of which the page says so. The migration adds two columns to the stored starts and one to the stored Message starts, all empty. It reads both tables once and changes no row.
+
+- `GET /api/v1/process-instances` has the new optional field `startedBy` for the operations group. A program that refuses fields it does not know has to learn it first.
+- A start, or a Message start, that another person repeats under the same `startId` or `publicationId` is now answered with 409, also with the same details. A program whose starts are repeated by a second one has to send both under the same user. Starts from before the migration can still be repeated by anybody.
+
+Stop all servers and recovery Workers, as always. An earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. An earlier recovery Worker that still runs stores the instances it confirms without their starter, so their pages say that it is not known.
+
 ## Tests
 
 The ordinary package loop is database-free:

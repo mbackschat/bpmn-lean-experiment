@@ -51,6 +51,8 @@ export type NewMessageStartPublicationRecord = Readonly<{
   definition: DefinitionMetadata;
   messageStart: DefinitionMessageStartCapability;
   businessKey?: string;
+  /** The name of the person or program that sent this start, which the engine is not told; none where it is not known. */
+  startedBy?: string;
   identity: MessageStartPublicationPrivateIdentity;
   intent: MessageStartPublicationIntent;
 }>;
@@ -130,7 +132,8 @@ export type MessageStartPublicationPreparationResult =
     }>;
 
 export type MessageStartPublicationHostStartResult =
-  | Readonly<{ status: "started" }>
+  /** `found`: as of a direct start (`DirectProcessInstanceDispatchResult`). */
+  | Readonly<{ status: "started"; found?: true }>
   | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";

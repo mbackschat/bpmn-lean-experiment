@@ -28,12 +28,14 @@ import {
   EngineStartDescriptionStatus,
   EngineStartReadinessStatus,
   StartDispatchKind,
+  foundStart,
   describeStart,
   prepareStart,
   sameIntent,
   sendableStart,
   unreadyStart,
   type EngineStartReadiness,
+  type FoundStart,
   type PreparedStart,
   type StartDispatch,
   takenVerdict,
@@ -116,7 +118,7 @@ export type EnginePreparedDefinitionStart = Outcome<EngineDefinitionStartStatus.
   deployment: EngineDeploymentScope;
 }>;
 
-export type EngineStartedDefinition = Outcome<EngineDefinitionStartStatus.Started> & Readonly<{ processInstanceId: string }>;
+export type EngineStartedDefinition = Outcome<EngineDefinitionStartStatus.Started> & Readonly<{ processInstanceId: string }> & FoundStart;
 
 export type EngineDefinitionStartRefusal =
   Outcome<EngineDefinitionStartStatus.Rejected | EngineDefinitionStartStatus.IntegrityFailure> & Readonly<{
@@ -203,7 +205,7 @@ async function sendable(request: EngineDefinitionStartReadinessRequest):
 function dispatchResult(prepared: PreparedStart, dispatched: StartDispatch): EngineDefinitionStartResult {
   const { source, definition } = prepared.compiled.compilation;
   return dispatched.kind === StartDispatchKind.Started
-    ? { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId }
+    ? { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId, ...foundStart(dispatched) }
     : refusedDispatch(prepared, dispatched);
 }
 

@@ -55,10 +55,10 @@ function rowRuntime(schedules: EngineChangeScheduleStore["schedules"], reference
         return updated === null ? rows() : { rowCount: 1, rows: [] };
       }
       if (/^\s*INSERT INTO bpmn_platform\.confirmed_process_instances/u.test(text)) {
-        const [process_instance_id, public_instance_json, work_locator] = values;
+        const [process_instance_id, public_instance_json, work_locator, starter_kind, started_by] = values;
         confirmed ??= {
           process_instance_id, public_instance_json, work_locator, direct_intent_json: null, direct_start_command: null,
-          state: "confirmed", operate_pending: true, work_pending: true,
+          state: "confirmed", operate_pending: true, work_pending: true, starter_kind, started_by,
         };
         return rows();
       }

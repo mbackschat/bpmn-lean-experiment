@@ -26,6 +26,7 @@ import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
   EngineStartReadinessStatus,
   StartDispatchKind,
+  foundStart,
   describeStart,
   prepareStart,
   sameIntent,
@@ -33,6 +34,7 @@ import {
   unreadyStart,
   EngineStartDescriptionStatus,
   type EngineStartReadiness,
+  type FoundStart,
   type PreparedStart,
   takenVerdict,
   type EngineStartVerdict,
@@ -106,7 +108,7 @@ export type EngineDefinitionMessageStartPreparationResult =
   | Refusal;
 
 export type EngineDefinitionMessageStartResult =
-  | Readonly<{ status: EngineDefinitionMessageStartStatus.Started }>
+  | (Readonly<{ status: EngineDefinitionMessageStartStatus.Started }> & FoundStart)
   | Refusal;
 
 export type EngineDefinitionMessageStartDescriptionRequest = Readonly<{
@@ -161,7 +163,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
   return {
     send: async () => {
       const dispatched = await start.send();
-      return dispatched.kind === StartDispatchKind.Started ? { status: EngineDefinitionMessageStartStatus.Started } : refusedDispatch(dispatched);
+      return dispatched.kind === StartDispatchKind.Started ? { status: EngineDefinitionMessageStartStatus.Started, ...foundStart(dispatched) } : refusedDispatch(dispatched);
     },
   };
 }

@@ -64,6 +64,8 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   state: ProcessExecutionDetailSelection;
   /** Whether the platform found the instance in the engine instead of starting it. */
   takenUp: boolean;
+  /** What is told of who started it, `null` for a person who may not see that. */
+  startedBy: string | null;
   released: InstanceRelease | null;
 }>;
 
@@ -78,6 +80,7 @@ export function ProcessInstanceExecutionDetailBoundary({
   onReadAgain,
   state,
   takenUp,
+  startedBy,
   released,
   navigation,
 }: ProcessInstanceExecutionDetailBoundaryProps) {
@@ -98,6 +101,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       operatorAuditApi={operatorAuditApi}
       state={state}
       takenUp={takenUp}
+      startedBy={startedBy}
       released={released}
       {...(navigation === undefined ? {} : { navigation })}
     />
@@ -117,6 +121,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
   takenUp: boolean;
+  startedBy: string | null;
   released: InstanceRelease | null;
 }>;
 
@@ -131,6 +136,7 @@ function ProcessInstanceExecutionDetail({
   operatorAuditApi,
   state,
   takenUp,
+  startedBy,
   released,
   navigation,
 }: ProcessInstanceExecutionDetailProps) {
@@ -232,6 +238,7 @@ function ProcessInstanceExecutionDetail({
             Process instance {instance.processInstanceId}
           </h2>
           <p><code>{instance.definition.processId}</code></p>
+          {startedBy === null ? null : <p data-ui="started-by">{startedBy}</p>}
           {navigation === undefined ? null : <ProcessDescriptionLink definition={instance.definition} />}
         </div>
         <div className={styles.headerActions}>
@@ -323,8 +330,8 @@ function Moment({ at }: Readonly<{ at: string }>) {
 export function TakenUpNote() {
   return (
     <p data-ui="taken-up">
-      The platform found this instance in the engine and took it up, probably after its own database was restored from a backup. Who started
-      it and when is not known here. Where steps are missing, the History tab names them.
+      The platform found this instance in the engine and took it up, probably after its own database was restored from a backup. When it
+      was started is not known here. Where steps are missing, the History tab names them.
     </p>
   );
 }

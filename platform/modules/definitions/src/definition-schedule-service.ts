@@ -465,7 +465,7 @@ export class DefinitionScheduleService {
           definition: toPublicDefinition(reconciled.definition),
         },
         locator: reconciled.processLocator,
-      });
+      }, { person: null });
     }
     return reconciled;
   }

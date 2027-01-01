@@ -71,7 +71,7 @@ test("the prepared start runs once; a retried dispatch is the same start; recove
   assert.equal(started.status, EngineDefinitionStartStatus.Started);
   assert.equal(started.definition.ref.version, 3);
   const retried = await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent, deployment: prepared.deployment });
-  assert.equal(retried.status, EngineDefinitionStartStatus.Started);
+  assert.deepEqual([Object.hasOwn(started, "found"), retried], [false, { ...started, found: true }], "only a start that was there already is told as found");
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "instance-1", expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.Matching);
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "instance-2", expectedIntent: prepared.intent }),

@@ -92,7 +92,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     assert.equal(processInstances.status, 200);
     assert.deepEqual(await processInstances.json(), {
       instances: [],
-      takenUp: [], released: [], businessKeys: [], nextCursor: null,
+      takenUp: [], released: [], businessKeys: [], startedBy: [], nextCursor: null,
     });
     const execution = await fetch(
       `${origin}/api/v1/process-instances/missing/execution?afterRevision=0`,

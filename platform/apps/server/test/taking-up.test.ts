@@ -29,6 +29,7 @@ function stores() {
       (await operate.getRegistration(id))?.observation ?? null, (await work.getProcessRegistration(id))?.observation ?? null,
       (await starts.get(id))?.state ?? null, (await operate.search({ limit: 10 })).filter(({ takenUp }) => takenUp).length,
     ],
+    starter: async (id: string) => (await starts.get(id))?.starter,
     close: () => { for (const store of [starts, operate, work]) store.close(); },
   };
 }
@@ -44,10 +45,15 @@ test("one that runs is open in both lists and one that ended is closed in both, 
 });
 
 test("one that the engine began by itself is recorded without the mark of a lost one, and by nobody twice", async () => {
-  const { options, held, close } = stores();
+  const { options, held, starter, close } = stores();
   try {
     for (const _ of [1, 2]) assert.equal(await takingUp(options)({ ...found("signalled", false), directIntent: null, startedByEngine: true }), true);
     assert.deepEqual(await held("signalled"), ["active", "indeterminate", "confirmed", 0]);
+    assert.deepEqual(await starter("signalled"), { person: null });
+    for (const [id, changed] of [["lost", { startedByEngine: false }], ["asked for", { startedByEngine: true }]] as const) {
+      await takingUp(options)({ ...found(id, false), ...changed });
+      assert.equal(await starter(id), undefined, `${id}: who began it is not known, which is not nobody`);
+    }
   } finally { close(); }
 });
 

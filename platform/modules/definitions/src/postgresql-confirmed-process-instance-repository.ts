@@ -16,10 +16,12 @@ import type {
   ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
   decodeDirectIntent,
   decodeStartCommandBytes,
+  decodeStarter,
   decodePublicInstance,
   encodeDirectIntent,
   encodePublicInstance,
@@ -35,6 +37,8 @@ import {
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
+  starterMember,
+  storedStarter,
   takenOver,
 } from "./confirmed-process-instance-values.js";
 import {
@@ -80,15 +84,33 @@ export class PostgresqlConfirmedProcessInstanceRepository
     return { recorded: those(true), open: those(false) };
   }
 
+  /**
+   * Who started each of `processInstanceIds`, by its ID; one that is not in the answer has no starter that is known. One whose
+   * starter cannot be read is none either, and goes to `reportUnreadable`.
+   */
+  async startersOf(processInstanceIds: readonly string[], reportUnreadable: (error: unknown) => void): Promise<ReadonlyMap<string, string | null>> {
+    if (processInstanceIds.length === 0) return new Map();
+    const { rows } = await this.#runtime.query({
+      text: `
+        SELECT process_instance_id, starter_kind, started_by FROM bpmn_platform.confirmed_process_instances
+        WHERE process_instance_id = ANY ($1::bytea[]) AND state = 'confirmed' AND starter_kind IS NOT NULL
+      `,
+      values: [processInstanceIds.map(encodePostgresqlText)],
+    });
+    return new Map(readableItems(rows, (row) => [requireNonemptyByteText(row, "process_instance_id"), decodePostgresqlStarter(row)?.person ?? null] as const, reportUnreadable));
+  }
+
   async confirm(
     publication: ConfirmedProcessInstancePublication,
     intent: DirectProcessInstanceIntent | null = null,
+    starter?: InstanceStarter,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return await this.#insert(
       publication,
       encodeDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
+      starter,
     );
   }
 
@@ -100,6 +122,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
       encodeDirectIntent(snapshotDirectIntent(reservation.intent)),
       snapshotStartCommandBytes(reservation.startCommandBytes),
       ConfirmedProcessInstanceState.Reserved,
+      reservation.starter,
     );
   }
 
@@ -169,7 +192,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
         text: `
           UPDATE bpmn_platform.confirmed_process_instances
           SET public_instance_json = $1, work_locator = $2, direct_intent_json = $3, direct_start_command = $4,
-            state = 'confirmed', operate_pending = true, work_pending = true
+            state = 'confirmed', operate_pending = true, work_pending = true, starter_kind = $6, started_by = $7
           WHERE process_instance_id = $5
           RETURNING *
         `,
@@ -179,6 +202,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
           encodeDirectIntent(taking.intent),
           taking.startCommandBytes === null ? null : Buffer.from(taking.startCommandBytes),
           encodePostgresqlText(processInstanceId),
+          ...postgresqlStarter(taking.starter),
         ],
       });
       return decodeOptionalRow(processInstanceId, result.rows[0]);
@@ -212,6 +236,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
     intentJson: string | null,
     startCommandBytes: Uint8Array | null,
     state: ConfirmedProcessInstanceState,
+    starter: InstanceStarter | undefined,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     const exact = snapshotConfirmedPublication(publication);
     requireDirectEvidence(decodeDirectIntent(intentJson), startCommandBytes, state);
@@ -221,8 +246,8 @@ export class PostgresqlConfirmedProcessInstanceRepository
           INSERT INTO bpmn_platform.confirmed_process_instances (
             process_instance_id, public_instance_json, work_locator,
             direct_intent_json, direct_start_command,
-            state, operate_pending, work_pending
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+            state, operate_pending, work_pending, starter_kind, started_by
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9)
           ON CONFLICT (process_instance_id) DO NOTHING
           RETURNING *
         `,
@@ -234,6 +259,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
           startCommandBytes === null ? null : Buffer.from(startCommandBytes),
           state,
           state === ConfirmedProcessInstanceState.Confirmed,
+          ...postgresqlStarter(starter),
         ],
       });
       const insertedRow = inserted.rows[0];
@@ -313,10 +339,21 @@ export function decodePostgresqlConfirmedProcessInstanceRecord(
       state,
       operatePending: requireBoolean(row, "operate_pending"),
       workPending: requireBoolean(row, "work_pending"),
+      ...starterMember(decodePostgresqlStarter(row)),
     };
   } catch (error: unknown) {
     throw new ConfirmedProcessInstanceStoredValueError(error);
   }
+}
+
+/** A starter's two columns, `starter_kind` and `started_by`. */
+export function postgresqlStarter(starter: InstanceStarter | undefined): readonly [kind: string | null, name: Uint8Array | null] {
+  const [kind, name] = storedStarter(starter);
+  return [kind, name === null ? null : encodePostgresqlText(name)];
+}
+
+function decodePostgresqlStarter(row: PostgresqlRow): InstanceStarter | undefined {
+  return decodeStarter(row.starter_kind, row.started_by === null ? null : requireNonemptyByteText(row, "started_by"));
 }
 
 function requireNullablePostgresqlBytes(

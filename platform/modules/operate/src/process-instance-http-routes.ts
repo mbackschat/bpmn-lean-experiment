@@ -28,7 +28,7 @@ export type ProcessInstanceHttpRoutesOptions = Readonly<{
 
 /**
  * Fetch-compatible search boundary over confirmed starts. Everybody may search the identities, only the operations group their business
- * keys: another person gets no member for them, and a filter for one is refused before anything is read.
+ * keys and who started them: another person gets no member for them, and a filter for a key is refused before anything is read.
  */
 export class ProcessInstanceHttpRoutes {
   constructor(private readonly options: ProcessInstanceHttpRoutesOptions) {}
@@ -62,14 +62,16 @@ export class ProcessInstanceHttpRoutes {
     }
 
     try {
-      const seesKeys = this.options.authorization.decide(this.options.actors.resolveActor(), OperationsAuthorizationSurface.BusinessKeys)
-        === OperationsAuthorizationDecision.Permitted;
+      const actor = this.options.actors.resolveActor();
+      const sees = (surface: OperationsAuthorizationSurface): boolean => this.options.authorization.decide(actor, surface) === OperationsAuthorizationDecision.Permitted;
+      const seesKeys = sees(OperationsAuthorizationSurface.BusinessKeys);
       if (!seesKeys && searchRequest.businessKey !== undefined) {
         return errorResponse(403, PublicApiErrorCode.Forbidden, "Only the operations group can see business keys and search by them.");
       }
-      const page = decodeProcessInstanceSearchPage(
-        await this.options.search.searchProcessInstances(searchRequest, seesKeys ? { reportUnread: (failure) => { this.#report(request, failure); } } : undefined),
-      );
+      const shown = { reportUnread: (failure: unknown) => { this.#report(request, failure); } };
+      const page = decodeProcessInstanceSearchPage(await this.options.search.searchProcessInstances(
+        searchRequest, seesKeys ? shown : undefined, sees(OperationsAuthorizationSurface.InstanceStarters) ? shown : undefined,
+      ));
       return jsonResponse(200, page);
     } catch (error: unknown) {
       return this.#internalFailure(request, error);

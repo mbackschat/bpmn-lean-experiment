@@ -55,13 +55,15 @@ type ProcessInstanceSearchPage = Readonly<{
   released: ReadonlyArray<Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>>;
   /** Only for the operations group: the keys of those on this page that have one, each instance once. */
   businessKeys?: ReadonlyArray<Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>>;
+  /** Only for the operations group: who started those on this page of which that is known; `null` where nobody asked for the start. */
+  startedBy?: ReadonlyArray<Readonly<{ processInstanceId: string; person: string | null }>>;
   /** How many instances belong on this page whose own record cannot be read; present exactly when there are any. */
   unnamed?: number;
   nextCursor: string | null;
 }>;
 ```
 
-`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status, of the origin only `takenUp`, and the times of a [release](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them).
+`PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status, of the origin only `takenUp` and, for the operations group, [who started it](#who-started-an-instance), and the times of a [release](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them).
 
 All nested fields are compile-time immutable. Strict unknown decoders reject missing, extra, empty, malformed, unsafe-number, wrong-union, and private host fields. The response decoder reuses the existing exact public Process-instance decoder, so source identity, semantic profile, Process ID, version, and both start-capability collections remain complete.
 
@@ -99,6 +101,23 @@ Added on 2026-12-31, after the closure target above. `businessKey` finds every s
 - **Keys that cannot be read.** The list goes on without them, and the server's log says so.
 
 PostgreSQL finds the instances by an index over the key's SHA-256 digest and then compares the key itself. A local database has no index for it.
+
+### Who started an instance
+
+Added on 2027-01-01, after the closure target above. The platform stores with each instance who started it, and the operations group reads it in the list and on the page of the instance. Three things are told apart:
+
+| It says | `startedBy` has | When |
+|---|---|---|
+| "Started by · anna" | an entry with the name | A person or a program asked for the start, by hand or by a [published Message start](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md) |
+| "Begun by a date, a Timer, a Signal or a Message" | an entry with `null` | Nobody asked for this very instance: a planned date, a Timer start, a Signal, or a Message sent by its name began it. The same stands for one that the engine began by itself and the platform took up |
+| "Who started it is not known" | no entry | It was started before migration 0058, or the platform found it in the engine after [its database was restored](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) |
+
+- **Who may.** Names of other people are for the operations group alone. For everybody else the member is missing in every answer, and the page shows no line, not even for an instance of one's own. The answer to a start never tells it either.
+- **An instance without a record is not one that nobody started.** Whoever repeats a start that the engine holds already is not stored as its starter, because the one who began it may be somebody else.
+- **Called instances** are no entries of the list, so nothing is told of their start. The instance that called them tells its own.
+- **The other lists and exports tell no starter.** The lists of instances that were released, stopped or are failing name what happened to an instance and link its page. The [export of the action history](BPM-PLATFORM-OPERATOR-HISTORY-AUDIT-EXPORT-SPEC.md) holds what people did with tasks and incidents, and a start is neither. The exported steps of an instance come from the engine, which knows no person.
+- **Planned dates** do not say who planned them, since the platform does not keep that. Whoever last started a version by hand that a Timer begins also stands [on the tab Timers](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand), from that start's own record.
+- **Names that cannot be read.** The list goes on without them, it then says that they are not known, and the server's log names the cause.
 
 ## Durable index and integrity
 

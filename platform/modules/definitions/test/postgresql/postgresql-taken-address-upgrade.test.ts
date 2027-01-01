@@ -72,8 +72,9 @@ if (baseUrl === undefined) {
   test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken or be taken up without its command", async () => {
     const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const messages = new PostgresqlMessageStartPublicationRepository(runtime);
-    // The repository writes the business key, which the table has only since migration 0050. Its column stands here until the upgrade.
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications ADD COLUMN business_key bytea" });
+    // The repositories write the business key, which the table has only since migration 0050, and the starter, since 0058. Their columns stand here until the upgrade.
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications ADD COLUMN business_key bytea, ADD COLUMN started_by bytea" });
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.confirmed_process_instances ADD COLUMN starter_kind text, ADD COLUMN started_by bytea" });
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
     const definition = await storeAsBefore(messageMetadata());
 
@@ -111,7 +112,8 @@ if (baseUrl === undefined) {
     await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
     await assert.rejects(direct.confirm(confirmedPublication("found"), intent));
 
-    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications DROP COLUMN business_key" });
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications DROP COLUMN business_key, DROP COLUMN started_by" });
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.confirmed_process_instances DROP COLUMN starter_kind, DROP COLUMN started_by" });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await stored(), earlier);
     assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT business_key FROM bpmn_platform.message_start_publications" })).rows, [{ business_key: null }],
@@ -131,5 +133,14 @@ if (baseUrl === undefined) {
     assert.deepEqual((await messages.get(withoutOperation.publicationId))?.messageStart, messageStart);
     assert.deepEqual((await messages.get("message reserved"))?.messageStart, messagePublication(definition, "message reserved", 0).messageStart);
     await assert.rejects(runtime.query({ text: "UPDATE bpmn_platform.message_start_publications SET message_interface_id = NULL WHERE message_interface_id IS NOT NULL" }));
+
+    // Migration 0058: no earlier start says who began it, a later one does, and the table takes no half of it.
+    assert.deepEqual([(await direct.get("direct confirmed"))?.starter, (await messages.get("message confirmed"))?.startedBy], [undefined, undefined]);
+    for (const [id, person] of [["by a person", "anna"], ["by nobody", null]] as const) {
+      assert.deepEqual((await direct.confirm(confirmedPublication(id), null, { person })).record.starter, { person });
+    }
+    for (const wrong of ["starter_kind = 'person'", "started_by = 'anna'", "starter_kind = 'timer'", "starter_kind = 'person', started_by = ''"]) {
+      await assert.rejects(runtime.query({ text: `UPDATE bpmn_platform.confirmed_process_instances SET ${wrong} WHERE starter_kind = 'nobody'` }), { code: "23514" }, wrong);
+    }
   });
 }

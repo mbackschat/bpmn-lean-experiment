@@ -40,6 +40,13 @@ for (const found of [false, true]) test(`${found ? "a start answered from an ins
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });
     return route.fulfill({ status: found ? 200 : 201, json: { status: "started", contentCompared: !found, instance } });
   });
+  // Nothing led to the instance but its start, so its page asks for it once to tell the operations group who started it.
+  await page.route("**/api/v1/process-instances?*", (route) => new URL(route.request().url()).searchParams.get("processInstanceId") === null
+    ? route.fallback()
+    : route.fulfill({ json: {
+      instances: [instance], takenUp: found ? [instance.processInstanceId] : [], released: [], businessKeys: [], nextCursor: null,
+      startedBy: found ? [] : [{ processInstanceId: instance.processInstanceId, person: "anna" }],
+    } }));
   const executionRequests: string[] = [];
   const searchRequests: string[] = [];
   const startRequests: string[] = [];
@@ -81,6 +88,7 @@ for (const found of [false, true]) test(`${found ? "a start answered from an ins
   ]);
   expect(searchRequests).toEqual([]);
   await expect(detail.getByText("The platform found this instance in the engine", { exact: false })).toHaveCount(found ? 1 : 0);
+  await expect(detail.getByText(found ? "Who started it is not known" : "Started by · anna", { exact: true })).toBeVisible();
 
   await detail.getByRole("button", { name: "Back to Process instances", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Process instances", exact: true })).toBeFocused();

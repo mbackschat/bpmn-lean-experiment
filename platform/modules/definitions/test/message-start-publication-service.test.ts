@@ -301,6 +301,74 @@ test("the business key goes to the engine, to the row and to Operate, and a repe
   });
 });
 
+test("a Message start keeps who sent it, hands that on with the instance, and its repeat is that person's alone", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const host = new RecordingHost();
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const confirmed = new InMemoryConfirmedProcessInstanceRepository();
+    const sut = service(repository, host, artifacts, definitions, publicationCapture(), confirmed);
+    const other = { name: "MessageStartPublicationConflictError", held: "otherPerson" };
+    const changed = { ...request(), businessKey: "4711" };
+    assert.equal((await sut.put("order", request(), "anna")).created, true);
+    assert.deepEqual([(await repository.get("order"))?.startedBy, (await confirmed.get("instance:order"))?.starter], ["anna", { person: "anna" }]);
+    assert.equal((await sut.put("order", request(), "anna")).created, false);
+    for (const asked of [request(), changed]) await assert.rejects(() => sut.put("order", asked, "carl"), other);
+    await assert.rejects(() => sut.put("order", changed, "anna"), { ...other, held: "otherStart" });
+
+    // One from before this was stored is answered to whoever repeats it, and keeps that nobody is known.
+    await sut.put("earlier", request());
+    for (const person of ["anna", "carl"]) assert.equal((await sut.put("earlier", request(), person)).created, false);
+    assert.deepEqual([(await repository.get("earlier"))?.startedBy, (await confirmed.get("instance:earlier"))?.starter], [undefined, undefined]);
+
+    // One whose row was lost is met in the engine: whoever repeats it first is not its starter.
+    host.startBehavior = "found";
+    assert.equal((await sut.put("lost", request(), "carl")).publication.status, "accepted");
+    assert.deepEqual([(await repository.get("lost"))?.startedBy, (await confirmed.get("instance:lost"))?.starter], [undefined, undefined]);
+    assert.equal((await sut.put("lost", request(), "anna")).created, false);
+    host.startBehavior = "started";
+
+    const race = await Promise.allSettled(["anna", "carl"].map(async (person) => await sut.put("race", request(), person)));
+    assert.deepEqual(race.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
+    assert.equal((race.find(({ status }) => status === "rejected") as PromiseRejectedResult).reason.held, "otherPerson");
+    assert.equal(host.starts, 4);
+    repository.close();
+  });
+});
+
+test("also while a Message start is open, or after it failed here though the engine has it, another person is told that it is not theirs", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const host = new RecordingHost();
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const confirmed = new InMemoryConfirmedProcessInstanceRepository();
+    const sut = service(repository, host, artifacts, definitions, publicationCapture(), confirmed);
+    await sut.put("sample", request());
+    const { state: _state, ...sample } = (await repository.get("sample"))!;
+    const held = async (publicationId: string, digest: string, state: "indeterminate" | "integrityFailure") => {
+      const identity = { processInstanceId: `instance:${publicationId}`, commandId: `command:${publicationId}`, workflowId: expectedWorkflowId(`instance:${publicationId}`) };
+      const { record } = await repository.reserve({ ...sample, publicationId, identity, intent: { ...sample.intent, intentSha256: digest.repeat(64) }, startedBy: "anna" });
+      const starting = await repository.compareAndSet(record, "starting");
+      await repository.compareAndSet(starting!, state);
+    };
+    const refused = { name: "MessageStartPublicationConflictError", held: "otherPerson" };
+    await held("open", "1", "indeterminate");
+    for (const description of ["missing", "divergent"] as const) {
+      host.descriptionStatus = description;
+      await assert.rejects(() => sut.put("open", { ...request(), businessKey: "4711" }, "carl"), refused, description);
+      await assert.rejects(() => sut.put("open", request(), "carl"), refused, description);
+    }
+    host.descriptionStatus = "matching";
+    await held("same", "1", "integrityFailure");
+    await assert.rejects(() => sut.put("same", request(), "carl"), refused);
+    assert.deepEqual([(await repository.get("same"))?.state, (await confirmed.get("instance:same"))?.starter], ["accepted", { person: "anna" }]);
+    // What failed there was another start, so the one that the engine has is nobody's that the platform knows.
+    await held("wrong", "3", "integrityFailure");
+    assert.equal((await sut.put("wrong", request(), "carl")).created, false);
+    assert.deepEqual([(await repository.get("wrong"))?.startedBy, (await confirmed.get("instance:wrong"))?.starter], [undefined, undefined]);
+    assert.equal(host.starts, 1);
+    repository.close();
+  });
+});
+
 test("a Message start left reserved is sent later with the key it was stored with", async () => {
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const host = new RecordingHost();
@@ -530,7 +598,7 @@ class RecordingHost implements MessageStartPublicationHost {
   starts = 0;
   sdkStarts = 0;
   describes = 0;
-  startBehavior: "started" | "throw" | "integrityFailure" = "started";
+  startBehavior: "started" | "found" | "throw" | "integrityFailure" = "started";
   descriptionStatus: MessageStartPublicationDescriptionResult["status"] = "matching";
   onStart: (() => Promise<void>) | null = null;
   onReady: (() => Promise<void>) | null = null;
@@ -573,6 +641,8 @@ class RecordingHost implements MessageStartPublicationHost {
       case "started":
         this.sdkStarts += 1;
         return { status: "started" as const };
+      case "found":
+        return { status: "started" as const, found: true as const };
       case "integrityFailure":
         return { status: "integrityFailure" as const, evidence: "constructor failed" };
       case "throw":
