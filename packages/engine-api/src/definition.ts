@@ -5,11 +5,10 @@
  */
 import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram, shortened, type KernelRead } from "@bpmn-lean/bpmn-source";
 import {
-  ElementTag,
-  TriggerTag,
   capabilitiesJson,
   decodeProgram,
   definitionCapabilities,
+  elementStart,
   hostRequirements,
   programElement,
   rootStarts,
@@ -294,9 +293,11 @@ export async function admissionRejection(read: ReadDefinition, waitMs: number, r
 
 /** The Start Events of the process that store what their Message brings: a publication without a payload is refused there (`message-payload-required`). */
 function startsNeedingPayload(program: Program): readonly string[] {
+  const begunByMessage = new Set(programCapabilities(program).starts.flatMap(({ startEventId, trigger }) => trigger.kind === "message" ? [startEventId] : []));
   return rootStarts(program).flatMap(([publicId, id]) => {
     const element = programElement(program, id);
-    return element?.tag === ElementTag.Start && element.payload.subscription?.trigger.tag === TriggerTag.Message && element.payload.subscription.outputs.length > 0 ? [publicId] : [];
+    const start = element === null ? null : elementStart(element);
+    return begunByMessage.has(publicId) && start !== null && (start[1].subscription?.outputs.length ?? 0) > 0 ? [publicId] : [];
   });
 }
 
