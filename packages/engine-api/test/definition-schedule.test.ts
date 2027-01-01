@@ -336,16 +336,26 @@ test("a cancellation that came after the date tells the same of it, and stays un
 });
 
 for (const actionsMissed of [0, 1]) {
-  test(`a date that its own Schedule ${actionsMissed === 0 ? "came too late for" : "missed"} is missed only where no other one began its instance`, async () => {
+  test(`a date that its own Schedule ${actionsMissed === 0 ? "came too late for" : "missed"} is missed only where no other one fires or began its instance`, async () => {
     const { clock, host, first, second } = await twins();
     clock.now = due;
     const { stored } = host.schedules;
     host.schedules.stored = (created) => created.scheduleId === first.scheduleId ? stored(created)
       : { ...pendingSchedule(created, host.taskQueue), actionsMissed, nextActionEpochMs: [] };
     assert.deepEqual(await inspectBpmnDefinitionSchedule(second), { status: EngineDefinitionScheduleStatus.Missed, paused: false });
+    const { firing } = host.schedules;
+    host.schedules.firing = async () => ({ kind: "running" });
+    assert.deepEqual(await inspectBpmnDefinitionSchedule(second), { status: EngineDefinitionScheduleStatus.Firing, paused: false },
+      "its instance can still begin");
+    host.schedules.firing = firing;
     await host.schedules.fire(first.scheduleId);
-    const told = await inspectBpmnDefinitionSchedule(second);
-    assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, second.processInstanceId);
+    for (const reader of [host, withoutInstances(host)]) {
+      const told = await inspectBpmnDefinitionSchedule({ ...second, host: reader });
+      assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, second.processInstanceId);
+    }
+    host.schedules.firing = () => Promise.reject(new Error("Temporal does not answer"));
+    await assert.rejects(inspectBpmnDefinitionSchedule(second), /does not answer/u, "nor for the firing");
+    host.schedules.firing = async () => null;
     const unread = { ...host, processes: { ...host.processes, describe: () => Promise.reject(new Error("Temporal does not answer")) } };
     await assert.rejects(inspectBpmnDefinitionSchedule({ ...second, host: unread }), /does not answer/u, "so nobody is told that it was missed");
   });

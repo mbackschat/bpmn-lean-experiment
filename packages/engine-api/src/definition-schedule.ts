@@ -11,8 +11,8 @@
  * A Schedule whose action ran reports the firing's verdict: the instance it started under the kernel-derived identity,
  * or the kernel's refusal (a redeploy supersedes the deployment, `timer-start-superseded`; another firing consumed the
  * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
- * `firing`. An occurrence has one firing, whichever of its Schedules Temporal let begin it, so one that recorded none is told
- * by that firing as well (`unrecordedFiring`).
+ * `firing`. An occurrence has one firing, whichever of its Schedules Temporal let begin it, so one that names none is told
+ * by that firing as well (`occurrenceOutcome`).
  */
 import { timerInstanceId } from "@bpmn-lean/kernel";
 import {
@@ -359,7 +359,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
     case SchedulePhase.InvalidPhase:
       return integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, assessment.evidence);
     case SchedulePhase.Unrecorded:
-      return await unrecordedFiring(host, prepared, paused) ??
+      return await occurrenceOutcome(host, prepared, paused) ??
         integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, assessment.evidence);
     case SchedulePhase.Pending:
     case SchedulePhase.Firing:
@@ -405,16 +405,16 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
   }
 }
 
-/** Another Schedule of the occurrence, or the version's own timer, may have begun the instance that this one did not. */
+/** Another Schedule of the occurrence may fire it still, and that one or the version's own timer may have begun the instance that this one did not. */
 const missed = async (host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult> =>
-  await startedInstance(host, prepared, paused) ?? { status: EngineDefinitionScheduleStatus.Missed, paused };
+  await occurrenceOutcome(host, prepared, paused) ?? { status: EngineDefinitionScheduleStatus.Missed, paused };
 
 /**
- * What became of an occurrence whose Schedule took its action up and recorded no Workflow: what the one firing Workflow of the
- * occurrence answers, and without an answer what the occurrence's instance tells. `null` when neither says anything. A read
- * that Temporal does not answer fails the call, so nothing is concluded from it.
+ * What became of an occurrence whose own Schedule names no firing Workflow: what the one firing Workflow of the occurrence
+ * answers, and without an answer what the occurrence's instance tells. `null` when neither says anything. A read that Temporal
+ * does not answer fails the call, so nothing is concluded from it.
  */
-async function unrecordedFiring(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult | null> {
+async function occurrenceOutcome(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult | null> {
   const outcome = await host.schedules.firing(timerCommandId(prepared.firing, prepared.firing.dueMs));
   switch (outcome?.kind) {
     case "running":

@@ -83,6 +83,14 @@ test("only a scheduled one offers the cancellation, and a finished one neither t
   assert.doesNotMatch(render(DefinitionScheduleStatus.Missed), />Cancel<|Remove from the list/u);
 });
 
+test("a missed one says where to look before somebody starts the process by hand, and no other state says it of a missed date", () => {
+  const advice = /Before you start the process by hand, look in the list of Process instances: if the timer of the process is active, it can still start an\s+instance for this date\./u;
+  assert.match(render(DefinitionScheduleStatus.Missed), advice);
+  for (const status of [DefinitionScheduleStatus.Scheduled, DefinitionScheduleStatus.Cancelled, DefinitionScheduleStatus.OutcomeUnknown]) {
+    assert.doesNotMatch(render(status), advice, status);
+  }
+});
+
 test("one whose date has passed without an answer says so and whom to tell, and one still to come does not", () => {
   const overdue = /Its date has passed, and the engine has not said yet whether an instance started\..*Refresh.*still so after some minutes, tell whoever runs the platform/u;
   assert.match(render(DefinitionScheduleStatus.Scheduled), overdue);
