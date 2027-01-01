@@ -76,7 +76,7 @@ function leftOutText({ population: { processInstances, withoutSteps, notYetCount
   if (left.length === 0) return null;
   const last = left.pop()!;
   const all = left.length === 0 ? last : `${left.reduce((before, next) => `${before}, ${next}`)}, and ${last}`;
-  // What becomes of these is told of no other kind: the others stay out for good.
-  const passes = unread === null ? "" : " This usually passes by itself while the engine answers. If one stays left out, the Incidents page or the platform's log names it.";
+  // What becomes of these, which stand last, is told of no other kind: the others stay out for good.
+  const passes = unread === null ? "" : ` ${left.length === 0 ? "This" : "The last"} usually passes by itself while the engine answers. If one ${left.length === 0 ? "" : "of those "}stays left out, the Incidents page or the platform's log names it.`;
   return `${withoutSteps + notYetCounted + withGap === processInstances ? "There are no numbers: the platform" : "Every number below is incomplete: it"} leaves out ${all}.${passes}`;
 }
