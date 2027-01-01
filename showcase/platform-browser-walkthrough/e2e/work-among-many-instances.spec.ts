@@ -11,6 +11,8 @@ const nextListMs = 90_000;
 const startAnswerMs = 35_000;
 /** As the page does (`undecidedStartRepeats`). */
 const startRepeats = 3;
+/** A start that takes longer is worth a look, though it breaks nothing here. */
+const slowStartMs = 10_000;
 
 // Its instances stay open, so this file must run after the capture, which counts on lists of its own. Playwright runs files by name.
 test("one person works from both lists, by link and after a reload at 101 and at more than 500 open instances", async ({ page, request }) => {
@@ -119,13 +121,16 @@ async function deploy(request: APIRequestContext, source: string, processId: str
   return async () => {
     const address = `/api/v1/definitions/${encodeURIComponent(processId)}/versions/1/starts/${crypto.randomUUID()}`;
     const ask = async () => await request.put(address, { headers: { "content-type": "application/json" }, data: '{"initialVariables":[]}', timeout: startAnswerMs });
+    const begunMs = performance.now();
     let started = await ask();
-    // Temporal can lose the first step of an instance for 30 s (TD-011 in the ledger of its defects). The same address never starts a second one.
+    // As every caller is told to: the same address never starts a second instance. Temporal can hold a start up for 30 s (TD-011 in the ledger of its defects).
     for (let repeats = 0; repeats < startRepeats && started.status() === 503 && (await started.text()).includes('"startUndecided"'); repeats += 1) {
       console.warn(`::warning::a start was not decided within 30 s and is asked for again: ${address}`);
       await new Promise((resolve) => { setTimeout(resolve, Number(started.headers()["retry-after"]) * 1_000); });
       started = await ask();
     }
+    const tookMs = Math.round(performance.now() - begunMs);
+    if (tookMs > slowStartMs) console.warn(`::warning::a start took ${String(tookMs)} ms: ${address}`);
     // 200 where the recovery Worker sent the start before this request did.
     expect([200, 201], await started.text()).toContain(started.status());
     const { instance } = await started.json() as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>;

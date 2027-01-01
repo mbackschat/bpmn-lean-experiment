@@ -1,20 +1,21 @@
+/** When the first step of an instance began and when its time ran out, in milliseconds since 1970. */
+export type LostFirstStep = Readonly<{ beganMs: number; endedMs: number }>;
+
 /**
- * When Temporal wrote that the first step of an instance began, where it then gave that step to no Worker: the next Event is the end of
- * the step's time. `null` where the Events of `eventTimes` tell anything else. A Worker that hangs leaves the same Events, so whoever
- * allows for them also asks that they come from one standstill (`areOfOneStandstill`).
- *
- * The cause is TD-011 in `docs/TEMPORAL-DEFECTS-LEDGER.md`: Temporal gives the record of a beginning one second, and one that is written
- * all the same while its database stands still counts as begun by somebody.
+ * The first step of an instance that no Worker completed in its time, where the second one was completed; `null` where the Events of
+ * `eventTimes` tell anything else. Temporal can hand such a step to nobody (TD-011 in `docs/TEMPORAL-DEFECTS-LEDGER.md`), and a Worker
+ * that hangs leaves the same Events: `othersWentOn` tells the two apart.
  */
-export function lostFirstStepMs(events: readonly string[]): number | null {
-  const [, , began, ended] = events.map((event) => event.split(" ") as [string, string]);
-  if (began?.[1] !== "workflowTaskStarted" || ended?.[1] !== "workflowTaskTimedOut") return null;
-  return Date.parse(began[0]);
+export function lostFirstStep(events: readonly string[]): LostFirstStep | null {
+  const [, , began, ended, , , completed] = events.map((event) => event.split(" ") as [string, string]);
+  if (began?.[1] !== "workflowTaskStarted" || ended?.[1] !== "workflowTaskTimedOut" || completed?.[1] !== "workflowTaskCompleted") return null;
+  return { beganMs: Date.parse(began[0]), endedMs: Date.parse(ended[0]) };
 }
 
-/** The second that Temporal gives such a record, so that all of one standstill began within it. */
-const standstillMs = 1_000;
-
-export function areOfOneStandstill(begunMs: readonly number[]): boolean {
-  return begunMs.length === 0 || Math.max(...begunMs) - Math.min(...begunMs) <= standstillMs;
+/** Whether the Workers completed the steps of other instances while this one was lost, each of which answered a start at one of `answeredMs`. */
+export function othersWentOn({ beganMs, endedMs }: LostFirstStep, answeredMs: readonly number[]): boolean {
+  return answeredMs.some((ms) => ms > beganMs + startedBeforeMs && ms < endedMs);
 }
+
+/** An answer so soon after the beginning may be of a step that was completed before a hang. */
+const startedBeforeMs = 2_000;
