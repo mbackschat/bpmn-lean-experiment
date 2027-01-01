@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: measure-memory-end-2-${{ github.ref }}
+  group: measure-memory-end-3-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   endings:
@@ -17,13 +17,12 @@ jobs:
       matrix:
         include:
           - { heap: 8, gateways: 18, once: 12, part: 1 }
-          - { heap: 8, gateways: 18, once: 12, part: 2 }
-          - { heap: 8, gateways: 18, once: 12, part: 3 }
-          - { heap: 8, gateways: 18, once: 12, part: 4 }
-          - { heap: 8, gateways: 18, once: 12, part: 5 }
-          - { heap: 8, gateways: 18, once: 12, part: 6 }
-          - { heap: 8, gateways: 18, once: 12, part: 7 }
-          - { heap: 8, gateways: 18, once: 12, part: 8 }
+          - { heap: 8, gateways: 18, once: 4, part: 2 }
+          - { heap: 8, gateways: 18, once: 1, part: 3 }
+          - { heap: 16, gateways: 20, once: 4, part: 4 }
+          - { heap: 32, gateways: 22, once: 4, part: 5 }
+          - { heap: 64, gateways: 24, once: 4, part: 6 }
+          - { heap: 512, gateways: 28, once: 2, part: 7 }
     env:
       CI: "true"
     steps:
@@ -63,4 +62,4 @@ jobs:
       - name: count the endings
         if: ${{ steps.build.outcome == 'success' }}
         continue-on-error: true
-        run: timeout 600 node .github/memory-end.mjs ${{ matrix.heap }} ${{ matrix.gateways }} ${{ matrix.once }} 480
+        run: timeout 600 node .github/memory-end.mjs ${{ matrix.heap }} ${{ matrix.gateways }} ${{ matrix.once }} 180
