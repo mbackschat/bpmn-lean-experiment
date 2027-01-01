@@ -147,6 +147,8 @@ In CIB Seven the holder of a task is no more than a name on it, inspected in pri
 - Different by contract: the list is one over all processes under Operations and is searched by the name of the holder, since an operator begins with a person who is away. What is freed is the claim that was shown, a completion on its way comes first, and the history names the operator and the former holder.
 - Excluded: handing a task to a named person, because the platform has no directory and a mistyped name would lock the task again; delegation; deputies; and claims that end by themselves.
 
+A task for which the model names no group stands in the inbox of the operations group, and in this list once claimed, with "The model names no group" in the group's place.
+
 The [work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it) owns the contract; [the page's tests](../platform/apps/web/test/claimed-tasks-panel.test.ts) lock its words.
 
 ## Technology and ownership
