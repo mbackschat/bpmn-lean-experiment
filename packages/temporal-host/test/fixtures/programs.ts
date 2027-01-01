@@ -16,6 +16,16 @@ export function meshed(count: number, id: string, before: readonly string[] = []
   return programOf(meshedDocument(count, id, before));
 }
 
+/** `count` parallel User Tasks before one Inclusive Gateway. Admission keeps every pair of places that two tokens may take, so its memory grows with the square of `count`. */
+export function joined(count: number): Promise<JsonValue> {
+  const flow = (from: string, to: string): string => `<sequenceFlow id="${from}_${to}" sourceRef="${from}" targetRef="${to}"/>`;
+  return programOf(new TextEncoder().encode('<?xml version="1.0" encoding="UTF-8"?>' +
+    '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:test"><process id="Joined" isExecutable="true">' +
+    `<startEvent id="Start"/><parallelGateway id="Split"/><inclusiveGateway id="Join"/><endEvent id="End"/>${flow("Start", "Split")}${flow("Join", "End")}` +
+    Array.from({ length: count }, (_entry, index) => `<userTask id="T${String(index)}"/>${flow("Split", `T${String(index)}`)}${flow(`T${String(index)}`, "Join")}`).join("") +
+    "</process></definitions>"));
+}
+
 /**
  * A Process `id` of `count` Parallel Gateways, each with a Sequence Flow to every later one; `id` keeps two of them different
  * programs. The input that runs into 24 or more publishes more than a host takes of one (`inputPublicationBytes`), so an

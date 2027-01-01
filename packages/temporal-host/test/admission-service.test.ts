@@ -11,14 +11,17 @@
 import assert from "node:assert/strict";
 import childProcess, { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "../src/port.ts";
+import type { Checking } from "./fixtures/admission-processes/checking.ts";
 import { childrenOf, ends, lives } from "./fixtures/living-processes.ts";
-import { meshed, programOf } from "./fixtures/programs.ts";
+import { joined, meshed, programOf } from "./fixtures/programs.ts";
 
 const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionService, AdmissionTookTooLong, admissionLimits } =
   await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
@@ -40,6 +43,19 @@ const errors = (): { reported: Error[]; report: (error: Error) => void } => {
 function unfinishedOf(verdict: Awaited<ReturnType<InstanceType<typeof AdmissionService>["admit"]>>): Error & { readonly evidence: string } {
   assert.ok(typeof verdict === "object" && "unfinished" in verdict, JSON.stringify(verdict));
   return verdict.unfinished;
+}
+
+type Kind = typeof AdmissionNotReached | typeof AdmissionOutOfMemory | typeof AdmissionProcessFailed | typeof AdmissionTookTooLong;
+
+/** Every one in order is of its kind. Otherwise the test says the causes, so that the log of a hosted run is enough to find why. */
+function assertKinds(found: readonly Error[], kinds: readonly Kind[]): void {
+  assert.deepEqual(found.map((error) => error.constructor), kinds, found.map((error) => `${error.constructor.name}: ${String(error.cause)}`).join("; ") || "none");
+}
+
+function unfinishedAs(verdict: Parameters<typeof unfinishedOf>[0], kind: Kind): ReturnType<typeof unfinishedOf> {
+  const unfinished = unfinishedOf(verdict);
+  assertKinds([unfinished], [kind]);
+  return unfinished;
 }
 
 test("an admission says what the kernel says of a program", async () => {
@@ -66,10 +82,10 @@ test("while an extreme program is checked, ordinary ones are answered, and it en
   const second = await meshed(4, "Second");
   await service.admit(second, patientMs, assert.fail);
   order.push("second");
-  const { evidence } = unfinishedOf(await checking);
+  const { evidence } = unfinishedAs(await checking, AdmissionTookTooLong);
   assert.deepEqual(order, ["ordinary", "second", "extreme"]);
   assert.match(evidence, /did not finish checking the model within 6 seconds, so it did not accept it\. That is no judgement of the model\./u);
-  assert.deepEqual(reported.map((error) => error.constructor), [AdmissionTookTooLong]);
+  assertKinds(reported, [AdmissionTookTooLong]);
 });
 
 test("two extreme programs at once: an ordinary one waits for neither, and both get their run", async () => {
@@ -79,11 +95,11 @@ test("two extreme programs at once: an ordinary one waits for neither, and both 
   const checking = [endless(1), endless(2)].map(async (program, index) => {
     const verdict = await service.admit(program, patientMs, report);
     order.push(`extreme ${String(index)}`);
-    return unfinishedOf(verdict).constructor;
+    return unfinishedOf(verdict);
   });
   await service.admit(ordinary, patientMs, assert.fail);
   order.push("ordinary");
-  assert.deepEqual(await Promise.all(checking), [AdmissionTookTooLong, AdmissionTookTooLong]);
+  assertKinds(await Promise.all(checking), [AdmissionTookTooLong, AdmissionTookTooLong]);
   assert.deepEqual(order, ["ordinary", "extreme 0", "extreme 1"]);
   assert.equal(reported.length, 2);
 });
@@ -103,8 +119,8 @@ test("a program without a verdict gets the same answer again at once and unrepor
 test("a caller that cannot wait gets no verdict, and the admission goes on for the next one", async () => {
   const service = new AdmissionService();
   const { reported, report } = errors();
-  assert.ok(unfinishedOf(await service.admit(ordinary, 0, report)) instanceof AdmissionNotReached);
-  assert.deepEqual(reported.map((error) => error.constructor), [AdmissionNotReached]);
+  unfinishedAs(await service.admit(ordinary, 0, report), AdmissionNotReached);
+  assertKinds(reported, [AdmissionNotReached]);
   assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
 });
 
@@ -119,8 +135,7 @@ for (const [what, file, cause, facts] of [
   test(`a process that ${what} is no verdict, told once with its cause`, async () => {
     const service = new AdmissionService(admissionLimits, standIn(file));
     const { reported, report } = errors();
-    const unfinished = unfinishedOf(await service.admit(ordinary, patientMs, report));
-    assert.ok(unfinished instanceof AdmissionProcessFailed);
+    const unfinished = unfinishedAs(await service.admit(ordinary, patientMs, report), AdmissionProcessFailed);
     assert.match(unfinished.evidence, /That is no judgement of the model\./u);
     assert.deepEqual(reported, [unfinished]);
     assert.ok(unfinished.cause instanceof Error);
@@ -142,8 +157,7 @@ test("a process that the system has no file handle for is told by the system's c
   syncBuiltinESMExports();
   try {
     const { reported, report } = errors();
-    const unfinished = unfinishedOf(await new AdmissionService().admit(ordinary, patientMs, report));
-    assert.ok(unfinished instanceof AdmissionProcessFailed);
+    const unfinished = unfinishedAs(await new AdmissionService().admit(ordinary, patientMs, report), AdmissionProcessFailed);
     assert.equal(unfinished.cause, missing);
     assert.deepEqual(reported, [unfinished]);
   } finally {
@@ -156,16 +170,82 @@ for (const [how, program] of [["bit by bit", {}], ["with one array far past the 
   test(`an admission that fills its heap ${how} ends alone, and the program gets that answer again at once`, async () => {
     const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, standIn("filling"));
     const { reported, report } = errors();
-    const unfinished = unfinishedOf(await service.admit(program, patientMs, report));
-    assert.ok(unfinished instanceof AdmissionOutOfMemory, String(unfinished.cause));
+    const unfinished = unfinishedAs(await service.admit(program, patientMs, report), AdmissionOutOfMemory);
     assert.equal(unfinishedOf(await service.admit(program, 0, assert.fail)), unfinished);
     assert.deepEqual(reported, [unfinished]);
   });
 }
 
-test("the kernel's own admission of a program that needs more than its heap ends alone", async () => {
-  const service = new AdmissionService({ ...admissionLimits, heapMb: 8 });
-  assert.ok(unfinishedOf(await service.admit(await meshed(18, "Extreme"), patientMs, () => undefined)) instanceof AdmissionOutOfMemory);
+/** Programs that `checking.ts` notes each time a process is given one, and what it has noted. */
+async function checked(): Promise<{ checking: (program: Omit<Checking, "log">) => JsonValue; given: () => Promise<string[]> }> {
+  const directory = await mkdtemp(join(tmpdir(), "admission-checks-"));
+  after(() => rm(directory, { recursive: true, force: true }));
+  const log = join(directory, "given");
+  return { checking: (program) => ({ ...program, log }), given: async () => (await readFile(log, "utf8")).trimEnd().split("\n") };
+}
+
+for (const [place, quickMs] of [["quick", 20_000], ["slow", 20]] as const) {
+  test(`an admission whose process V8 ends by a failed check of its own is run once more, in the ${place} place as well`, async () => {
+    const service = new AdmissionService({ ...admissionLimits, quickMs }, standIn("checking"));
+    const { checking, given } = await checked();
+    assert.deepEqual(await service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, assert.fail), { refusals: [], skipped: [] });
+    assert.deepEqual(await given(), ["A", "A"]);
+  });
+}
+
+test("a repeated admission that runs out of memory says so, once and for the time of that answer", async () => {
+  const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, standIn("checking"));
+  const { checking, given } = await checked();
+  const { reported, report } = errors();
+  const program = checking({ name: "A", times: 1, then: "fill" });
+  const unfinished = unfinishedAs(await service.admit(program, patientMs, report), AdmissionOutOfMemory);
+  assert.equal(unfinishedOf(await service.admit(program, 0, assert.fail)), unfinished);
+  assert.deepEqual(reported, [unfinished]);
+  assert.deepEqual(await given(), ["A", "A"]);
+});
+
+test("a second failed check of V8's in a row is told once, and the next request begins anew", async () => {
+  const service = new AdmissionService(admissionLimits, standIn("checking"));
+  const { checking, given } = await checked();
+  const { reported, report } = errors();
+  const program = checking({ name: "A", times: 2, then: "answer" });
+  const unfinished = unfinishedAs(await service.admit(program, patientMs, report), AdmissionProcessFailed);
+  assert.equal(String(unfinished.cause), "Error: a helper process ended by SIGTRAP");
+  assert.deepEqual(reported, [unfinished]);
+  assert.deepEqual(await given(), ["A", "A"]);
+  assert.deepEqual(await service.admit(program, patientMs, assert.fail), { refusals: [], skipped: [] });
+});
+
+test("only a failed check of V8's own is repeated: no lack of memory that V8 tells beside it, no exit code and no fault", async () => {
+  const service = new AdmissionService(admissionLimits, standIn("checking"));
+  const { checking, given } = await checked();
+  for (const [then, kind] of [["both", AdmissionOutOfMemory], ["exit", AdmissionProcessFailed], ["fault", AdmissionProcessFailed]] as const) {
+    unfinishedAs(await service.admit(checking({ name: then, times: 0, then }), patientMs, () => undefined), kind);
+  }
+  unfinishedAs(await service.admit(checking({ name: "A", times: 1, then: "exit" }), patientMs, () => undefined), AdmissionProcessFailed);
+  assert.deepEqual(await given(), ["both", "exit", "fault", "A", "A"]);
+});
+
+test("a repeated admission goes behind the programs that waited meanwhile, and one that nobody waits for is not repeated", async () => {
+  const service = new AdmissionService({ ...admissionLimits, quickMs: 20_000 }, standIn("checking"));
+  const { checking, given } = await checked();
+  const { reported, report } = errors();
+  await Promise.all([
+    service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, assert.fail),
+    service.admit(checking({ name: "B", times: 0, then: "answer" }), patientMs, assert.fail),
+  ]);
+  const left = service.admit(checking({ name: "C", times: 1, then: "answer" }), 0, report);
+  await service.admit(checking({ name: "D", times: 0, then: "answer" }), patientMs, assert.fail);
+  await left;
+  assert.deepEqual(await given(), ["A", "B", "A", "C", "D"]);
+  assertKinds(reported, [AdmissionNotReached, AdmissionProcessFailed]);
+});
+
+test("the kernel's own admission of a program that needs more than its heap ends alone, in the process that has just admitted a small one", async () => {
+  // At 8 MB the process dies while it loads the kernel. This admission holds 75 MB, and reached 32 MB after about 1 s (macOS, 2027-01-01).
+  const service = new AdmissionService({ ...admissionLimits, heapMb: 32 });
+  assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
+  unfinishedAs(await service.admit(await joined(200), patientMs, () => undefined), AdmissionOutOfMemory);
 });
 
 /** The number of the process that admits now. */
@@ -198,14 +278,13 @@ test("an admission outlives a server that is killed by no more than its limit", 
 });
 
 test("after a process failed, the next request gets a new one", async () => {
-  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
+  const { writeFile } = await import("node:fs/promises");
   const directory = await mkdtemp(`${tmpdir()}/admission-process-`);
   try {
     const file = new URL(`file://${directory}/process.mjs`);
     await writeFile(file, await readFile(standIn("unstartable")));
     const service = new AdmissionService(admissionLimits, file);
-    assert.ok(unfinishedOf(await service.admit(ordinary, patientMs, () => undefined)) instanceof AdmissionProcessFailed);
+    unfinishedAs(await service.admit(ordinary, patientMs, () => undefined), AdmissionProcessFailed);
     await writeFile(file, `import ${JSON.stringify(new URL("../dist/admission-process.js", import.meta.url).href)};\n`);
     assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
   } finally {

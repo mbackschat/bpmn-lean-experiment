@@ -35,7 +35,7 @@ export class ScriptNotBegun extends Error {
   override readonly name = scriptNotBegunType;
 }
 
-/** The Script's process was ended from outside, as by an operating system short of memory. */
+/** The Script's process ended by no doing of the Script's: from outside, as by an operating system short of memory, or by a failed check of V8's own. */
 export class ScriptProcessLost extends Error {
   override readonly name = "ScriptProcessLost";
 }
@@ -244,6 +244,7 @@ export class ScriptProcesses {
   #endOf({ helper }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
     switch (helper.endBy(signal)) {
       case HelperEnd.Outside: return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
+      case HelperEnd.V8Check: return new ScriptProcessLost(`V8 ended the process of a Script by a failed check of its own (${String(signal)})`);
       case HelperEnd.Memory: return new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`);
       case HelperEnd.Itself: return new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
     }
