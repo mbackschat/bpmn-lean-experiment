@@ -1,6 +1,9 @@
 name: Verify
 # A branch that is never merged: the database, platform and browser tests of the marked action history, and what a look at a long damaged
-# history costs. The head of the measuring file says what is expected and when to stop.
+# history costs. The head of the measuring file says what is expected and when to stop. No failed test turns a job red: each job ends with
+# lines that begin with READING and name what ran, what failed and why.
+# Expected to fail in the platform job, because they read the verify.yml that this file replaces: tests of
+# scripts/test-feedback-efficiency.platform-test.ts and scripts/ui-quality-boundary.platform-test.ts. The browser job leaves both files out.
 on:
   workflow_dispatch:
 permissions:
@@ -62,18 +65,35 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build the parts of an installation
-        run: ./scripts/pnpm.sh run build:platform-postgresql
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Build the parts of an installation"; ./scripts/pnpm.sh run build:platform-postgresql; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
 
       - name: Check the types of the database tests
-        run: ./scripts/pnpm.sh run check:platform-postgresql-harness-types
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Check the types of the database tests"; ./scripts/pnpm.sh run check:platform-postgresql-harness-types; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
 
       - name: Database tests of the action history
         if: ${{ !cancelled() }}
-        run: node --test --test-concurrency=1 --test-force-exit platform/foundation/audit/test/postgresql/postgresql-audit-damage.test.ts platform/foundation/audit/test/postgresql/postgresql-audit-repositories.test.ts platform/foundation/audit/test/postgresql/postgresql-audit-plans.test.ts
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Database tests of the action history"; node --test --test-concurrency=1 --test-force-exit platform/foundation/audit/test/postgresql/postgresql-audit-damage.test.ts platform/foundation/audit/test/postgresql/postgresql-audit-repositories.test.ts platform/foundation/audit/test/postgresql/postgresql-audit-plans.test.ts; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
 
       - name: All database tests
         if: ${{ !cancelled() }}
-        run: ./scripts/pnpm.sh run test:platform-postgresql:built
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step All database tests"; ./scripts/pnpm.sh run test:platform-postgresql:built; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
+
+      - name: Read the results
+        if: always()
+        run: node .github/trial-readings.mjs "$RUNNER_TEMP/trial.log"
 
   platform:
     name: the platform tests
@@ -112,7 +132,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Platform tests
-        run: ./scripts/pnpm.sh run test:pre-push:platform
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Platform tests"; ./scripts/pnpm.sh run test:pre-push:platform; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
+
+      - name: Read the results
+        if: always()
+        run: node .github/trial-readings.mjs "$RUNNER_TEMP/trial.log"
 
   browser:
     name: the browser tests
@@ -156,8 +183,29 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build the web application
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Build the web application"; ./scripts/pnpm.sh run build:platform-web; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
+
+      - name: Web tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Web tests"; ./scripts/pnpm.sh run test:platform-web:built; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
+
       - name: Browser tests
-        run: ./scripts/pnpm.sh run test:pre-push:ui
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          { echo "::step Browser tests"; ./scripts/pnpm.sh run test:ui-quality:built; } 2>&1 | tee -a "$RUNNER_TEMP/trial.log"
+
+      - name: Read the results
+        if: always()
+        run: node .github/trial-readings.mjs "$RUNNER_TEMP/trial.log"
 
   measure:
     name: a long damaged history, machine ${{ matrix.machine }}
@@ -217,6 +265,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build the parts of an installation
+        continue-on-error: true
         run: ./scripts/pnpm.sh run build:platform-postgresql
 
       - name: Measure
