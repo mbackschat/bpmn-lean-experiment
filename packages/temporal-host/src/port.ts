@@ -219,7 +219,7 @@ export type EffectResult =
 export enum ScriptFailure {
   /** It ended the process it ran in, for no reason the host knows. */
   Ended = "script-process-ended",
-  /** Its process was ended from outside as often as `lostProcessBudget` allows. */
+  /** It lost its process as often as `lostProcessBudget` allows, by no doing of its own that the host knows. */
   Lost = "script-process-lost",
   Memory = "script-memory-exceeded",
   /** A variable it would see has a name JavaScript keeps for itself. */

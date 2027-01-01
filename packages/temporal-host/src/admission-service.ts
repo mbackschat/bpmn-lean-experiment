@@ -7,7 +7,8 @@
  * An admission begins in the quick place, which takes one after the other. One still running after `quickMs` moves on
  * with its process to the slow place, and the quick place goes on with a new one; while the slow place is taken it is
  * ended instead and begins again there in its turn. So a program costs the ones behind it `quickMs` at most, and never
- * more than two processes are at work.
+ * more than two processes are at work. An admission whose process V8 ended by a failed check of its own
+ * (`HelperEnd.V8Check`) is run once more, at the end of its line, so that this holds for its repeat too.
  */
 import { createHash } from "node:crypto";
 
@@ -92,6 +93,8 @@ class Job {
   settle!: (verdict: AdmissionVerdict) => void;
   /** How many still wait for it. */
   callers = 0;
+  /** Whether it has had its one repeat. */
+  repeated = false;
 
   constructor(readonly digest: string, readonly program: string, readonly report: AdmissionReporter) {
     this.settled = new Promise((resolve) => { this.settle = resolve; });
@@ -266,8 +269,12 @@ export class AdmissionService {
     }
     const run = this.#leave(helper);
     if (run === null) return;
-    if (end === HelperEnd.Memory) this.#unfinishedFor(run.job, new AdmissionOutOfMemory(this.#limits, cause));
-    else this.#unanswered(run.job, new AdmissionProcessFailed("the process of an admission failed", { cause }));
+    const { job, slow } = run;
+    if (end === HelperEnd.V8Check && !job.repeated && job.callers > 0) {
+      job.repeated = true;
+      (slow ? this.#slowLine : this.#quickLine).push(job);
+    } else if (end === HelperEnd.Memory) this.#unfinishedFor(job, new AdmissionOutOfMemory(this.#limits, cause));
+    else this.#unanswered(job, new AdmissionProcessFailed("the process of an admission failed", { cause }));
     this.#goOn();
   }
 

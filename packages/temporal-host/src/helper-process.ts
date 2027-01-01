@@ -28,10 +28,17 @@ const ownEnds: ReadonlySet<string | null> = new Set([null, "SIGABRT", "SIGTRAP",
 /** What the work reads of this process's environment through `Date` and `Intl`: the time zone and the language. */
 const localeVariables = ["TZ", "LC_ALL", "LC_MESSAGES", "LANG"] as const;
 
-/** How a helper ended: from outside, as by an operating system short of memory, at its heap limit or by itself in another way. */
+/** How a helper ended: from outside, as by an operating system short of memory, at its heap limit, by a failed check of V8's own or by itself in another way. */
 export enum HelperEnd {
   Outside = "outside",
   Memory = "memory",
+  /**
+   * It says nothing of the work. Node 26.14.0 on Linux ended 6 of 7,746 processes at a heap limit of 8 MB with
+   * `Check failed: GetTimerForCollectionRequest(kind).IsStarted()` and no word of memory (2027-01-01): in V8's
+   * `heap/collection-barrier.cc`, `AwaitCollectionBackground` waits for a collection whose timer the main thread has just stopped.
+   * Nothing there shows that this race needs a full heap, so it is never told as a lack of memory.
+   */
+  V8Check = "v8Check",
   Itself = "itself",
 }
 
@@ -73,7 +80,9 @@ export class HelperProcess {
   /** What its `close` event, which comes once its error output is read as well, says with `signal`. */
   endBy(signal: NodeJS.Signals | null): HelperEnd {
     if (!ownEnds.has(signal)) return HelperEnd.Outside;
-    return this.#told.includes("JavaScript heap out of memory") ? HelperEnd.Memory : HelperEnd.Itself;
+    // First, since V8 may write both: one thread fails its check while another reports the full heap.
+    if (this.#told.includes("JavaScript heap out of memory")) return HelperEnd.Memory;
+    return signal !== null && this.#told.includes("# Fatal error in") ? HelperEnd.V8Check : HelperEnd.Itself;
   }
 
   /** Whether it keeps this process running, which only one at work may. */

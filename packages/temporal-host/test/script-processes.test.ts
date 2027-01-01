@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { inspect, promisify } from "node:util";
 
 import { ApplicationFailure, CancelledFailure } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
@@ -328,19 +328,43 @@ function attempt(processes: InstanceType<typeof ScriptProcesses>, source: string
   return { environment, left, logged, outcome: environment.run(activity, scripted(source)).then((answer: unknown) => answer, (error: unknown) => error) };
 }
 
-test("a process ended from outside is repeated twice, and the third time is the Script's technical failure", async () => {
-  const processes = own({ places: 1 }, standIn);
-  let heartbeatDetails: unknown;
-  for (const lost of [1, 2]) {
-    const { outcome, left } = attempt(processes, "killed", { heartbeatDetails });
-    const error = await outcome;
-    assert.ok(error instanceof ScriptProcessLost, String(error));
-    heartbeatDetails = left.at(-1);
-    assert.deepEqual(heartbeatDetails, { lostProcesses: lost });
-  }
-  // An attempt that ended for another reason leaves the count as it is, so Temporal's own number of attempts is no measure.
-  assert.deepEqual(await attempt(processes, "killed", { heartbeatDetails }).outcome, technicalFailure("script-process-lost"));
-});
+for (const [how, source, last] of [
+  ["from outside", "killed", "the process of a Script was ended from outside by SIGKILL"],
+  ["by a failed check of V8's own", "fails a V8 check", "V8 ended the process of a Script by a failed check of its own (SIGTRAP)"],
+] as const) {
+  test(`a process ended ${how} is repeated twice, and the third time is the Script's technical failure`, async () => {
+    const processes = own({ places: 1 }, standIn);
+    let heartbeatDetails: unknown;
+    for (const lost of [1, 2]) {
+      const { outcome, left } = attempt(processes, source, { heartbeatDetails });
+      const error = await outcome;
+      assert.ok(error instanceof ScriptProcessLost, inspect(error));
+      assert.equal(error.message, last);
+      heartbeatDetails = left.at(-1);
+      assert.deepEqual(heartbeatDetails, { lostProcesses: lost });
+    }
+    // An attempt that ended for another reason leaves the count as it is, so Temporal's own number of attempts is no measure.
+    const { outcome, logged } = attempt(processes, source, { heartbeatDetails });
+    assert.deepEqual(await outcome, technicalFailure("script-process-lost"));
+    assert.deepEqual(logged.map(({ message }) => message), [`a Script failed: it lost its process 3 times, at last so: ${last}`]);
+  });
+}
+
+for (const [what, then, isEnd] of [
+  ["gets its answer", "tell", (end: unknown) => told(end as EffectResult).pid > 0],
+  ["is told that its memory was full, also where V8 fails a check beside that", "fails a V8 check, its heap full", (end: unknown) => { assert.deepEqual(end, technicalFailure("script-memory-exceeded")); return true; }],
+] as const) {
+  test(`a Script whose process V8 ended once by a failed check of its own ${what} at the next attempt`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "script-checks-"));
+    after(() => rm(directory, { recursive: true, force: true }));
+    const processes = own({ places: 1 }, standIn);
+    const source = `after 1 processes noted in ${join(directory, "given")} failed: ${then}`;
+    const first = attempt(processes, source);
+    const error = await first.outcome;
+    assert.ok(error instanceof ScriptProcessLost, inspect(error));
+    assert.ok(isEnd(await attempt(processes, source, { heartbeatDetails: first.left.at(-1) }).outcome));
+  });
+}
 
 test("a Script that ends its process is a technical failure at once, and a process that cannot begin fails an attempt that is repeated", async () => {
   assert.deepEqual(await attempt(own({ places: 1 }, standIn), "exits").outcome, technicalFailure("script-process-ended"));
