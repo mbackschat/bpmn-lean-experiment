@@ -468,7 +468,7 @@ With migration 0057 a model whose Message start names its Message without an Ope
 - `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `messageNames`, with the names of the Messages that start the process.
 - The refusals `message.unspecified`, `message.unnamed` and `message.duplicateName` now say what to change in the model. Their codes are as before.
 
-An earlier recovery Worker that still runs cannot read a publication without an Operation: it reports `storedCorruption` for it and leaves the publication as it is.
+Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation. It gives up its recovery for good as `storedCorruption`, and no new Worker takes it up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its `publicationId`. In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
 
 ## Tests
 
