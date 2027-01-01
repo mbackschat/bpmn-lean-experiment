@@ -12,8 +12,8 @@ export class PostgresqlTimerStartRecoveryStep {
   constructor(private readonly timers: Pick<DefinitionTimerStartService, "neededBy" | "settle">) {}
 
   /** Also for an item of the registrations, whose key is the process as well: without its registration a version's timer does not begin. */
-  async neededBy(itemKey: Uint8Array): Promise<number | null> {
-    return await this.timers.neededBy(processOf(itemKey));
+  async neededBy(itemKey: Uint8Array, isLeftBehind = false): Promise<number | null> {
+    return await this.timers.neededBy(processOf(itemKey), isLeftBehind);
   }
 
   async prepare(itemKey: Uint8Array): Promise<PostgresqlDefinitionsRecoveryStepResult> {

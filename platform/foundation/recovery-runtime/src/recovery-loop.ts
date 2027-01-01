@@ -373,7 +373,7 @@ export class RecoveryLoop {
     const byChanceMs = Math.min(leaseDurationMs, longestBackoffMs / 2);
     const growingMs = Math.max(byChanceMs, recoveryBackoffMs(retryDelayMs, attempt, longestItemPauseMs));
     const pauseMs = Math.min(growingMs, longestBackoffMs - byChanceMs) + Math.floor(random() * byChanceMs);
-    await this.#applyRetry(leased, { retryDelayMs: await this.#beforeItIsNeeded(leased, pauseMs) }, batch);
+    await this.#applyRetry(leased, { retryDelayMs: await this.#beforeItIsNeeded(leased, pauseMs, true) }, batch);
   }
 
   /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */
@@ -387,11 +387,11 @@ export class RecoveryLoop {
   }
 
   /** `pauseMs`, or less where the item is needed before. */
-  async #beforeItIsNeeded({ lease, endsEpochMs }: Leased, pauseMs: number): Promise<number> {
+  async #beforeItIsNeeded({ lease, endsEpochMs }: Leased, pauseMs: number, isLeftBehind = false): Promise<number> {
     const { itemDeadlineMs, neededBy, reportFailure, retryDelayMs } = this.#options;
     if (neededBy === undefined || pauseMs <= retryDelayMs) return pauseMs;
     try {
-      const neededByEpochMs = await withDeadline(Math.min(Date.now() + itemDeadlineMs, endsEpochMs), async () => await neededBy(lease.itemKey.slice()));
+      const neededByEpochMs = await withDeadline(Math.min(Date.now() + itemDeadlineMs, endsEpochMs), async () => await neededBy(lease.itemKey.slice(), isLeftBehind));
       const leftMs = neededByEpochMs === null ? 0 : neededByEpochMs - Date.now();
       return leftMs <= 0 ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, leftMs - itemDeadlineMs));
     } catch (error: unknown) {

@@ -203,10 +203,10 @@ export type RecoveryLoopOptions = Readonly<{
    * The moment by which an item has to be done, after which its work is lost or means something else, as a start planned for a date, and
    * `null` where there is none. It is asked before each pause longer than the family's first one. A pause then ends one attempt's time
    * before that moment at the latest. An item that ends its Workers so gets one attempt earlier and no more, as its lease then lasts longer
-   * than what is left. That holds for each moment, so one with a new moment soon after the last, as by a timer of every minute, hardly
-   * waits. Where it fails, its error is told and the pause keeps its length.
+   * than what is left. So with `isLeftBehind`, where the pause is for such an item, name no moment that others follow, as the dates of a timer
+   * do: each would end the pause anew, and one Worker after another. Where it fails, its error is told and the pause keeps its length.
    */
-  neededBy?: (itemKey: Uint8Array) => Promise<number | null>;
+  neededBy?: (itemKey: Uint8Array, isLeftBehind: boolean) => Promise<number | null>;
   /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
   confirmStore?: () => Promise<void>;
   /**

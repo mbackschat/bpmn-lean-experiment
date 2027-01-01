@@ -4,6 +4,7 @@ import test from "node:test";
 import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
+import { LeaseMutationResult, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
 const { answered, changedTimers, hasEnded, neededBy, nextOrder, toPublicTimerStart, wishWithoutRecord } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
   typeof import("../src/definition-timer-start-rules.ts");
@@ -143,17 +144,52 @@ test("a date that the engine refused is told with the platform's reason where it
   assert.deepEqual(told, [{ ...entries[0], refusalReason: "tooManyTimers", done: null }, { ...entries[1], done: null }, { ...entries[2], done: null }]);
 });
 
+const nextDate = (atEpochMs: number, schedule: StoredTimerStart["schedule"]): StoredTimerStart => ({
+  reference, startEventId: "S", schedule, wanted: TimerStartWish.Active, revision: 1, setBy: TimerStartSetter.Default, actorId: null, fromVersion: null,
+  setAtEpochMs: 0, confirmed: true, beginsHeld: false, engine: { ...timerOf({ state: TimerStartState.Active, revision: 1 }), nextDueAt: new Date(atEpochMs).toISOString() },
+  readAtEpochMs: 1, engineLacks: null, marks: [], startByHand: null, writes: 1,
+});
+
 test("the next date of the running version's timer is one to register a newer version before, which ends that timer", () => {
-  const nextDueAt = new Date(120_000).toISOString();
-  const running: StoredTimerStart = {
-    reference, startEventId: "S", schedule: null, wanted: TimerStartWish.Active, revision: 1, setBy: TimerStartSetter.Default, actorId: null, fromVersion: null,
-    setAtEpochMs: 0, confirmed: true, beginsHeld: false, engine: { ...timerOf({ state: TimerStartState.Active, revision: 1 }), nextDueAt }, readAtEpochMs: 1, engineLacks: null,
-    marks: [], startByHand: null, writes: 1,
-  };
+  const running = nextDate(120_000, null);
   const of = (timer: StoredTimerStart, newest: number, nowEpochMs = 0) => neededBy({ running: 1, replaced: null, newest, timers: [timer] }, nowEpochMs);
   assert.equal(of(running, 2), 120_000, "also where the newer version has no timer");
   assert.equal(of(running, 1), null, "no newer version waits");
   assert.equal(of(running, 2, 120_000), null);
   const held = { ...running, wanted: TimerStartWish.Held, engine: { ...running.engine!, state: TimerStartState.Held } };
   assert.equal(of(held, 2), null, "a held timer starts nothing");
+});
+
+test("a registration that ends every worker waits longer each time, however often the timer that it replaces fires", async () => {
+  const minuteMs = 60_000;
+  const pauses = async (claims: readonly number[], leftBehind: boolean, schedule: NonNullable<StoredTimerStart["schedule"]>): Promise<readonly number[]> => {
+    const paused: number[] = [];
+    const itemKey = new TextEncoder().encode('["P"]');
+    for (const attempt of claims) {
+      let isTaken = false;
+      const unused = async () => assert.fail("nothing else is written");
+      await new RecoveryLoop({
+        enqueueCandidates: async () => [{ itemKey, dueInMs: 0, attempts: attempt - 1 }],
+        claimFirst: async ({ family, leaseToken, workerId }) => {
+          if (isTaken) return null;
+          isTaken = true;
+          return { family, itemKey, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt, leftBehind };
+        },
+        retry: async (_lease, { retryDelayMs }) => { paused.push(retryDelayMs); return LeaseMutationResult.Applied; },
+        applyWhileOwned: unused, complete: unused, fail: unused,
+      }, {
+        family: "definitions.engine-registration", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000, concurrency: 1,
+        pollingDelayMs: 250, random: () => 0, createLeaseToken: () => "00000000-0000-4000-8000-000000000001", listCandidateKeys: async () => [itemKey] as never, reportFailure: () => undefined,
+        handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }),
+        neededBy: async (_key, isLeftBehind) => neededBy({ running: 1, replaced: null, newest: 2, timers: [nextDate(Date.now() + minuteMs / 2, schedule)] }, Date.now(), isLeftBehind),
+      }).runOnce();
+    }
+    return paused;
+  };
+  const eachMinute = { kind: "cycle", periodMs: minuteMs, repetitions: null } as const;
+  // Each second claim only waits.
+  assert.deepEqual(await pauses([3, 5, 7, 9, 11], true, eachMinute), [30_000, 30_000, 64_000, 256_000, 270_000]);
+  for (const pauseMs of await pauses([7, 9, 11], false, eachMinute)) assert.ok(pauseMs <= minuteMs / 2, `an engine that is away is asked before each date: ${pauseMs}`);
+  const [onceMs] = await pauses([9], true, { kind: "date", at: new Date(Date.now() + minuteMs / 2).toISOString() });
+  assert.ok(onceMs! <= minuteMs / 2, `no other date follows that one: ${onceMs}`);
 });
