@@ -163,10 +163,12 @@ export const PublicApiErrorCode = {
   ScheduleIdTaken: "scheduleIdTaken",
   ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",
-  /** Nobody is signed in, or the server cannot believe who it is. Nothing was read or done. */
+  /** Nobody is signed in, or the request did not come through the gateway. Nothing was read or done. */
   NotSignedIn: "notSignedIn",
   /** Another person is signed in than the page was opened for. Nothing was done. */
   PersonChanged: "personChanged",
+  /** The gateway sent the request but does not name its person or groups so that they can be read. Nothing was read or done, and no new sign-in helps. */
+  PersonNotNamed: "personNotNamed",
 } as const;
 
 export type PublicApiErrorCode =

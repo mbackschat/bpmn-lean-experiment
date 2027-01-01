@@ -27,9 +27,11 @@ const personOfNobody = "demo-user";
  */
 export function readGatewayPerson(settings: GatewaySettings, rawHeaders: readonly string[]): Readonly<{ actor: ActorContext } | { fault: SignInFault }> {
   const [secrets, persons, groupLists] = [gatewaySecretHeader, settings.personHeader, settings.groupsHeader].map((name) => valuesOf(rawHeaders, name)) as [string[], string[], string[]];
-  if (secrets.length > 1 || persons.length > 1 || groupLists.length > 1) return { fault: SignInFault.Twice };
+  if (secrets.length > 1) return { fault: SignInFault.Twice };
   const [secret, person, groupList] = [secrets[0], persons[0], groupLists[0]];
+  // Before the other two are judged, so that only the gateway itself is ever told to name somebody better.
   if (secret === undefined || !isSecret(settings.secrets, secret)) return { fault: SignInFault.Secret };
+  if (persons.length > 1 || groupLists.length > 1) return { fault: SignInFault.Twice };
   const id = person === undefined ? null : textOf(person);
   if (id === null || !isName(id) || id === personOfNobody) return { fault: SignInFault.Person };
   const groups = groupList === undefined ? null : groupsOf(settings.groupsFormat, textOf(groupList));

@@ -45,13 +45,22 @@ export function createGatewaySignIn({ settings, publicOrigin, reportRefused }: G
       const person = readGatewayPerson(settings, rawHeaders);
       if ("fault" in person) {
         reportRefused(new DiagnosedFailure(diagnosisOf(person.fault)));
-        return { actor: null, refusal: errorResponse(401, PublicApiErrorCode.NotSignedIn, "Nobody is signed in.") };
+        return { actor: null, refusal: refusedPerson(person.fault, valuesOf(rawHeaders, gatewaySecretHeader).length === 1) };
       }
       const isChange = method !== "GET" && method !== "HEAD";
       const refusal = isChange ? refusedChange(publicOrigin, person.actor, rawHeaders) : null;
       return refusal === null ? { actor: person.actor, refusal } : { actor: person.actor, refusal };
     },
   };
+}
+
+/** A request with the one right secret came through the gateway, so somebody is signed in there, and doing so again would change nothing. */
+function refusedPerson(fault: SignInFault, hasOneSecret: boolean): Response {
+  if (fault === SignInFault.Secret || !hasOneSecret) return errorResponse(401, PublicApiErrorCode.NotSignedIn, "Nobody is signed in.");
+  const missing = fault === SignInFault.Person ? "does not say who you are in a form that can be read"
+    : fault === SignInFault.Groups ? "does not say in a form that can be read which groups you belong to"
+    : "says twice who you are or which groups you belong to";
+  return errorResponse(403, PublicApiErrorCode.PersonNotNamed, `The web server in front of this platform ${missing}. Signing in again does not help; tell whoever runs the platform.`);
 }
 
 /**

@@ -70,13 +70,20 @@ test("a route gets the person that the gateway names, the answer says whose it i
 test("without a believable person nothing is read or done, whatever the address and the method", async () => {
   let reached = 0;
   await serving(async () => { reached += 1; return new Response("done"); }, async (ask) => {
-    const wrong: readonly Sent[] = [
-      {}, { ...from("Anna"), "Bpmn-Gateway-Secret": "x".repeat(40) }, { ...from("Anna"), "Bpmn-Gateway-Person": ["Anna", "Bob"] },
-      { ...from("Anna"), "Bpmn-Gateway-Person": "demo-user" }, { ...from("Anna"), "Bpmn-Gateway-Groups": "operators" },
+    const unnamed = (message: string) => [403, { error: { code: "personNotNamed", message } }];
+    const who = unnamed("The web server in front of this platform does not say who you are in a form that can be read. Signing in again does not help; tell whoever runs the platform.");
+    const which = unnamed("The web server in front of this platform does not say in a form that can be read which groups you belong to. Signing in again does not help; tell whoever runs the platform.");
+    const twice = unnamed("The web server in front of this platform says twice who you are or which groups you belong to. Signing in again does not help; tell whoever runs the platform.");
+    const withoutGroups = Object.fromEntries(Object.entries(from("Anna")).filter(([name]) => name !== "Bpmn-Gateway-Groups"));
+    const wrong: readonly (readonly [Sent, readonly unknown[]])[] = [
+      [{}, nobody], [{ ...from("Anna"), "Bpmn-Gateway-Secret": "x".repeat(40) }, nobody], [{ ...from("Anna"), "Bpmn-Gateway-Secret": [secret, secret] }, nobody],
+      [{ "Bpmn-Gateway-Person": ["Anna", "Bob"] }, nobody],
+      [{ ...from("Anna"), "Bpmn-Gateway-Person": "demo-user" }, who], [{ ...from("Anna"), "Bpmn-Gateway-Groups": "operators" }, which], [withoutGroups, which],
+      [{ ...from("Anna"), "Bpmn-Gateway-Person": ["Anna", "Bob"] }, twice],
     ];
-    for (const headers of wrong) for (const [method, path] of [["GET", "/api/v1/work/tasks"], ["GET", "/api/v1/unknown"], ["GET", "/%61pi/v1/me"], ["POST", "/"], ["PUT", "/api/v1/work/claims/a"]] as const) {
+    for (const [headers, refused] of wrong) for (const [method, path] of [["GET", "/api/v1/work/tasks"], ["GET", "/api/v1/unknown"], ["GET", "/%61pi/v1/me"], ["POST", "/"], ["PUT", "/api/v1/work/claims/a"]] as const) {
       const answer = await ask(path, { method, headers, ...(method === "GET" ? {} : { body: "{}" }) });
-      assert.deepEqual(told(answer), nobody, `${method} ${path} ${JSON.stringify(headers)}`);
+      assert.deepEqual(told(answer), refused, `${method} ${path} ${JSON.stringify(headers)}`);
       assert.deepEqual([answer.headers["cache-control"], answer.headers["bpmn-person"]], ["no-store", undefined]);
     }
     assert.equal((await ask("/api/v1/me", { method: "HEAD" })).status, 401);

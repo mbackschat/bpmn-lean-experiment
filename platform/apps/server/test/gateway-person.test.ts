@@ -73,6 +73,7 @@ for (const [name, lines, fault] of [
   ["the person twice", withOnly(Person, "Anna", "Bob"), "Twice"],
   ["the same person twice", withOnly(Person, "Anna", "Anna"), "Twice"],
   ["the person twice in other letter case", [...whole, ["bpmn-gateway-person", "Bob"]], "Twice"],
+  ["the person twice without the secret", [["Bpmn-Gateway-Person", "Anna"], ["Bpmn-Gateway-Person", "Bob"]], "Secret"],
   ["the groups twice", withOnly(Groups, '["reviewers"]', '["operators"]'), "Twice"],
 ] as const) {
   test(`refuses ${name}`, () => { assert.deepEqual(read(lines), { fault: SignInFault[fault] }); });
