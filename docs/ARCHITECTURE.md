@@ -155,6 +155,31 @@ An engine Worker runs the Scripts of the models in up to four processes beside i
 
 **A Script has 8 seconds to end when its Worker stops.** That fits the 10 seconds Docker gives a container without `stop_grace_period`, as the evaluation distribution's `bpmn-worker` is. A shorter time loses nothing, but the Script is repeated only after a minute.
 
+### An engine Worker that hangs
+
+An engine Worker can hang: its process lives, but does nothing any more. It goes on taking work from Temporal then, and what it took is given to another Worker only once the time for it is over. **So it ends itself after 60 seconds, and Compose starts it again** ([`hang-watch.ts`](../packages/temporal-host/src/hang-watch.ts)). A thread beside the program counts how long the main thread has not run. It notices only that its main thread stands: if the part of the Temporal SDK that runs the instances stands alone, nothing ends the Worker, no instance goes on, and `/healthz` still says that all is well. A computer that slept, a paused container or a Worker with much to do is no such case. The log then has one line that begins with `Evaluation BPMN Worker hangs and ends itself` and tells since when.
+
+**Why a second Worker does not make up for it.** Messages, Signals and starts can wait for minutes as long as the one that hangs lives. On 2026-12-31, before a Worker ended itself, one of two was made to hang for two and a half minutes, three times. A Message sent five seconds later reached its instance after 149 and 158 seconds, and in the third round not within three minutes. A longer hang holds everybody up for longer, and more so the more instances wait for something (read from the code, not measured).
+
+**What can happen twice.** Temporal repeats what was under way, as after every end of a Worker:
+
+- **A Script** is evaluated again, up to a minute after it was first taken. It is handed nothing by which it could act outside its instance, and only one result counts.
+- **A service** may be called again about a minute after the Worker's last sign of life, also if the first call reached it. So the service must be able to tell the repeat, as after every lost Worker ([writing a handler](../packages/effect-handlers/README.md#writing-a-handler)).
+
+**What is left to do:**
+
+- **With Compose nothing,** unless the line comes again and again. Then something makes the Worker hang each time, and its log around the line is what helps to find it. The new process has no instance in memory and [rebuilds them one at a time](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time). Until its turn an instance does not answer. With a thousand that have done much that can take an hour or longer (calculated from [3 to 6 seconds each](../platform/apps/server/README.md#long-instances-after-a-restart)), and the Incidents page [names them](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out). That is no new fault.
+- **Started by hand, as in the [local mode](../platform/apps/server/README.md),** nothing starts it again: start it yourself. Output that nobody takes makes it hang as well, as after Ctrl-S in its terminal. Then the line cannot be written.
+- **If `bpmn-worker` stays `unhealthy`** for more than a few minutes while `temporal` is `healthy`, it has another fault. `GET /healthz` tells whether the Worker's main thread runs, and `GET /readyz` besides whether it reaches its namespace at Temporal and can start a process for Scripts. If its log names no cause, run `docker compose restart bpmn-worker`.
+- **To look into one that hangs** start it with `--inspect`: while a debugger can attach, it does not end itself. Without that, a snapshot of a large heap can end it as well, since writing one holds the main thread.
+
+**It cannot end itself as the first process of a container,** since Linux keeps such a signal from it. So [compose.yaml](../compose.yaml) gives `bpmn-worker` Docker's small init process with `init: true`. A container of your own needs one too. Without it the log says that the Worker still hangs and that the container has to be restarted.
+
+**With Kubernetes** the program usually is the first process, so you need a liveness probe, which decides when a container is restarted. A failed readiness probe only marks it as not ready ([Kubernetes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)). Two things matter here:
+
+- **Ask `/healthz` for liveness, never `/readyz`.** Otherwise each outage of Temporal restarts healthy Workers again and again.
+- **Use an `exec` probe,** a command in the container that ends with 0 when all is well. The health port listens on the container's own `127.0.0.1` alone, so an HTTP probe from outside does not reach it. The check in [compose.yaml](../compose.yaml) is such a command; write `/healthz` in place of `/readyz`.
+
 ## Public contracts
 
 `platform/contracts/` owns the transport-visible request, response, error, pagination, cursor, and event shapes of the public platform API. It contains no service implementation and no BPMN interpretation. Its deeply immutable shapes use the type-only `@bpmn-lean/contract-types` package, the sole neutral package shared by products 1 and 2. A later OpenAPI description, typed SDK, or event-subscription contract belongs here or is generated from this owner.

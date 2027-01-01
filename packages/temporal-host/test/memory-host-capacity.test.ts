@@ -123,35 +123,82 @@ test("committed state: exactly 256 KiB commits, one byte more refuses the sixtee
   assert.equal(firstDisagreement(await observed(over.host), unchanged), null, "no commit, publication, effect or Timer");
 });
 
-test("publication batch: an input publishing exactly 64 KiB commits, one byte more is refused before it is published", async () => {
+/** What an input published, batch by batch, its two batches of one place together. */
+async function published(host: MemoryProcessHost): Promise<readonly { readonly bytes: number; readonly transitions: number }[]> {
+  const pairs: { bytes: number; transitions: number }[] = [];
+  for (let through = 0; ;) {
+    const page = await host.publication(workflowId, through);
+    assert.ok(page.kind === "available");
+    pairs.push(...page.execution.map((batch, index) =>
+      ({ bytes: canonicalBytes(batch) + canonicalBytes(page.occurrences[index]), transitions: batch.transitions.length })));
+    const last = page.execution.at(-1);
+    if (last === undefined || (through = last.throughRevision) === page.headRevision) return pairs;
+  }
+}
+const sum = (pairs: Awaited<ReturnType<typeof published>>): number => pairs.reduce((all, { bytes }) => all + bytes, 0);
+
+test("publication: an input publishing exactly 160 KiB in all commits, one byte more is refused before it is published", async () => {
   const program = await fx.scenarioProgram(fx.automaticLoopModel);
-  // The start runs the automatic loop 52 times in one closure; its command identifier, in both batches, and its business
-  // key, once in the root instance's record (S13), size its batches two bytes and one byte a character.
+  // The start runs the automatic loop 126 times in one closure. Its command identifier, twice in each pair of batches, brings
+  // it near the bound, and its business key, once in the root instance's record (S13), up to it one byte a character.
   const start = (commandPad: number, keyPad: number): JsonValue => ({
     kind: "start", commandId: `s${"c".repeat(commandPad)}`, instanceId: "I", businessKey: "k".repeat(keyPad),
-    variables: [{ name: "limit", value: fx.int(52) }, { name: "n", value: fx.int(0) }],
+    variables: [{ name: "limit", value: fx.int(126) }, { name: "n", value: fx.int(0) }],
   });
-  const batch = async (stimulus: JsonValue): Promise<number> => {
+  const started = async (stimulus: JsonValue): Promise<number> => {
     const host = fresh();
     assert.equal((await host.start({ workflowId, program, config: external, start: stimulus })).outcome, "committed");
-    const page = await host.publication(workflowId, 0);
-    assert.ok(page.kind === "available");
-    return canonicalBytes(page.execution[0]) + canonicalBytes(page.occurrences[0]);
+    const pairs = await published(host);
+    assert.equal(pairs.length, 3);
+    assert.ok(pairs.every(({ bytes }) => bytes <= chainCapacity.publicationBatchBytes));
+    return sum(pairs);
   };
-  const base = await batch(start(0, 0));
-  assert.equal(await batch(start(0, 1)) - base, 1, "the business key is published once");
-  assert.equal(await batch(start(1, 0)) - base, 2, "the command identifier is published twice");
-  const sized = (target: number): JsonValue => {
-    const keyPad = (target - base) % 2;
-    return start((target - base - keyPad) / 2, keyPad);
-  };
-  assert.equal(await batch(sized(chainCapacity.publicationBatchBytes)), chainCapacity.publicationBatchBytes, "exact fit");
+  const base = await started(start(0, 0));
+  assert.equal(await started(start(0, 1)) - base, 1, "the business key is published once");
+  assert.equal(await started(start(1, 0)) - base, 6, "the command identifier is published twice in each pair");
+  const missing = chainCapacity.inputPublicationBytes - base;
+  const sized = (extra: number): JsonValue => start(Math.floor((missing - 6) / 6), missing % 6 + 6 + extra);
+  assert.equal(await started(sized(0)), chainCapacity.inputPublicationBytes, "exact fit");
   const host = fresh();
-  assert.deepEqual(await host.start({ workflowId, program, config: external, start: sized(chainCapacity.publicationBatchBytes + 1) }),
+  assert.deepEqual(await host.start({ workflowId, program, config: external, start: sized(1) }),
     { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
   assert.equal(await host.observation(workflowId), null, "nothing committed");
   assert.deepEqual(await host.publication(workflowId, 0), { kind: "available", headRevision: 0, execution: [], occurrences: [] });
 });
+
+/** `body`, `count` times by `isSequential` or at once, then a User Task. */
+const repeated = (count: number, isSequential: boolean, body: (loop: string) => string): Promise<JsonValue> =>
+  model(body(`<bpmn:multiInstanceLoopCharacteristics isSequential="${String(isSequential)}"><bpmn:loopCardinality>${String(count)}</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>`),
+    user("UserTask_Then"), flows(["Start", "Activity_Lines"], ["Activity_Lines", "UserTask_Then"], ["UserTask_Then", "End"]));
+/** An order whose lines are checked, priced and booked without a wait. */
+const order = (lines: number): Promise<JsonValue> => repeated(lines, true, (loop) => `<bpmn:subProcess id="Activity_Lines">${loop}<bpmn:startEvent id="Line_Start"/>
+  <bpmn:manualTask id="Activity_Check"/><bpmn:manualTask id="Activity_Price"/><bpmn:manualTask id="Activity_Book"/><bpmn:endEvent id="Line_End"/>
+  <bpmn:sequenceFlow id="L0" sourceRef="Line_Start" targetRef="Activity_Check"/><bpmn:sequenceFlow id="L1" sourceRef="Activity_Check" targetRef="Activity_Price"/>
+  <bpmn:sequenceFlow id="L2" sourceRef="Activity_Price" targetRef="Activity_Book"/><bpmn:sequenceFlow id="L3" sourceRef="Activity_Book" targetRef="Line_End"/></bpmn:subProcess>`);
+/** One User Task for `count` people at once. */
+const vote = (count: number): Promise<JsonValue> => repeated(count, false, (loop) => `<bpmn:userTask id="Activity_Lines">${loop}</bpmn:userTask>`);
+
+for (const { what, program, onePair, most, pairs, code } of [
+  { what: "an order of lines that take three automatic steps each", program: order, onePair: 16, most: 42, pairs: 3, code: "host.capacity.publicationBatch" },
+  // The open tasks fill the state before their publication is too long.
+  { what: "one task for many people", program: vote, onePair: 148, most: 268, pairs: 2, code: "host.capacity.state" },
+]) {
+  test(`publication: ${what} starts in one step with ${String(most)}, though one pair of batches holds ${String(onePair)}, and is refused with one more`, async () => {
+    const started = async (count: number) => {
+      const host = fresh();
+      const start = { kind: "start", commandId: "11111111-0000-4000-8000-000000000000", instanceId: "00000000-0000-4000-8000-000000000000", variables: [] };
+      return { host, result: await host.start({ workflowId, program: await program(count), config: durable, start }) };
+    };
+    for (const [count, taken] of [[onePair, 1], [onePair + 1, 2], [most, pairs]] as const) {
+      const { host, result } = await started(count);
+      assert.equal(result.outcome, "committed");
+      assert.equal((await published(host)).length, taken, String(count));
+    }
+    const { host, result } = await started(most + 1);
+    assert.deepEqual(result, { outcome: "rejected", code, revision: null });
+    assert.equal(await host.observation(workflowId), null);
+  });
+}
 
 /** The arming model after `armed` completions of *Arm*, each having left one open wait of `wait`'s kind. */
 async function armed(wait: "timer" | "effect" | "job", count: number): Promise<MemoryProcessHost> {
@@ -164,25 +211,58 @@ async function armed(wait: "timer" | "effect" | "job", count: number): Promise<M
 
 const arm = (activation: number): JsonValue => fx.completeTask(`arm-${String(activation)}`, "Arm", activation);
 
-test("publication batch: a cancellation ends an instance with 404 open User Tasks, and refuses one with 405 as it stands, until one is completed", async () => {
+for (const { characters, open, bytes } of [{ characters: 36, open: 437, bytes: 71_000 }, { characters: 1_024, open: 435, bytes: 500_000 }]) {
+  test(`publication: an instance with an identifier of ${String(characters)} characters that opened as many User Tasks as its state holds is cancelled`, async () => {
+    const instanceId = "0".repeat(characters);
+    const program = await model(user("UserTask_More"), user("UserTask_Wait"), '<bpmn:parallelGateway id="Fork"/>',
+      flows(["Start", "UserTask_More"], ["UserTask_More", "Fork"], ["Fork", "UserTask_Wait"], ["Fork", "UserTask_More"], ["UserTask_Wait", "End"]));
+    const host = fresh();
+    await drive(host, program, durable, [{ kind: "start", commandId: "start", instanceId, variables: [] }]);
+    // One task is open after the start, and each completion of it leaves one more.
+    let [refused, tasks] = [null as string | null, 0];
+    for (let activation = 1; refused === null; activation += 1) {
+      const { outcome, code } = await host.command(workflowId, { kind: "command", commandId: `more-${String(activation)}`,
+        occurrence: { processInstanceId: instanceId, elementId: "UserTask_More", activation }, action: { kind: "completeUserTask", values: [] } });
+      if (outcome === "committed") tasks = activation + 1;
+      else refused = code;
+    }
+    assert.deepEqual([refused, tasks], ["host.capacity.state", open]);
+    const { revision } = await host.hostView(workflowId);
+    const cancelled = await host.command(workflowId, { kind: "cancelInstance", commandId: "11111111-0000-4000-8000-000000000000", processInstanceId: instanceId, externallyTerminated: true });
+    assert.equal(cancelled.outcome, "committed");
+    assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
+    let [through, ended, largest] = [revision, 0, 0];
+    while (through < cancelled.revision!) {
+      const page = await host.publication(workflowId, through);
+      assert.ok(page.kind === "available" && page.execution.length > 0);
+      through = page.execution.at(-1)!.throughRevision;
+      ended += page.occurrences.flatMap(({ transitions }) => transitions.flatMap((step) => step.ended)).filter(({ terminal }) => terminal === "cancelled").length;
+      largest = Math.max(largest, canonicalBytes(page));
+    }
+    assert.equal(ended, open, "the publication names each of them");
+    assert.ok(largest > 0.95 * bytes && largest < 1.05 * bytes, String(largest));
+  });
+}
+
+test("publication batch: a Terminate End Event that would end more open User Tasks than one batch names is refused, and the instance is still cancelled", async () => {
   const instanceId = "00000000-0000-4000-8000-000000000000";
-  const program = await model(user("UserTask_More"), user("UserTask_Wait"), '<bpmn:parallelGateway id="Fork"/>',
-    flows(["Start", "UserTask_More"], ["UserTask_More", "Fork"], ["Fork", "UserTask_Wait"], ["Fork", "UserTask_More"], ["UserTask_Wait", "End"]));
+  const program = await model(user("UserTask_More"), user("UserTask_Wait"), user("UserTask_Last"),
+    '<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Fork"/><bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent>',
+    flows(["Start", "Split"], ["Split", "UserTask_Last"], ["Split", "UserTask_More"], ["UserTask_More", "Fork"], ["Fork", "UserTask_Wait"],
+      ["Fork", "UserTask_More"], ["UserTask_Wait", "End"], ["UserTask_Last", "Stop"]));
   const completing = (elementId: string, activation: number): JsonValue => ({ kind: "command", commandId: `${elementId}-${String(activation)}`,
     occurrence: { processInstanceId: instanceId, elementId, activation }, action: { kind: "completeUserTask", values: [] } });
-  const cancelling = (commandId: string): JsonValue => ({ kind: "cancelInstance", commandId, processInstanceId: instanceId, externallyTerminated: true });
   const host = fresh();
-  // One task is open after the start, and each completion of it leaves one more.
+  // Two tasks are open after the start, and each completion of `UserTask_More` leaves one more.
   await drive(host, program, durable, [{ kind: "start", commandId: "start", instanceId, variables: [] },
-    ...Array.from({ length: 404 }, (_, index) => completing("UserTask_More", index + 1))]);
-  assert.equal((await host.hostView(workflowId)).view?.openWaits.length, 405);
+    ...Array.from({ length: 429 }, (_, index) => completing("UserTask_More", index + 1))]);
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.length, 431);
   const before = await observed(host);
-  for (const commandId of ["11111111-0000-4000-8000-000000000000", "22222222-0000-4000-8000-000000000000"]) {
-    assert.deepEqual(await host.command(workflowId, cancelling(commandId)), { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
-    assert.equal(firstDisagreement(await observed(host), before), null);
-  }
-  assert.equal((await host.command(workflowId, completing("UserTask_Wait", 1))).outcome, "committed");
-  assert.equal((await host.command(workflowId, cancelling("33333333-0000-4000-8000-000000000000"))).outcome, "committed");
+  assert.deepEqual(await host.command(workflowId, completing("UserTask_Last", 1)),
+    { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
+  assert.equal(firstDisagreement(await observed(host), before), null);
+  const cancelling = { kind: "cancelInstance", commandId: "11111111-0000-4000-8000-000000000000", processInstanceId: instanceId, externallyTerminated: true };
+  assert.equal((await host.command(workflowId, cancelling)).outcome, "committed");
   assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
 });
 

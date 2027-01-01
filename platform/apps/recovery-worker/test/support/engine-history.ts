@@ -1,4 +1,4 @@
-/** The history that an engine of a test publishes of an instance: a Timer in a loop, which every step fires and arms anew. */
+/** The history that an engine of a test publishes of an instance: a Timer in a loop, which every batch fires and arms anew. Each third batch belongs to the input of the one before it. */
 import type { ExecutionPublicationResult, FlowNodeOccurrencePublicationResult } from "@bpmn-lean/platform-contracts";
 import { publicationIdentityForPublicProcessInstance } from "@bpmn-lean/platform-contracts";
 
@@ -28,7 +28,8 @@ export function historyAnswer(
   const timer = (activation: number) => ({ processInstanceId, elementId: "Timer_1", activation, role: "element" }) as const;
   const from = Array.from({ length: Math.max(0, Math.min(limit, revision - afterRevision)) }, (_, index) => afterRevision + index);
   const page = { ...identity, requestedAfterRevision: afterRevision, pageThroughRevision: afterRevision + from.length, headRevision: revision };
-  const batch = (index: number) => ({ commandId: `command-${String(index)}`, fromRevision: index, throughRevision: index + 1 });
+  const goesOn = (index: number): boolean => index % 3 === 2;
+  const batch = (index: number) => ({ commandId: `command-${String(goesOn(index) ? index - 1 : index)}`, fromRevision: index, throughRevision: index + 1 });
   const status = hasEnded ? "completed" : "running";
   const broken = { kind: "integrityFailure" } as const;
   return {
@@ -38,7 +39,7 @@ export function historyAnswer(
       page: {
         ...page,
         batches: from.map((index) => ({
-          ...batch(index), transitions: [{ revision: index + 1, role: { kind: "input", input: index === 0 ? "start" : "timerFire" }, element: "Timer_1", sourceType: "intermediateCatchEvent" }],
+          ...batch(index), transitions: [{ revision: index + 1, role: goesOn(index) ? { kind: "arrive", flow: "Flow_Again" } : { kind: "input", input: index === 0 ? "start" : "timerFire" }, element: "Timer_1", sourceType: "intermediateCatchEvent" }],
         })),
         current: page.pageThroughRevision < revision ? null
           : { revision, state: { kind: "state", instanceId: processInstanceId, status, logicalTimeMs: 0, variables: [], scopes: [], openWaits: [] } },

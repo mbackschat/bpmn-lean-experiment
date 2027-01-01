@@ -33,6 +33,18 @@ const refused = [
   "docker ps",
   "ulimit -t unlimited; node search.ts 0 4000",
   "ulimit -St 900 && node search.ts 0 4000",
+  "pnpm run check:all-types",
+  "./scripts/pnpm.sh check:all-types",
+];
+/** A start past the check before it: each is refused with a sentence that names the script. */
+const unchecked = [
+  "gh workflow run verify.yml --ref integrate/next-1",
+  "GH_TOKEN=x gh workflow run showcase-quality.yml",
+  "gh -R o/r workflow run ui-quality.yml -f release_acceptance=true",
+  "cd /x && gh workflow --repo o/r run platform-quality.yml",
+  "gh api repos/o/r/actions/workflows/verify.yml/dispatches -f ref=a",
+  "gh api -X POST /repos/o/r/dispatches --input body.json",
+  "for w in a b; do gh workflow run $w; done",
 ];
 const allowed = [
   "git status --short",
@@ -48,6 +60,14 @@ const allowed = [
   "cat <<'EOF' > n.md\nnode --test scripts/*.test.ts\nEOF\nls",
   "bash -n scripts/verify.sh && sh -n scripts/lake.sh",
   "ulimit -s 65520; node probe.ts",
+  "gh run rerun 123 --failed",
+  "gh run list --workflow verify.yml --limit 5",
+  "gh run view 123 --json jobs",
+  "gh workflow view verify.yml",
+  "gh api repos/o/r/actions/runs/123/jobs",
+  "node scripts/hosted-start.ts start verify platform",
+  "node scripts/hosted-start.ts test a.test.ts",
+  "grep -n 'gh workflow run' docs/x.md",
 ];
 
 test("the session hook refuses every full build and suite, and lets targeted work run", () => {
@@ -56,6 +76,13 @@ test("the session hook refuses every full build and suite, and lets targeted wor
   const answers = JSON.parse(answered.stdout) as readonly (string | null)[];
   assert.deepEqual(refused.filter((_, position) => answers[position] === null), []);
   assert.deepEqual(allowed.filter((_, position) => answers[refused.length + position] !== null), []);
+});
+
+test("the session hook refuses a GitHub run that is started past the check, and names the script", () => {
+  const answered = spawnSync("python3", ["-I", guard, "check"], { encoding: "utf8", input: JSON.stringify(unchecked) });
+  assert.equal(answered.status, 0, answered.stderr);
+  const answers = JSON.parse(answered.stdout) as readonly (string | null)[];
+  assert.deepEqual(unchecked.filter((_, position) => !(answers[position] ?? "").includes("scripts/hosted-start.ts")), []);
 });
 
 test("every command of a session runs under a budget of processor time", () => {
@@ -88,6 +115,8 @@ test("inside Node, a hidden suite and a second test run end before their first t
   if (mine) { mkdirSync(lock); writeFileSync(`${lock}/pid`, String(process.pid)); }
   try {
     assert.equal(run("--test-concurrency=1", "scripts/memory-brake.test.ts"), 75);
+    // `node --test` leaves a named file that does not exist out, and ends green if another one exists.
+    assert.equal(run("--test-concurrency=1", "scripts/memory-brake.test.ts", "scripts/gone.test.ts"), 64);
     assert.equal(run("--test-concurrency=1", "--test-name-pattern=one", "packages/differential/test/schedule-oracle.test.ts"), 75);
   } finally {
     if (mine) rmSync(lock, { recursive: true, force: true });

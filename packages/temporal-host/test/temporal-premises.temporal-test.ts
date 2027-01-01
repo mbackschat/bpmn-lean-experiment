@@ -26,6 +26,7 @@ import {
   type LentActivities, type LentEnd, type Offer, type PremiseActivities,
 } from "./fixtures/premise-workflows.ts";
 
+const { updateSkipped } = await import(new URL("../dist/skipped-update.js", import.meta.url).href) as typeof import("../src/skipped-update.ts");
 const { saysNotFound } = await import(new URL("../dist/status-detail.js", import.meta.url).href) as typeof import("../src/status-detail.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -510,6 +511,35 @@ test("an Update that comes while its Run continues as new is told each time that
     await assert.rejects(run.getUpdateHandle("late").result(), runIsClosing, "asked for its outcome");
     assert.equal((await run.getUpdateHandle<{ revision: number }>("early").result()).revision, 1, "one the Run took keeps its answer");
   });
+});
+
+// Temporal's SDK can complete a Task without having read an Update that came with it (TD-012), which nobody can bring about at
+// will. The server hears no more of it than here, where the test itself completes the Tasks.
+test("an Update that a Worker skipped is ended by the server with its own failure, and taken when it is sent again under its ID", bounded, async () => {
+  const [workflowId, queue] = ["skipping", `${taskQueue}-skips`];
+  const { client } = environment;
+  const { workflowService, options: { namespace } } = client;
+  /** Completes the next Task and says nothing of what came with it. */
+  const completesOne = () => until("a Workflow Task", async () => {
+    const { taskToken, messages } = await client.withDeadline(Date.now() + deadlineMs, () =>
+      workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity: "skips" }));
+    if (taskToken.length > 0) await workflowService.respondWorkflowTaskCompleted({ namespace, taskToken, identity: "skips", commands: [] });
+    return { taken: taskToken.length > 0, updates: messages.length };
+  }, ({ taken }) => taken);
+  const { firstExecutionRunId: run } = await client.workflow.start(commanded, { taskQueue: queue, workflowId, args: [1] });
+  assert.equal((await completesOne()).updates, 0);
+
+  const skipped = assert.rejects(direct.workflow.getHandle(workflowId).executeUpdate(command, { args: ["bare"], updateId: "bare" }), updateSkipped);
+  assert.equal((await completesOne()).updates, 1);
+  await skipped;
+  const answered = new ProcessClient(client, queue).command(workflowId, "sent", "sent");
+  assert.equal((await completesOne()).updates, 1);
+  const serving = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
+  await serving.runUntil(async () => {
+    assert.deepEqual(await answered, { outcome: "committed", code: null, revision: 1 });
+    assert.equal((await chain(workflowId).executeUpdate(command, { args: ["bare"], updateId: "bare" })).revision, 1);
+  });
+  assert.deepEqual(accepted(await eventsOf(workflowId, run)), ["sent", "bare"], "no Event tells of the skipped ones");
 });
 
 test("a Query sent after an answer sees its effect, also right after the Run continued as new", bounded, async () => {

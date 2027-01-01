@@ -201,7 +201,7 @@ export interface ProcessHost {
   taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /**
-   * The batches of at most `limit` inputs, 100 without one, after `afterRevision`, as far back as Temporal holds the chain's
+   * At most `limit` pairs of batches, 100 without one, after `afterRevision`, as far back as Temporal holds the chain's
    * Runs (`earlier-runs.ts`). Throws `EndedUnreadableError` for a chain that was terminated and answers no more.
    */
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationReading>;

@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { EngineCallRefusalCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
-  CapacityBound, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
+  CapacityBound, Refuser, calledOvertakenCode, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode, inputSkippedCode,
   endsByItself, historyBudget, keyShardCapacity, populationAbsentCode, populationCapacity, populationEndedCode, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -146,12 +146,13 @@ test("every disclosed limit equals the host's capacity table", () => {
   }
   // A refused bound's code names its key: `program` reads `programBytes`, `updates` reads `updatesPerRun`.
   // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, `handOff`
-  // the bound of the inputs that are derived of what a step throws, and `scriptRequest` the one of every effect's request.
+  // the bound of the inputs that are derived of what a step throws, `scriptRequest` the one of every effect's request, and
+  // `publicationBatch` the one of all batches of an input: that of a pair cuts them, and refuses a single micro-step alone.
   for (const bound of Object.values(CapacityBound)) {
     const limit = hostRestrictions.find(({ code }) => code === capacityCode(bound))?.limit;
     assert.ok(limit !== null && limit !== undefined, `${bound} must state its limit`);
     const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"]
-      : bound === CapacityBound.ScriptRequest ? ["effectRequestBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
+      : bound === CapacityBound.ScriptRequest ? ["effectRequestBytes"] : bound === CapacityBound.PublicationBatch ? ["inputPublicationBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
     assert.ok(limit.table === HostLimitTable.Chain && keys.includes(limit.capacity),
       `${bound} must not read ${limit.table}.${limit.capacity}`);
   }
@@ -182,15 +183,16 @@ test("every row has a kind, every restriction names its issue, and no other kind
 
 // Every code the packages emit has a row and a row one kind, so a new code meets this question: does its refusal end by
 // itself, and do the host's clients throw it (`endsByItself`)? The continuation bound is the one code both refusers use,
-// a chain for good and an ingress for the moment. That a chain moved on is the one code no refuser answers: the client
-// itself throws it.
+// a chain for good and an ingress for the moment. No refuser answers that a chain moved on or that a Worker skipped the
+// input: the client itself throws these two.
 test("the codes disclosed as transient are exactly those whose every refusal the host's clients throw as not taken", () => {
   const refusers = Object.values(Refuser);
   const ends = (code: string) => refusers.filter((refuser) => endsByItself(refuser, code));
   const mixed = capacityCode(CapacityBound.Continuation);
   assert.deepEqual(ends(mixed), [Refuser.Ingress]);
-  assert.deepEqual(ends(chainMovedOnCode), []);
-  assert.deepEqual(hostRestrictions.filter(({ code }) => code === chainMovedOnCode || code !== mixed && ends(code).length > 0).map(({ code }) => code).sort(),
+  const ofClient = [chainMovedOnCode, inputSkippedCode];
+  assert.deepEqual(ofClient.map(ends), [[], []]);
+  assert.deepEqual(hostRestrictions.filter(({ code }) => ofClient.includes(code) || code !== mixed && ends(code).length > 0).map(({ code }) => code).sort(),
     hostRestrictions.filter(({ kind }) => kind === HostRestrictionKind.Transient).map(({ code }) => code).sort());
   assert.equal(hostRestrictions.find(({ code }) => code === mixed)?.kind, HostRestrictionKind.Restriction);
 });

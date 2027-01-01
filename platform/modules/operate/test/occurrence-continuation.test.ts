@@ -30,7 +30,7 @@ type Pair = Readonly<{ execution: CommittedTransitionBatch; occurrence: FlowNode
 /** An instance that starts and ends steps as `choose` says: of its own diagram, of a called process, and bodies of a Multi-Instance. */
 function engine(choose: (below: number) => number) {
   const open: FlowNodeOccurrenceKey[] = [];
-  let [revision, activation] = [0, 0];
+  let [revision, activation, commandId] = [0, 0, ""];
   const start = (): FlowNodeOccurrenceKey => {
     activation += 1;
     const kind = choose(6);
@@ -40,9 +40,11 @@ function engine(choose: (below: number) => number) {
     open.push(started);
     return started;
   };
-  /** One input. With `last` it starts no step, and ends every open one unless `isWhole` is false. */
+  /** One input, or now and then a further batch of the one before. With `last` it starts no step, and ends every open one unless `isWhole` is false. */
   const input = (last: boolean, isWhole = true): Pair => {
     const fromRevision = revision;
+    const goesOn = fromRevision > 0 && choose(4) === 0;
+    if (!goesOn) commandId = `command-${String(fromRevision)}`;
     const records = 1 + choose(3);
     const occurrence: Record<string, unknown>[] = [];
     const execution: Record<string, unknown>[] = [];
@@ -54,9 +56,9 @@ function engine(choose: (below: number) => number) {
         if ((last && isWhole) || choose(2) === 0) ended.push({ occurrence: open.splice(place, 1)[0]!, terminal: choose(3) === 0 ? "cancelled" : "completed" });
       }
       if (started.length + ended.length > 0) occurrence.push({ revision, started: started.map((each) => ({ occurrence: each, parent: null, sourceType: "userTask" })), ended });
-      execution.push({ revision, role: index === 0 ? { kind: "input", input: fromRevision === 0 ? "start" : "timerFire" } : { kind: "arrive", flow: "Flow_1" }, element: "Task_0", sourceType: "userTask" });
+      execution.push({ revision, role: index === 0 && !goesOn ? { kind: "input", input: fromRevision === 0 ? "start" : "timerFire" } : { kind: "arrive", flow: "Flow_1" }, element: "Task_0", sourceType: "userTask" });
     }
-    const range = { commandId: `command-${String(fromRevision)}`, fromRevision, throughRevision: revision };
+    const range = { commandId, fromRevision, throughRevision: revision };
     return { execution: { ...range, transitions: execution } as never, occurrence: { ...range, transitions: occurrence } as never };
   };
   return { input, anyOpen: () => open.length > 0 };
@@ -125,13 +127,14 @@ test("a step that goes on from the open steps and the stored count leaves what f
         assert.equal(tables.contribution, contributionOf(execution, steps));
         isCounted = true;
       }
+      if (through < head && pairs.find(({ occurrence }) => occurrence.fromRevision === through)!.occurrence.commandId === batches.at(-1)?.commandId) seen.add("a page that ends within an input");
       seen.add(through < head ? "a page before the last" : batches.length === 0 ? "nothing new" : over ? "the end" : "whole");
       if (JSON.parse(tables.contribution!).final === true) seen.add("final");
       else if (over && through === head) seen.add("an end that leaves a step open");
       if (rows.some((text) => text.includes('"called"')) && rows.some((text) => text.includes("multiInstanceBody"))) seen.add("steps that are not counted");
     }
   }
-  assert.deepEqual([...seen].toSorted(), ["a count is missing", "a page before the last", "an end that leaves a step open", "final", "nothing new", "steps that are not counted", "the end", "whole"]);
+  assert.deepEqual([...seen].toSorted(), ["a count is missing", "a page before the last", "a page that ends within an input", "an end that leaves a step open", "final", "nothing new", "steps that are not counted", "the end", "whole"]);
 });
 
 /** An instance whose steps are stored up to its second input, and the page with its third. */

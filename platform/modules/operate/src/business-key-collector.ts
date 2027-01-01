@@ -11,7 +11,7 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 /** How often local mode asks for the business keys of the open instances: as often as it looks for what the engine began by itself. */
 export const businessKeyRoundEveryMs = 30_000;
 
-/** How many instances one round asks for, how many at a time, and how many pages of 100 inputs it reads of one. */
+/** How many instances one round asks for, how many at a time, and how many pages of 100 batches it reads of one. */
 const askedPerRound = 100;
 const askedAtOnce = 10;
 const pagesPerInstance = 10;

@@ -38,7 +38,8 @@ export const chainCapacity = {
   /**
    * The weights at which a Run that cannot go on, since it waits for Activities, takes only what frees it: from the first on what
    * callers send and the Timers it set later, from the second on Messages, Signals and all its Timers too. The 4 MiB between them
-   * are for the Timers set before the first, at most `pendingTimers`, so that they fire on their dates. On a development computer
+   * are for the Timers set before the first, at most `pendingTimers`, so that they fire on their dates: 23 of them, if each
+   * publishes `inputPublicationBytes` beside a full state, and the further ones then wait as those set later do. On a development computer
    * 1,900 steps beside 241 KiB of state, 35 MiB, replayed in 13.6 s, 0.39 s for each MiB (2026-12-31, the SDK's own replay without
    * a server); a slow machine takes about 1.6 times as long, so the second mark and what may follow it, some 30 MiB, stay below
    * 20 s of the 30 s of a Task (`instanceTaskTimeout`).
@@ -91,15 +92,26 @@ export const chainCapacity = {
   stimulusBytes: 64 * KiB,
   /** The encoded kernel state without the last input's journal and intents (`kernel-port.ts`, `encodeState`). */
   stateBytes: 256 * KiB,
-  /** One input's execution and occurrence batches together. */
+  /** One pair of an input's publication, its execution and its occurrence batch together (`publication.ts`, `pairsOf`). A single micro-step over it is refused, but for a cancellation's. */
   publicationBatchBytes: 64 * KiB,
+  /** All pairs of one input together: a longer input is refused. */
+  inputPublicationBytes: 160 * KiB,
+  /**
+   * What a cancellation may publish instead, however its pairs are cut: it is the way out of an instance, and ends it in one
+   * micro-step that names every open step with the instance's identifier. Of an instance as large as its state may be, with an
+   * identifier of 1,024 characters, that is 0.5 MB (measured 2027-01-01). Such a pair fills a Query's answer of its own, and
+   * Temporal takes 2 MB there. Several such answers may meet in one gRPC message, which holds 4 MB: the Workflow Task is
+   * repeated then, and the cancellation comes late.
+   */
+  cancellationPublicationBytes: 1 * MiB,
   /**
    * The units of one input's closure the host has the kernel run at most, for a program whose every unit publishes a
-   * transition (`programWithinHost`). No batch holds nearly as many, so the input is refused by the row above in any case; run
+   * transition (`programWithinHost`). No input publishes nearly as many, so it is refused by the row above in any case; run
    * to the kernel's own bound first, it can outlast the 5 s that the SDK gives a Workflow Task's code, and Temporal
    * repeats such a Task until one is in time. Whoever raises that row judges this value again (`closure-units.test.ts`).
    */
   closureUnits: 10_000,
+  /** An answer to a Query, but for a page with a cancellation's pair (`cancellationPublicationBytes`). */
   queryBytes: 192 * KiB,
   effectRequestBytes: 64 * KiB,
   /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
@@ -221,8 +233,12 @@ export function objectBytes(members: Readonly<Record<string, number | undefined>
 /** What a process chain's committed candidate would hand Temporal, each measured. */
 export interface ChainMeasures {
   readonly stateBytes: number;
-  /** The candidate's execution and occurrence batches together; 0 when its journal is empty. */
+  /** All pairs of batches that the candidate publishes, together; 0 when its journal is empty. */
   readonly batchBytes: number;
+  /** The largest of them. */
+  readonly largestPairBytes: number;
+  /** Whether the candidate cancels its instance. */
+  readonly cancels: boolean;
   /** The requests of all the candidate's open effects but Scripts, those that wait for a slot included, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
   /** Those of its Scripts, likewise. */
@@ -236,10 +252,16 @@ export interface ChainMeasures {
   readonly continuationBytes: number;
 }
 
+/** Whether an input is refused for what it publishes: its pairs together are over their bound, or one is, which then holds a single micro-step. */
+export function publishesTooMuch({ batchBytes, largestPairBytes, cancels }: Pick<ChainMeasures, "batchBytes" | "largestPairBytes" | "cancels">): boolean {
+  if (cancels) return batchBytes > chainCapacity.cancellationPublicationBytes;
+  return batchBytes > chainCapacity.inputPublicationBytes || largestPairBytes > chainCapacity.publicationBatchBytes;
+}
+
 /** The first bound the candidate exceeds, in this order, or `null` when it fits every one. */
 export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.stateBytes > chainCapacity.stateBytes) return CapacityBound.State;
-  if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
+  if (publishesTooMuch(measures)) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.scriptRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.ScriptRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
@@ -287,8 +309,8 @@ export function historySpent(usage: HistoryUsage): boolean {
 /**
  * Whether the Run should continue as new: the SDK suggests it, or Event History reaches `eventBudget` (the program's
  * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the mark at which callers are
- * turned away, or the Run weighs `runWeightBytes`, or it accepted `updatesPerRun` Updates, or a further batch of up to `publicationBatchBytes` could
- * take the retained publication past its bound.
+ * turned away, or the Run weighs `runWeightBytes`, or it accepted `updatesPerRun` Updates, or a further input of up to
+ * `inputPublicationBytes` could take the retained publication past its bound.
  * Detection follows an activation, so a Run may overshoot a trigger by the work it drains before it rolls over.
  */
 export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
@@ -298,7 +320,7 @@ export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
     historySpent(usage) ||
     weightOf(usage) >= chainCapacity.runWeightBytes ||
     usage.updates >= chainCapacity.updatesPerRun ||
-    usage.retainedPublicationBytes + chainCapacity.publicationBatchBytes > chainCapacity.retainedPublicationBytes;
+    usage.retainedPublicationBytes + chainCapacity.inputPublicationBytes > chainCapacity.retainedPublicationBytes;
 }
 
 /**

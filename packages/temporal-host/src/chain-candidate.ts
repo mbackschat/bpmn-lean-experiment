@@ -14,7 +14,7 @@ import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInp
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
 import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
-import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
+import { appendJournal, lastInputBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 import type { RefusedStep } from "./run-weight.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
@@ -29,6 +29,7 @@ export interface ChainFrame<P, S, I> {
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
+const cancelled = "cancelled";
 
 /** The bytes every admission counts for a halt beside the `null` it replaces: it comes unjudged and may still have to be carried. */
 export const haltReserveBytes = 4_096;
@@ -207,7 +208,8 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
  */
 export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, held: HeldCarry, origin: Origin,
   commandId: string, state: S, view: HostView): Judged<S> {
-  const next = appendJournal(log, commandId, view.journal);
+  const cancels = view.status === cancelled;
+  const next = appendJournal(log, commandId, view.journal, cancels);
   // What a caller's or the host's own input throws goes to the chain's population, if it has one. Whoever delivers or starts is told in any case.
   const intents = origin.kind === InputOrigin.Chain && frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
   const answer: CommittedReach = { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents };
@@ -222,10 +224,12 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
   const activityRequestBytes = (plan?.startEffects ?? []).map(canonicalBytes);
   const scriptRequestBytes = (plan?.evaluateScripts ?? []).map(canonicalBytes);
   const timers = plan?.armTimers.length ?? 0;
-  const batchBytes = lastBatchBytes(log, next);
+  const published = lastInputBytes(log, next);
   const refused = chainRefusal({
     stateBytes,
-    batchBytes,
+    batchBytes: published.all,
+    largestPairBytes: published.largestPair,
+    cancels,
     activityRequestBytes,
     scriptRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
@@ -235,6 +239,6 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
       holdReserveBytes(activityRequestBytes.length + scriptRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes }
-    : { ...capacityRefusal(refused), candidate: { stateBytes, batchBytes } };
+  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes: published.all }
+    : { ...capacityRefusal(refused), candidate: { stateBytes, batchBytes: published.all } };
 }

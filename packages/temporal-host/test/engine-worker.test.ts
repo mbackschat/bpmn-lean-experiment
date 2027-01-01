@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import { DefaultLogger, Runtime, Worker, bundleWorkflowCode } from "@temporalio/worker";
 import { EvictionReason } from "@temporalio/worker/lib/replay";
@@ -13,11 +13,13 @@ import { VMWorkflowThreadProxy } from "@temporalio/worker/lib/workflow/threaded-
 
 import type { JsonValue } from "../src/port.ts";
 import { programOf } from "./fixtures/programs.ts";
+import type { Validating } from "./fixtures/verdict-workflows.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../dist/${name}.js`, import.meta.url).href);
 const { EngineWorker, StepFaults, leaving } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
 const { GivenBack } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const { UnfitRelease } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
+const { rejectionType } = await load("host-contract") as typeof import("../src/host-contract.ts");
 
 Runtime.install({ logger: new DefaultLogger("WARN") });
 
@@ -119,6 +121,54 @@ test("the log names the Workflow and the kind of cause of every step that cannot
     const fails = context.mock.method(sdk, "createWorkflow", () => Promise.reject(error));
     assert.deepEqual(await told(replayed("other", [{}, 2], [2])), lines, error.message);
     fails.mock.restore();
+  }
+});
+
+/** What the installed SDK answers the Updates `asked`, one Workflow Task each, of a waiting process Workflow `workflowId` that the engine's Worker built. */
+async function answersTo(context: TestContext, workflowId: string, asked: readonly (Validating | "an Update nobody handles")[]): Promise<readonly unknown[]> {
+  type Built = { readonly workflow: { activate(activation: object): Promise<{ failed?: unknown; successful?: { commands?: readonly { updateResponse?: Record<string, unknown> }[] } }>; dispose(): Promise<void> } };
+  type Building = (this: Worker, activation: object, init: object, codec: unknown) => Promise<Built>;
+  const sdk = Worker.prototype as unknown as { createWorkflow: Building };
+  const { createWorkflow } = sdk;
+  const payload = (value: unknown) => ({ metadata: { encoding: Buffer.from("json/plain") }, data: Buffer.from(JSON.stringify(value)) });
+  /** `message`, a decoded one whose unset fields stand in its prototype, with `changes`. */
+  const but = (message: object, changes: object): object => Object.assign(Object.create(Object.getPrototypeOf(message) as object) as object, message, changes);
+  const answers: unknown[] = [];
+  let own = false;
+  const mocked = context.mock.method(sdk, "createWorkflow", async function (this: Worker, activation: object, init: object, codec: unknown) {
+    if (own) return createWorkflow.call(this, activation, init, codec);
+    own = true;
+    const given = but(init, { workflowId, arguments: [payload({ kind: "start", program: admitted, expected: [{ refused: null }], waits: true })] });
+    const began = but(activation, { runId: "own", jobs: [{ initializeWorkflow: given }] });
+    const { workflow } = await (EngineWorker.prototype as unknown as { createWorkflow: Building }).createWorkflow
+      .call(this, began, given, codec);
+    assert.equal((await workflow.activate(began)).failed ?? null, null);
+    // The commands are copied out of the Workflow's own realm, whose arrays no strict comparison takes for this one's.
+    for (const [index, input] of asked.entries()) {
+      const { failed, successful } = await workflow.activate(but(began, { isReplaying: false, jobs: [{ doUpdate: { id: String(index),
+        protocolInstanceId: String(index), name: input === "an Update nobody handles" ? input : "step", input: [payload(input)], headers: {}, runValidator: true } }] }));
+      answers.push(failed != null ? "the Workflow Task failed" : [...successful?.commands ?? []].flatMap(({ updateResponse }) =>
+        updateResponse == null ? [] : Object.keys(updateResponse).filter((key) => key !== "protocolInstanceId" && updateResponse[key] != null)));
+    }
+    await workflow.dispose();
+    return createWorkflow.call(this, activation, init, codec);
+  });
+  await replayed("runProcess", [{ kind: "start", program: admitted }], [{ refused: null }]);
+  mocked.mock.restore();
+  return answers;
+}
+
+test("the log names the Workflow whose step breaks as an Update is judged, in the same words though no Workflow Task fails, and none that refuses one", async (context) => {
+  const printed: string[] = [];
+  context.mock.method(process.stderr, "write", (text: string) => { printed.push(text); return true; });
+  const lines = () => printed.splice(0).filter((text) => text.includes("The engine cannot"));
+  assert.deepEqual(await answersTo(context, "healthy", ["takes", { refuses: rejectionType }, "an Update nobody handles"]), [["accepted", "completed"], ["rejected"], ["rejected"]]);
+  assert.deepEqual(lines(), [], "what a healthy instance answers");
+  for (const breaks of ["breaks", "fills the stack"] as const) {
+    assert.deepEqual(await answersTo(context, breaks, [breaks, breaks]), [["rejected"], ["rejected"]], "the Run goes on, so nothing but its answer tells of it");
+    const told = lines();
+    assert.deepEqual(told.map((text) => /^.* \[WARN\] (The engine cannot .*) \{$/mu.exec(text)?.[1] ?? text), [`The engine cannot carry out a step of the Workflow "${breaks}": the step failed`], "once");
+    assert.doesNotMatch(told.join(), /4711|variant|stack size/u, "no value, and no message, which can hold one");
   }
 });
 

@@ -18,11 +18,12 @@ const MiB = KiB * KiB;
 
 const everyStep = "an instance whose state asks for more has every step refused that does not bring it below";
 const nextStep = "an instance whose next step needs more can never take it";
+const cuts = "it says where the publication of an input is cut, so with another value a Run that is replayed publishes other batches than Product 2 stored of it, whose reading of that instance then stops as contradictory";
 const programs = "a registered program above it starts no instance any more";
 const laterOnly = "nothing stored is above it for good: it judges one request or the end of a Run";
 const spreads = "a record is looked for in the shard its hash names among this number, so with another number the population no longer finds what it wrote: waits no Message reaches, deployments nobody can start";
 
-/** Each retained value, and what becomes of what is stored once it falls, or, for a number of shards, once it changes at all. */
+/** Each retained value, and what becomes of what is stored once it falls, or, for a number of shards and the cut of a publication, once it changes at all. */
 type Retained = Readonly<Record<string, readonly [value: number, consequence: string]>>;
 
 const retained = {
@@ -50,7 +51,9 @@ const retained = {
     commandIdentifierBytes: [1_024, laterOnly],
     startBytes: [64 * KiB, laterOnly],
     stimulusBytes: [64 * KiB, laterOnly],
-    publicationBatchBytes: [64 * KiB, nextStep],
+    publicationBatchBytes: [64 * KiB, cuts],
+    inputPublicationBytes: [160 * KiB, nextStep],
+    cancellationPublicationBytes: [1 * MiB, "an instance whose end takes more cannot be cancelled until some of its steps are done"],
     closureUnits: [10_000, nextStep],
     queryBytes: [192 * KiB, laterOnly],
     effectResultBytes: [64 * KiB, nextStep],
@@ -88,6 +91,7 @@ function changes(table: string, held: Retained, current: Readonly<Record<string,
     if (now === value) return [];
     const told = `${table}.${name} was ${String(value)} and is ${String(now)}`;
     if (consequence === spreads) return [`${told}: it may never change for a population that exists. Why: ${spreads}. Put it back.`];
+    if (consequence === cuts) return [`${told}: it may never change for an instance whose history is stored. Why: ${cuts}. Put it back.`];
     if (now === undefined || now < value) {
       return [`${told}: it fell. What is stored was built on the old value: ${consequence}. ${replay} Put it back, or first give every chain a value of its own (HD7) and change the retained one in the same commit.`];
     }
@@ -112,10 +116,11 @@ test("every capacity is retained here or named as one that judges new requests a
   assert.deepEqual(names(Object.keys(keyShardCapacity)), names(Object.keys(retained.keyShards)));
 });
 
-test("a value that fell, a number of shards that changed either way and a raise are told apart, with what breaks", () => {
+test("a value that fell, one that may change neither way and a raise are told apart, with what breaks", () => {
   const of = (name: keyof typeof chainCapacity, value: number) => changes("chainCapacity", retained.chain, { ...chainCapacity, [name]: value });
   assert.match(of("continuationBytes", 1).join("\n"), /^chainCapacity\.continuationBytes was 458752 and is 1: it fell\. .*can never continue as new.*Put it back/u);
   assert.match(of("stateBytes", 1 * MiB).join("\n"), /: it rose\. .*OD3/u);
+  for (const pair of [32 * KiB, 128 * KiB]) assert.match(of("publicationBatchBytes", pair).join("\n"), /it may never change .*stored.*Put it back\.$/u);
   for (const shards of [128, 512]) {
     assert.match(changes("registryCapacity", retained.registryShards, { ...registryCapacity, shards }).join("\n"), /it may never change .*Put it back\.$/u);
     assert.match(changes("keyShardCapacity", retained.keyShards, { ...keyShardCapacity, shards }).join("\n"), /it may never change/u);

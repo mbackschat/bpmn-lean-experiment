@@ -411,6 +411,13 @@ test("the BPMN Worker's health check allows for the Workflow bundle it builds fi
   assert.match(healthcheck, /^ {6}start_period: (?:[3-9][0-9]|[1-9][0-9]{2,})s$/mu, "start_period must cover the measured bundle build with a margin");
 });
 
+test("the BPMN Worker can end itself: it is not the first process of its container, and Docker starts it again", async () => {
+  const worker = serviceBlock(await readFile(composePath, "utf8"), "bpmn-worker");
+  assert.match(worker, /^ {4}init: true$/mu);
+  assert.match(worker, /^ {4}restart: unless-stopped$/mu);
+  assert.doesNotMatch(await readFile(publishedComposePath, "utf8"), /^ {4}(?:init|restart):/mu, "the published stack keeps both");
+});
+
 test("the dispatch restarts every stack it brings up and requires its open work to survive", async () => {
   const workflow = await readFile(workflowPath, "utf8");
   const step = (name: string): string => {
@@ -424,11 +431,13 @@ test("the dispatch restarts every stack it brings up and requires its open work 
   };
   order([
     "Verify the public application origin", "Set up Node for the restart proofs",
-    "Prove that a no-build, no-pull restart preserves open work", "Prove that the guide's commands bring back open work after both volumes are gone", "Show service state after failure", "Stop the evaluation distribution",
+    "Prove that a no-build, no-pull restart preserves open work", "Prove that an engine Worker that hangs ends itself and a Message still arrives",
+    "Prove that the guide's commands bring back open work after both volumes are gone", "Show service state after failure", "Stop the evaluation distribution",
   ]);
   assert.match(step("Set up Node for the restart proofs"), /node-version-file: \.node-version/u);
   assert.match(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts source$/mu);
   assert.match(step("Prove that the guide's commands bring back open work after both volumes are gone"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts restored$/mu);
+  assert.match(step("Prove that an engine Worker that hangs ends itself and a Message still arrives"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts hung$/mu);
   assert.doesNotMatch(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}if:/mu, "the source stack is proven on every dispatch");
   order([
     "Prove anonymous zero-build startup from exact published digests",

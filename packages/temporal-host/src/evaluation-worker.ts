@@ -14,6 +14,7 @@ import type { NativeConnection } from "@temporalio/worker";
 
 import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
+import { endWhenHung } from "./hang-watch.js";
 import { setUpEnginePopulation, setUpFreshEnginePopulation } from "./population-setup.js";
 import { scriptProcesses } from "./script-processes.js";
 import { connectWorker as connectTemporal } from "./worker-connection.js";
@@ -49,6 +50,8 @@ export interface EvaluationWorkerDependencies {
   initializeFreshNamespace(config: EvaluationWorkerConfig, retentionSeconds: number): Promise<void>;
   createPopulation(config: EvaluationWorkerConfig): Promise<void>;
   startHealthServer(port: number, runtime: EvaluationWorkerRuntime): Promise<EvaluationWorkerHealthServer>;
+  /** Ends this process from now on if it hangs. */
+  watch(): void;
 }
 
 /** The command line: no argument runs the Worker, each command sets up what it needs, once. */
@@ -82,7 +85,10 @@ function integersOf([command, ...given]: readonly string[], ...options: readonly
   return values.map(Number);
 }
 
-/** Runs until the Worker stops or its pollers fail; the Worker itself stops on SIGINT and SIGTERM. */
+/**
+ * Runs until the Worker stops or its pollers fail; the Worker itself stops on SIGINT and SIGTERM. The watch begins once it serves:
+ * one that hangs earlier takes no work, and building the Workflow bundle holds the main thread.
+ */
 async function runEvaluationWorker(config: EvaluationWorkerConfig, dependencies: EvaluationWorkerDependencies): Promise<void> {
   const runtime = await dependencies.connect(config);
   let health: EvaluationWorkerHealthServer | undefined;
@@ -92,6 +98,7 @@ async function runEvaluationWorker(config: EvaluationWorkerConfig, dependencies:
   };
   try {
     health = await dependencies.startHealthServer(config.healthPort, runtime);
+    dependencies.watch();
     await runtime.finished;
   } catch (error) {
     record(error);
@@ -237,4 +244,9 @@ const temporalDependencies: EvaluationWorkerDependencies = {
   initializeFreshNamespace,
   createPopulation,
   startHealthServer,
+  watch: () => {
+    endWhenHung((error) => {
+      process.stderr.write(`Evaluation BPMN Worker is no longer watched, so it does not end itself if it hangs: ${error instanceof Error ? error.message : String(error)}\n`);
+    });
+  },
 };

@@ -18,7 +18,7 @@ export function meshed(count: number, id: string, before: readonly string[] = []
 
 /**
  * A Process `id` of `count` Parallel Gateways, each with a Sequence Flow to every later one; `id` keeps two of them different
- * programs. The input that runs into 16 or more publishes more than a host takes of one (`publicationBatchBytes`), so an
+ * programs. The input that runs into 24 or more publishes more than a host takes of one (`inputPublicationBytes`), so an
  * instance on a host waits at the User Tasks `before` them.
  */
 export function meshedDocument(count: number, id: string, before: readonly string[] = []): Uint8Array {

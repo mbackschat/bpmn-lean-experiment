@@ -46,7 +46,9 @@ test("the canonical bytes are counted without sorting any object's names, which 
 
 const fitting: import("../src/capacity.ts").ChainMeasures = {
   stateBytes: chainCapacity.stateBytes,
-  batchBytes: chainCapacity.publicationBatchBytes,
+  batchBytes: chainCapacity.inputPublicationBytes,
+  largestPairBytes: chainCapacity.publicationBatchBytes,
+  cancels: false,
   activityRequestBytes: Array.from({ length: chainCapacity.pendingActivities }, () => chainCapacity.effectRequestBytes),
   scriptRequestBytes: [chainCapacity.effectRequestBytes],
   unservableHandlers: 0,
@@ -59,7 +61,11 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   assert.equal(capacity.chainRefusal(fitting), null);
   const over = (change: Partial<typeof fitting>) => capacity.chainRefusal({ ...fitting, ...change });
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1 }), CapacityBound.State);
-  assert.equal(over({ batchBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
+  assert.equal(over({ batchBytes: chainCapacity.inputPublicationBytes + 1 }), CapacityBound.PublicationBatch);
+  assert.equal(over({ largestPairBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
+  const cancelling = { cancels: true, batchBytes: chainCapacity.cancellationPublicationBytes, largestPairBytes: chainCapacity.cancellationPublicationBytes };
+  assert.equal(over(cancelling), null, "a cancellation has a bound of its own");
+  assert.equal(over({ ...cancelling, batchBytes: chainCapacity.cancellationPublicationBytes + 1 }), CapacityBound.PublicationBatch);
   assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), null, "a further effect waits for a slot");
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
   assert.equal(over({ scriptRequestBytes: [1, chainCapacity.effectRequestBytes + 1] }), CapacityBound.ScriptRequest);
@@ -88,8 +94,8 @@ test("each rollover trigger fires exactly at its bound, and a test's lower event
   assert.equal(due({ historyBytes: chainCapacity.historyBytes }), true);
   assert.equal(due({ updates: chainCapacity.updatesPerRun - 1 }), false);
   assert.equal(due({ updates: chainCapacity.updatesPerRun }), true);
-  const room = chainCapacity.retainedPublicationBytes - chainCapacity.publicationBatchBytes;
-  assert.equal(due({ retainedPublicationBytes: room }), false, "a full batch still fits");
+  const room = chainCapacity.retainedPublicationBytes - chainCapacity.inputPublicationBytes;
+  assert.equal(due({ retainedPublicationBytes: room }), false, "the longest input still fits");
   assert.equal(due({ retainedPublicationBytes: room + 1 }), true);
   assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 1 }), false);
   assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes }), true);
