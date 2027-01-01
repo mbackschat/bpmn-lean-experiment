@@ -22,7 +22,7 @@ import { backupGuideCommands, blocksMissingFrom, guide as text, headingsRunOnSer
 import { completeTask, migrate, startTemporal, withPlatform } from "./restore-support.ts";
 import type { Platform, Temporal } from "./restore-support.ts";
 
-const image = "postgres:18.4";
+const image = "postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0";
 const root = new URL("../../../../", import.meta.url);
 const source = await readFile(new URL("scenarios/user-task-assignment-form-metadata/process.bpmn", root), "utf8");
 const changed = `${source}\n<!-- another version -->\n`;
