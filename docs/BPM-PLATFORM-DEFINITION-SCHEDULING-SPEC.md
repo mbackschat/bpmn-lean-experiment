@@ -358,6 +358,7 @@ Temporal can be put back to a state from before the running version was register
 
 - A version that the platform lost and that nobody deployed again keeps its timer, which goes on as it was and is in no list. Once a newer version is deployed, the engine refuses its next start and ends it.
 - A one-shot schedule and an active timer may be meant for the same date. Both send the engine the same command, so one instance starts, whichever comes first, and the schedule ends `started` with it. A version whose dates somebody chooses by schedules is better held, since the timer starts at all the others.
+- Two schedules of one date can both be live only where a restored database lacks one of them. They begin one instance. Their firings have one Workflow ID, which Temporal gives once, so the schedule whose firing comes second can stay [`unconfirmed`](#not-as-stored) although the instance runs. The instance is in the lists by [the search for instances](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself).
 - A Temporal that was put back can start instances of an earlier version until the first reading after it, so for up to five minutes, or longer above the number of timers stated there.
 - A date whose start was under way when its timer was held may still begin its instance.
 
