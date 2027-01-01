@@ -141,12 +141,13 @@ test("a record that goes on behind its own head is found out at once, and no ent
 test("where very many entries wait, those behind the first ten thousand are judged by the database, and it leaves out none that it cannot judge", async () => {
   const { records, look, sent } = undelivered(12_010, 12_000);
   const unreadable = JSON.stringify({ ...event(1), actorId: "somebody else", recordedAt: "yesterday" });
-  // Read one by one, and then the first and another one of those that are not.
-  for (const ordinal of [10_010, 10_011]) damage(records.first, ordinal, unreadable);
-  damage(records.first, 11_000, "{}");
+  // The last one that is read whatever its text says, and one that is left out because its text names somebody else.
+  for (const ordinal of [10_010, 10_012]) damage(records.first, ordinal, unreadable);
+  // The first one that the database judges, and another.
+  for (const ordinal of [10_011, 11_000]) damage(records.first, ordinal, "{}");
   damage(records.first, 12_000, null);
   const { events, marks, completeness } = await look({ order: "newestFirst" });
-  assert.deepEqual([events.length, marks.find(({ kind }) => kind === "missing"), completeness], [49, { kind: "missing", position: 10, count: 1 }, { ...compared, damaged: 2, missing: 1, notCopied: 11_997 }]);
+  assert.deepEqual([events.length, marks.find(({ kind }) => kind === "missing"), completeness], [49, { kind: "missing", position: 10, count: 1 }, { ...compared, damaged: 3, missing: 1, notCopied: 11_996 }]);
   assert.equal(sent().filter((kind) => kind === "portion").length, 10);
 });
 
