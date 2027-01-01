@@ -83,7 +83,7 @@ The links lead to the commands. With Compose, take [the ones that have “with C
 11. **Look at “Instances Temporal does not know”.** An instance that ran at the time of the backup, ended since and was deleted by Temporal stands there after a while. An hour after it was first missed an operator can [release it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which cannot be undone. What was released after the backup stands there again and is released again.
 12. **Some days later, when everything is back, [remove what was kept](#removing-what-was-kept).** It takes room until then, but it is the only place that has the files, claims and histories from after the backup.
 
-A list can be unavailable right after the start until it was read once, and the step metrics of a version until its open instances were read.
+A list can be unavailable right after the start until it was read once, and the step metrics of a version until one of its instances was read; they leave out the others and say so.
 
 ### How long the search takes
 
