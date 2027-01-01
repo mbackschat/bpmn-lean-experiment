@@ -805,8 +805,8 @@ test("an item whose own work throws while it is written is told from a database 
   }
 });
 
-test("reports every polling result before sleeping or starting another batch", async (context) => {
-  // A loop that slept before it reports would sleep for ever.
+test("reports every polling result before sleeping or starting another batch", { timeout: 10_000 }, async (context) => {
+  // A loop that slept before it reports would sleep for ever, and only the limit ends the test then.
   stoppedClock(context);
   const controller = new AbortController();
   const observed: RecoveryLoopRun[] = [];
@@ -845,8 +845,8 @@ test("a loop that is stopped ends with the attempts under way and takes no furth
   assert.deepEqual(observed.map(({ claimed, completed }) => [claimed === completed, claimed <= 2]), [[true, true]]);
 });
 
-test("propagates an observer failure without starting another batch", async (context) => {
-  // A loop that kept the failure to itself would sleep for ever.
+test("propagates an observer failure without starting another batch", { timeout: 10_000 }, async (context) => {
+  // A loop that kept the failure to itself would sleep for ever, and only the limit ends the test then.
   stoppedClock(context);
   let discoveryCalls = 0;
   const controller = new AbortController();
