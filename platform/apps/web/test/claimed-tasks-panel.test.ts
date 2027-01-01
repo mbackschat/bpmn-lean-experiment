@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import type { PublicWorkTask, WorkFreeRequest } from "@bpmn-lean/platform-contracts";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -42,20 +43,12 @@ test("the question says who can claim then, what becomes of entries that were no
   assert.match(consequences.join(" "), /everybody in the group clerks can claim it.*What anna has entered but not sent stays on their own page alone.*action history records/su);
 });
 
-test("a task is freed from the claim that was shown, only after the question, and the result is told once the list is read again", async (t) => {
+/** The page with the answers of `api`, on which a person presses the button of the first row and confirms. */
+async function opened(t: TestContext, api: Props["api"]) {
   visibleBrowser(t);
-  const freed: unknown[] = [];
-  let tasks: readonly PublicWorkTask[] = [held];
   const client = createQueryClient();
-  const api: Props["api"] = {
-    listClaimedTasks: async () => ({ tasks }),
-    freeTask: async (actionId: string, request: WorkFreeRequest) => {
-      freed.push([actionId, request]);
-      tasks = [];
-      return { taskId, claimGeneration: 4, released: true, heldBy: "anna" };
-    },
-  };
-  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => "free-1", find: undefined, onFind: () => undefined }),
+  let ids = 0;
+  const page = pageOf(() => (ClaimedTasksPanel as unknown as (props: Props) => ReactElement)({ api, createActionId: () => `free-${String(ids += 1)}`, find: undefined, onFind: () => undefined }),
     (children) => createElement(QueryClientProvider, { client, children }));
   const settle = async (): Promise<void> => {
     do {
@@ -64,21 +57,81 @@ test("a task is freed from the claim that was shown, only after the question, an
     } while (client.isFetching() + client.isMutating() > 0);
     page.draw();
   };
+  const shown = <Shown extends object>(mark: string): Shown | undefined => propsOf(page.result).find((props) => mark in props) as Shown | undefined;
+  t.after(() => { page.leave(); client.clear(); });
   await settle();
-  const table = propsOf(page.result).find((props) => "columns" in props) as unknown as Readonly<{ rows: readonly ClaimedTask[]; columns: readonly Readonly<{ id: string; cell: (row: ClaimedTask) => ReactElement<{ onPress: () => void }> }>[] }>;
-  table.columns.find(({ id }) => id === "action")!.cell(table.rows[0]!).props.onPress();
-  await settle();
+  return {
+    isListed: () => shown("columns") !== undefined,
+    dialog: () => shown<Readonly<{ isOpen: boolean }>>("onConfirm")!,
+    told: () => (propsOf(page.result).findLast((props) => ["alert", "status"].includes((props as { role?: string }).role ?? "")) as { children?: unknown }).children,
+    ask: async () => {
+      const { columns, rows } = shown<Readonly<{ rows: readonly ClaimedTask[]; columns: readonly Readonly<{ id: string; cell: (row: ClaimedTask) => ReactElement<{ onPress: () => void }> }>[] }>>("columns")!;
+      columns.find(({ id }) => id === "action")!.cell(rows[0]!).props.onPress();
+      await settle();
+    },
+    confirm: async () => {
+      shown<Readonly<{ onConfirm: () => void }>>("onConfirm")!.onConfirm();
+      await settle();
+    },
+  };
+}
+
+const freedByOlga = { taskId, claimGeneration: 4, released: true, heldBy: "anna" } as const;
+
+test("a task is freed from the claim that was shown, only after the question, and the result is told once the list is read again", async (t) => {
+  const freed: unknown[] = [];
+  let tasks: readonly PublicWorkTask[] = [held];
+  const page = await opened(t, {
+    listClaimedTasks: async () => ({ tasks }),
+    freeTask: async (actionId: string, request: WorkFreeRequest) => {
+      freed.push([actionId, request]);
+      tasks = [];
+      return freedByOlga;
+    },
+  });
+  await page.ask();
   assert.deepEqual(freed, []);
-  const dialog = propsOf(page.result).find((props) => "onConfirm" in props) as unknown as Readonly<{ isOpen: boolean; onConfirm: () => void }>;
-  assert.equal(dialog.isOpen, true);
-  dialog.onConfirm();
-  await settle();
+  assert.equal(page.dialog().isOpen, true);
+  await page.confirm();
   assert.deepEqual(freed, [["free-1", { taskId, heldBy: "anna", generation: 3 }]]);
-  const told = propsOf(page.result).find((props) => (props as { role?: string }).role === "status") as { children?: unknown };
-  assert.equal(told.children, "Check invoice is no longer claimed by anna. Now everybody in the group clerks can claim it.");
-  assert.equal(propsOf(page.result).some((props) => "columns" in props), false);
-  page.leave();
-  client.clear();
+  assert.equal(page.told(), "Check invoice is no longer claimed by anna. Now everybody in the group clerks can claim it.");
+  assert.equal(page.isListed(), false);
+});
+
+test("a second try after a lost answer is the same action, and the claim after it gets one of its own", async (t) => {
+  const sent: string[] = [];
+  let tasks: readonly PublicWorkTask[] = [held];
+  const page = await opened(t, {
+    listClaimedTasks: async () => ({ tasks }),
+    freeTask: async (actionId: string, { generation }: WorkFreeRequest) => {
+      sent.push(`${actionId} ${String(generation)}`);
+      if (sent.length === 1) throw new TypeError("fetch failed");
+      return freedByOlga;
+    },
+  });
+  await page.ask();
+  await page.confirm();
+  assert.match(String(page.told()), /^It is not known whether Check invoice was freed/u);
+  await page.ask();
+  await page.confirm();
+  assert.match(String(page.told()), /^Check invoice is no longer claimed by anna\./u);
+  tasks = [{ ...held, claimGeneration: 5, claim: { actorId: "anna", generation: 5 } }];
+  await page.ask();
+  await page.confirm();
+  await page.ask();
+  await page.confirm();
+  assert.deepEqual(sent, ["free-1 3", "free-1 3", "free-1 3", "free-2 5"]);
+});
+
+test("the open page spares the server, and looks sooner only while the list still lacks an instance", async (t) => {
+  const waits = t.mock.method(globalThis, "setTimeout");
+  const looksAfter = () => waits.mock.calls.map(({ arguments: [, ms] }) => ms).filter((ms) => ms === 5_000 || ms === 30_000).at(-1);
+  await opened(t, { listClaimedTasks: async () => ({ tasks: [held] }), freeTask: async () => freedByOlga });
+  assert.equal(looksAfter(), 30_000);
+  await opened(t, {
+    listClaimedTasks: async () => ({ tasks: [held], unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1 }] } }), freeTask: async () => freedByOlga,
+  });
+  assert.equal(looksAfter(), 5_000);
 });
 
 test("the action history tells a freed task from one that its holder gave back", () => {

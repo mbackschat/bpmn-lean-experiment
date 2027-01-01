@@ -3,7 +3,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { useOldSince } from "./answer-age.ts";
+import { readAgainWhileFresh, useOldSince } from "./answer-age.ts";
 import { claimedTasksOf, freedText, freeQuestion, groupOf, notFreedText, taskNameOf } from "./claimed-task-texts.ts";
 import type { ClaimedTask } from "./claimed-task-texts.ts";
 import { EntryMark } from "./entry-mark.tsx";
@@ -11,7 +11,7 @@ import { FindEntries } from "./find-entries.tsx";
 import { claimedSearchResult } from "./list-search.ts";
 import { TaskInstance } from "./listed-step.tsx";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, LostRecords, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, awaitsReadings, LostRecords, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { WhyMissing } from "./why-missing.ts";
 import { workTaskRowId } from "./work-task-row.ts";
 import type { WorkApiClient } from "./work-tasks-api.ts";
@@ -29,6 +29,8 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   const queryClient = useQueryClient();
   const [asked, setAsked] = useState<ClaimedTask | null>(null);
   const told = useRef<HTMLParagraphElement>(null);
+  /** The action that frees each claim. A second try after a lost answer is the same one, or the platform would refuse what the first has done. */
+  const actionIds = useRef(new Map<string, string>());
   const tasks = useQuery({
     queryKey: ["work", "claimed-tasks", find ?? null],
     queryFn: () => api.listClaimedTasks(find),
@@ -36,13 +38,21 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
     retry: false,
   });
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
-    isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    isReading: tasks.isFetching, isOn: true, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    // The server orders every claimed task for each look, so an open page looks seldom unless more is to come soon.
+    afterMs: tasks.isError || awaitsReadings(tasks.data?.unread) || tasks.data?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(tasks.data?.age, readAgainAfterMs.quiet),
     read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
   });
   const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
   const oldSinceEpochMs = useOldSince(tasks.data?.age);
   const free = useMutation({
-    mutationFn: (task: ClaimedTask) => api.freeTask(createActionId(), { taskId: task.task.id, heldBy: task.claim.actorId, generation: task.claim.generation }),
+    mutationFn: (task: ClaimedTask) => {
+      const request = { taskId: task.task.id, heldBy: task.claim.actorId, generation: task.claim.generation };
+      const claim = JSON.stringify([workTaskRowId(task), request.heldBy, request.generation]);
+      const actionId = actionIds.current.get(claim) ?? createActionId();
+      actionIds.current.set(claim, actionId);
+      return api.freeTask(actionId, request);
+    },
     // Whatever became of it, the list and the person's own tasks are read again before it is told, so that both agree.
     onSettled: async () => { await queryClient.invalidateQueries({ queryKey: ["work"] }); },
   });
