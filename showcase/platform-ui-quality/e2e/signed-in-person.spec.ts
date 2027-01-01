@@ -4,7 +4,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 import { fixtureLabels, installPublicApiFixtures } from "./fixtures.ts";
 
-type Session = { person: string | null; isRedirected?: boolean };
+type Session = { person: string | null; isRedirected?: boolean; isOperator?: boolean };
 
 /** Opens a tab behind a gateway whose `session` all tabs of the browser share, as they do its cookie; each change that the platform took goes to `done`. */
 async function openTab(context: BrowserContext, session: Session, done: string[]): Promise<Page> {
@@ -21,7 +21,7 @@ async function openTab(context: BrowserContext, session: Session, done: string[]
     if (new URL(request.url()).pathname === "/api/v1/me") {
       return await route.fulfill({
         headers: { "Bpmn-Person": person },
-        json: { person: session.person, groups: ["reviewers"], isOperator: false, signIn: { kind: "gateway", signOutUrl: "/signed-out.html" } },
+        json: { person: session.person, groups: session.isOperator === true ? ["operators", "reviewers"] : ["reviewers"], isOperator: session.isOperator === true, signIn: { kind: "gateway", signOutUrl: "/signed-out.html" } },
       });
     }
     if (request.method() === "GET") return await route.fallback();
@@ -104,7 +104,7 @@ test("once somebody else signs in in a second tab, the first one does nothing in
 });
 
 test("a part that is first opened after the sign-in ended says so in its place and comes with another try, and the list of tasks stays", async ({ context }) => {
-  const session: Session = { person: "Anna" };
+  const session: Session = { person: "Anna", isOperator: true };
   const page = await openTab(context, session, []);
   const edit = page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true });
   await expect(edit).toBeVisible();

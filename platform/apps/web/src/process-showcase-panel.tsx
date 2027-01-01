@@ -1,28 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
+import { DefinitionDeployStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 
 import { CibCapabilityEvidenceKind, mvpBpmnCapabilities } from "../../../../model-corpus/mvp-capabilities.ts";
 import type { ProcessShowcaseEntry } from "../../../../model-corpus/rc-showcases.ts";
 import { browserFetch } from "./browser-fetch.ts";
+import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { OperatorOnly } from "./operator-only.tsx";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
 import styles from "./process-showcase-panel.module.css";
 
 export type ProcessShowcasePanelProps = Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
+  operator: OperatorRight;
   definitions?: ReadonlyArray<DeployedDefinitionVersion>;
   onPrepared: (definition: DeployedDefinitionVersion) => Promise<void>;
   onBack: () => void;
   entries?: ReadonlyArray<ProcessShowcaseEntry>;
 }>;
 
-export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, definitions = [], entries = processShowcaseCatalog }: ProcessShowcasePanelProps) {
+export function ProcessShowcasePanel({ api, operator, navigation, onPrepared, onBack, definitions = [], entries = processShowcaseCatalog }: ProcessShowcasePanelProps) {
   const [localQuery, setLocalQuery] = useState("");
   const [localAllModels, setLocalAllModels] = useState(false);
   const [localSelected, setLocalSelected] = useState<ProcessShowcaseEntry | null>(null);
@@ -92,6 +96,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
           break;
       }
     } catch (cause: unknown) {
+      if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden) operator.askAgain();
       setError([cause instanceof Error ? cause.message : "Showcase preparation failed."]);
     } finally {
       navigation?.retainSelection(null);
@@ -123,7 +128,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
         </dl>)}
       </section>}
       {selected === null ? <>
-        <p>Choose a process that interests you. Prepared examples link directly to their definition and starting details; other examples need preparation first. Starting always remains your choice.</p>
+        <p>Choose a process that interests you. Prepared examples link directly to their definition and starting details; other examples need preparation first{operator.isOperator === false ? ", which only members of the operations group can do" : null}. Starting always remains your choice.</p>
         <p>Tasks wait for you. Start a process, open Work, claim a task and complete its form. Nothing completes your human tasks automatically.</p>
         {runtimeAvailable ? <p>Automation host: additional technical examples use scripted participants and simulated services. These are labelled Guided simulation.</p> : null}
         <InlineDisclosure title="What this demonstrates about the approach">
@@ -156,11 +161,13 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
           <h3>What to try</h3><p>{selected.showcase.tryIt}</p>
           {selected.showcase.mode === "guided" ? <p>Participants and external services are simulated by the isolated RC showcase host. This is an engine demonstration, not a human inbox or a live business integration.</p> : <p>After starting, use Work to claim and complete each task. Inspect the exact instance in Operations for current state, semantic History and operator actions.</p>}
           {selected.showcase.mode === "guided" && !runtimeAvailable ? <p role="status">Guided execution is unavailable on this host. This automated example is not prepared for user evaluation. For automated testing, launch <code>./scripts/pnpm.sh run demo:rc:automated</code> separately.</p> : null}
-          {prepared === undefined ? <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onPress={() => { void prepare(selected); }}>Prepare this showcase</Button>
+          {prepared === undefined ? <OperatorOnly operator={operator} what="prepare a showcase, which deploys its process model" otherwise="You can start the showcases that are prepared.">
+            <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onPress={() => { void prepare(selected); }}>Prepare this showcase</Button>
+          </OperatorOnly>
             : <PreparedDefinitionLinks definition={prepared} />}
           {pending ? <p role="status">Preparing this exact model. Wait for the result before choosing another showcase.</p> : null}
-          <p>{prepared === undefined ? "Next: we’ll open the starting details for this process. You decide when to Start; preparing alone does not run it."
-            : "Open the definition to inspect its diagram, or go directly to starting details. The process runs only when you choose Start."}</p>
+          {prepared === undefined && operator.isOperator !== true ? null : <p>{prepared === undefined ? "Next: we’ll open the starting details for this process. You decide when to Start; preparing alone does not run it."
+            : "Open the definition to inspect its diagram, or go directly to starting details. The process runs only when you choose Start."}</p>}
         </>}
         {error.length === 0 ? null : <ul role="alert">{error.map((message, index) => <li key={index}>{message}</li>)}</ul>}
         <h3>BPMN elements and supported extent</h3>

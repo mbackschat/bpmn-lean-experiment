@@ -42,7 +42,8 @@ async function opened(t: TestContext, search: DefinitionSearch | undefined, stor
   const navigation = (): WorkspaceNavigation<DefinitionSearch> | undefined => address.search === undefined ? undefined : {
     search: address.search, navigate: (next) => { address.search = next; }, retainSelection: () => undefined,
   };
-  const page = pageOf(() => useListedDefinitions(api, navigation(), true));
+  const forbidden = { times: 0 };
+  const page = pageOf(() => useListedDefinitions(api, navigation(), true, () => { forbidden.times += 1; }));
   const settle = async (): Promise<void> => { for (let turn = 0; turn < 4; turn += 1) await page.settle(); };
   const pass = async (ms: number): Promise<void> => { t.mock.timers.tick(ms); await settle(); };
   const shown = () => {
@@ -50,7 +51,7 @@ async function opened(t: TestContext, search: DefinitionSearch | undefined, stor
     return { selected: selected === null ? null : `${selected.processId} ${String(selected.version)}`, versions: versions.map(({ version }) => version), error, notReadSinceMs };
   };
   await settle();
-  return { address, page, pass, server, settle, shown };
+  return { address, forbidden, page, pass, server, settle, shown };
 }
 
 test("a deployment that succeeded shows its version and closes its form, also where the lists cannot be read then", async (t) => {
@@ -97,6 +98,27 @@ test("a stored version that is not in use yet closes its form too, and its reaso
   server.isAway = false;
   await pass(5_000);
   assert.equal(shown().error, error, "a list that comes by itself does not take the reason away");
+  page.leave();
+});
+
+test("a deployment by somebody who left the operations group asks who they are now, and a repeat after a lost answer says that the earlier one may be stored", async (t) => {
+  const { forbidden, page, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1)]);
+  const refusal = "Only members can deploy. This request stored nothing.";
+  const deploy = async (answer: () => Promise<DefinitionDeployResult>): Promise<string | null> => {
+    server.deploys = answer;
+    await page.result.deploy(input);
+    await settle();
+    return shown().error;
+  };
+  const refuse = async (): Promise<never> => { throw new DefinitionApiError(403, "forbidden", refusal); };
+  const lose = async (): Promise<never> => { throw new TypeError("network unavailable"); };
+  assert.deepEqual([await deploy(refuse), forbidden.times], [refusal, 1]);
+  assert.match(await deploy(lose) ?? "", /^network unavailable\. The version may be stored all the same/u);
+  const both = `${refusal} An earlier try that got no answer may have stored the version all the same: look for it under Definitions.`;
+  assert.deepEqual([await deploy(refuse), await deploy(refuse), forbidden.times], [both, both, 3]);
+  const second = definition("Order", 2);
+  assert.equal(await deploy(async () => { server.stored.push(second); return deployed(second); }), null);
+  assert.equal(await deploy(refuse), refusal);
   page.leave();
 });
 

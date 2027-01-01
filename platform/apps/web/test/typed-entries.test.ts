@@ -202,7 +202,7 @@ test("a form that stays after it was sent tells that it was, and only once an an
     then: submit,
   }, {
     panel: await panelOf("../src/definition-schedule-panel.tsx", "DefinitionSchedulePanel"),
-    own: { definition, api: {
+    own: { definition, operator: { isOperator: true, askAgain: () => undefined }, api: {
       list: async () => ({ definition, schedules: [] }), occurrences: async () => ({ occurrences: [{ dueAt: "2027-01-02T00:00:00.000Z" }] }),
       create: async (_definition: unknown, scheduleId: string) => await unless({ scheduleId, status: "scheduled", dueAt: "2027-01-02T00:00:00.000Z", timerStart: { startEventId: "S" } })(),
     } },
