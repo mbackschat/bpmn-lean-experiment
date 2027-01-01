@@ -180,7 +180,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onClick?: (event: Readonly<{ detail: number; timeStamp?: number }>) => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
@@ -201,8 +201,11 @@ function mounted(panel: ComponentType<object>, own: object) {
       elementsOf(page.result).find(({ onSubmit }) => onSubmit !== undefined)!.onSubmit!({ preventDefault: () => undefined });
       await page.settle();
     },
-    press: async (label: string) => {
-      elementsOf(page.result).find(({ children, onPress }) => onPress !== undefined && children === label)!.onPress!();
+    /** A click or tap as the browser counts it, on a button that asks for the count; a press on any other. */
+    press: async (label: string, detail = 1, timeStamp?: number) => {
+      const { onPress, onClick } = elementsOf(page.result).find((element) => (element.onPress ?? element.onClick) !== undefined && element.children === label)!;
+      if (onClick !== undefined) onClick({ detail, ...(timeStamp === undefined ? {} : { timeStamp }) });
+      else onPress!();
       await page.settle();
     },
     settle: page.settle,
@@ -460,12 +463,12 @@ test("each “Forget it” names its request to a screen reader", async () => {
   (await requests.send(start("two"), () => "second")).unanswered();
   const forgotten: string[] = [];
   const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null }, onForgotten: (id: string) => { forgotten.push(id); } });
-  const buttons = () => notice.drawn().filter(({ onPress }) => onPress !== undefined);
+  const buttons = () => notice.drawn().filter(({ onClick }) => onClick !== undefined);
   const described = buttons().map((button) => button["aria-describedby"]);
   assert.equal(new Set(described).size, 2);
   const paragraphs = notice.drawn().filter(({ id }) => id !== undefined).map(({ id }) => id);
   assert.ok(described.every((id) => paragraphs.includes(id)), `${described.join()} among ${paragraphs.join()}`);
-  buttons()[0]!.onPress!();
+  buttons()[0]!.onClick!({ detail: 1 });
   await notice.settle();
   notice.leave();
   assert.deepEqual(forgotten, ["first"]);
@@ -513,4 +516,16 @@ test("forgetting one of two requests under the same chosen ID leaves the other",
   await notice.press("Forget it: a further start is a new one");
   notice.leave();
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
+});
+
+test("the second click of a pair forgets nothing, also where its button has only just come under the pointer", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "first")).unanswered();
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
+  await notice.press("Forget it: a further start is a new one", 2);
+  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
+  // A key has no count of clicks.
+  await notice.press("Forget it: a further start is a new one", 0);
+  notice.leave();
+  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
 });

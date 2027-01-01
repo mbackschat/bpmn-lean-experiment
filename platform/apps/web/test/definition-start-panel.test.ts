@@ -202,7 +202,7 @@ test("the explanation of a waiting button stands in a region that was there befo
   const { page, press, markup } = startPage();
   assert.match(markup(), /role="status"><\/div>/u);
   await press("Start version 1");
-  assert.match(markup(), /role="status"><p [^>]*>So that a double click starts nothing twice/u);
+  assert.match(markup(), /role="status"><p [^>]*>So that a double click starts nothing twice[^<]*Quick clicks on it count as one\.<\/p>/u);
   page.leave();
 });
 

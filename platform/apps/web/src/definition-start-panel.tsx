@@ -116,7 +116,7 @@ export function DefinitionStartPanel({
       </div>
       <div className={styles.waiting} role="status">
         {isSpent ? <>
-          <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits. “Start another” starts one more instance with the same business key and values.</p>
+          <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits. “Start another” starts one more instance with the same business key and values. Quick clicks on it count as one.</p>
           {/* A click and not a press, since only a click says which of a quick series it is; a key has no count. */}
           <Button ref={anotherButton} variant={ButtonVariant.Secondary} {...(starting ? { "aria-disabled": true } : {})} onClick={(event) => {
             if (event.detail <= 1) void start(true);

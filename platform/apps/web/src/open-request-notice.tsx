@@ -31,8 +31,9 @@ const told = {
  * What this tab sent for one version and knows no outcome of, also after a reload, so that the person decides whether to ask after it
  * or to send anew.
  *
- * Forgetting one takes its button away and puts the next one under the pointer, where the second click of a double click would forget
- * that one too. So after one the others wait until the person says that another is to go.
+ * A “Forget it” can come under the pointer between the two clicks of a double click: the next one where one was forgotten, and the
+ * first where a button above it goes away. So it takes no second click of a pair, and after one the others wait until the person
+ * says that another is to go, which holds also for a click that comes without a count.
  */
 export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten }: Readonly<{
   requests: OpenRequests;
@@ -63,8 +64,8 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
       {open.map(({ id, sentAt, digest }, index) => (
         <div key={`${digest}:${id}`}>
           <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
-          <Button variant={ButtonVariant.Secondary} aria-describedby={forgetting.isSpentOn(kind) ? `${entries}${index} ${waits}` : `${entries}${index}`} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true } : {})} onPress={() => {
-            if (forgetting.refuses(kind)) return;
+          <Button variant={ButtonVariant.Secondary} aria-describedby={forgetting.isSpentOn(kind) ? `${entries}${index} ${waits}` : `${entries}${index}`} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true } : {})} onClick={(event) => {
+            if (event.detail > 1 || forgetting.refuses(kind)) return;
             forgetting.spend(kind);
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);
