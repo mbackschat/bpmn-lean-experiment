@@ -204,7 +204,7 @@ export class OpenRequests {
       shown = [...this.#held.values()]
         .filter((held) => held.kind === kind && held.processId === definition.processId && held.version === definition.version
           && held.sending === 0 && !held.answered)
-        .sort((one, other) => one.sentAt.localeCompare(other.sentAt));
+        .sort((one, other) => (one.sentAt < other.sentAt ? -1 : one.sentAt > other.sentAt ? 1 : 0));
       this.#shown.set(asked, shown);
     }
     return shown;
