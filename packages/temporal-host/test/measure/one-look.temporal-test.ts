@@ -242,8 +242,15 @@ class World {
   #instances = 0;
   #messages = 0;
   #starting = 0;
-  constructor(readonly name: string, readonly population: PopulationClient, readonly look: SharedLook, readonly attempts: Attempt[],
-    readonly questions: { asked: number; failed: Record<string, number>; slowestMs: number }) {
+  readonly name: string;
+  readonly population: PopulationClient;
+  readonly look: SharedLook;
+  readonly attempts: Attempt[];
+  readonly questions: { asked: number; failed: Record<string, number>; slowestMs: number };
+
+  constructor(name: string, population: PopulationClient, look: SharedLook, attempts: Attempt[],
+    questions: { asked: number; failed: Record<string, number>; slowestMs: number }) {
+    [this.name, this.population, this.look, this.attempts, this.questions] = [name, population, look, attempts, questions];
     this.#processes = new ProcessClient(environment.client, name);
   }
 
