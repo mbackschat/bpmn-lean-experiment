@@ -99,8 +99,9 @@ test("an answer that decides a request takes it away, and one under an identity 
   const storage = tab();
   const requests = new OpenRequests(storage);
   (await requests.send(start("one"), () => "first")).decided();
-  assert.equal((await requests.send(start("one"), () => "second")).id, "second");
-  (await requests.send(start("one"), draw)).answered();
+  const second = await requests.send(start("one"), () => "second");
+  assert.equal(second.id, "second");
+  second.answered();
   assert.deepEqual([open(requests), open(new OpenRequests(storage)), storage.read()], [[], [], "[]"]);
   assert.equal((await requests.send(start("one"), draw)).id, "second");
 });
@@ -468,4 +469,48 @@ test("each “Forget it” names its request to a screen reader", async () => {
   await notice.settle();
   notice.leave();
   assert.deepEqual(forgotten, ["first"]);
+});
+
+test("of two Messages under way, the one that gets no answer stays open, whatever the other is told and when", async () => {
+  for (const order of [["not taken", "lost"], ["lost", "not taken"]] as const) {
+    const storage = tab();
+    const ends: { answer: () => void; lose: () => void }[] = [];
+    const api = {
+      getCapabilities: async () => ({ definition, messages: [capability] }),
+      publish: (commandId: string) => new Promise((resolve, reject) => {
+        ends.push({
+          answer: () => { resolve({ definition, channel: capability.channel, resolution: { kind: "notTaken", commandId, code: "host.population.queueFull" } }); },
+          lose: () => { reject(unanswered); },
+        });
+      }),
+    };
+    const requests = new OpenRequests(storage);
+    const send = async () => {
+      const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests });
+      await panel.settle();
+      await panel.enter("messageValue", "4711");
+      await panel.submit();
+      return panel;
+    };
+    (await send()).leave();
+    const later = await send();
+    for (const told of order) {
+      if (told === "not taken") ends[0]!.answer();
+      else ends[1]!.lose();
+      await later.settle();
+    }
+    later.leave();
+    assert.equal(requests.open(OpenRequestKind.CorrelatedMessage, definition).length, 1, order.join(" then "));
+    assert.equal(new OpenRequests(storage).open(OpenRequestKind.CorrelatedMessage, definition).length, 1, order.join(" then "));
+  }
+});
+
+test("forgetting one of two requests under the same chosen ID leaves the other", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "unused", "mine")).unanswered();
+  (await requests.send(start("two"), () => "unused", "mine")).unanswered();
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
+  await notice.press("Forget it: a further start is a new one");
+  notice.leave();
+  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
 });

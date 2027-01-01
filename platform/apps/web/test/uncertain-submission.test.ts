@@ -222,3 +222,27 @@ test("an undecided start whose repeat by the page is rejected keeps its identity
   await attempts.start(api, definition, valued("a"), undefined, () => { isEarlierOpen = true; });
   assert.deepEqual([new OpenRequests(storage).open(OpenRequestKind.Start, definition).map(({ id }) => id), isEarlierOpen], [["start-1"], true]);
 });
+
+test("of two sendings under way, the one that gets no answer keeps the start open, whatever the other is told and when", async () => {
+  for (const order of [["rejected", "lost"], ["lost", "rejected"]] as const) {
+    const ends: { answer: (result: ProcessInstanceStartResult) => void; lose: () => void }[] = [];
+    let kept: string | null = null;
+    const storage = { getItem: () => kept, setItem: (_key: string, value: string) => { kept = value; } };
+    const attempts = new DefinitionStartAttempts(() => "start-1", undefined, new OpenRequests(storage));
+    const api = { start: () => new Promise<ProcessInstanceStartResult>((resolve, reject) => { ends.push({ answer: resolve, lose: () => { reject(unanswered); } }); }) };
+    // Each is taken up at once, since one of them fails before the other is answered.
+    const send = () => attempts.start(api, definition, valued("a")).then(({ status }) => status, messageOf);
+    const sendings = [send()];
+    await settled();
+    sendings.push(send());
+    await settled();
+    for (const told of order) {
+      if (told === "rejected") ends[0]!.answer(rejected);
+      else ends[1]!.lose();
+      await settled();
+    }
+    await Promise.all(sendings);
+    assert.equal(attempts.requests.open(OpenRequestKind.Start, definition).length, 1, order.join(" then "));
+    assert.equal(new OpenRequests(storage).open(OpenRequestKind.Start, definition).length, 1, order.join(" then "));
+  }
+});

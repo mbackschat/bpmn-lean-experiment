@@ -74,6 +74,8 @@ type Held = OpenRequest & {
   sending: number;
   /** An answer told that nothing was done: it is not open, only its identity serves on. */
   answered: boolean;
+  /** A sending of it got no answer, so that what another sending is told says nothing of the request. */
+  unheard: boolean;
 };
 
 export class OpenRequests {
@@ -92,7 +94,7 @@ export class OpenRequests {
     this.#storage = storage;
     this.#now = now;
     this.#isKept = storage !== null;
-    for (const kept of readKept(storage)) this.#held.set(keyOf(kept), { ...kept, sending: 0, answered: false });
+    for (const kept of readKept(storage)) this.#held.set(keyOf(kept), { ...kept, sending: 0, answered: false, unheard: true });
   }
 
   /** Whether the last change could be written to the storage, so that the requests outlive a reload. */
@@ -134,7 +136,7 @@ export class OpenRequests {
     const key = keyOf({ kind, processId, version, digest, id });
     const same = this.#held.get(key);
     this.#held.delete(key);
-    this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false });
+    this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false, unheard: same?.unheard ?? false });
     this.#forgetOldest(kind);
     this.#changed();
     const end = (apply: (entry: Held) => void): void => {
@@ -143,14 +145,16 @@ export class OpenRequests {
       apply(entry);
       this.#changed();
     };
+    /** Whether "nothing done", told of one sending, is true of the request: no other one is on its way or got no answer. */
+    const speaksForAll = (entry: Held): boolean => entry.sending === 0 && !entry.unheard;
     return {
       id,
       sentBefore: same !== undefined,
-      unanswered: () => { end((entry) => { entry.sending -= 1; }); },
-      answered: () => { end((entry) => { entry.sending -= 1; entry.answered = true; }); },
+      unanswered: () => { end((entry) => { entry.sending -= 1; entry.unheard = true; }); },
+      answered: () => { end((entry) => { entry.sending -= 1; entry.answered = speaksForAll(entry); }); },
       // What no panel shows stays open, so that the panel mounted next does not offer it as never sent.
       decided: () => { end((entry) => { if (isStillShown()) this.#held.delete(key); else entry.sending -= 1; }); },
-      unused: () => { end(() => { this.#held.delete(key); }); },
+      unused: () => { end((entry) => { entry.sending -= 1; if (speaksForAll(entry)) this.#held.delete(key); }); },
     };
   }
 
@@ -159,10 +163,14 @@ export class OpenRequests {
     return [...this.#held.values()].some((held) => held.id === id);
   }
 
-  /** Takes away what is held under `id`: an answer decided it, or the person does not want it asked after any more. */
-  drop(kind: OpenRequestKind, definition: DeployedDefinitionVersion, id: string): void {
+  /**
+   * Takes away what is held under `id`: an answer decided it, or the person does not want it asked after any more. A chosen ID
+   * can stand for several values, of which `digest` names the one that is meant.
+   */
+  drop(kind: OpenRequestKind, definition: DeployedDefinitionVersion, id: string, digest?: string): void {
     for (const [key, held] of this.#held) {
-      if (held.kind === kind && held.processId === definition.processId && held.version === definition.version && held.id === id) this.#held.delete(key);
+      if (held.kind === kind && held.processId === definition.processId && held.version === definition.version && held.id === id
+        && (digest === undefined || held.digest === digest)) this.#held.delete(key);
     }
     this.#changed();
   }

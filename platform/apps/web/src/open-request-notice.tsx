@@ -67,7 +67,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
             if (forgetting.refuses(kind)) return;
             forgetting.spend(kind);
             hasForgotten.current = true;
-            requests.drop(kind, definition, id);
+            requests.drop(kind, definition, id, digest);
             onForgotten?.(id);
           }}>{forget}</Button>
         </div>
