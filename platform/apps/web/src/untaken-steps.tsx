@@ -10,6 +10,7 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
   notBegun: "Workers take this step again and again, but cannot begin it",
   unanswered: "This step's service is called again and again, but has not answered in time",
+  workerLost: "At the last call that ended, the program behind this handler gave no sign of life any more: it ended, hangs or lost its connection to Temporal. Restart it. If this comes back, one call may stop it each time, and all its other calls are lost too, so this step need not be the cause. The program's log can show which call began and did not end. Use Cancel Process only for an instance that is known to be the cause.",
 };
 
 /** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
@@ -18,12 +19,13 @@ const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
   notBegun: "This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason.",
   unanswered: reasonText.unanswered,
+  workerLost: reasonText.workerLost,
 };
 
 const heading = "Steps waiting for a Worker or a service";
 
 /** The reasons whose time is the latest at which the wait can have begun. */
-const beginsUnknown: ReadonlySet<UntakenStepReason> = new Set(["notBegun", "unanswered"]);
+const beginsUnknown: ReadonlySet<UntakenStepReason> = new Set(["notBegun", "unanswered", "workerLost"]);
 
 /**
  * The steps that wait for a Worker or for the answer of a service, by the handler they wait for. They are no failures and there is no
@@ -38,7 +40,7 @@ export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untake
       {handlers.length === 0 ? null : (
         <>
           <p>
-            These steps have waited for a Worker for five minutes or longer, or the service they call does not answer. The Worker may be missing, stopped or busy, or unable to begin them.
+            These steps have waited for a Worker for five minutes or longer, or the service they call does not answer, or the Workers that take them are lost. The Worker may be missing, stopped or busy, or unable to begin them.
             Each one goes on by itself once a Worker begins it and the service it calls, if any, answers.
           </p>
           <DataTable

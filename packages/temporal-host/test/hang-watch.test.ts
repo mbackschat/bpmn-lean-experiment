@@ -40,7 +40,7 @@ test("a process whose main thread stands is ended, and says since when and what 
   assert.deepEqual(await ended, [null, "SIGKILL"]);
   const [line, ...others] = told().trimEnd().split("\n");
   assert.deepEqual(others, []);
-  const since = /^Evaluation BPMN Worker hangs and ends itself: its main thread has not run for 1 s, since (\S+)\. Temporal repeats what it had taken\. If nothing starts it again, as Compose does, start it yourself\.$/u.exec(line!)?.[1];
+  const since = /^A watched Worker hangs and ends itself: its main thread has not run for 1 s, since (\S+)\. Somebody repeats what it had taken\. If nothing starts it again, as Compose does, start it yourself\.$/u.exec(line!)?.[1];
   assert.ok(since !== undefined && Math.abs(Date.parse(since) - before) < 1_000, line);
 });
 
@@ -103,7 +103,7 @@ test("one that cannot end itself says so, and is watched on once it runs again",
       child.send(8_000);
       await once(child, "message");
       assert.equal(told().match(/hangs and ends itself/gu)?.length, stands);
-      assert.equal(told().match(/still hangs: it is the first process of its container/gu)?.length, stands);
+      assert.equal(told().match(/A watched Worker still hangs: it is the first process of its container/gu)?.length, stands);
     }
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -114,5 +114,5 @@ test("one whose watch cannot begin says so and lives on", { timeout: 30_000 }, a
   const { child, told } = await watched("idle", { thread: "https://example.invalid/thread.js" });
   child.send(0);
   await once(child, "message");
-  assert.match(told(), /^the watch ended: TypeError/u);
+  assert.match(told(), /^A watched Worker is no longer watched, so it does not end itself if it hangs: \S/u);
 });

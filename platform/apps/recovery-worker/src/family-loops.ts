@@ -114,6 +114,8 @@ export type RecoveryFamilyBinding = Readonly<{
   listBacklog?: NonNullable<RecoveryLoopOptions["listBacklog"]>;
   listWished?: NonNullable<RecoveryLoopOptions["listWished"]>;
   listAtRest?: NonNullable<RecoveryLoopOptions["listAtRest"]>;
+  /** `null` for a family whose items have no such moment that the platform knows, so that each new family decides it. */
+  neededBy: NonNullable<RecoveryLoopOptions["neededBy"]> | null;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -172,6 +174,9 @@ export function createRecoveryLoops(
       ...(binding.listBacklog === undefined ? {} : { listBacklog: binding.listBacklog }),
       ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
       ...(binding.listAtRest === undefined ? {} : { listAtRest: binding.listAtRest }),
+      ...(binding.neededBy === null ? {} : { neededBy: binding.neededBy }),
+      // Its reading of the instance says that nothing was settled, and how often in a row.
+      handlesLeftBehind: family === RecoveryWorkerFamily.InstancesReading,
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       confirmStore: options.confirmStore,
       reportFailure: (error) => { options.reportFailure(family, error); },

@@ -17,7 +17,7 @@ import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 
-/** What is missing. Only a handler can be `Unanswered`, never a Script. */
+/** What is missing. Only a handler can be `Unanswered` or `WorkerLost`, never a Script. */
 export const UntakenStepReason = {
   /** No Worker took the step since it became due; an earlier run of it that failed or was held may have been taken. */
   NotTaken: "notTaken",
@@ -27,6 +27,8 @@ export const UntakenStepReason = {
   NotBegun: "notBegun",
   /** Workers called the handler again and again, or for longer than an hour, and got no answer in time. */
   Unanswered: "unanswered",
+  /** Workers called the handler again and again without a result, and the last one gave no sign of life any more: it ended or hangs. */
+  WorkerLost: "workerLost",
 } as const;
 
 export type UntakenStepReason = typeof UntakenStepReason[keyof typeof UntakenStepReason];
@@ -43,7 +45,7 @@ export type UntakenSteps = DeepReadonly<{
   reason: UntakenStepReason;
   /** At least so many: a step the engine has not handed out yet is not seen. */
   steps: number;
-  /** Since when the one that waits longest does; for `NotBegun` and `Unanswered` at the latest, since the engine cannot tell their beginning. */
+  /** Since when the one that waits longest does; for `NotBegun`, `Unanswered` and `WorkerLost` at the latest, since the engine cannot tell their beginning. */
   since: string;
   elements: [UntakenElement, ...UntakenElement[]];
   /** Whether only some of the open steps of `elements` wait so; which ones is not known. */
@@ -266,7 +268,7 @@ function decodeHandler(value: unknown, label: string): UntakenStepHandler {
 function decodeHandlerAndReason(value: object, label: string): Pick<UntakenSteps, "handler" | "reason"> {
   const handler = decodeHandler(readOwn(value, "handler"), `${label}.handler`);
   const reason = decodeReason(readOwn(value, "reason"), `${label}.reason`);
-  if (handler === null && reason === UntakenStepReason.Unanswered) throw new UndecodableValueError(`${label}.handler must name who does not answer`);
+  if (handler === null && (reason === UntakenStepReason.Unanswered || reason === UntakenStepReason.WorkerLost)) throw new UndecodableValueError(`${label}.handler must name who does not answer`);
   return { handler, reason };
 }
 

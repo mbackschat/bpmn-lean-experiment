@@ -85,6 +85,7 @@ test("steps no Worker has taken are told by handler as a minimum, and what is no
   await expect(untaken).toContainText(operationsFixtureLabels.element);
   await expect(untaken).toContainText("At least 4 steps in at least 2 Process instances");
   await expect(untaken).toContainText("This step's service is called again and again, but has not answered in time");
+  await expect(untaken).toContainText("so this step need not be the cause.");
   await expect(untaken).toContainText("At least since");
   await expect(page.getByText("Whether a Worker has taken every step is not known for 1 Process instance")).toBeVisible();
   await expect(page.getByText("No current incidents.")).toHaveCount(0);

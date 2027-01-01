@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -124,4 +125,17 @@ test("validates programmatic configuration without retaining credential-bearing 
     () => snapshotRecoveryWorkerConfig({ ...config, candidateLimit: 10, batchSize: 11 }),
     /candidateLimit.*batchSize/u,
   );
+});
+
+test("the evaluation set-up leaves the worker the time to end its attempts and to write what became of them", async () => {
+  const [, service] = /^ {2}platform-recovery-worker:\n((?: {4}.*\n)+)/mu.exec(await readFile(new URL("../../../../compose.yaml", import.meta.url), "utf8"))!;
+  const [, seconds] = /^ {4}stop_grace_period: (\d+)s$/mu.exec(service!) ?? [];
+  const { itemDeadlineMs, postgresqlConnectionTimeoutMs, postgresqlQueryTimeoutMs } = readRecoveryWorkerConfig(required);
+  const attemptMs = itemDeadlineMs;
+  // The loop gives the question for the item's date as much time as an attempt.
+  const pauseMs = itemDeadlineMs;
+  const writeMs = postgresqlConnectionTimeoutMs + postgresqlQueryTimeoutMs;
+  // The pool closes once the last statement of an abandoned attempt is over.
+  const closeMs = postgresqlQueryTimeoutMs;
+  assert.ok(Number(seconds) * 1_000 > attemptMs + pauseMs + writeMs + closeMs);
 });

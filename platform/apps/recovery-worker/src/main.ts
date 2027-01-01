@@ -1,29 +1,17 @@
 #!/usr/bin/env node
 
-import { createRecoveryWorker } from "./composition.js";
-import { readRecoveryWorkerConfig } from "./config.js";
-import { reportRecoveryWorkerFailure } from "./runtime.js";
+import { rmSync } from "node:fs";
 
-async function main(): Promise<void> {
-  const runtime = await createRecoveryWorker(readRecoveryWorkerConfig());
-  let shutdown: Promise<void> | null = null;
-  const stop = (): void => {
-    shutdown ??= runtime.close();
-    void shutdown.catch(() => undefined);
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+// A container that is started again keeps its files, and the health file of the program that ended would say that this one's start
+// has succeeded. Loading the rest takes longer than a health check may wait, so the file goes before anything else is imported.
+const healthFile = process.env["PLATFORM_RECOVERY_WORKER_HEALTH_FILE"];
+if (healthFile !== undefined) {
   try {
-    await runtime.run();
-  } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-    shutdown ??= runtime.close();
-    await shutdown;
+    rmSync(healthFile, { force: true });
+  } catch {
+    // The start tries it again and tells why it cannot.
   }
 }
 
-void main().catch((error: unknown) => {
-  process.exitCode = 1;
-  reportRecoveryWorkerFailure(error);
-});
+const { runRecoveryWorkerProgram } = await import("./program.js");
+await runRecoveryWorkerProgram();

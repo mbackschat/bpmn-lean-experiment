@@ -94,3 +94,5 @@ export {
   type StoredSchedule,
   type TimerFiringOutcome,
 } from "./schedules.js";
+/** For a program of its own that holds such a host for long. */
+export { endWhenHung, type WatchedProgram } from "./hang-watch.js";

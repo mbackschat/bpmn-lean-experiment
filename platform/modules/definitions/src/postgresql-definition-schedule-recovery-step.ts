@@ -51,9 +51,6 @@ export type PostgresqlDefinitionScheduleRecoveryStepOptions = Readonly<{
   host: Pick<DefinitionScheduleHost, "createOrCompare" | "inspect" | "pause" | "hold" | "delete">;
 }>;
 
-/** How long before a planned start is due the engine is asked once more at the latest, so that one that is back by then still gets it. */
-const beforeDateMs = 10_000;
-
 /** Prepares one bounded Schedule lifecycle step and defers every write to its fence. */
 export class PostgresqlDefinitionScheduleRecoveryStep {
   readonly #options: PostgresqlDefinitionScheduleRecoveryStepOptions;
@@ -62,8 +59,13 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     this.#options = options;
   }
 
-  /** `askAgainBy` is told the time after which no pause may end (`RecoveryHandlerContext`). */
-  async prepare(itemKey: Uint8Array, { askAgainBy }: Readonly<{ askAgainBy?: (epochMs: number) => void }> = {}): Promise<PostgresqlDefinitionsRecoveryStepResult> {
+  /** The date of a planned start that is not over: the engine needs whatever is still to be told before it (`RecoveryLoopOptions`). */
+  async neededBy(itemKey: Uint8Array): Promise<number | null> {
+    const record = await this.#read(itemKey);
+    return record === null || isTerminalSchedule(record.state) ? null : Date.parse(record.dueAt);
+  }
+
+  async #read(itemKey: Uint8Array): Promise<DefinitionScheduleRecord | null> {
     const candidate = decodeDefinitionsRecoveryCandidateKey(
       DefinitionsRecoveryFamily.Schedule,
       itemKey,
@@ -71,13 +73,13 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (candidate.family !== DefinitionsRecoveryFamily.Schedule) {
       throw new TypeError("Schedule candidate family drifted");
     }
+    return await readDefinitionScheduleRecoveryRecord(this.#options.runtime, candidate.reference, false);
+  }
+
+  async prepare(itemKey: Uint8Array): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     let record;
     try {
-      record = await readDefinitionScheduleRecoveryRecord(
-        this.#options.runtime,
-        candidate.reference,
-        false,
-      );
+      record = await this.#read(itemKey);
     } catch (error: unknown) {
       if (!(error instanceof PostgresqlDefinitionsRecoveryStoredValueError)) {
         throw error;
@@ -89,8 +91,6 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
-    const dueAtMs = Date.parse(record.dueAt);
-    if (Date.now() < dueAtMs && !isTerminalSchedule(record.state)) askAgainBy?.(dueAtMs - beforeDateMs);
     switch (record.state) {
       case DefinitionScheduleState.Creating:
         return apply(record, { state: DefinitionScheduleState.CreatingHost });

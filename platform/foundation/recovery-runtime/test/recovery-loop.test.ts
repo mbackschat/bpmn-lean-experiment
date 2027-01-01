@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
-import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
+import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemLeftBehindError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
 import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopOptions, RecoveryLoopRun } from "../dist/index.js";
 import { FakeLeaseStore, lease, loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
 
@@ -126,6 +126,86 @@ test("an item told as due later than one behind it keeps its turn, and the one b
   assert.deepEqual([await next(), await next(), await next()], [2, 3, undefined]);
   await wait(45);
   assert.deepEqual([await next(), await next()], [1, undefined]);
+});
+
+test("an item that ended one attempt after another waits before the next one, and the others go on", async () => {
+  const left = (id: number, attempt: number) => ({ ...lease(id), attempt, leftBehind: true });
+  const tried: number[] = [];
+  const told: unknown[] = [];
+  const options = loopOptions({
+    batchSize: 10, retryDelayMs: 50, leaseDurationMs: 1_000, random: () => 0, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); },
+    handle: async ({ itemKey }) => {
+      tried.push(itemKey[0]!);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  const store = new FakeLeaseStore([left(1, 2), left(2, 3), left(3, 9), lease(4), { ...lease(5), attempt: 9 }]);
+  const run = await new RecoveryLoop(store, options).runOnce();
+  assert.deepEqual(tried, [1, 4, 5], "the first repeat comes at once, and so does the attempt after the pause");
+  assert.deepEqual(store.retryDelaysMs, [1_000, 12_800], "at least as long as the lease that ran out");
+  assert.deepEqual([run.completed, run.retried], [3, 2]);
+  assert.ok(told.every((error) => error instanceof RecoveryItemLeftBehindError));
+  assert.deepEqual((told as RecoveryItemLeftBehindError[]).map(({ itemKey, claims }) => [itemKey[0], claims]), [[2, 2], [3, 8]]);
+
+  tried.length = 0;
+  await new RecoveryLoop(new FakeLeaseStore([left(1, 9)]), { ...options, handlesLeftBehind: true }).runOnce();
+  assert.deepEqual(tried, [1], "a family that counts these attempts itself is asked");
+});
+
+test("a pause ends before the moment by which its item is needed, and keeps its length where nobody can tell that moment", async () => {
+  const told: unknown[] = [];
+  const pauses = async (neededBy: () => Promise<number | null>, leftBehind: boolean): Promise<readonly number[]> => {
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: 9, leftBehind }]);
+    await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 50, leaseDurationMs: 1_000, itemDeadlineMs: 30, random: () => 0, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); }, neededBy,
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }),
+    })).runOnce();
+    return store.retryDelaysMs;
+  };
+  for (const leftBehind of [false, true]) {
+    const [pauseMs] = await pauses(async () => Date.now() + 5_030, leftBehind);
+    assert.ok(pauseMs! > 4_000 && pauseMs! <= 5_000, `one attempt's time before the moment: ${pauseMs}`);
+    assert.deepEqual(await pauses(async () => Date.now() + 40, leftBehind), [50], "never shorter than the family's own delay");
+    assert.deepEqual(await pauses(async () => Date.now() - 1, leftBehind), [12_800], "nothing hurries after the moment");
+    assert.deepEqual(await pauses(async () => null, leftBehind), [12_800]);
+    told.length = 0;
+    const failure = new Error("the database is away");
+    assert.deepEqual(await pauses(async () => { throw failure; }, leftBehind), [12_800]);
+    assert.ok(told.includes(failure));
+    assert.deepEqual(await pauses(async () => await new Promise<never>(() => undefined), leftBehind), [12_800], "a question without an answer holds nothing up");
+  }
+});
+
+test("items lost in one hang come back at different moments, each after five minutes at the latest and before the date it is needed for", async () => {
+  const pauses = async (attempt: number, parts: readonly number[], overrides: Parameters<typeof loopOptions>[0] = {}): Promise<readonly number[]> => {
+    const store = new FakeLeaseStore(parts.map((_part, index) => ({ ...lease(index + 1), attempt, leftBehind: true })));
+    const left = [...parts];
+    await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 1_000, leaseDurationMs: 30_000, itemDeadlineMs: 20, random: () => left.shift()!, listCandidateKeys: async () => [] as never, reportFailure: () => undefined, ...overrides,
+    })).runOnce();
+    return store.retryDelaysMs;
+  };
+  assert.deepEqual(await pauses(3, [0, 0.5]), [30_000, 45_000]);
+  assert.deepEqual(await pauses(8, [0, 0.5]), [128_000, 143_000]);
+  assert.deepEqual(await pauses(20, [0, 0.5]), [270_000, 285_000], "also where the pause grows no more");
+  assert.deepEqual(await pauses(3, [0, 0.5], { leaseDurationMs: 600_000 }), [150_000, 225_000], "a lease longer than the longest pause makes none longer");
+  const date = Date.now() + 40_020;
+  const byDate = { neededBy: async () => date };
+  const [first, second] = await pauses(8, [0, 0.5], byDate);
+  assert.ok(first! > 38_000 && first! <= 40_000, `the date comes first: ${first}`);
+  // Half of what the lease is longer than an attempt, so that the lease of an attempt that ends its worker as well lasts beyond the date.
+  assert.ok(second! > 23_000 && second! <= 25_010, `and the other item with the same date earlier: ${second}`);
+  const soon = { neededBy: async () => Date.now() + 5_000 };
+  assert.deepEqual(await pauses(8, [0.5], soon), [1_000], "never shorter than the family's own delay");
+});
+
+test("the question for an item's date ends with the lease, so that no other worker has the item while its pause is written", async () => {
+  const beganMs = Date.now();
+  await new RecoveryLoop(new FakeLeaseStore([{ ...lease(1), attempt: 9 }]), loopOptions({
+    leaseDurationMs: 600, itemDeadlineMs: 590, listCandidateKeys: async () => [] as never, neededBy: async () => await new Promise<never>(() => undefined),
+    handle: async () => { await wait(450); return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }; },
+  })).runOnce();
+  assert.ok(Date.now() - beganMs < 950, "the question took its full time again");
 });
 
 test("bounds independent work concurrency", async () => {

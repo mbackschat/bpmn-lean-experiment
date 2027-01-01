@@ -160,6 +160,10 @@ services:
     build:
       <<: *project-build
       target: platform-recovery-worker
+    # As for bpmn-worker.
+    init: true
+    # Longer than its attempts, the writing of what became of them and its closing may take while the database answers (35 s), or an update would cut them off.
+    stop_grace_period: 40s
     environment:
       PLATFORM_ENGINE_DEPLOYMENT_JSON: *engine-deployment
       PLATFORM_POSTGRESQL_RUNTIME_URL: postgresql://bpmn_runtime:bpmn-runtime-evaluation@postgresql:5432/bpmn_platform
@@ -180,7 +184,7 @@ services:
       temporal:
         condition: service_healthy
     healthcheck:
-      # The file is there once the start succeeded, and names the families that cannot work.
+      # The file is there once the start succeeded, and names the families that cannot work. It says nothing of a Worker that hangs, which ends itself.
       test: ["CMD", "node", "-e", "const failing=require('node:fs').readFileSync(process.env.PLATFORM_RECOVERY_WORKER_HEALTH_FILE,'utf8');if(failing){console.log(failing);process.exit(1)}"]
       interval: 2s
       timeout: 3s

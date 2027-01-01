@@ -50,6 +50,9 @@ export function timerName({ processId, version }: Pick<PublicTimerStart, "proces
   return `${processId}, version ${version}`;
 }
 
+/** Of a version that the engine has not taken or whose timer it has not confirmed: why an instance of the old version can still begin after a new one was deployed. */
+export const versionBeforeText = "Until then a version before it goes on starting instances if its timer is active.";
+
 export function stateText({ state, pending, engineLacks }: Pick<PublicTimerStart, "state" | "pending" | "engineLacks">): string {
   switch (engineLacks) {
     case TimerStartEngineLack.Version:
@@ -63,11 +66,11 @@ export function stateText({ state, pending, engineLacks }: Pick<PublicTimerStart
   switch (state) {
     case TimerStartState.Active:
       return pending
-        ? "Active, but the engine has not confirmed it yet, so a start may not come."
+        ? `Active, but the engine has not confirmed it yet, so a start may not come. ${versionBeforeText}`
         : "Active. It starts instances by itself.";
     case TimerStartState.Held:
       return pending
-        ? "Held. The engine has not confirmed it yet; if this version already runs, an instance can still start by itself."
+        ? "Held. The engine has not confirmed it yet; until then an instance can still start by itself, of this version if it already runs, or of a version before it."
         : pausedText;
     case TimerStartState.Finished:
       return "Finished. It has no further date.";

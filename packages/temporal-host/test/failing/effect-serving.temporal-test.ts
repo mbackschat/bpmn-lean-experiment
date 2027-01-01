@@ -176,6 +176,10 @@ test("untaken steps: the server tells of a step nobody took, and of the next att
       const second = await waiting(2, 75_000);
       assert.ok(second.step.scheduledAtMs > first.step.scheduledAtMs, "the time is the next attempt's own");
       assert.deepEqual(second.told, [{ ...line, reason: UntakenReason.NextAttemptNotTaken, sinceMs: second.step.scheduledAtMs }]);
+      // The server names the missed sign of life as the end of the attempt before. Four more would take four minutes.
+      const late = { ...second.step, attempt: unansweredCalls + 1 };
+      const { known, untaken } = await readUntakenSteps([late], await processes.hostView(id), queue, late.scheduledAtMs, async () => [late]);
+      assert.deepEqual([known, untaken.map(({ handler, reason, steps }) => [handler, reason, steps])], [true, [[probe, UntakenReason.WorkerLost, 1]]]);
     } finally {
       give();
       if (lost.getState() === "RUNNING") lost.shutdown();

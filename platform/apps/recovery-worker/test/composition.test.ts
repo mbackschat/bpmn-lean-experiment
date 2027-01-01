@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { RecoveryLoopObserver } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -103,6 +105,31 @@ test("the health file is there once the start succeeded, and names a family from
     await assert.rejects(createRecoveryWorker({ ...config, healthFile }, { ...overrides(async () => undefined), checkReadiness: async () => { throw new Error("not ready"); } }), /not ready/u);
     await assert.rejects(readFile(healthFile), { code: "ENOENT" }, "a start that fails is not healthy");
     await assert.rejects(createRecoveryWorker({ ...config, healthFile: join(directory, "missing", "health") }, overrides(async () => undefined)), { code: "ENOENT" });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the program takes away the health file of an earlier run before it loads anything else, also where its settings are wrong", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "recovery-worker-health-"));
+  const healthFile = join(directory, "health");
+  // Tells whether the file is still there each time the program asks for another module of its own.
+  const probe = `import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier.startsWith("./") && context.parentURL?.includes("/recovery-worker/")) console.log("file there: " + existsSync(${JSON.stringify(healthFile)}));
+  return next(specifier, context);
+} });`;
+  try {
+    await writeFile(healthFile, "");
+    const run = spawnSync(process.execPath, [
+      ...process.execArgv.filter((option) => !option.startsWith("--test")), "--import", `data:text/javascript,${encodeURIComponent(probe)}`,
+      fileURLToPath(new URL("../dist/main.js", import.meta.url)),
+    ], { encoding: "utf8", timeout: 60_000, env: { ...process.env, PLATFORM_RECOVERY_WORKER_HEALTH_FILE: healthFile } });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, /file there/u);
+    assert.doesNotMatch(run.stdout, /file there: true/u);
+    await assert.rejects(readFile(healthFile), { code: "ENOENT" });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

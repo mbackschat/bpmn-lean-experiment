@@ -175,6 +175,8 @@ An engine Worker can hang: its process lives, but does nothing any more. It goes
 
 **It cannot end itself as the first process of a container,** since Linux keeps such a signal from it. So [compose.yaml](../compose.yaml) gives `bpmn-worker` Docker's small init process with `init: true`. A container of your own needs one too. Without it the log says that the Worker still hangs and that the container has to be restarted.
 
+**The recovery Worker ends itself in the same way,** and Compose starts it again ([what follows](../platform/apps/recovery-worker/README.md#when-it-hangs)).
+
 **With Kubernetes** the program usually is the first process, so you need a liveness probe, which decides when a container is restarted. A failed readiness probe only marks it as not ready ([Kubernetes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)). Two things matter here:
 
 - **Ask `/healthz` for liveness, never `/readyz`.** Otherwise each outage of Temporal restarts healthy Workers again and again.

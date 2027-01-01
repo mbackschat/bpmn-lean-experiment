@@ -25,6 +25,7 @@ test("what a family still has under way when its attempt ends sends the engine n
       family,
       // Only the runtime's own pager makes a page, from a database.
       listCandidateKeys: async () => [bytes(family)] as never,
+      neededBy: null,
       handle: async (_lease, { deadlineEpochMs }) => {
         ask(`${family} in time`);
         const late = (async () => {

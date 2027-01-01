@@ -5,7 +5,7 @@ import { decodeDefinitionsRecoveryCandidateKey, DefinitionsRecoveryFamily, Postg
 import { createFailureReporter, writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter, FailureReporterOptions } from "@bpmn-lean/platform-failure-log";
 import { decodeOperateRecoveryCandidateKey, PostgresqlOperateRecoveryFailureCode } from "@bpmn-lean/platform-operate";
-import { isUnrecoverableKey, RecoveryItemGivenUpError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
+import { isUnrecoverableKey, RecoveryItemGivenUpError, RecoveryItemLeftBehindError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
 import { workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
 
 import { RecoveryWorkerFamily } from "./family-loops.js";
@@ -17,7 +17,8 @@ const event = "recoveryFailure";
 
 /**
  * Tells failures as `createFailureReporter` does, but every item that is given up for good, and every instance that cannot be read, in a
- * line of its own. Each is told only once, so a line held back would never be told, and there are no more lines than such items.
+ * line of its own. Each is told only once, so a line held back would never be told, and there are no more lines than such items. So is an
+ * item that was left behind and waits, each time, since its pause is long and grows.
  */
 export function createRecoveryFailureReporter(options: FailureReporterOptions = {}): FailureReporter<RecoveryFailureFamily> {
   const report = createFailureReporter<RecoveryFailureFamily>(event, options);
@@ -25,6 +26,10 @@ export function createRecoveryFailureReporter(options: FailureReporterOptions = 
     const writeLine = options.writeLine ?? writeToStderr;
     if (error instanceof DiagnosedFailure && (error.diagnosis === FailureDiagnosis.InstanceEndsAttempts || error.diagnosis === FailureDiagnosis.InstanceReadingFails)) {
       writeFailureLine({ event, family }, error, writeLine);
+      return;
+    }
+    if (family !== "engine" && error instanceof RecoveryItemLeftBehindError) {
+      writeFailureLine({ event, family, claims: error.claims, ...identityOf(family, error.itemKey) }, new DiagnosedFailure(FailureDiagnosis.ItemEndsAttempts), writeLine);
       return;
     }
     if (family === "engine" || !(error instanceof RecoveryItemGivenUpError)) {
