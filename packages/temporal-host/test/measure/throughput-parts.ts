@@ -4,9 +4,13 @@
  * Processor time and memory are read from the control group of each container (Linux alone).
  */
 import { execFile } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { availableParallelism, totalmem } from "node:os";
 import { performance, type EventLoopUtilization } from "node:perf_hooks";
 import { promisify } from "node:util";
+
+import { Client, Connection, WorkflowNotFoundError } from "@temporalio/client";
 
 import { kindOf, sleep } from "./throughput-load.ts";
 
@@ -26,6 +30,25 @@ export const workerEnvironment = (queue: string, index: number): Readonly<Record
   BPMN_WORKER_IDENTITY: `worker-${String(index)}`, BPMN_WORKER_HEALTH_PORT: String(9_100 + index), BPMN_WORKER_SCRIPT_TIMEOUT_MS: "5000",
   BPMN_WORKER_EFFECTS_JSON: effects,
   ...Object.fromEntries(["INTAKE_MOST", "INTAKE_REST", "INTAKE_PER_SECOND", "INTAKE_BRAKE_MS"].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) });
+/** One word for the workflow, by the name that the job gives it. */
+export const output = (name: string, word: string): void => { if (name !== "" && process.env["GITHUB_OUTPUT"] !== undefined) appendFileSync(process.env["GITHUB_OUTPUT"], `${name}=${word}\n`); };
+
+/** What a job needs once before its first population: the product's own program registers the Namespace, and every part of the server has to learn of it. */
+export async function prepared(): Promise<void> {
+  console.log(`READING machine ${JSON.stringify({ processors: availableParallelism(), memoryMiB: Math.round(totalmem() / 1_048_576), node: process.version, store: process.env["STORE"] ?? "not said" })}`);
+  await run(process.execPath, [workerProgram, "initialize-fresh-namespace", "--retention-seconds", "86400"], { env: { PATH: process.env["PATH"], ...workerEnvironment("first", 0) }, timeout: 120_000 });
+  const beganMs = Date.now();
+  await sleep(5_000);
+  const client = new Client({ connection: await Connection.connect({ address }), namespace });
+  for (let known = 0; known < 5;) {
+    const isKnown = await client.workflow.getHandle(`nobody-${String(known)}`).describe().then(() => false, (error: unknown) => error instanceof WorkflowNotFoundError);
+    known = isKnown ? known + 1 : 0;
+    if (Date.now() - beganMs > 90_000) throw new Error("the server does not know the new Namespace after 90 s");
+    await sleep(500);
+  }
+  console.log(`READING the Namespace ${namespace} is there, and known ${String(Math.round((Date.now() - beganMs) / 1_000))} s after its registration`);
+}
+
 /**
  * The length of the periods in which a container may use its share, in microseconds. In Docker's own of 100,000 an eighth of a processor is
  * used up after 12 ms and the Worker stands still for 88; the baseline of 1 January 2027 was measured so.

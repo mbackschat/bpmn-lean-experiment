@@ -11,6 +11,8 @@
 
 It proves the counting and judges nothing else. Every long job of A and B waits for it. It is whole only if: a Worker that is held still makes a lost Task appear in Event History and in the time between Tasks; many changes of Run under many Signals make a refused completion appear in Event History and the server's log names the same Workflow; a Task time of 30 s is still 30 s in the Run after a change; a Run ends near the number of Events that was set; every entry sent got its word; questions to a silent instance are shared, and commands that meet it pause without asking. It also measures which share of an eighth the part needs at 5 entries a second. At 80 % or more the jobs of A run at 2.5 a second instead, and say so.
 
+Beside it three jobs try the arrangement of A, B and C once in a small round: short Runs or one long one, 30 commands, an ingress of some 300 Events, one restart for each Task time. Their numbers are no result, and each of A, B and C begins only if its own small round came through. They were added after a first run in which every job stopped at once, since nobody had registered the Namespace; no limit below was changed.
+
 ## A. One part stands still for about a minute
 
 **Arrangement.** One part, two Workers of an eighth of a processor. 5 entries a second come, each as its own Signal, and as often an earlier entry is removed by a Signal of its own, as an instance does. So the part holds about 100 entries and never divides. That is twice the rate at which the fault was seen, and the Signals come from a client, not from Workflows. Each arm runs until ten changes of Run (the short Runs: forty), or 17 minutes.

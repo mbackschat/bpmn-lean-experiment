@@ -1,6 +1,7 @@
 /**
  * How long today's ingress stands still after its Worker was stopped and started, with an eighth of a processor (`INTAKE-3-CAUSES.md`, C). It runs on the
- * code of the mainline, with nothing of the intake: this file reads only what both have. Never merged.
+ * code of the mainline, with nothing of the intake: this file reads only what both have. `small` tries the arrangement with one short restart in each arm,
+ * and the others begin only if it came through. Never merged.
  */
 import { randomUUID } from "node:crypto";
 
@@ -11,7 +12,7 @@ import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId,
 import { End, gapsOf, runOf } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
 import { keyOf, keyedPublicationOf, paid, publicationOf, startOf, waiter } from "./throughput-model.ts";
-import { Workers, address, docker, namespace } from "./throughput-parts.ts";
+import { Workers, address, docker, namespace, output, prepared } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const { engineConfig } = await load("host-contract") as typeof import("../../src/host-contract.ts");
@@ -21,8 +22,12 @@ const { openPopulationSignal } = await load("protocol") as typeof import("../../
 
 const endMs = Date.now() + Number(process.env["SECONDS_LEFT"] ?? "1200") * 1_000;
 const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
-const [eighth, leastEvents, restarts] = [0.125, 3_400, 2];
-const tell = (word: "READING" | "RESULT", what: string, told: unknown): void => { console.log(`${word} ${what} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
+const isSmall = process.argv[2] === "small";
+const eighth = 0.125;
+const { leastEvents, validEvents, restarts, needsS } = isSmall ? { leastEvents: 300, validEvents: 300, restarts: 1, needsS: 120 } : { leastEvents: 3_400, validEvents: 3_000, restarts: 2, needsS: 330 };
+/** What the small round finds wrong. */
+const faults: string[] = [];
+const tell = (word: "READING" | "RESULT", what: string, told: unknown): void => { console.log(`${isSmall ? "READING SMALL ROUND, NOT A RESULT," : word} ${what} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
 const seconds = (ms: number | null): number | null => ms === null ? null : Math.round(ms / 100) / 10;
 
 interface Row { readonly taskS: number; readonly word: string; readonly lost: number; readonly readyToMessageS: number | null }
@@ -49,6 +54,14 @@ async function arm(wantedS: number): Promise<void> {
     const start = async (id: string): Promise<void> => {
       const { outcome, code } = await processes.start({ workflowId: processInstanceWorkflowId(name, id), program, config, population: { population: name, deploymentId: deployed.deploymentId }, start: startOf(id) });
       if (outcome !== "committed" && code !== "workflow-already-started") throw new Error(`start ${outcome} ${String(code)}`);
+      // A start whose first answer was lost is there, but counts only once its waits are registered.
+      if (outcome !== "committed" && !(await processes.hostView(processInstanceWorkflowId(name, id))).startAnswered) throw new Error("the start is not answered yet");
+    };
+    /** A refusal for the moment is no answer. */
+    const publish = async (command: ReturnType<typeof publicationOf>): Promise<string> => {
+      const answer = await population.command("publish", command);
+      if (!("resolution" in answer)) throw new Error(`refused: ${JSON.stringify(answer).slice(0, 80)}`);
+      return String((answer.resolution as { readonly kind?: string }).kind);
     };
     /** Sends until there is an answer, as the platform does. */
     const answered = async (call: () => Promise<unknown>, over: () => boolean): Promise<boolean> => {
@@ -59,7 +72,7 @@ async function arm(wantedS: number): Promise<void> {
 
     for (let restart = 1; restart <= restarts; restart += 1) {
       const what = `C, ${String(wantedS)} s for a Task, restart ${String(restart)}`;
-      if (secondsLeft() < 330) { tell("RESULT", `${what}:`, `DID NOT RUN, ${String(secondsLeft())} s were left`); rows.push({ taskS: wantedS, word: "SAYS NOTHING", lost: 0, readyToMessageS: null }); continue; }
+      if (secondsLeft() < needsS) { tell("RESULT", `${what}:`, `DID NOT RUN, ${String(secondsLeft())} s were left`); rows.push({ taskS: wantedS, word: "SAYS NOTHING", lost: 0, readyToMessageS: null }); continue; }
       await docker("update", "--cpu-period", "100000", "--cpu-quota", "-1", workers.names[0]!);
       let [isFull, count] = [false, 0];
       const fillMs = Date.now();
@@ -69,7 +82,7 @@ async function arm(wantedS: number): Promise<void> {
           const id = `f${String(restart)}-${String(count += 1)}`;
           await start(id).catch((error: unknown) => { const kind = kindOf(error); kinds.set(kind, (kinds.get(kind) ?? 0) + 1); });
           for (const command of [keyedPublicationOf(`to-${id}`, paid, keyOf(id)), publicationOf(`none-${id}`, paid, "nobody")]) {
-            const kind = await population.command("publish", command).then((answer) => "resolution" in answer ? String((answer.resolution as { readonly kind?: string }).kind) : JSON.stringify(answer).slice(0, 80), kindOf);
+            const kind = `${command.commandId.slice(0, 4)}: ${await publish(command).catch(kindOf)}`;
             kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
           }
         }
@@ -90,7 +103,7 @@ async function arm(wantedS: number): Promise<void> {
         for (let at = 0; !isOver; at += 1) {
           for (const kind of ["message", "start"] as const) {
             const [id, sentMs] = [`p${String(restart)}-${kind}-${String(at)}`, Date.now()];
-            const done = answered(() => kind === "start" ? start(id) : population.command("publish", publicationOf(id, paid, "nobody")), () => isOver).then((isAnswered) => { if (isAnswered) answers.push({ kind, sentMs, atMs: Date.now() }); }).finally(() => { open.delete(done); });
+            const done = answered(() => kind === "start" ? start(id) : publish(publicationOf(id, paid, "nobody")), () => isOver).then((isAnswered) => { if (isAnswered) answers.push({ kind, sentMs, atMs: Date.now() }); }).finally(() => { open.delete(done); });
             open.add(done);
           }
           await sleep(3_000);
@@ -98,7 +111,7 @@ async function arm(wantedS: number): Promise<void> {
       })();
       await sleep(4_000);
       const stopMs = Date.now();
-      await docker("stop", "--time", "30", workers.names[0]!);
+      await docker("stop", "-t", "30", workers.names[0]!);
       const stopped = await standing();
       await docker("rm", "--force", workers.names[0]!);
       workers.names.length = 0;
@@ -116,11 +129,18 @@ async function arm(wantedS: number): Promise<void> {
       const after = gapsOf([run]).filter(({ fromMs, ms }) => fromMs + ms > stopMs);
       const [late, hidden] = [after.reduce((sum, each) => sum + each.late, 0), after.reduce((sum, each) => sum + each.hidden, 0)];
       const lost = firstTask === null ? Math.max(1, late + hidden) : late + hidden;
-      const nothing = [...(stopped.events < 3_000 ? [`only ${String(stopped.events)} Events`] : []), ...(run.taskS !== wantedS ? [`a Task had ${String(run.taskS)} s`] : [])];
+      const nothing = [...(stopped.events < validEvents ? [`only ${String(stopped.events)} Events`] : []), ...(run.taskS !== wantedS ? [`a Task had ${String(run.taskS)} s`] : [])];
       const message = firstAfter("message");
       const row: Row = { taskS: wantedS, word: nothing.length > 0 ? "SAYS NOTHING" : firstTask === null ? "NO TASK IN THREE MINUTES" : lost > 0 ? "LOST TASKS" : "LOST NONE", lost, readyToMessageS: message === null ? null : seconds(message - readyMs) };
       rows.push(row);
       const startAnswer = firstAfter("start");
+      if (isSmall) {
+        const [reached, nobody] = ["to-f", "none"].map((way) => [...kinds].filter(([kind]) => kind.startsWith(way)));
+        const most = (found: readonly (readonly [string, number])[] | undefined): string => [...found ?? []].sort(([, left], [, right]) => right - left)[0]?.[0] ?? "none sent";
+        const wrong = [...nothing, ...(firstTask === null ? ["no Task completed after the restart"] : []), ...(message === null ? ["no Message answered"] : []), ...(startAnswer === null ? ["no start answered"] : []),
+          ...(most(reached).endsWith(": committed") ? [] : [`Messages to an instance: ${most(reached)}`]), ...(most(nobody).endsWith(": noMatch") ? [] : [`Messages to nobody: ${most(nobody)}`])];
+        faults.push(...wrong.map((each) => `${what}: ${each}`));
+      }
       tell("RESULT", `${what}:`, { word: row.word, why: nothing, eventsToRebuild: stopped.events, stopToReadyS: seconds(readyMs - stopMs), readyToFirstTaskS: firstTask === null ? "none" : seconds(firstTask - readyMs), readyToFirstMessageS: row.readyToMessageS ?? "none within three minutes",
         readyToFirstStartS: startAnswer === null ? "none within three minutes" : seconds(startAnswer - readyMs), longestMessageS: seconds(Math.max(0, ...answers.filter(({ kind }) => kind === "message").map(({ sentMs, atMs }) => atMs - sentMs))),
         longestStartS: seconds(Math.max(0, ...answers.filter(({ kind }) => kind === "start").map(({ sentMs, atMs }) => atMs - sentMs))), lostTasks: lost, lateInHistory: late, withoutEvents: hidden, notFetched: gap.notFetched, noTaskCompletedForS: seconds(gap.ms) });
@@ -130,9 +150,14 @@ async function arm(wantedS: number): Promise<void> {
   }
 }
 
+await prepared();
 for (const wantedS of (process.env["ORDER"] ?? "10,30").split(",").map(Number)) {
-  await arm(wantedS).catch((error: unknown) => { tell("RESULT", `C, ${String(wantedS)} s: FAILED`, error instanceof Error ? error.message.slice(0, 900) : String(error)); process.exitCode = 1; });
+  await arm(wantedS).catch((error: unknown) => { tell("RESULT", `C, ${String(wantedS)} s: FAILED`, error instanceof Error ? error.message.slice(0, 900) : String(error)); faults.push(`${String(wantedS)} s: failed`); process.exitCode = 1; });
 }
 const of = (taskS: number) => { const valid = rows.filter((row) => row.taskS === taskS && row.word !== "SAYS NOTHING"); return { valid: valid.length, thatLostTasks: valid.filter(({ lost }) => lost > 0).length, lost: valid.map(({ lost }) => lost), readyToFirstMessageS: valid.map(({ readyToMessageS }) => readyToMessageS) }; };
-tell("RESULT", "C, this job's half (the word needs both jobs):", { "10 s": of(10), "30 s": of(30) });
+if (isSmall) {
+  if (rows.length < 2) faults.push("an arm is missing");
+  console.log(`RESULT SMALL ROUND OF C: ${faults.length === 0 ? "WHOLE, C may begin" : `NOT WHOLE, C DOES NOT RUN: ${JSON.stringify(faults)}`}`);
+  output("whole_c", String(faults.length === 0));
+} else tell("RESULT", "C, this job's half (the word needs both jobs):", { "10 s": of(10), "30 s": of(30) });
 process.exit();

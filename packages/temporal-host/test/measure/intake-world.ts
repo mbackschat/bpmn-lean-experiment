@@ -1,6 +1,5 @@
 /** What all modes of the intake's probe share: settings, one population under test with its Workers, and one measured window. Never merged. */
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
 
 import { Client, Connection } from "@temporalio/client";
 
@@ -9,7 +8,7 @@ import { PopulationClient, ProcessClient, Scheduling, inputUpdateId, processInst
 import type { CommandOutcome } from "../../src/intake.ts";
 import { Load, crowding, kindOf, sleep, type Deployed, type Engine, type People } from "./throughput-load.ts";
 import { ordinary, startOf, suffixesOf, type Kind } from "./throughput-model.ts";
-import { Workers, address, grown, namespace, refusals, requests, sampled, useOf, type Shares, type Use } from "./throughput-parts.ts";
+import { Workers, address, grown, namespace, output, refusals, requests, sampled, useOf, type Shares, type Use } from "./throughput-parts.ts";
 import { spread, windowOf, type Window } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -30,8 +29,7 @@ const services = ["temporal", ...setting("STORE", "postgresql") === "postgresql"
 export const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 export const reading = (what: string, told: unknown): void => { console.log(`READING ${what}${wanted} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
-/** One word for the workflow, by the name that the job gives it. */
-export const output = (name: string, word: string): void => { if (name !== "" && process.env["GITHUB_OUTPUT"] !== undefined) appendFileSync(process.env["GITHUB_OUTPUT"], `${name}=${word}\n`); };
+export { output };
 export const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
 export const rounded = (value: number, digits = 2): number => Math.round(value * 10 ** digits) / 10 ** digits;
 export const mean = (values: readonly number[]): number | null => values.length === 0 ? null : rounded(values.reduce((sum, value) => sum + value, 0) / values.length);
