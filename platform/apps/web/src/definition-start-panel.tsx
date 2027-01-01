@@ -130,7 +130,7 @@ export function DefinitionStartPanel({
           }}>Start another</Button>
         </> : null}
       </div>
-      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} hasStartAnotherAbove={isSpent} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       <div className={styles.businessKey}>

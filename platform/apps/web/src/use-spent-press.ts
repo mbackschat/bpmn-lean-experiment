@@ -46,12 +46,7 @@ export type ListEntry = readonly [name: string, shape?: string];
 
 type Place = Readonly<{ at: number; shape: string | undefined; movedAt: number }>;
 
-/**
- * Where each entry stands and when it last came to another place. `above` stands for what else stands over the entries, and is
- * `undefined` while there is no list to show: its first showing moves nothing, since nothing of it could be pressed before. After
- * that an entry has moved when it came, when its shape changed, when `above` changed, or when not the same entries in the same
- * shapes stand above it as before. Their order among themselves moves nothing below them, and neither does a change below.
- */
+/** Where each entry stands and when it last came to another place, as {@link useListClicks} defines that. */
 function usePlaces(above: string | undefined, entries: readonly ListEntry[]) {
   const seen = useRef<Readonly<{ above: string; places: ReadonlyMap<string, Place> }>>(undefined);
   useEffect(() => {
@@ -80,10 +75,16 @@ function usePlaces(above: string | undefined, entries: readonly ListEntry[]) {
 const droppedText = "The list had just changed, so this click was not taken. Press again.";
 
 /**
- * The rule for the buttons of a list that act at once, with `entries` in the order shown and `above` as {@link usePlaces} takes
- * them. Only an entry that came to another place holds its click back, so that a list that changes every few seconds takes a click
- * on an entry that stayed where it was. A click that was meant as one and is not taken is told at its button until the next press,
- * also to a screen reader.
+ * The rule for the buttons of a list that act at once, with `entries` in the order shown. `above` stands for what else stands over
+ * them, and is `undefined` while there is no list to show.
+ *
+ * Only an entry that came to another place holds its click back, so that a list that changes every few seconds takes a click on an
+ * entry that stayed where it was. It has come to another place when it came into a list that was shown, when its shape changed,
+ * when `above` changed, or when not the same entries in the same shapes stand above it as before. The first showing of a list is
+ * no such change. Neither is another order of the entries above, nor a change below, though a browser that shows the end of a page
+ * pulls it down when the page gets shorter.
+ *
+ * A click that was meant as one and is not taken is told at its button until the next press, also to a screen reader.
  */
 export function useListClicks(above: string | undefined, entries: readonly ListEntry[]) {
   const seen = usePlaces(above, entries);

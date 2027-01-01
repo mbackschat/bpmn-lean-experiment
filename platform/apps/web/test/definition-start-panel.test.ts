@@ -100,6 +100,7 @@ type Drawn = Readonly<{
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
+  hasStartAnotherAbove?: boolean;
   "aria-label"?: string;
 }>;
 
@@ -236,6 +237,20 @@ test("where “Start another” gets no instance, the Start button takes its pre
   assert.deepEqual([button("Start another"), button("Start version 1")!["aria-disabled"]], [undefined, undefined]);
   await press("Start version 1");
   assert.deepEqual(sent, ["start-1", "start-2", "start-2"], "the same values ask after the same start");
+  page.leave();
+});
+
+test("the notice is told whether “Start another” stands above it, which a refusal takes away again", async () => {
+  let isRefused = false;
+  const { page, button, press } = startPage(async () => isRefused ? { status: "refused", definition, refusal: null }
+    : { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } });
+  const toldOfAnother = () => elementsOf(page.result).find(({ afterwards }) => afterwards !== undefined)!.hasStartAnotherAbove;
+  assert.deepEqual([button("Start another"), toldOfAnother()], [undefined, false]);
+  await press("Start version 1");
+  assert.equal(toldOfAnother(), true);
+  isRefused = true;
+  await press("Start another");
+  assert.deepEqual([button("Start another"), toldOfAnother()], [undefined, false]);
   page.leave();
 });
 

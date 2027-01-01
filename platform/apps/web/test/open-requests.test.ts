@@ -208,6 +208,7 @@ function mounted(panel: ComponentType<object>, own: object) {
       else onPress!();
       await page.settle();
     },
+    draw: page.draw,
     settle: page.settle,
     leave: page.leave,
   };
@@ -557,6 +558,21 @@ test("an older request's “Forget it” takes no quick pointer press when anoth
   await notice.press("Forget it: a further start is a new one", 1, 0);
   notice.leave();
   assert.deepEqual(open(requests), ["first", "second"]);
+});
+
+test("a “Forget it” takes no quick pointer press once “Start another” above it has gone, also where nothing in the notice changed", async () => {
+  const requests = new OpenRequests(tab());
+  (await requests.send(start("one"), () => "first")).unanswered();
+  const own = { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null }, hasStartAnotherAbove: true };
+  const notice = mounted(OpenRequestNotice!, own);
+  await notice.settle();
+  // A refusal takes “Start another” and its sentence away, and the notice moves up into their place.
+  own.hasStartAnotherAbove = false;
+  notice.draw();
+  await notice.settle();
+  await notice.press("Forget it: a further start is a new one", 1, 0);
+  notice.leave();
+  assert.deepEqual(open(requests), ["first"]);
 });
 
 test("a start refused twice is not told as one that may exist", async () => {
