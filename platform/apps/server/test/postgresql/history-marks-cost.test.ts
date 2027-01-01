@@ -1,8 +1,10 @@
 /**
- * Measures what the daily check of a long history costs as built, with the limits of the recovery Worker: it never goes to the main branch.
- * Every line of a result begins with READING. 1,050,000 entries are 700,000 actions.
+ * Measures a whole history with the reader of before (f25e8cec) and the one under test in turns, and what the daily check of a long history
+ * costs as built, with the limits of the recovery Worker: it never goes to the main branch. Every line of a result begins with READING.
+ * 1,050,000 entries are 700,000 actions.
  *
- * Expected, written before the first run: one to two minutes in all of reading and judging, in attempts of five seconds each, and nothing
+ * Expected, written before the first run: a whole look takes 1.00 to 1.03 times as long as before, and STOP above 1.10. The check takes
+ * one to two minutes in all of reading and judging, in attempts of five seconds each, and nothing
  * else of the Worker runs for up to 40 ms at a time.
  *
  * STOP: a statement takes more than 2.5 s, or the Worker stands still for more than 200 ms at a time.
@@ -27,6 +29,18 @@ const limitMs = 14 * 60_000;
 const portion = 5_000;
 const source = "bpmn_platform.work_audit_outbox";
 const sink = "bpmn_platform.audit_work_events";
+
+type Selection = Readonly<{ filters: readonly unknown[]; order: "newestFirst"; afterOrdinal?: number; limit: number }>;
+type Reading = Readonly<{ entries: readonly Readonly<{ ordinal: number; kind: string }>[] }>;
+type Modules = Readonly<{
+  readPostgresqlAuditStream: (database: unknown, stream: object, selection: Selection, wait: object, signal: undefined) => Promise<readonly PostgresqlRow[]>;
+  PostgresqlHistoryReader: new (database: unknown, stream: object, wait: object, report: () => void) => Readonly<{ read: (selection: Selection & Readonly<{ isSelfOnly: boolean }>, signal: undefined) => Promise<Reading> }>;
+  workStream: Readonly<{ decodeRow: (row: PostgresqlRow) => Readonly<{ ordinal: number }>; unavailable: (cause?: unknown) => Error }>;
+  workAuditFilters: (query: Readonly<{ actorId: string; limit: number }>) => readonly unknown[];
+}>;
+/** A module of the audit's compiled `folder`. The package does not export them. */
+const compiled = async <Name extends keyof Modules>(folder: "before/dist" | "dist", file: string): Promise<Pick<Modules, Name>> =>
+  await import(new URL(`../../../../foundation/audit/${folder}/${file}.js`, import.meta.url).href) as Pick<Modules, Name>;
 
 const read = (line: string) => { console.log(`READING ${line}`); };
 
@@ -112,29 +126,51 @@ if (baseUrl === undefined || !isAsked) {
   const look = async (repository: PostgresqlAuditRepository) => await repository.search({ actorId: person(1), order: "newestFirst", limit: 51 });
   const seconds = (ms: number) => (ms / 1_000).toFixed(2);
 
-  const measured = async (what: string, from: "memory" | "disk", repository: () => PostgresqlAuditRepository, turns: number) => {
-    const all: number[] = [];
-    let [longest, statements, told] = [0, 0, ""];
-    for (let turn = 0; turn < turns && performance.now() < endsAtMs; turn += 1) {
-      const one = repository();
-      if (from === "disk") await evict();
-      taken.length = 0;
-      const began = performance.now();
-      try {
-        const { entries, completeness } = await look(one);
-        told = `${String(entries.length)} entries, ${JSON.stringify(completeness)}`;
-      } catch (error: unknown) {
-        const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message.slice(0, 60) : "";
-        told = `REFUSED ${error instanceof Error ? error.message : String(error)} ${cause}`;
-      }
-      all.push(performance.now() - began);
-      longest = Math.max(longest, ...taken);
-      statements = taken.length;
-    }
-    const sorted = all.toSorted((left, right) => left - right);
-    read(`${what}, ${from}: ${all.length === 0 ? "not measured" : `${seconds(sorted[Math.floor(sorted.length / 2)]!)} s (${seconds(sorted[0]!)} to ${seconds(sorted.at(-1)!)}) in ${String(all.length)} turns; ${String(statements)} statements, the longest ${seconds(longest)} s; ${told}`}`);
-  };
   const fresh = () => new PostgresqlAuditRepository(watched);
+
+  /** Whole looks of `entries` entries with the reader of before and the one under test in turns. Both read the same page and decode it. */
+  const comparedOnce = async (entries: number, turns: number) => {
+    const { readPostgresqlAuditStream } = await compiled<"readPostgresqlAuditStream">("before/dist", "postgresql-audit-stream");
+    const { PostgresqlHistoryReader } = await compiled<"PostgresqlHistoryReader">("dist", "postgresql-audit-stream");
+    const { workStream } = await compiled<"workStream">("dist", "postgresql-audit-repository");
+    const { workAuditFilters } = await compiled<"workAuditFilters">("dist", "audit-filter");
+    const sent: PostgresqlQuery[] = [];
+    const recorded = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await shipped.query<Row>(query); } };
+    const wait = { limitMs: 2_000, intervalMs: 100 };
+    const reader = new PostgresqlHistoryReader(recorded, workStream, wait, () => { read("UNEXPECTED damage"); });
+    const before = { ...workStream, contradicted: workStream.unavailable };
+    const middle = (values: readonly number[]) => values.toSorted((left, right) => left - right)[Math.floor(values.length / 2)]!;
+    const range = (values: readonly number[]) => `${middle(values).toFixed(1)} (${Math.min(...values).toFixed(1)} to ${Math.max(...values).toFixed(1)}) ms`;
+    for (const [filter, filters] of [["without a filter", []], ["with an actor", workAuditFilters({ actorId: person(1), limit: 51 })]] as const) {
+      for (const [page, place] of [["first page", {}], ["a later page", { afterOrdinal: Math.floor(entries / 2) }]] as const) {
+        const selection = { filters, order: "newestFirst", limit: 51, ...place } as const;
+        const old = async () => (await readPostgresqlAuditStream(recorded, before, selection, wait, undefined)).map((row) => workStream.decodeRow(row).ordinal);
+        const now = async () => (await reader.read({ ...selection, isSelfOnly: true }, undefined)).entries.map(({ ordinal, kind }) => kind === "whole" ? ordinal : kind);
+        const shown = await old();
+        assert.deepEqual(await now(), shown);
+        assert.equal(shown.length, 51);
+        const [oldMs, nowMs]: [number[], number[]] = [[], []];
+        sent.length = 0;
+        for (let turn = 0; turn < turns && performance.now() < endsAtMs; turn += 1) {
+          oldMs.push((await timed(old))[1]);
+          nowMs.push((await timed(now))[1]);
+        }
+        const statements = sent.length / (2 * oldMs.length);
+        const half = Math.ceil(oldMs.length / 2);
+        const ratio = middle(nowMs) / middle(oldMs);
+        read(`whole look, ${String(entries)} entries, memory, ${filter}, ${page}: before ${range(oldMs)}, now ${range(nowMs)}, ratio ${ratio.toFixed(2)}${ratio > 1.1 ? " ABOVE 1.10" : ""}; ${String(oldMs.length)} turns each, ${String(statements)} statement a look; second half of before to its first ${(middle(oldMs.slice(half)) / middle(oldMs.slice(0, half))).toFixed(2)}`);
+        // Each look is this one statement, so what costs more stands in its plan.
+        if (ratio > 1.1) for (const [which, { text, values = [] }] of [["before", sent[0]!], ["now", sent[1]!]] as const) {
+          for (const line of await ask(`EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) ${text}`, values)) read(`  plan ${which}: ${String(line["QUERY PLAN"])}`);
+        }
+      }
+    }
+  };
+
+  /** A comparison that fails is told and keeps nothing else from being measured. */
+  const compared = async (entries: number, turns: number) => {
+    await comparedOnce(entries, turns).catch((error: unknown) => { read(`whole look, ${String(entries)} entries: NOT COMPARED, ${String(error).slice(0, 300)}`); });
+  };
 
   /** One check from its beginning to its end, each attempt with the ten seconds that the Worker gives it. */
   const check = async (from: "memory" | "disk") => {
@@ -161,10 +197,13 @@ if (baseUrl === undefined || !isAsked) {
   test("what the daily check of a long history costs", { timeout: limitMs + 120_000 }, async () => {
     await ask("ALTER SYSTEM SET max_wal_size = '8GB'");
     await ask("SELECT pg_reload_conf()");
+    await fillTo(1_000);
+    for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
+    await compared(1_000, 201);
     await fillTo(length);
     for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
     await look(fresh()).catch(() => undefined);
-    await measured("whole", "memory", fresh, 9);
+    await compared(length, 15);
     await check("memory");
     await check("disk");
     await ask(`UPDATE ${sink} SET event_json = '{' WHERE ordinal = $1`, [Math.floor(length / 3)]);

@@ -2,8 +2,7 @@ name: Verify
 # A branch that is never merged: the database, platform and browser tests of the marked action history, and what a look at a long damaged
 # history costs. The head of the measuring file says what is expected and when to stop. No failed test turns a job red: each job ends with
 # lines that begin with READING and name what ran, what failed and why.
-# Expected to fail in the platform job, because they read the verify.yml that this file replaces: tests of
-# scripts/test-feedback-efficiency.platform-test.ts and scripts/ui-quality-boundary.platform-test.ts. The browser job leaves both files out.
+# The platform job puts the verify.yml of the branch under test back first, which its script tests read, so every red line there counts.
 on:
   workflow_dispatch:
 permissions:
@@ -130,6 +129,11 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Put the verify.yml of the branch under test back for the tests that read it
+        run: |
+          git show 4d0dd624b6832b89f8cac850b693f4896f10eda0:.github/workflows/verify.yml > .github/workflows/verify.yml
+          git -c user.name=trial -c user.email=trial@invalid commit -qm "trial: the branch's own verify.yml" -- .github/workflows/verify.yml
 
       - name: Platform tests
         continue-on-error: true
@@ -271,6 +275,18 @@ jobs:
       - name: Build the parts of an installation
         continue-on-error: true
         run: ./scripts/pnpm.sh run build:platform-postgresql
+
+      - name: Compile the reader of before, as its commit has it
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          before=platform/foundation/audit/before
+          mkdir -p "$before/src"
+          git archive f25e8cec5434dc9d9e21f2161dba92761920d236:platform/foundation/audit/src | tar -x -C "$before/src"
+          # Built as its package builds it. Its types are not checked again: the contracts have gone on since.
+          echo '{"extends": "../tsconfig.json", "compilerOptions": {"noCheck": true, "declaration": false, "sourceMap": false, "rootDir": "src", "outDir": "dist"}, "include": ["src/**/*.ts"]}' > "$before/tsconfig.json"
+          pnpm exec tsc -p "$before/tsconfig.json"
+          test -f "$before/dist/postgresql-audit-stream.js" || echo "READING the reader of before was not compiled"
 
       - name: Measure
         continue-on-error: true
