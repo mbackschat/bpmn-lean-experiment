@@ -497,9 +497,10 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 
 ### Deploying and planning need the operations group
 
-Only the operations group now [deploys a model and plans or cancels a start for a date](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.
+Only the operations group now [deploys a model, plans or cancels a start for a date and sends a Message to a waiting instance](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.
 
-- **An installation that sets `PLATFORM_FAKE_ACTOR_GROUPS_JSON`** needs `operators` in it, or the name that `PLATFORM_OPERATIONS_GROUP_ID` has there. Without it nobody can deploy any more: `POST /api/v1/definitions` answers 403 `forbidden`, and so do `PUT` and `DELETE` of a planned start. By default the group is there.
+- **An installation that sets `PLATFORM_OPERATIONS_GROUP_ID` or `PLATFORM_FAKE_ACTOR_GROUPS_JSON`, or both,** checks before the update that the group of the first stands in the list of the second. Neither follows the other: without a setting the group is `operators` and the list `["reviewers","operators"]`, so an installation that sets only the first one is concerned too. Where the group is missing, nobody can deploy any more: `POST /api/v1/definitions` answers 403 `forbidden`, and so do `PUT` and `DELETE` of a planned start and the `PUT` of a correlated Message. With neither setting there is nothing to do.
+- **After the update** `GET /api/v1/me` must answer `"isOperator": true`. A server whose person is outside the group says so at its start with the line `nobodyIsOperator` on standard error.
 - Starts that are planned already still run on their dates, whoever planned them.
 
 ## Tests
