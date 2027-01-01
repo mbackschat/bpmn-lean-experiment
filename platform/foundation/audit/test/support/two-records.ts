@@ -199,7 +199,7 @@ export function history(head: number) {
       await apply(session);
       return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, uncountedTables: JSON.parse(String(check!.result_uncounted_tables ?? "null")), indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
-    look: async (query: Readonly<{ order?: "newestFirst" }> = {}, signal?: AbortSignal) => {
+    look: async (query: Readonly<{ order?: "newestFirst"; afterOrdinal?: number }> = {}, signal?: AbortSignal) => {
       statements = [];
       return await service.search({ actorId: "actor", limit: 50, ...query }, signal);
     },

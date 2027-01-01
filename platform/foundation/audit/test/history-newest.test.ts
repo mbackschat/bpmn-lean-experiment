@@ -217,3 +217,15 @@ test("an old entry of an instance that one record lost is shown from the other a
     assert.deepEqual([events, marks, completeness.damaged], [concerned, [{ kind: "oneRecord", position: 0 }], 1], lost);
   }
 });
+
+test("a stretch of many hundred entries that one record lost among the older ones leaves a page of one person to the other record", async () => {
+  for (const order of ["oldestFirst", "newestFirst"] as const) {
+    const seen = history(30_000);
+    seen.pages.readEntries = true;
+    const from = order === "oldestFirst" ? 11 : 19_001;
+    seen.unreadableEntries.set(seen.records.second, Array.from({ length: 900 }, (_, index) => from + index));
+    const { completeness, events } = await seen.look(order === "oldestFirst" ? {} : { order, afterOrdinal: 19_950 });
+    assert.deepEqual([completeness.comparison, events.length], ["compared", 50], order);
+    assert.ok(seen.refusals() <= 4_000, `${String(seen.refusals())} refusals`);
+  }
+});

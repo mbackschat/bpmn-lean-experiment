@@ -66,11 +66,13 @@ if (baseUrl === undefined) {
     return found;
   };
 
-  test("a page of a record that the database refuses to read hides nothing but what both records lost, from anybody", async () => {
+  test("a page of a record that the database refuses to read hides nothing but what both records lost, from anybody", async (context) => {
     const { runtime, drop, ask, overwrite } = await filled(entries);
     try {
-      // Of the older half PostgreSQL knows that everybody sees it, as in a table that is in use, and reads the index alone. The newer one it has to read.
+      // Of the older half PostgreSQL knows that everybody sees it, as in a table that is in use, and reads the index alone. The newer one it has to read, and a stretch of the older.
       for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
+      const stretch = { first: 6_001, last: 6_900 };
+      for (const table of [source, sink]) await ask(`UPDATE ${table} SET event_json = event_json WHERE ordinal BETWEEN $1 AND $2`, [stretch.first, stretch.last]);
       for (const table of [source, sink]) await ask(`UPDATE ${table} SET event_json = event_json WHERE ordinal > $1`, [entries / 2]);
 
       // Read before any page is lost, since this reads each of them.
@@ -119,6 +121,20 @@ if (baseUrl === undefined) {
       assert.deepEqual(places(ofOlder), expected(inPage));
       assert.deepEqual([ofOlder.completeness.damaged, ofOlder.completeness.missing], [isLost.size, 0]);
       assert.ok(statements < 600, `${String(statements)} statements`);
+
+      // A whole stretch of the disk is lost, page after page.
+      const pages = pageOf.get(sink)!;
+      const [from, to] = [pages.get(stretch.first)! + 1, pages.get(stretch.last)! - 1];
+      const ofStretch = [...pages].filter(([, page]) => page >= from && page <= to).map(([ordinal]) => ordinal);
+      assert.ok(ofStretch.length > 700 && ofStretch.every((ordinal) => ordinal >= stretch.first && ordinal <= stretch.last), JSON.stringify([from, to, ofStretch.length]));
+      await overwrite(sink, (content) => `overlay(${content} PLACING decode(repeat('5a', 8192 * $2::integer), 'hex') FROM $1::integer * 8192 + 1)`, [from, to - from + 1]);
+      for (const ordinal of ofStretch) isLost.add(ordinal);
+      statements = 0;
+      const beganAt = performance.now();
+      const ofStretchShown = await repository.search({ actorId: "person-0", order: "newestFirst", afterOrdinal: stretch.last + 60, limit: 50 });
+      context.diagnostic(`a page over ${String(ofStretch.length)} lost entries took ${String(statements)} statements and ${(performance.now() - beganAt).toFixed(0)} ms`);
+      assert.deepEqual(places(ofStretchShown), expected(down(stretch.last + 40, people, 50)));
+      assert.equal(ofStretchShown.completeness.comparison, "compared");
     } finally {
       await drop();
     }

@@ -267,7 +267,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
       const refused: number[] = [];
       const read = async (from: number, to: number) => (await this.#database.query<Read>({ text, values: [ordinals.slice(from, to + 1), ...selected] })).rows;
       // Of more refusals than that the rest counts as refused too, which marks a whole entry rather than that nobody sees anything.
-      for await (const part of readableParts(0, ordinals.length - 1, { mayNarrow: upToRefusals(copyRefusals, goesOn) }, read)) {
+      for await (const part of readableParts(0, ordinals.length - 1, { mayNarrow: upToRefusals(narrowingRefusals, goesOn) }, read)) {
         if (part.isRead) rows.push(...part.found);
         else refused.push(...ordinals.slice(part.from, part.to + 1));
       }
@@ -307,10 +307,12 @@ export function sourceCopy<Event, Row extends PostgresqlRow>(stream: PostgresqlA
   });
 }
 
-/** How many refusals a look takes to find a page that the database refuses to select as a whole. One damaged page of a table takes about 60. */
-const narrowingRefusals = 500;
-/** The same for the entries that it then reads, among them the neighbours of all that the comparison could not read: enough for a thousand lost ones. */
-const copyRefusals = 2_000;
+/**
+ * How many refusals a look takes to select a page in one record, and as many again to read a record's entries of it, among them the neighbours of
+ * all that the comparison could not read. A stretch of lost entries takes about one for each of them and two statements, and one damaged page of a
+ * table about 60. So a page of one person can take some 12,000 statements at worst, and one of an instance, selected in both records, 16,000.
+ */
+const narrowingRefusals = 2_000;
 
 /** The numbers of the entries that a page shows, and those of which the database refuses to say whether it does. */
 type PageNumbers = Readonly<{ shown: readonly number[]; refused: readonly number[] }>;
