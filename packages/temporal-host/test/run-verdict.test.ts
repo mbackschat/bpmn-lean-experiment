@@ -12,7 +12,7 @@ import type { AdmissionVerdict } from "../src/admission-service.ts";
 import type { Judges, RunEnd, RunToBuild } from "../src/run-verdict.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionTookTooLong, admissionLimits } =
+const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionRepeated, AdmissionTookTooLong, admissionLimits } =
   await load("admission-service") as typeof import("../src/admission-service.ts");
 const { runEnd } = await load("closed-chain") as typeof import("../src/closed-chain.ts");
 const { RunKind } = await load("host-contract") as typeof import("../src/host-contract.ts");
@@ -90,6 +90,20 @@ test("a check that nobody got to or that broke fails the Workflow Task, which is
   }
 });
 
+test("a check that V8 broke off once and that answered at its repeat is a line of the Worker's log, and every other report is none", async () => {
+  const told: [string, unknown][] = [];
+  const warn: Judges["warn"] = (message, about) => { told.push([message, about]); };
+  const admit: Judges["admit"] = async (_program, _waitMs, report) => {
+    report(new AdmissionNotReached());
+    report(new AdmissionRepeated(new Error("a helper process ended by SIGTRAP")));
+    return { refusals: [], skipped: [] };
+  };
+  assert.deepEqual(await programVerdict(run(), { ...judging("undecodable").judges, admit, warn }), { refused: null });
+  assert.deepEqual(await judgedDeployment(program, admit, warn), { refused: null });
+  const message = "V8 ended the process of an admission by a failed check of its own, and the repeat answered";
+  assert.deepEqual(told, [[message, { workflowId: "W", reason: "a helper process ended by SIGTRAP" }], [message, { reason: "a helper process ended by SIGTRAP" }]]);
+});
+
 test("a Run that carries no program is not checked: its Workflow says what is wrong with it", async () => {
   const judges: Judges = { ...judging("undecodable").judges, admit: () => assert.fail("asked for a program that is not there") };
   for (const args of [null, undefined, 7, "text", {}]) assert.deepEqual(await programVerdict({ ...run(), args }, judges), { refused: null });
@@ -115,7 +129,7 @@ test("the wait leaves time of the Workflow Task and holds the longest check ther
 });
 
 test("a program to be registered is refused with its first code, or since its check did not finish, and a check nobody got to is asked again", async () => {
-  const asked = (verdict: AdmissionVerdict) => judgedDeployment(program, async () => verdict);
+  const asked = (verdict: AdmissionVerdict) => judgedDeployment(program, async () => verdict, assert.fail);
   assert.deepEqual(await asked({ refusals: [], skipped: [] }), { refused: null });
   assert.deepEqual(await asked(refusal), { refused: "flow.x" });
   for (const unfinished of [new AdmissionTookTooLong(admissionLimits), new AdmissionOutOfMemory(admissionLimits, null)]) {

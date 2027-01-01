@@ -95,7 +95,7 @@ export enum HoldReason {
   ScriptHostObject = "scriptHostObject",
   /** The host runs no Script of its language. */
   ScriptLanguage = "scriptLanguage",
-  /** The Script's process was ended from outside again and again. */
+  /** The Script lost its process again and again, from outside or by a failed check of V8's own. */
   ScriptLost = "scriptLost",
   ScriptMemory = "scriptMemory",
   /** The Script names a variable whose name JavaScript keeps for itself. */

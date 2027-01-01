@@ -7,7 +7,8 @@
  * An admission begins in the quick place, which takes one after the other. One still running after `quickMs` moves on
  * with its process to the slow place, and the quick place goes on with a new one; while the slow place is taken it is
  * ended instead and begins again there in its turn. So a program costs the ones behind it `quickMs` at most, and never
- * more than two processes are at work.
+ * more than two processes are at work. An admission whose process V8 ended by a failed check of its own
+ * (`HelperEnd.V8Check`) is run once more, at the end of its line, so that this holds for its repeat too.
  */
 import { createHash } from "node:crypto";
 
@@ -78,6 +79,16 @@ export class AdmissionProcessFailed extends AdmissionUnfinished {
   override readonly evidence = `The check of the model failed inside the engine, whose log says why, so the engine did not accept the model. ${noJudgement} Send it again.`;
 }
 
+/** V8 ended its first process by a failed check of its own (`HelperEnd.V8Check`) and its repeat answered: told once for such an admission, so that its frequency is seen. */
+export class AdmissionRepeated extends Error {
+  override readonly cause: Error;
+
+  constructor(cause: Error) {
+    super("V8 ended the process of an admission by a failed check of its own, and the repeat answered");
+    this.cause = cause;
+  }
+}
+
 /** Admission's answer, or that it gave none in time. */
 export type AdmissionVerdict = AdmissionAnswer | Readonly<{ unfinished: AdmissionUnfinished }>;
 
@@ -92,6 +103,8 @@ class Job {
   settle!: (verdict: AdmissionVerdict) => void;
   /** How many still wait for it. */
   callers = 0;
+  /** The end that its one repeat follows, `null` before that. */
+  repeatedAfter: Error | null = null;
 
   constructor(readonly digest: string, readonly program: string, readonly report: AdmissionReporter) {
     this.settled = new Promise((resolve) => { this.settle = resolve; });
@@ -105,8 +118,8 @@ function toldError({ name, message, stack }: Extract<AdmissionReply, { fault: un
   return Object.assign(new (builtInErrors.get(name) ?? Error)(message), { name, stack });
 }
 
-/** Told why an admission did not finish. */
-export type AdmissionReporter = (error: AdmissionUnfinished) => void;
+/** Told why an admission did not finish, or that it needed its repeat. */
+export type AdmissionReporter = (error: AdmissionUnfinished | AdmissionRepeated) => void;
 
 /** An admission in its process; `timer` ends its stay in its place. */
 type Run = Readonly<{ job: Job; helper: HelperProcess; timer: ReturnType<typeof setTimeout> }>;
@@ -132,7 +145,7 @@ export class AdmissionService {
 
   /**
    * What admission says of `program`, or no verdict after `waitMs`, whatever keeps it. `report` is told once why an
-   * admission this call began did not finish, and that this call could not wait longer; a remembered answer is told nobody.
+   * admission this call began did not finish or needed its repeat, and that this call could not wait longer; a remembered answer is told nobody.
    */
   async admit(program: JsonValue, waitMs: number, report: AdmissionReporter): Promise<AdmissionVerdict> {
     const text = JSON.stringify(program);
@@ -187,6 +200,12 @@ export class AdmissionService {
     return null;
   }
 
+  /** Calls `over` once a run that holds this timer has been in its place for `stayMs`. What came while this thread was held is read first. */
+  #limit(stayMs: number, over: () => void): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => setImmediate(() => { if (this.#quick?.timer === timer || this.#slow?.timer === timer) over(); }), stayMs);
+    return timer;
+  }
+
   /** Hands `job` to `idle` or a new process; `null` when none could be made, which has settled the job. */
   #begin(job: Job, idle: HelperProcess | null, stayMs: number, over: () => void): Run | null {
     try {
@@ -196,7 +215,7 @@ export class AdmissionService {
       if (helper.child.pid !== undefined) {
         helper.child.send({ program: job.program, limitMs: 2 * this.#limits.runMs } satisfies AdmissionOrder, () => undefined);
       }
-      return { job, helper, timer: setTimeout(over, stayMs) };
+      return { job, helper, timer: this.#limit(stayMs, over) };
     } catch (cause) {
       this.#unanswered(job, new AdmissionProcessFailed("no process for an admission could be started", { cause }));
       return null;
@@ -214,7 +233,7 @@ export class AdmissionService {
     });
     helper.child.on("error", (cause) => { if (helper.child.pid === undefined) this.#lost(helper, cause, HelperEnd.Itself); });
     helper.child.on("close", (code, signal) => {
-      this.#lost(helper, new HelperEnded(code, signal), helper.endBy(signal));
+      this.#lost(helper, new HelperEnded(code, signal, helper.endedForWords), helper.endBy(signal));
     });
     return helper;
   }
@@ -237,6 +256,7 @@ export class AdmissionService {
     else this.#keep(helper);
     this.#jobs.delete(run.job.digest);
     if (answer !== "undecodable" && answer.refusals.length === 0) this.#remember(run.job.digest);
+    if (run.job.repeatedAfter !== null) run.job.report(new AdmissionRepeated(run.job.repeatedAfter));
     run.job.settle(answer);
     this.#goOn();
   }
@@ -258,26 +278,37 @@ export class AdmissionService {
     }
   }
 
-  /** `helper` failed or ended, though nobody here ended it. */
-  #lost(helper: HelperProcess, cause: unknown, end: HelperEnd): void {
+  /** `helper` failed or ended, though no limit here ended it. */
+  #lost(helper: HelperProcess, cause: Error, end: HelperEnd): void {
     if (this.#idle?.helper === helper) {
       clearTimeout(this.#idle.timer);
       this.#idle = null;
     }
     const run = this.#leave(helper);
     if (run === null) return;
-    if (end === HelperEnd.Memory) this.#unfinishedFor(run.job, new AdmissionOutOfMemory(this.#limits, cause));
-    else this.#unanswered(run.job, new AdmissionProcessFailed("the process of an admission failed", { cause }));
+    const { job, slow } = run;
+    if (end === HelperEnd.V8Check && job.repeatedAfter === null && job.callers > 0) {
+      job.repeatedAfter = cause;
+      (slow ? this.#slowLine : this.#quickLine).push(job);
+    } else if (end === HelperEnd.Memory) this.#unfinishedFor(job, new AdmissionOutOfMemory(this.#limits, cause));
+    else this.#unanswered(job, new AdmissionProcessFailed("the process of an admission failed", { cause }));
     this.#goOn();
+  }
+
+  /** Whether V8 wrote its last words in `helper` before a limit came: then they say what became of the admission, and not the limit. */
+  #endedForWords(helper: HelperProcess): boolean {
+    const end = helper.endForWords();
+    if (end !== null) this.#lost(helper, new HelperEnded(null, "SIGKILL", true), end);
+    return end !== null;
   }
 
   /** The quick admission has kept the others waiting long enough. */
   #setAside(): void {
     const run = this.#quick;
-    if (run === null) return;
+    if (run === null || this.#endedForWords(run.helper)) return;
     this.#quick = null;
     if (this.#slow === null) {
-      this.#slow = { ...run, timer: setTimeout(() => { this.#expire(); }, this.#limits.runMs - this.#limits.quickMs) };
+      this.#slow = { ...run, timer: this.#limit(this.#limits.runMs - this.#limits.quickMs, () => { this.#expire(); }) };
     } else {
       run.helper.kill();
       this.#slowLine.push(run.job);
@@ -288,7 +319,7 @@ export class AdmissionService {
   /** The slow admission has run for as long as it may. */
   #expire(): void {
     const run = this.#slow;
-    if (run === null) return;
+    if (run === null || this.#endedForWords(run.helper)) return;
     this.#slow = null;
     run.helper.kill();
     this.#unfinishedFor(run.job, new AdmissionTookTooLong(this.#limits));
