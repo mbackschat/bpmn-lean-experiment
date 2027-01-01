@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 import pg from "pg";
 
-export const platformPostgresqlSuites = Object.freeze([
+/** A suite is all real-database tests of a package, or those of them that `script` names where one contract of the package has a suite of its own. */
+type PlatformPostgresqlSuite = Readonly<{ label: string; packageName: string; script?: string }>;
+
+export const platformPostgresqlSuites: readonly PlatformPostgresqlSuite[] = Object.freeze([
   Object.freeze({ label: "runtime", packageName: "@bpmn-lean/platform-postgresql-runtime" }),
   Object.freeze({ label: "artifact", packageName: "@bpmn-lean/platform-artifact-store" }),
   Object.freeze({ label: "definitions", packageName: "@bpmn-lean/platform-definitions" }),
@@ -14,8 +17,10 @@ export const platformPostgresqlSuites = Object.freeze([
   Object.freeze({ label: "recovery", packageName: "@bpmn-lean/platform-recovery-runtime" }),
   Object.freeze({ label: "migrate", packageName: "@bpmn-lean/platform-postgresql-migrate" }),
   Object.freeze({ label: "worker", packageName: "@bpmn-lean/platform-recovery-worker" }),
+  // The two shared lists and the readings of instances that they are made of.
+  Object.freeze({ label: "lists", packageName: "@bpmn-lean/platform-recovery-worker", script: "test:postgresql:lists:built" }),
   Object.freeze({ label: "server", packageName: "@bpmn-lean/platform-server" }),
-] as const);
+]);
 
 /** What one suite may take on a hosted runner. */
 export const platformPostgresqlSuiteBudgetMs = 60_000;
@@ -79,7 +84,7 @@ export async function runEverySuite<Suite>(
 async function runIsolatedSuite(
   admin: pg.Client,
   baseUrl: string,
-  suite: (typeof platformPostgresqlSuites)[number],
+  suite: PlatformPostgresqlSuite,
   index: number,
   environment: NodeJS.ProcessEnv,
 ): Promise<void> {
@@ -98,7 +103,7 @@ async function runIsolatedSuite(
 }
 
 async function runSuiteProcess(
-  suite: (typeof platformPostgresqlSuites)[number],
+  suite: PlatformPostgresqlSuite,
   connectionString: string,
   environment: NodeJS.ProcessEnv,
 ): Promise<void> {
@@ -106,7 +111,7 @@ async function runSuiteProcess(
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       `${projectRoot}/scripts/pnpm.sh`,
-      ["--filter", suite.packageName, "run", "test:postgresql:built"],
+      ["--filter", suite.packageName, "run", suite.script ?? "test:postgresql:built"],
       {
         cwd: projectRoot,
         env: { ...environment, BPMN_TEST_POSTGRES_URL: connectionString },

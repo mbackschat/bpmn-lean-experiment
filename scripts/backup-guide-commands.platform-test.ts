@@ -23,7 +23,7 @@ type Runner = Readonly<{ file: string; headings: readonly string[] }>;
 /** What each test runs, by headings. */
 const guideRunners: readonly Runner[] = [
   { file: "showcase/m4-incident-operations/test/restore/backup-guide.test.ts", headings: headingsRunOnServers },
-  { file: "platform/apps/recovery-worker/test/postgresql/postgresql-lists-during-starts.test.ts", headings: ["If records of instances are lost"] },
+  { file: "platform/apps/recovery-worker/test/postgresql/lists/postgresql-lists-during-starts.test.ts", headings: ["If records of instances are lost"] },
   { file: "platform/modules/definitions/test/support/single-record-repair-contract.ts", headings: headingsOfDefinitionRepairs },
   { file: "platform/modules/operate/test/support/instance-search-anew-contract.ts", headings: ["Beginning the search for instances anew"] },
   { file: "platform/modules/operate/test/support/incident-action-repository-contract.ts", headings: ["Who acted on an instance"] },

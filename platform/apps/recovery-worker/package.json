@@ -22,7 +22,8 @@
     "test:built": "node --test --test-concurrency=1 test/*.test.ts",
     "test": "pnpm run build && pnpm run test:built",
     "test:postgresql:built": "node --test --test-concurrency=1 test/postgresql/*.test.ts",
-    "test:postgresql": "pnpm run build && pnpm run test:postgresql:built"
+    "test:postgresql:lists:built": "node --test --test-concurrency=1 test/postgresql/lists/*.test.ts",
+    "test:postgresql": "pnpm run build && pnpm run test:postgresql:built && pnpm run test:postgresql:lists:built"
   },
   "dependencies": {
     "@bpmn-lean/platform-artifact-store": "workspace:*",

@@ -12,11 +12,11 @@ import {
 import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { claimInput, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
-import { emptyTables, openLists } from "../support/open-lists.ts";
-import type { OpenList as List } from "../support/open-lists.ts";
+import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { processPublication } from "../../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { claimInput, releaseInput } from "../../../../../modules/work/test/support/work-repository-contract.ts";
+import { emptyTables, openLists } from "../../support/open-lists.ts";
+import type { OpenList as List } from "../../support/open-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -46,7 +46,7 @@ if (baseUrl === undefined) {
     return [told, missing];
   };
   test("the statements of the backup guide bring lost instances back from their starts, and end the notice only once none of those is missing", async () => {
-    const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
+    const guide = await readFile(new URL("../../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
     const [, statement, settlement] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
     const [starts, operate, work] = [new PostgresqlConfirmedProcessInstanceRepository(runtime), new PostgresqlProcessInstanceRepository(runtime), new PostgresqlWorkRepository(runtime)];
     const delivery = new PostgresqlConfirmedRegistrationRecoveryStep({

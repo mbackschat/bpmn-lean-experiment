@@ -6,6 +6,8 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { foundInstance, PostgresqlInstanceLookRepository, PostgresqlRecoveryLeaseStore, storeReading } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstancePart } from "@bpmn-lean/platform-recovery-runtime";
 
+import { recordLook } from "./record-look.ts";
+
 /** Empties the readings with everything that hangs on them, and the looks at the engine's list. */
 export const emptyReadings = "TRUNCATE bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence CASCADE";
 
@@ -39,9 +41,8 @@ export async function beginReading(runtime: PostgresqlRuntime, processInstanceId
 /** A look at a list that shows every instance as it was read last. */
 export async function lookAtList(runtime: PostgresqlRuntime): Promise<void> {
   const { rows } = await runtime.query({ text: "SELECT process_instance_id, read_mark FROM bpmn_platform.instance_readings WHERE read_mark IS NOT NULL" });
-  const looks = new PostgresqlInstanceLookRepository(runtime);
-  const { beganAtEpochMs, nowEpochMs } = await looks.read();
-  assert.equal(await looks.write(beganAtEpochMs, {
+  const { beganAtEpochMs, nowEpochMs } = await new PostgresqlInstanceLookRepository(runtime).read();
+  assert.equal(await recordLook(runtime, beganAtEpochMs, {
     beganAtEpochMs: nowEpochMs, endedAtEpochMs: nowEpochMs, restsUntilEpochMs: nowEpochMs + 5_000,
     listed: rows.map(({ process_instance_id: id, read_mark: mark }) => ({ processInstanceId: Buffer.from(id as Uint8Array).toString(), mark: String(mark), listedAtEpochMs: nowEpochMs })),
   }), true);

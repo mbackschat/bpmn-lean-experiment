@@ -1,6 +1,6 @@
 import { decodePublicIncident, DiagnosedFailure, FailureDiagnosis, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { HeldStep, InstanceWaitingSteps, PublicIncident, UnsupportedIncident, UntakenStepsReading } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
@@ -59,10 +59,15 @@ export class PostgresqlOpenIncidents {
   /** `answer` is what the engine tells of the incidents of the instance (`ProcessReading.incidents` of the engine gateway). */
   prepare(registration: OperateProcessRegistration, answer: unknown): InstancePart {
     const { prepared, cause } = this.#prepared(registration, answer);
+    let hadPart = false;
     return {
       cause, isWhole: prepared.kind !== "unread",
-      lock: async (session, actionHeads) => await lockForReading(session, registration, prepared, actionHeads.operate),
-      store: async (session, readAtEpochMs) => { await storeIncidents(session, registration, prepared, readAtEpochMs); },
+      lock: async (session, actionHeads) => {
+        const locked = await lockForReading(session, registration, prepared, actionHeads.operate);
+        hadPart = locked?.has_part === true;
+        return locked !== null;
+      },
+      store: async (session, readAtEpochMs) => { await storeIncidents(session, registration, hadPart, prepared, readAtEpochMs); },
     };
   }
 
@@ -103,25 +108,27 @@ export class PostgresqlOpenIncidents {
   }
 }
 
-/** Whether the answer may still be stored. One from before a commit that ended one of its incidents may not, so the instance is read again. */
-async function lockForReading(session: PostgresqlSession, registration: OperateProcessRegistration, prepared: PreparedIncidents, actionHead: number): Promise<boolean> {
+/** The registration's row, or `null` where the answer may no longer be stored: one from before a commit that ended one of its incidents may not, so the instance is read again. */
+async function lockForReading(session: PostgresqlSession, registration: OperateProcessRegistration, prepared: PreparedIncidents, actionHead: number): Promise<PostgresqlRow | null> {
   const { processInstanceId } = registration.instance;
   const { rows: [row] } = await session.query({
     text: "SELECT * FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 FOR UPDATE",
     values: [encodePostgresqlByteText(processInstanceId)],
   });
   if (row === undefined) throw new OperateIncidentIntegrityError("the registration of a read instance is gone");
-  if (!sameJson(decodePostgresqlOperateRegistration(row), registration)) return false;
-  return prepared.kind !== "observed" ||
-    !await wasIncidentFinishedSince(session, actionHead, prepared.incidents.map(({ incident: { id } }) => ({ hostingProcessInstanceId: processInstanceId, incidentId: id })));
+  if (!sameJson(decodePostgresqlOperateRegistration(row), registration)) return null;
+  return prepared.kind === "observed" &&
+    await wasIncidentFinishedSince(session, actionHead, prepared.incidents.map(({ incident: { id } }) => ({ hostingProcessInstanceId: processInstanceId, incidentId: id }))) ? null : row;
 }
 
-/** Replaces what was stored of the instance. Closed is final, and a part that could not be used leaves the registration as it was. */
-async function storeIncidents(session: PostgresqlSession, { instance, observation }: OperateProcessRegistration, prepared: PreparedIncidents, readAtEpochMs: number): Promise<void> {
+/** Replaces what was stored of the instance. Closed is final, and a part that could not be used leaves the registration as it was, but for the note that it has a part. */
+async function storeIncidents(
+  session: PostgresqlSession, { instance, observation }: OperateProcessRegistration, hadPart: boolean, prepared: PreparedIncidents, readAtEpochMs: number,
+): Promise<void> {
   const processInstanceId = encodePostgresqlByteText(instance.processInstanceId);
   const next = prepared.kind === "unread" ? observation : prepared.kind === "closed" ? "closed" : "active";
-  if (next !== observation) {
-    await session.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = $2 WHERE process_instance_id = $1", values: [processInstanceId, next] });
+  if (next !== observation || (next !== "closed" && !hadPart)) {
+    await session.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = $2, has_part = true WHERE process_instance_id = $1", values: [processInstanceId, next] });
   }
   if (prepared.kind === "closed") return;
   const told = prepared.kind === "observed" ? prepared : { incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: null, waitingSteps: null };
