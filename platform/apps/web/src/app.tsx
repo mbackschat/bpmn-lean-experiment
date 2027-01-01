@@ -1,18 +1,18 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { AppShell, AppWorkspace } from "./app-shell";
-import { LaterPart, partFile } from "./later-part.ts";
+import { LaterPart, laterPart } from "./later-part.ts";
 import { useSignedInPerson } from "./signed-in-person.ts";
 import { mayLoseSomething } from "./typed-entries.ts";
 import { WorkWorkspace } from "./work-workspace";
 import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./navigation/route-search.ts";
 import type { DefinitionSearch, OperationsSearch, WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
-const DefinitionWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-definition-workspace"))).DeferredDefinitionWorkspace }));
-const OperationsWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-operations-workspace"))).DeferredOperationsWorkspace }));
-const CapabilitiesPanel = lazy(async () => ({ default: (await partFile(import("./capabilities-panel"))).CapabilitiesPanel }));
+const DefinitionWorkspace = laterPart(async () => (await import("./deferred-definition-workspace")).DeferredDefinitionWorkspace);
+const OperationsWorkspace = laterPart(async () => (await import("./deferred-operations-workspace")).DeferredOperationsWorkspace);
+const CapabilitiesPanel = laterPart(async () => (await import("./capabilities-panel")).CapabilitiesPanel);
 
 export type AppProps = Readonly<{ origin: string; productVersion: string }>;
 

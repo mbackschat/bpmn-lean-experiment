@@ -403,6 +403,8 @@ test("unavailable diagrams remain truthful", async ({ page }) => {
 test("rendering failures remain truthful", async ({ page }) => {
   await openDefinitionDiagram(page, FixturePresentationState.RenderingFailure);
   await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
 });
 
 test("called Process task diagrams remain honestly unavailable", async ({ page }) => {

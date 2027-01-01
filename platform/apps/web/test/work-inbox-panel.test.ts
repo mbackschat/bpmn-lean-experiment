@@ -19,15 +19,15 @@ import type {
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
 
-import type {
-  RetainedCompletionOperation,
-  WorkCompletionView,
-  WorkInboxPanelProps,
-} from "../src/work-inbox-panel.tsx";
+import type { OpenWorkTaskProps } from "../src/open-work-task.tsx";
+import { createRetainedCompletionOperation, resolveCompletionResult, submitRetainedCompletionOperation, WorkCompletionViewKind } from "../src/work-completion-operation.ts";
+import type { WorkCompletionView } from "../src/work-completion-operation.ts";
+import type { WorkInboxPanelProps } from "../src/work-inbox-panel.tsx";
 import { createQueryClient } from "../src/query-client.ts";
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
+import { workTaskRowId } from "../src/work-task-row.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 
@@ -35,8 +35,8 @@ const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
   "utf8",
 );
-const workTaskPageSource = await readFile(
-  new URL("../src/work-task-page.tsx", import.meta.url),
+const workTaskFrameSource = await readFile(
+  new URL("../src/work-task-frame.tsx", import.meta.url),
   "utf8",
 );
 const workInboxSource = await readFile(
@@ -50,35 +50,8 @@ const dependencies = [
   "@bpmn-lean/platform-ui-kit",
   "bpmn-js/lib/NavigatedViewer.js",
 ] as const;
-const inboxModule = await loadBuiltModule("work-inbox-panel.tsx") as Readonly<{
-  WorkInboxPanel: ComponentType<WorkInboxPanelProps>;
-  WorkCompletionViewKind: Readonly<{
-    Idle: "idle";
-    Submitting: "submitting";
-    TransportFailed: "transportFailed";
-    Indeterminate: "indeterminate";
-    NotAccepted: "notAccepted";
-    Rejected: "rejected";
-  }>;
-  createRetainedCompletionOperation: (
-    detail: PublicTaskDetail,
-    value: Extract<PublicFormValue, { kind: "string" | "boolean" }>,
-    createActionId: () => string,
-  ) => RetainedCompletionOperation;
-  submitRetainedCompletionOperation: (
-    api: Readonly<{ complete: (actionId: string, request: WorkCompletionRequest) => Promise<WorkCompletionResult> }>,
-    operation: RetainedCompletionOperation,
-  ) => Promise<WorkCompletionResult>;
-  resolveCompletionResult: (
-    operation: RetainedCompletionOperation,
-    result: WorkCompletionResult,
-  ) => Readonly<{
-    operation: RetainedCompletionOperation | null;
-    closeDetail: boolean;
-    view: WorkCompletionView;
-  }>;
-  workTaskRowId: (task: PublicWorkTask) => string;
-}>;
+const { WorkInboxPanel } = await loadBuiltModule("work-inbox-panel.tsx") as Readonly<{ WorkInboxPanel: ComponentType<WorkInboxPanelProps> }>;
+const { OpenWorkTask } = await loadBuiltModule("open-work-task.tsx") as Readonly<{ OpenWorkTask: ComponentType<OpenWorkTaskProps> }>;
 const detailModule = await loadBuiltModule("work-task-detail-workspace.tsx") as Readonly<{
   WorkTaskDetailWorkspace: ComponentType<WorkTaskDetailWorkspaceProps>;
   WorkTaskForm: (props: WorkTaskFormProps) => ReactElement<{ children: readonly ReactElement[] }>;
@@ -88,14 +61,6 @@ const detailModule = await loadBuiltModule("work-task-detail-workspace.tsx") as 
 const { WorkTaskPage } = await loadBuiltModule("work-task-page.tsx") as Readonly<{
   WorkTaskPage: ComponentType<WorkTaskPageProps>;
 }>;
-const {
-  WorkInboxPanel,
-  WorkCompletionViewKind,
-  createRetainedCompletionOperation,
-  submitRetainedCompletionOperation,
-  resolveCompletionResult,
-  workTaskRowId,
-} = inboxModule;
 const {
   WorkTaskDetailWorkspace,
   WorkTaskForm,
@@ -287,8 +252,8 @@ test("keeps completion unavailable until the current actor owns the claim", () =
 });
 
 test("keeps the selected task inside the named Tasks workspace region", () => {
-  assert.match(workTaskPageSource, /<section className=\{styles\.panel\} aria-label="Tasks">/u);
-  assert.equal(workInboxSource.match(/<WorkTaskPage /gu)?.length, 2);
+  assert.match(workTaskFrameSource, /<section className=\{styles\.panel\} aria-label="Tasks">/u);
+  assert.match(workInboxSource, /around=\{\(state\) => <WorkTaskFrame /u);
 });
 
 test("renders Boolean as an explicit true-false choice and string as text without coercion", () => {
@@ -844,7 +809,7 @@ test("clears a committed operation and closes detail while rendering rejection h
     const rejected = resolveCompletionResult(operation, rejectedResult);
     assert.equal(rejected.operation, null);
     assert.equal(rejected.closeDetail, false);
-    const html = await renderWholePage(rejected.view, detail);
+    const html = renderPage(rejected.view, detail);
     assert.match(html, /Your completion was not taken|The task was not completed/u);
     assert.doesNotMatch(html, /Completion committed/u);
   }
@@ -857,7 +822,7 @@ test("tells the user that an instance which waits for a service took nothing, an
     state: "rejected", actionId: operation.actionId, taskId: task.task.id, engineResult: { kind: "notTaken", waitsForService: true },
   });
   assert.deepEqual([retained, closeDetail], [null, false]);
-  const html = await renderWholePage(view, detail);
+  const html = renderPage(view, detail);
   assert.match(html, /This instance waits for a service and has done very much meanwhile\. Nothing was changed\. You can complete the task once all its services have answered\. If that takes long, tell an operator\./u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /busy|rejected/u);
@@ -874,7 +839,7 @@ test("tells the user plainly that a busy instance took nothing and lets the task
   });
   assert.equal(retained, null);
   assert.equal(closeDetail, false);
-  const html = await renderWholePage(view, detail);
+  const html = renderPage(view, detail);
   assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\. If this goes on, tell an operator\./u);
   assert.doesNotMatch(html, /service/u);
   assert.match(html, />Complete task</u);
@@ -946,13 +911,14 @@ test("a form that an ended completion outdated cannot be submitted before the ta
   }
 });
 
-test("a link opens its task by its own identity, whatever the list holds", () => {
+test("a link opens its task by its own identity, whatever the list holds", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("{}"));
   const link = workTaskRowId(task);
-  const render = (reading: PublicTaskDetail | null, search: string = link) => {
+  const render = async (reading: PublicTaskDetail | null, search: string = link) => {
     const client = createQueryClient();
     client.setQueryData(["work", "tasks"], { tasks: [] });
     if (reading !== null) client.setQueryData(["work", "linked-task", search], reading);
-    return renderToStaticMarkup(createElement(QueryClientProvider, {
+    return await drawnWhole(createElement(QueryClientProvider, {
       client,
       children: createElement(WorkInboxPanel, {
         api: inertApi(),
@@ -960,15 +926,76 @@ test("a link opens its task by its own identity, whatever the list holds", () =>
       }),
     }));
   };
-  assert.match(render(null), /Loading this task/u);
-  assert.match(render(null, "no-task"), /This task is unavailable/u);
-  const free = render({ workTask: { ...task, claim: null }, form: null });
+  assert.match(await render(null), /Loading this task/u);
+  assert.match(await render(null, "no-task"), /This task is unavailable/u);
+  const free = await render({ workTask: { ...task, claim: null }, form: null });
   assert.match(free, /Nobody has claimed [^<]*\. Claim it to open it\./u);
   assert.match(free, />Claim</u);
-  assert.match(render({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: null }), /Loading task detail/u);
-  assert.match(render({ workTask: { ...task, hostingInstance: { ...task.hostingInstance, processInstanceId: "another" } }, form: null }), /This task is unavailable/u);
-  for (const page of [render(null), render(null, "no-task"), free]) assert.match(page, /← Back to tasks/u);
+  assert.match(await render({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: null }), /Loading task detail/u);
+  assert.match(await render({ workTask: { ...task, hostingInstance: { ...task.hostingInstance, processInstanceId: "another" } }, form: null }), /This task is unavailable/u);
+  for (const page of [await render(null), await render(null, "no-task"), free]) assert.match(page, /← Back to tasks/u);
 });
+
+test("a task that is opened while its page cannot be loaded keeps the way back to the list, and another try stands in the same place", (t) => {
+  const { markup } = visibleBrowser(t);
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed"); });
+  const client = createQueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [{ ...task, claim: { actorId: "demo-user", generation: 1 } }] });
+  const navigated: object[] = [];
+  const page = pageOf(() => (WorkInboxPanel as (props: WorkInboxPanelProps) => ReactElement<Readonly<{ around: (state: ReactNode) => ReactElement<Readonly<{ onBack: () => void }>> }>>)({
+    api: inertApi(), navigation: { search: { task: workTaskRowId(task), find: "review" }, navigate: (search) => { navigated.push(search); }, retainSelection: () => undefined },
+  }), (children) => createElement(QueryClientProvider, { client, children }));
+  const told = page.result.props.around("This part of the page could not be loaded.");
+  assert.match(markup(told), /← Back to tasks<\/button>This part of the page could not be loaded\./u);
+  told.props.onBack();
+  assert.deepEqual(navigated, [{ find: "review" }]);
+  const loading = markup(createElement(QueryClientProvider, { client, children: page.result }));
+  assert.match(loading, /← Back to tasks.*Loading this task…/u);
+  page.leave();
+  client.clear();
+});
+
+test("an open completion closes the way back and goes again as it was sent, and one that is taken closes the page", async (t) => {
+  visibleBrowser(t);
+  const detail = claimedBooleanDetail();
+  const client = createQueryClient();
+  const sent: string[] = [];
+  const told: string[] = [];
+  let answer = async (actionId: string): Promise<WorkCompletionResult> => { throw new Error(`no answer to ${actionId}`); };
+  const page = pageOf(() => (OpenWorkTask as (props: OpenWorkTaskProps) => ReactElement<WorkTaskPageProps>)({
+    api: { getTask: async () => detail, complete: async (actionId, request) => { sent.push(JSON.stringify([actionId, request])); return await answer(actionId); } },
+    createActionId: () => `completion-${String(sent.length + 1)}`, rowId: workTaskRowId(task), listed: detail.workTask, claimError: null, isClaiming: false, earlierMayComplete: false,
+    navigation: { search: {}, navigate: () => undefined, retainSelection: (key) => { told.push(key === null ? "released" : "retained"); } },
+    onEarlierMayComplete: () => undefined, onClaim: () => undefined, onBack: () => { told.push("back"); }, onCompleted: () => { told.push("completed"); },
+  }), (children) => createElement(QueryClientProvider, { client, children }));
+  const settle = async (): Promise<void> => {
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await page.settle();
+    } while (client.isFetching() + client.isMutating() > 0);
+    page.draw();
+  };
+  await settle();
+  const workspace = (elements(page.result).find((props) => "onComplete" in props) ?? assert.fail("the form is not shown")) as unknown as WorkTaskDetailWorkspaceProps;
+  workspace.onComplete({ kind: "boolean", value: true });
+  await settle();
+  assert.equal(page.result.props.completionView.kind, "transportFailed");
+  page.result.props.onBack();
+  assert.deepEqual(told, ["retained"]);
+  answer = async (actionId) => committedResult(actionId);
+  page.result.props.onRetry();
+  await settle();
+  assert.deepEqual([sent.length, sent[1]], [2, sent[0]]);
+  assert.deepEqual(told, ["retained", "released", "completed"]);
+  page.result.props.onBack();
+  assert.equal(told.at(-1), "back");
+  page.leave();
+  client.clear();
+});
+
+function elements(node: ReactNode): readonly object[] {
+  return Array.isArray(node) ? node.flatMap(elements) : isValidElement<Readonly<{ children?: ReactNode }>>(node) ? [node.props, ...elements(node.props.children)] : [];
+}
 
 test("the inbox says how old it is and how much of it is shown", () => {
   const client = createQueryClient();
@@ -1000,9 +1027,9 @@ function renderPage(...of: Parameters<typeof taskPage>): string {
   return renderToStaticMarkup(taskPage(...of));
 }
 
-/** The same with what comes from a file of its own, as the words for a refusal do. */
-async function renderWholePage(...of: Parameters<typeof taskPage>): Promise<string> {
-  return await new Response((await prerender(taskPage(...of))).prelude).text();
+/** Draws `page` with what comes from a file of its own. */
+async function drawnWhole(page: ReactElement): Promise<string> {
+  return await new Response((await prerender(page)).prelude).text();
 }
 
 function taskPage(

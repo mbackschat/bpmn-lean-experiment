@@ -249,6 +249,8 @@ A page belongs to the one person whom its first answer names. With every change 
 
 Once the line goes, a screen reader is told that the person is signed in again. In a narrow window the line takes at most two fifths of the height and can be scrolled, so that it stays in sight and leaves room for the page.
 
+A part of the page that is first opened after the sign-in ended says so in its place, and **Try again** loads it once the person is signed in. The same button stands where the connection failed. After an update of the platform only a reload helps, as the line says too.
+
 After **Sign out**, "Back" can bring the page up from the browser's memory. Where people sign in, such a page hides itself at once and is loaded anew, which leads to the sign-in.
 
 Of a change that the platform did not take for one of these reasons the page says that it did nothing, and the same entries stay ready. Only where an earlier sending of it had no answer does it stay open what became of that one. A change that was answered in any other way is never told as one that did nothing.

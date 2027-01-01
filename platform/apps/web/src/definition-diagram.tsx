@@ -7,7 +7,7 @@ import type {
   DeployedDefinitionVersion,
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
-import { Button } from "@bpmn-lean/platform-ui-kit";
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
   BpmnDiagramMarkerKind,
@@ -44,7 +44,8 @@ export type DefinitionDiagramProps = Readonly<{
 
 export function DefinitionDiagram(props: DefinitionDiagramProps) {
   const { definition } = props;
-  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}`} {...props} />;
+  const [attempt, setAttempt] = useState(0);
+  return <DefinitionDiagramContent key={`${definition.processId}:${definition.version}:${definition.source.sha256}:${definition.semanticProfile}:${attempt}`} {...props} onTryAgain={() => { setAttempt(attempt + 1); }} />;
 }
 
 function DefinitionDiagramContent({
@@ -54,7 +55,8 @@ function DefinitionDiagramContent({
   metricBadges,
   onMissingElementIds,
   onMissingMetricElementIds,
-}: DefinitionDiagramProps) {
+  onTryAgain,
+}: DefinitionDiagramProps & Readonly<{ onTryAgain: () => void }>) {
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<BpmnDiagramViewer>(null);
   const generation = useRef(0);
@@ -81,10 +83,10 @@ function DefinitionDiagramContent({
       return;
     }
     let active = true;
-    void Promise.all([
-      partFile(import("./bpmn-js-factory")),
-      partFile(import("./bpmn-viewer")),
-    ]).then(([{ createBpmnJsViewer }, { BpmnDiagramViewer }]) => {
+    void partFile(() => Promise.all([
+      import("./bpmn-js-factory"),
+      import("./bpmn-viewer"),
+    ])).then(([{ createBpmnJsViewer }, { BpmnDiagramViewer }]) => {
       if (!active) return;
       viewer.current = new BpmnDiagramViewer(element, createBpmnJsViewer);
       setViewerReady(true);
@@ -239,6 +241,7 @@ function DefinitionDiagramContent({
       {renderError === null ? null : (
         <DiagramFailure error={renderError} />
       )}
+      {renderError === null || hasNoDiagram(renderError) ? null : <Button everyPress variant={ButtonVariant.Secondary} onPress={onTryAgain}>Try again</Button>}
       <div
         className={styles.canvas}
         hidden={hasNoDiagram(renderError)}

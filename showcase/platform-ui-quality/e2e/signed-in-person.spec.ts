@@ -103,6 +103,34 @@ test("once somebody else signs in in a second tab, the first one does nothing in
   expect(done[0]).toContain("by Anna");
 });
 
+test("a part that is first opened after the sign-in ended says so in its place and comes with another try, and the list of tasks stays", async ({ context }) => {
+  const session: Session = { person: "Anna" };
+  const page = await openTab(context, session, []);
+  const edit = page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true });
+  await expect(edit).toBeVisible();
+
+  session.person = null;
+  await edit.click();
+  const tasks = page.getByRole("region", { name: "Tasks", exact: true });
+  await expect(tasks.getByRole("alert")).toHaveText("This part of the page could not be loaded. Your sign-in has ended. The rest of the page is still there. Try again once you are signed in.");
+  await tasks.getByRole("button", { name: "← Back to tasks", exact: true }).click();
+  await expect(edit).toBeFocused();
+  await edit.click();
+  session.person = "Anna";
+  await tasks.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Complete task", exact: true })).toBeVisible();
+
+  session.person = null;
+  await page.getByRole("link", { name: "Definitions", exact: true }).click();
+  const gone = page.getByRole("alert").filter({ visible: true });
+  await expect(gone).toContainText("Your sign-in has ended.");
+  session.person = "Anna";
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(gone).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add BPMN definition", exact: true })).toBeVisible();
+  await expect(page.getByText("You are signed in again. What you entered is still here.", { exact: true })).toBeAttached();
+});
+
 test("the line on the sign-in stays in sight in a narrow window however far down the page is read, and leaves room for it", async ({ context }) => {
   const session: Session = { person: "Anna" };
   const page = await openTab(context, session, []);
