@@ -101,6 +101,14 @@ test("one press sends one Message: not a press meanwhile, and after it did somet
   await press();
   assert.equal(sent.length, 3);
   assert.equal(new Set(sent.map(([id]) => id)).size, 3, "whoever asks for it sends a Message of its own");
+  enter(payment);
+  assert.equal(page.result.isSent, true, "the one before the last was sent, too");
+  await press();
+  assert.equal(sent.length, 3);
+  page.result.allowAgain();
+  page.draw();
+  enter({ businessKey: "4712" });
+  assert.equal(page.result.isSent, true, "what was allowed for one Message is not allowed for another");
 });
 
 test("what changed nothing can be sent again at once, and what may have acted cannot", async (t) => {
@@ -113,6 +121,14 @@ test("what changed nothing can be sent again at once, and what may have acted ca
   assert.deepEqual([told(), counts.done, page.result.isSent, sent.length], ["mayHaveBeenDelivered", 0, true, 2]);
   await press();
   assert.equal(sent.length, 2);
+  // Very rarely the instance has received it all the same, so the person looks first.
+  for (const [count, kind] of [[3, "instanceFull"], [4, "instanceSilent"]] as const) {
+    enter({ businessKey: kind });
+    answers.push({ kind, instance });
+    await press();
+    await press();
+    assert.deepEqual([told(), counts.done, page.result.isSent, sent.length], [kind, 0, true, count]);
+  }
 });
 
 test("a Message without an answer stays open, and pressing again or asking does nothing twice", async (t) => {
@@ -178,7 +194,7 @@ test("a Message that is meant for an instance that waits never begins a process 
     assert.deepEqual([page.result.entries, page.result.isForOperators], [{ ...noEntries, ...payment, ...aimed }, true], "nothing that was entered goes");
     await press();
     assert.match(told(), /^This try sent nothing\. Only members of the operations group/u);
-    assert.deepEqual(sent, []);
+    assert.equal(sent.length, 0);
     page.result.beginInstead();
     page.draw();
     assert.equal(page.result.isForOperators, false);

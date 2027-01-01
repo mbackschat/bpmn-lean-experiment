@@ -165,7 +165,7 @@ Each result says what happened and what the person can do next:
 
 - One that did nothing is no alarm, and says what to compare or to change before the next press, which sends a new Message.
 - One that is still open (`undecided`, `notTaken`, `operatorNeeded`) says that it is no failure. The page repeats the first two three times, five seconds apart, under the same identifier, and then leaves it to the person: the same entries sent again, or **Ask what became of it**, are still the same Message. An `undecided` one says that the platform does not send it again by itself and that whoever sent it has to, also in the list.
-- After one that was delivered, that started a process or that nobody knows the end of, **Send** takes the same entries no second time. A change of the entries makes another Message, and **Send the same once more…** allows the same again.
+- After one that was delivered, that started a process or that may have been delivered all the same (`mayHaveBeenDelivered`, `instanceFull`, `instanceSilent`), **Send** takes the same entries no second time. The page knows the last 50 of them until it is reloaded. Other entries are another Message, and **Send the same once more…** allows the same again.
 
 The [specification of the Messages](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names) owns the contract; the tests of [the page](../platform/apps/web/test/messages-panel.test.ts), of [the texts](../platform/apps/web/test/message-result-texts.test.ts) and of [the sending](../platform/apps/web/test/message-sending.test.ts) lock it.
 

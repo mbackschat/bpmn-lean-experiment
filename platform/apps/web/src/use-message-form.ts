@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
 import { PublicApiErrorCode, isFinalMessageResult } from "@bpmn-lean/platform-contracts";
-import type { SentMessage } from "@bpmn-lean/platform-contracts";
+import type { MessageResult, SentMessage } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "./definitions-api.ts";
 import { messageOf, noEntries } from "./message-entries.ts";
 import type { MessageEntries } from "./message-entries.ts";
 import { sendMessage } from "./message-sending.ts";
-import { OpenRequestKind, noVersion } from "./open-requests.ts";
+import { OpenRequestKind, noVersion, rememberedRequests } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
 import type { SentMessagesApi } from "./sent-messages-api.ts";
 import { sha256 } from "./sha256.ts";
@@ -17,8 +17,9 @@ import { useSpentPress } from "./use-spent-press.ts";
 /** What stands below the form: what became of a Message, or why nobody can say so. */
 export type MessageTold = Readonly<{ message: SentMessage }> | Readonly<{ failure: string }>;
 
-/** Whether the Message did something or may have, which a further press must not do again unasked. */
-const mayHaveActed = ({ result: { kind } }: SentMessage): boolean => kind === "delivered" || kind === "started" || kind === "mayHaveBeenDelivered";
+/** The results under which the Message did something, or may have, if only very rarely. A further press must not do that again unasked. */
+const acting: readonly MessageResult["kind"][] = ["delivered", "started", "mayHaveBeenDelivered", "instanceFull", "instanceSilent"];
+const mayHaveActed = ({ result: { kind } }: SentMessage): boolean => acting.includes(kind);
 
 const isMeantForInstance = ({ receivers, processInstanceId, match }: MessageEntries): boolean =>
   receivers === null ? processInstanceId !== "" || match.length > 0 : receivers !== "start";
@@ -42,7 +43,7 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
   const [isStillAsking, setStillAsking] = useState(false);
   const [told, setTold] = useState<MessageTold | null>(null);
   const isUnderWay = useRef(false);
-  const sent = useSpentPress();
+  const sent = useSpentPress(rememberedRequests);
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));
   useEffect(() => { requests.show(OpenRequestKind.SentMessage, panel); }, [requests, panel]);
@@ -142,6 +143,6 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
     },
     /** Whether the same entries were sent just now, so that **Send** takes no press. */
     isSent: now !== null && sent.isSpentOn(now),
-    allowAgain: sent.again,
+    allowAgain: (): void => { if (now !== null) sent.again(now); },
   };
 }
