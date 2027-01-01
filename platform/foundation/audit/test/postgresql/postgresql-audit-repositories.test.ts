@@ -390,7 +390,7 @@ if (baseUrl === undefined) {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 5);
+      assert.equal(queries, 6);
       queries = 0;
       await wholeEvents(incidentRepository.search({ limit: 10 }));
       assert.equal(queries, 4);
@@ -399,7 +399,7 @@ if (baseUrl === undefined) {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 5);
+      assert.equal(queries, 6);
       assert.deepEqual((await runtime.query({ text: "SELECT 1 AS alive" })).rows, [{ alive: 1 }]);
     } finally {
       await harness.dispose();

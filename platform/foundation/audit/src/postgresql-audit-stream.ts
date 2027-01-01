@@ -5,7 +5,7 @@ import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
-import { auditPageSql, contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql } from "./audit-filter.js";
+import { auditPageSql, contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql, selectsFirstRecordSql } from "./audit-filter.js";
 import { damageOf, judgedEntry, readableCopy, mergedEntries, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, HistorySelection, HostedEvent } from "./history-entry.js";
 import { differingOrdinals } from "./postgresql-audit-differences.js";
@@ -163,19 +163,36 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     }
   }
 
-  /** The entries of the page, of those up to `through`, by the columns of the sink. Without a filter they are all numbers of a range, so that one in neither record shows as missing. */
-  async #shown({ filters, order, afterOrdinal, limit }: HistorySelection, through: number): Promise<readonly number[]> {
+  /**
+   * The entries of the page, of those up to `through`. Without a filter they are all numbers of a
+   * range, so that one in neither record shows as missing. Those of an instance are looked up in both records, so that one which a record lost
+   * is found in the other. All other filters know the columns of the sink alone.
+   */
+  async #shown(selection: HistorySelection, through: number): Promise<readonly number[]> {
+    const { filters, order, afterOrdinal, limit } = selection;
     if (filters.length === 0) {
       const [from, step] = order === "newestFirst" ? [Math.min(through, (afterOrdinal ?? through + 1) - 1), -1] as const : [(afterOrdinal ?? 0) + 1, 1] as const;
       return Array.from({ length: limit }, (_, index) => from + index * step).filter((ordinal) => ordinal >= 1 && ordinal <= through);
     }
+    const { source, sink } = this.#stream;
+    return [
+      ...await this.#selected(sink, (parameter) => selectsByFiltersSql(filters, parameter), selection, through),
+      ...await this.#selected(source, (parameter) => selectsFirstRecordSql(filters, parameter), selection, through),
+    ];
+  }
+
+  /** The first entries of a page that `table` selects by what `selects` gives; none where that is null. */
+  async #selected(
+    table: string, selects: (parameter: ReturnType<typeof numberedParameters>) => string | null, { order, afterOrdinal, limit }: HistorySelection, through: number,
+  ): Promise<readonly number[]> {
     const values: unknown[] = [through];
     const parameter = numberedParameters(values);
-    const selects = selectsByFiltersSql(filters, parameter);
+    const selected = selects(parameter);
+    if (selected === null) return [];
     const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
     // The order names the table, because the text of an ordinal goes by the same name.
     const { rows } = await this.#database.query<PostgresqlRow>({
-      text: `SELECT ordinal::text AS ordinal FROM ${this.#stream.sink} AS page WHERE ${selects} AND ${begins} AND ordinal <= $1::bigint ORDER BY page.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`,
+      text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ${begins} AND ordinal <= $1::bigint ORDER BY page.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`,
       values,
     });
     return rows.map((row) => requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#stream.name}`));

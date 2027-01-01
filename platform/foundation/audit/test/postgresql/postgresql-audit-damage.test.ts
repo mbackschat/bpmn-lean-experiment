@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 
 import { ActionHistoryCheck, AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryEntry, HistoryReading } from "@bpmn-lean/platform-audit";
+import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { cancellationItem, incidentItem, releaseItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
@@ -287,6 +288,18 @@ if (baseUrl === undefined) {
     await run(`INSERT INTO ${sink} SELECT * FROM copied`);
     await run(`UPDATE ${sinkHead} SET head = ${last}`);
     assert.equal((await wholeEvents(look())).length, 20);
+
+    // One instance is looked up in both records, so what one of them lost shows at once, however old it is.
+    const ofOrder = { event_json: `replace(event_json, '"hostingProcessInstanceId":"${hostingProcessInstanceId}"', '"hostingProcessInstanceId":"order-7"')`, hosting: "'order-7'::bytea" };
+    await run(`CREATE TABLE kept AS SELECT * FROM ${sink} WHERE ordinal = 777`);
+    for (const table of [source, sink]) assert.equal((await run(`UPDATE ${table} SET event_json = ${ofOrder.event_json}, hosting_process_instance_id = ${ofOrder.hosting} WHERE ordinal = 777`)).rowCount, 1);
+    const exported = async () => await repository.snapshotHostingProcessInstance("order-7", limits);
+    const isWhole = async () => isHistoryWhole((await exported()).completeness);
+    assert.deepEqual([(await exported()).events.length, await isWhole()], [1, true]);
+    await run(`DELETE FROM ${sink} WHERE ordinal = 777`);
+    assert.deepEqual([(await exported()).events.length, (await exported()).marks, await isWhole()], [1, [{ kind: "oneRecord", position: 0 }], false]);
+    await run(`INSERT INTO ${sink} SELECT * FROM kept`);
+    await run(`UPDATE ${source} SET event_json = (SELECT event_json FROM kept), hosting_process_instance_id = NULL WHERE ordinal = 777`);
 
     // Number 10,000 from the top is the last that each look compares, and number 10,001 the first that it does not.
     const [oldestCompared, newestLeft] = [last - 9_999, last - 10_000];

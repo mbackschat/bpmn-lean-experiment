@@ -63,7 +63,7 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
   }
 }
 
-/** Whether a history is whole, in sentences of its own. `isFiltered` says that it shows a selection, which the platform takes from the second record of the entries. */
+/** Whether a history is whole, in sentences of its own. `isFiltered` says that it shows a selection other than an instance, which the platform takes from the second record alone. */
 export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
   const { comparison, damaged, missing, notCopied, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);

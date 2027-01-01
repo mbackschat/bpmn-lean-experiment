@@ -23,7 +23,7 @@ type ActionRow = Readonly<{
 type HistoryPage = Readonly<{
   events: readonly ActionRow[]; marks: readonly HistoryMark<ActionRow>[]; completeness: HistoryCompleteness; nextCursor: string | null;
 }>;
-/** `isFiltered` says that `read` gives a selection. */
+/** `isFiltered` says that `read` gives a selection other than an instance. */
 type Props = Readonly<{ kind: "task" | "incident"; isFiltered: boolean; read: (cursor?: string) => Promise<HistoryPage> }>;
 
 export function ActionHistoryStream({ kind, isFiltered, read }: Props) {

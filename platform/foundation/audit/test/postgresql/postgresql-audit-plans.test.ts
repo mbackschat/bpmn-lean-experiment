@@ -88,15 +88,15 @@ if (baseUrl === undefined) {
 
   /** The events `first` to `last` of a stream as its producer stores them. */
   const storeSource = async (stream: Look["stream"], first: number, last: number) => {
-    if (stream === streams.work) await run(`INSERT INTO ${stream.source} (ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      SELECT ordinal, ${identity("work-event")}, ${identity("work-action")}, 'claimed', json, true FROM (${stored}) AS stored`, [first, last, workJson]);
+    if (stream === streams.work) await run(`INSERT INTO ${stream.source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+      SELECT ordinal, ${identity("work-event")}, ${identity("work-action")}, 'claimed', json, true, instance FROM (${stored}) AS stored`, [first, last, workJson]);
     else {
       await run(`INSERT INTO bpmn_platform.operate_incident_actions (
         action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation, action_kind, binding_json, state, result_json)
       SELECT ${identity("incident-action")}, person, instance, instance, 'Activity_BookInvoice'::bytea, 1, 1, 'retryIncident', '{}', 'committed', '{}'
       FROM (${stored}) AS stored`, [first, last, incidentJson]);
-      await run(`INSERT INTO ${stream.source} (ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      SELECT ordinal, ${identity("incident-event")}, ${identity("incident-action")}, 'reserved', json, true FROM (${stored}) AS stored`, [first, last, incidentJson]);
+      await run(`INSERT INTO ${stream.source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+      SELECT ordinal, ${identity("incident-event")}, ${identity("incident-action")}, 'reserved', json, true, instance FROM (${stored}) AS stored`, [first, last, incidentJson]);
     }
     await run(`UPDATE ${stream.sourceHead} SET head = $1`, [last]);
   };
@@ -182,7 +182,7 @@ if (baseUrl === undefined) {
         const { answer, statements, source, sink, temporaryBlocks, told } = await carriedOut(look, setting);
         context.diagnostic(told);
         assert.ok(Array.isArray(answer), String(answer));
-        assert.ok(statements <= 6, String(statements));
+        assert.ok(statements <= 7, String(statements));
         assert.ok(source + sink < mostRowsRead, `${source} and ${sink} rows: ${told}`);
         assert.equal(temporaryBlocks, 0, told);
       }

@@ -76,3 +76,19 @@ test("a look reads the same number of entries however long the history is", asyn
   const expected = ["heads", "known", "search", "shown", "entries", "entries"];
   assert.deepEqual([await read(10_500), await read(30_000)], [expected, expected]);
 });
+
+test("an old entry of an instance that one record lost is shown from the other and marked at once, whichever it is", async () => {
+  for (const lost of ["first", "second"] as const) {
+    const { records, lookAtInstance } = history(head);
+    const concerned = [3, 9].map((ordinal) => ({ ...event(ordinal), hostingProcessInstanceId: "order-7" }));
+    for (const [index, ordinal] of [3, 9].entries()) {
+      for (const record of [records.first, records.second]) {
+        record.set(ordinal, { ...record.get(ordinal)!, event_json: JSON.stringify(concerned[index]), hosting_process_instance_id: Buffer.from("order-7") });
+      }
+    }
+    assert.deepEqual((await lookAtInstance("order-7")).marks, []);
+    damage(records[lost], 3, null);
+    const { events, marks, completeness } = await lookAtInstance("order-7");
+    assert.deepEqual([events, marks, completeness.damaged], [concerned, [{ kind: "oneRecord", position: 0 }], 1], lost);
+  }
+});

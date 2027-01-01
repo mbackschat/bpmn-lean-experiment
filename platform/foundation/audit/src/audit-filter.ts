@@ -31,6 +31,18 @@ export function contradictsHostingSql(filters: readonly AuditFilter[], parameter
   return ofHosting.length === 0 ? "false" : `(${hostingColumn} IS NOT NULL AND (${contradictsFiltersSql(ofHosting, parameter, "strpos")}))`;
 }
 
+/**
+ * What the first record has of `filters`, where they ask for an instance, for which alone it has a column; otherwise null. Of the other filters
+ * its texts tell, and a text that says nothing of one is taken too, since only a look at the entry decides.
+ */
+export function selectsFirstRecordSql(filters: readonly AuditFilter[], parameter: AuditFilterParameter): string | null {
+  const ofHosting = filters.filter(asksForHosting);
+  if (ofHosting.length === 0) return null;
+  const has = (text: string) => `strpos(event_json, ${parameter(text, null)}) > 0`;
+  const others = filters.filter((filter) => !asksForHosting(filter)).map(({ eventText, judgedBy }) => `(${has(eventText)} OR NOT (${joined(judgedBy.map(has), "OR")}))`);
+  return joined([selectsByFiltersSql(ofHosting, parameter), ...others], "AND");
+}
+
 /** Whether `filters` select an event whose text is `text`, where the column for the hosting process is `hosting`. */
 export function selectsByHosting(filters: readonly AuditFilter[], text: string, hosting: Uint8Array): boolean {
   return filters.every((filter) => asksForHosting(filter)

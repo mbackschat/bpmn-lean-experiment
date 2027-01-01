@@ -103,11 +103,11 @@ export function history(head: number) {
       const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
       return answers("search", isOfEntries ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 ? [{ found: "1" }] : []);
     }
-    /** Whether a row of the second record has the values that the statement compares two of its columns with. */
+    /** Whether a row has the values that the statement compares two of its columns with. */
     const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
       .every(([, column, place]) => Buffer.from(values[Number(place) - 1] as string | Uint8Array).equals(row[column!] as Uint8Array));
     if (text.includes("AS page")) {
-      const rows = sorted(second.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(second.get(ordinal)!));
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(record.get(ordinal)!));
       return answers("shown", (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) })));
     }
     const direction = text.includes("DESC") ? -1 : 1;
