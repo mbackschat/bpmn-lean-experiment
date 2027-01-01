@@ -11,15 +11,23 @@ function kept() {
   return { read: () => value, keep: () => { value = {}; } };
 }
 
+const broken = (): never => { throw new Error("no value"); };
+
 export function handlers() {
   let count = 0;
   let later = null as Promise<number> | null;
   const list: number[] = [];
   const reaching = { workflowId: "" };
+  const early = { chains: new Set<string>() };
+  const rooms = [new Map<string, number>()];
+  const odd = {
+    breaks: false,
+    get value(): number { return this.breaks ? broken() : 0; },
+  };
   const [fence, order, one, other] = [new Fence(), new Order(), kept(), kept()];
   const dropped = async (): Promise<number> => count;
   return {
-    reads: () => [count, later, list.length, reaching.workflowId, fence.walked, order.last.get("chain")?.settled, one.read(), other.read()].length,
+    reads: () => [count, later, list.length, reaching.workflowId, fence.walked, order.last.get("chain")?.settled, one.read(), other.read(), early.chains.size, rooms.length, odd.value].length,
     counts: () => { count += 1; },
     lengthens: () => { list.push(1); },
     learns: () => { reaching.workflowId = "chain"; },
@@ -32,6 +40,10 @@ export function handlers() {
       count += 1;
       throw new Error("refused");
     },
+    joins: () => { early.chains.add("chain"); },
+    fills: () => { rooms[0]!.set("chain", 1); },
+    /** From then on a comparison fails that reads `odd`, which is no fault of a handler. */
+    breaks: () => { odd.breaks = true; },
     begins: () => { later = Promise.resolve(1); },
   };
 }

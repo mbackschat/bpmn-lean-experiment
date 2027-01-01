@@ -243,6 +243,8 @@ export interface Run {
   mark: number | null;
   checks: boolean;
   now: number;
+  /** The Queries compared since its last Workflow Task (`written-by.ts`): until the next one each does the same again. `null` while one runs. */
+  compared: Set<string> | null;
 }
 
 /** Thrown by `continueAsNew`, as the SDK throws its own. */
@@ -620,7 +622,12 @@ export class TemporalStandIn {
 
   private answered(run: Run, query: string, args: readonly unknown[]): unknown {
     const handler = run.handlers.get(query)?.run;
-    return handler === undefined ? undefined : writesNothing(`the Query ${query}`, handler, () => handler(...args));
+    if (handler === undefined) return undefined;
+    // All that a handler reads beside the Run's own state, which a test may set.
+    const again = JSON.stringify([query, args, run.info]);
+    if (run.compared?.has(again) === true) return handler(...args);
+    run.compared?.add(again);
+    return writesNothing(`the Query ${query}`, handler, () => handler(...args));
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
@@ -840,7 +847,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], signaled: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
+      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(), compared: new Set(),
     };
     runs.push(run);
     this.schedule(run);
@@ -946,6 +953,7 @@ export class TemporalStandIn {
       return;
     }
     const jobs = run.jobs.splice(0);
+    run.compared = null;
     run.now = this.read();
     run.waits = 0;
     record(run, 3, 0);
@@ -971,6 +979,7 @@ export class TemporalStandIn {
       await request.make();
     }
     this.complete(run);
+    run.compared = new Set();
   }
 
   private main(run: Run): void {
