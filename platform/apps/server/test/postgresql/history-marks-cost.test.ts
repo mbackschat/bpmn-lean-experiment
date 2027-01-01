@@ -1,18 +1,18 @@
 /**
- * Measures what a look at a long history costs as built, with the limits of the product: it never goes to the main branch. Every line of a
- * result begins with READING. 1,050,000 entries are 700,000 actions.
+ * Measures what the daily check of a long history costs as built, with the limits of the recovery Worker: it never goes to the main branch.
+ * Every line of a result begins with READING. 1,050,000 entries are 700,000 actions.
  *
- * Expected, written before the first run: whole 0.6 to 0.8 s from memory, refused from the disk after 5 s. First look with two damaged
- * entries 2.7 to 3.5 s from memory, and from the disk refused at its first statement, which is the one of a whole history. Second look as a
- * whole history and 20 ms more. One record alone 1 to 2.5 s from memory. 10,000 entries not copied: 2 s of waiting and 0.1 to 0.3 s more.
+ * Expected, written before the first run: one to two minutes in all of reading and judging, in attempts of five seconds each, and nothing
+ * else of the Worker runs for up to 40 ms at a time.
  *
- * STOP: the whole history takes more than 1.10 times what it took before (0.6 to 0.8 s from memory), or a search statement more than 2.5 s.
+ * STOP: a statement takes more than 2.5 s, or the Worker stands still for more than 200 ms at a time.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { after, before, test } from "node:test";
 
-import { PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, PostgresqlAuditRepository, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import { decodeWorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -27,8 +27,6 @@ const limitMs = 14 * 60_000;
 const portion = 5_000;
 const source = "bpmn_platform.work_audit_outbox";
 const sink = "bpmn_platform.audit_work_events";
-const sourceHead = "bpmn_platform.work_audit_source_head";
-const sinkHead = "bpmn_platform.audit_work_sink_head";
 
 const read = (line: string) => { console.log(`READING ${line}`); };
 
@@ -138,55 +136,42 @@ if (baseUrl === undefined || !isAsked) {
   };
   const fresh = () => new PostgresqlAuditRepository(watched);
 
-  /** The same totals as sums of portions, each a statement of its own up to a head read first. */
-  const portions = async (from: "memory" | "disk", size: number) => {
-    const longest: number[] = [];
+  /** One check from its beginning to its end, each attempt with the ten seconds that the Worker gives it. */
+  const check = async (from: "memory" | "disk") => {
+    await ask("DELETE FROM bpmn_platform.action_history_checks");
     if (from === "disk") await evict();
-    const [, ms] = await timed(async () => {
-      for (let first = 1; first <= length; first += size) {
-        const totals = (table: string) => `(SELECT json_build_array(count(*), sum(ordinal)::text, sum(hashtextextended(event_json COLLATE "C", ordinal))::text,
-          sum(hashtextextended((encode(event_id, 'hex') || ' ' || encode(action_id, 'hex') || ' ' || action_outcome) COLLATE "C", ordinal))::text)
-          FROM ${table} WHERE ordinal BETWEEN $1 AND $2)`;
-        const [, one] = await timed(async () => await shipped.query({ text: `SELECT ${totals(source)} AS first, ${totals(sink)} AS second`, values: [first, first + size - 1] }));
-        longest.push(one);
-      }
-    });
-    read(`totals in portions of ${String(size)}, ${from}: ${seconds(ms)} s in ${String(longest.length)} statements, the longest ${seconds(Math.max(...longest))} s`);
+    const checks = new ActionHistoryCheck(watched);
+    const standstill = monitorEventLoopDelay({ resolution: 1 });
+    taken.length = 0;
+    const attempts: number[] = [];
+    let damage: string | null = null;
+    standstill.enable();
+    for (let isRunning = true; isRunning && performance.now() < endsAtMs;) {
+      const [step, ms] = await timed(async () => await checks.step(Buffer.from("work"), { deadlineEpochMs: Date.now() + 10_000, signal: new AbortController().signal }));
+      await shipped.transaction(step.apply);
+      attempts.push(ms);
+      damage = step.damage?.diagnosis.slice(0, 50) ?? null;
+      isRunning = (await ask("SELECT 1 AS running FROM bpmn_platform.action_history_checks WHERE history = 'work' AND through_ordinal IS NOT NULL")).length > 0;
+    }
+    standstill.disable();
+    const [stored] = await ask("SELECT result_entries, result_damaged, result_missing, result_compared FROM bpmn_platform.action_history_checks WHERE history = 'work'");
+    read(`the daily check, ${from}: ${seconds(attempts.reduce((all, ms) => all + ms, 0))} s in ${String(attempts.length)} attempts, the longest ${seconds(Math.max(...attempts))} s; ${String(taken.length)} statements, the longest ${seconds(Math.max(...taken))} s; stands still for up to ${(standstill.max / 1e6).toFixed(0)} ms, in 99 of 100 cases ${(standstill.percentile(99) / 1e6).toFixed(0)} ms; ${JSON.stringify(stored)}, ${String(damage)}`);
   };
 
-  test("what a look at a damaged history costs", { timeout: limitMs + 120_000 }, async () => {
+  test("what the daily check of a long history costs", { timeout: limitMs + 120_000 }, async () => {
     await ask("ALTER SYSTEM SET max_wal_size = '8GB'");
     await ask("SELECT pg_reload_conf()");
     await fillTo(length);
     for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
     await look(fresh()).catch(() => undefined);
     await measured("whole", "memory", fresh, 9);
-    await measured("whole", "disk", fresh, 3);
-    for (const size of [65_536, 262_144]) for (const from of ["memory", "disk"] as const) await portions(from, size);
-
-    const [changed, missing] = [Math.floor(length / 3), Math.floor(length * 2 / 3)];
-    await ask(`UPDATE ${sink} SET event_json = replace(event_json, '"activation":1', '"activation":2') WHERE ordinal = $1`, [changed]);
-    await ask(`CREATE TABLE kept AS SELECT * FROM ${sink} WHERE ordinal = $1`, [missing]);
-    await ask(`DELETE FROM ${sink} WHERE ordinal = $1`, [missing]);
-    await look(fresh()).catch(() => undefined);
-    await measured("two damaged, first look", "memory", fresh, 5);
-    await measured("two damaged, first look", "disk", fresh, 3);
-    const known = fresh();
-    await look(known).catch(() => undefined);
-    await measured("two damaged, later look", "memory", () => known, 7);
-
-    await ask(`UPDATE ${sinkHead} SET head = head - 5`);
-    await measured("the first record alone", "memory", fresh, 3);
-    await measured("the first record alone", "disk", fresh, 2);
-    await ask(`UPDATE ${sinkHead} SET head = $1`, [length]);
-    await ask(`INSERT INTO ${sink} SELECT * FROM kept`);
-    await ask(`UPDATE ${sourceHead} SET head = head - 5`);
-    await measured("the second record alone", "memory", fresh, 3);
-    await ask(`UPDATE ${sourceHead} SET head = $1`, [length]);
-
-    await ask(`DELETE FROM ${sink} WHERE ordinal > $1`, [length - 10_000]);
-    await ask(`UPDATE ${sinkHead} SET head = $1`, [length - 10_000]);
-    await measured("two damaged, 10,000 not copied", "memory", () => known, 3);
+    await check("memory");
+    await check("disk");
+    await ask(`UPDATE ${sink} SET event_json = '{' WHERE ordinal = $1`, [Math.floor(length / 3)]);
+    await ask(`UPDATE ${source} SET event_json = '{' WHERE ordinal = $1`, [Math.floor(length / 3)]);
+    await ask(`DELETE FROM ${sink} WHERE ordinal = $1`, [Math.floor(length * 2 / 3)]);
+    await check("memory");
+    assert.deepEqual(await readActionHistoryCheck(shipped), null, "the other history was not checked");
   });
 }
 

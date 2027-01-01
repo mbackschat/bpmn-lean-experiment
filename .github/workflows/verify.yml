@@ -148,6 +148,10 @@ jobs:
       image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
       options: --init
     timeout-minutes: 15
+    defaults:
+      run:
+        # A container's own shell is sh, which knows no pipefail.
+        shell: bash
     env:
       CI: "true"
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
@@ -208,7 +212,7 @@ jobs:
         run: node .github/trial-readings.mjs "$RUNNER_TEMP/trial.log"
 
   measure:
-    name: a long damaged history, machine ${{ matrix.machine }}
+    name: the daily check of a long history, machine ${{ matrix.machine }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
