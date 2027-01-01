@@ -90,7 +90,9 @@ jobs:
         continue-on-error: true
         env:
           CI: "true"
+          BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/shared_server
         run: |
+          psql postgresql://postgres:postgres@127.0.0.1:5432/postgres -c 'CREATE DATABASE shared_server'
           node "$RUNNER_TEMP/trial-part.mjs" part "shared server" 180 "3" "0" './scripts/pnpm.sh --filter @bpmn-lean/platform-server exec node --test --test-concurrency=1 test/postgresql/postgresql-shared-server.test.ts'
 
       - name: Name what did not run
