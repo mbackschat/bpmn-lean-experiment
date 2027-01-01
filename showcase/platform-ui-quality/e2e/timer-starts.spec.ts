@@ -79,7 +79,7 @@ test("a timer is held and released after a question, and each change names the r
 test("dates without an instance leave their list once somebody is done with them @responsive", async ({ page }) => {
   const sent = await openTimers(page);
   const missed = page.getByRole("table", { name: "Dates without an instance", exact: true });
-  await expect(missed).toContainText("No instance started at 3 dates");
+  await expect(missed).toContainText("The timer started no instance at 3 dates");
   await missed.getByRole("button", { name: `Mark as done: skipped dates of ${processId}, version 4`, exact: true }).click();
   await expect(missed).toHaveCount(0);
   await expect(told(page, "The entry comes back at the next date without an instance.")).toBeFocused();
