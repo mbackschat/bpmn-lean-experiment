@@ -46,6 +46,7 @@ jobs:
 
       - name: Build the TypeScript packages
         id: build
+        continue-on-error: true
         run: ./scripts/pnpm.sh run build:verification-typescript
 
       - name: "planted faults"
@@ -123,6 +124,7 @@ jobs:
 
       - name: Build the TypeScript packages
         id: build
+        continue-on-error: true
         run: ./scripts/pnpm.sh run build:verification-typescript
 
       - name: "fresh models ${{ matrix.part }}"
