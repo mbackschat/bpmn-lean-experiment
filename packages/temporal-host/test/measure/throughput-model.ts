@@ -19,17 +19,18 @@ export type Kind = "message" | "key" | "variable" | "plain";
 /**
  * Eleven steps: Start, a Service Task, a User Task, a split into the two awaited Messages, one after the other, and a Service Task with a
  * Timer of two seconds behind it, the join, a User Task and the end. An Event that waits for nothing stands in the place of each Message left out.
+ * `suffix` gives the model Message names of its own.
  */
-export const ordinary = (kind: Kind): Promise<JsonValue> => {
+export const ordinary = (kind: Kind, suffix = ""): Promise<JsonValue> => {
   const [byKey, byVariable] = [kind === "message" || kind === "key", kind === "message" || kind === "variable"];
-  return wireProgram("message", [...byKey ? [paid] : [], ...byVariable ? [confirmed] : []], [
+  return wireProgram("message", [...byKey ? [paid + suffix] : [], ...byVariable ? [confirmed + suffix] : []], [
     service("Check"), user("Approve"), `<bpmn:parallelGateway id="Split"/>`,
-    byKey ? catching("Paid", paid) : `<bpmn:intermediateThrowEvent id="Paid"/>`, byVariable ? catching("Confirmed", confirmed) : `<bpmn:intermediateThrowEvent id="Confirmed"/>`,
+    byKey ? catching("Paid", paid + suffix) : `<bpmn:intermediateThrowEvent id="Paid"/>`, byVariable ? catching("Confirmed", confirmed + suffix) : `<bpmn:intermediateThrowEvent id="Confirmed"/>`,
     service("Reserve"), `<bpmn:intermediateCatchEvent id="Pause">${timer("PT2S")}</bpmn:intermediateCatchEvent>`,
     `<bpmn:parallelGateway id="Join"/>`, user("Ship"),
     flows(["Start", "Check"], ["Check", "Approve"], ["Approve", "Split"], ["Split", "Paid"], ["Paid", "Confirmed"], ["Split", "Reserve"], ["Reserve", "Pause"],
       ["Confirmed", "Join"], ["Pause", "Join"], ["Join", "Ship"], ["Ship", "End"]),
-  ].join(""), null, { key: `Order_${kind}` });
+  ].join(""), null, { key: `Order_${kind}${suffix.replaceAll("-", "_")}` });
 };
 
 /** Waits for the Message `name` alone. */

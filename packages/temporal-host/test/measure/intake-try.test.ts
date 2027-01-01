@@ -17,7 +17,7 @@ const { createHostActivities } = await load("activities") as typeof import("../.
 const { kernelPort } = await load("kernel-port") as typeof import("../../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
-const { createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { Line, Places, createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
 const { partId } = await load("intake") as typeof import("../../src/intake.ts");
 
@@ -29,7 +29,7 @@ const shuffled = (seed: number): Scheduler => {
 };
 
 /** A population of its own name, since a Worker process remembers the way to its parts. */
-function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder) {
+function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder, isCured = false) {
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort), runIntakePart: workflows.runIntakePart, runIntakeKey: workflows.runIntakeKey, runIntakeCommand: workflows.runIntakeCommand },
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => ({ kind: "success", outputs: [] }) as unknown as EffectResult }),
@@ -52,7 +52,7 @@ function world(population: string, program: JsonValue, scheduler: Scheduler = in
     temporal, sent,
     start: (id: string) => sent(() => processes.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: startOf(id) })),
     complete: (id: string, task: string) => sent(() => processes.command(id, completionOf(id, task, 1, []))),
-    send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(() => sendMessage(client, population, "q", command)),
+    send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(() => sendMessage(client, population, "q", command, isCured)),
     until,
     quiet: () => until(undefined, false),
     waits: (id: string): readonly string[] => {
@@ -64,9 +64,10 @@ function world(population: string, program: JsonValue, scheduler: Scheduler = in
   };
 }
 
-for (const kind of ["message", "plain"] satisfies Kind[]) for (const seed of [0, 1, 2, 3]) {
-  test(`an ordinary instance of the kind ${kind} goes its way, order ${String(seed)}`, async () => {
-    const all = world(`ordinary-${kind}-${String(seed)}`, await ordinary(kind), seed === 0 ? inOrder : shuffled(seed));
+for (const [kind, isCured] of [["message", false], ["message", true], ["plain", false]] as const satisfies (readonly [Kind, boolean])[]) for (const seed of [0, 1, 2, 3]) {
+  const population = `ordinary-${kind}-${String(isCured)}-${String(seed)}`;
+  test(`an ordinary instance of the kind ${kind} goes its way, ${isCured ? "looks together, " : ""}order ${String(seed)}`, async () => {
+    const all = world(population, await ordinary(kind), seed === 0 ? inOrder : shuffled(seed), isCured);
     const begun = all.start("A");
     await all.quiet();
     assert.equal(begun.answer?.outcome, "committed");
@@ -97,18 +98,18 @@ for (const kind of ["message", "plain"] satisfies Kind[]) for (const seed of [0,
     assert.equal(shipped.answer?.outcome, "committed");
     assert.equal(all.temporal.run("A")?.status, "COMPLETED");
     if (kind === "message") {
-      assert.deepEqual([paid, confirmed].map((name) => all.standing(partId(`ordinary-${kind}-${String(seed)}`, name)).entries), [0, 0]);
-      assert.equal(all.temporal.run(`intake-key:ordinary-${kind}-${String(seed)}:${keyOf("A")}`)?.status, "COMPLETED");
+      assert.deepEqual([paid, confirmed].map((name) => all.standing(partId(population, name)).entries), [0, 0]);
+      assert.equal(all.temporal.run(`intake-key:${population}:${keyOf("A")}`)?.status, "COMPLETED");
     }
     console.log(`Events, order ${String(seed)}, ${kind}: ${[...all.temporal.executions].map(([id, runs]) => `${id.slice(0, 40)} ${String(runs.reduce((sum, { info }) => sum + info.historyLength, 0))}`).join("; ")}`);
     all.fine();
   });
 }
 
-for (const seed of [0, 1, 2, 3, 4, 5]) {
-  test(`a part that holds too many divides, and each Message still finds its one instance, order ${String(seed)}`, async () => {
-    const population = `crowd-${String(seed)}`;
-    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed));
+for (const isCured of [false, true]) for (const seed of [0, 1, 2, 3, 4, 5]) {
+  test(`a part that holds too many divides, and each Message still finds its one instance, ${isCured ? "looks together, " : ""}order ${String(seed)}`, async () => {
+    const population = `crowd-${String(isCured)}-${String(seed)}`;
+    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed), isCured);
     const ids = Array.from({ length: 16 }, (_, at) => `I${String(at)}`);
     const starts = ids.slice(0, 10).map((id) => all.start(id));
     // Some Messages are on their way while the part divides.
@@ -129,3 +130,35 @@ for (const seed of [0, 1, 2, 3, 4, 5]) {
     all.fine();
   });
 }
+
+test("a look goes only into a question that is sent after it began, and hears the answer to its own", async () => {
+  const sent: { readonly names: readonly string[]; readonly answer: (told: null) => void }[] = [];
+  const line = new Line((looks) => new Promise((answer) => { sent.push({ names: looks.map(({ name }) => name), answer }); }).then(() => ({ entries: looks.map(({ name }) => [{ name }]) as never })));
+  const soon = Date.now() + 5_000;
+  const look = (name: string) => line.look({ name, vars: [] }, soon).then(({ answer }) => answer);
+  const first = look("a");
+  const [second, third] = [look("b"), look("c")];
+  assert.deepEqual(sent.map(({ names }) => names), [["a"]], "the others do not join what is sent");
+  sent[0]!.answer(null);
+  assert.deepEqual(await first, { entries: [{ name: "a" }] });
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map(({ names }) => names), [["a"], ["b", "c"]]);
+  sent[1]!.answer(null);
+  assert.deepEqual([await second, await third], [{ entries: [{ name: "b" }] }, { entries: [{ name: "c" }] }]);
+  const late = line.look({ name: "d", vars: [] }, Date.now() + 20);
+  await assert.rejects(late, "it leaves when its time is over");
+});
+
+test("one troubled receiver holds four places at most, and who leaves the line gives none away", async () => {
+  const places = new Places(16, 4);
+  let [silent, others] = [0, 0];
+  const never = new Promise<void>(() => undefined);
+  const stuck = Array.from({ length: 150 }, () => places.with("silent", Date.now() + 50, async () => { silent += 1; await never; }).catch(() => "gave up"));
+  await Promise.all(Array.from({ length: 200 }, (_, at) => places.with(`other ${String(at)}`, Date.now() + 5_000, async () => { others += 1; await new Promise(setImmediate); })));
+  assert.deepEqual([silent, others], [4, 200]);
+  await Promise.race([Promise.all(stuck.slice(4)), new Promise((resolve) => { setTimeout(resolve, 500); })]);
+  let more = 0;
+  const held = Array.from({ length: 20 }, (_, at) => places.with(`later ${String(at)}`, Date.now() + 100, async () => { more += 1; await never; }).catch(() => "gave up"));
+  await Promise.all(held.slice(12));
+  assert.equal(more, 12, "the twelve places that the silent one does not hold are all there");
+});

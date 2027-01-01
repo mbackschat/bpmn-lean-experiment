@@ -108,16 +108,20 @@ export interface CommandArgs {
   readonly look: Look;
   /** The key whose turn the command needs (rule 6), `null` where it names none. */
   readonly turn: string | null;
+  /** The Task Queue of the searches where they follow the rules for a busy part, absent where they go as in the first trial. */
+  readonly search?: string;
 }
 
 /** What the command did to find its receivers, for the measurement. */
-export interface Effort { readonly looks: number; readonly parts: number; readonly questions: number; readonly again: number; readonly rounds: number; readonly unanswered: number }
-export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0 };
+export interface Effort { readonly looks: number; readonly parts: number; readonly questions: number; readonly again: number; readonly rounds: number; readonly unanswered: number;
+  /** Questions that Temporal refused, searches given up, and the looks that went with each of the questions to a part, its own included. */
+  readonly refused: number; readonly givenUp: number; readonly together: number }
+export const noEffort: Effort = { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0 };
 export interface CommandOutcome { readonly kind: string; readonly code: string | null; readonly effort: Effort; readonly turnMs: number; readonly findMs: number; readonly deliverMs: number }
 
 export type Found =
   | { readonly kind: "one"; readonly instance: string; readonly delivery: Wire; readonly effort: Effort }
-  | { readonly kind: "none" | "several"; readonly effort: Effort }
+  | { readonly kind: "none" | "several" | "later"; readonly effort: Effort }
   | { readonly kind: "refused"; readonly code: string; readonly effort: Effort };
 
 export interface KeyArgs { readonly waiting: readonly string[] }
@@ -131,6 +135,8 @@ export const doneSignal = defineSignal<[command: string]>("intakeDone");
 export const deliverSignal = defineSignal<[DeliverMessage]>("intakeDeliver");
 export const answerSignal = defineSignal<[DeliveryAnswer]>("intakeAnswer");
 export const lookQuery = defineQuery<LookAnswer, [Look]>("intakeLook");
+/** Several looks in one question, each with an answer of its own. */
+export const looksQuery = defineQuery<{ readonly children: Children } | { readonly entries: readonly (readonly HeldEntry[])[] }, [looks: readonly Look[]]>("intakeLookTogether");
 export const wayQuery = defineQuery<Children | null>("intakeWay");
 export const askQuery = defineQuery<AskAnswer, [name: string, publication: Wire]>("intakeAsk");
 /** For the measurement: `taken` counts the entries of this Run, `isBusy` tells that some receiver has not heard yet that its entry is stored. */

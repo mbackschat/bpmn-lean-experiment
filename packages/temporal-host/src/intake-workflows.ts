@@ -3,10 +3,13 @@ import { allHandlersFinished, condition, continueAsNew, getExternalWorkflowHandl
 
 import { transportRetry } from "./activity-retry.js";
 import {
-  answerSignal, bitOf, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, lookQuery, looksSignal, mayMatch, noEffort, standingQuery,
+  answerSignal, bitOf, childIds, deliverSignal, dividingBit, doneSignal, entriesSignal, entryKey, lookQuery, looksQuery, looksSignal, mayMatch, noEffort, standingQuery,
   storedSignal, turnSignal, wantSignal, wayQuery, keyWorkflowId,
-  type CommandArgs, type CommandOutcome, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs,
+  type CommandArgs, type CommandOutcome, type Found, type DeliveryAnswer, type Effort, type EntriesMessage, type HeldEntry, type IntakeActivities, type KeyArgs, type PartArgs,
 } from "./intake.js";
+
+const together = (one: Effort, other: Effort): Effort =>
+  Object.fromEntries(Object.entries(one).map(([name, value]) => [name, value + other[name as keyof Effort]])) as unknown as Effort;
 
 const activities = proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry });
 
@@ -101,6 +104,7 @@ export async function runIntakePart(args: PartArgs): Promise<void> {
   };
 
   setHandler(lookQuery, (look) => children !== null ? { children } : { entries: [...entries.values()].filter((entry) => mayMatch(entry, look)) });
+  setHandler(looksQuery, (looks) => children !== null ? { children } : { entries: looks.map((look) => [...entries.values()].filter((entry) => mayMatch(entry, look))) });
   setHandler(wayQuery, () => children);
   setHandler(standingQuery, () => ({ entries: entries.size, children, cleared, taken, isBusy: acks.busy() }));
   setHandler(storedSignal, (ids) => { for (const put of ids) dividing?.owed.delete(put); });
@@ -196,7 +200,14 @@ export async function runIntakeCommand(args: CommandArgs): Promise<CommandOutcom
     await condition(() => hasTurn, wordMs);
   }
   turnMs = Date.now() - beganMs;
-  const found = await activities.findReceivers(args);
+  const search = args.search === undefined ? activities : proxyActivities<IntakeActivities>({ startToCloseTimeout: "1m", retry: transportRetry, taskQueue: args.search });
+  let found: Found = await search.findReceivers(args);
+  for (let pauseMs = 1_000; found.kind === "later"; pauseMs = Math.min(30_000, pauseMs * 2)) {
+    if (Date.now() - beganMs >= commandMs) return end("refused", "no-answer", found.effort);
+    await sleep(pauseMs * (0.5 + Math.random() / 2));
+    const again = await search.findReceivers(args);
+    found = { ...again, effort: together(found.effort, again.effort) };
+  }
   findMs = Date.now() - beganMs - turnMs;
   if (found.kind === "refused") return end("refused", found.code, found.effort);
   if (found.kind !== "one") return end(found.kind === "none" ? "noMatch" : "ambiguous", null, found.effort);

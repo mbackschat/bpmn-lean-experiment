@@ -5,6 +5,7 @@
  */
 import { fileURLToPath } from "node:url";
 
+import { Client, Connection } from "@temporalio/client";
 import {
   DefaultLogger,
   bundleWorkflowCode,
@@ -16,7 +17,7 @@ import {
 import { createEngineActivities, createScriptActivities, createWaitingActivities } from "./activities.js";
 import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
-import { intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
+import { intakeQueue, scriptQueue, searchQueue, waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
 import { createIntakeActivities, createIntakeLocalActivities } from "./intake-activities.js";
 import { scriptProcessLimits, scriptProcesses, type ScriptProcesses } from "./script-processes.js";
@@ -210,11 +211,19 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
     ...(options.identity === undefined ? {} : { identity: options.identity }),
   };
   const workflowBundle = await loadWorkflowBundle();
-  return openWorkers([
+  // PROBE: a process may serve the instances alone or the parts, keys and commands alone; the searches ask over a connection without repeats of its own.
+  const role = process.env["INTAKE_ROLE"] ?? "all";
+  const quick = process.env["INTAKE_CURE"] === "1" && role !== "instances"
+    ? new Client({ connection: await Connection.connect({ address: process.env["BPMN_TEMPORAL_ADDRESS"] ?? "", interceptors: [] }), ...(options.namespace === undefined ? {} : { namespace: options.namespace }) }) : undefined;
+  const intake = [
+    () => openWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(), ...workflowPolls }),
+    // A search that waits costs no more than its place here; what it may ask at once `Places` says.
+    ...quick === undefined ? [] : [() => openWorker({ ...shared, taskQueue: searchQueue(options.taskQueue), activities: createIntakeActivities(quick), maxConcurrentActivityTaskExecutions: 200, maxConcurrentActivityTaskPolls: 16 })],
+  ];
+  return openWorkers(role === "parts" ? intake : [
     () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
     () => openWorker({ ...shared, ...waiting }),
-    // PROBE: the parts, the keys and the commands beside the instances, each Worker process a share of them.
-    () => openWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(), ...workflowPolls }),
+    ...role === "instances" ? [] : intake,
     () => openScriptWorker(scriptProcesses, () => openWorker({ ...shared, ...scripts })),
     ...handlers.map((part) => () => openWorker({ ...shared, ...part })),
   ]);

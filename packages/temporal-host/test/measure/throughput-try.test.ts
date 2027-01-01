@@ -20,7 +20,7 @@ for (const kind of ["message", "plain"] as const satisfies readonly Kind[]) {
     const load = new Load({ processes: host, send: async (command) => {
       const answer = await population.command("publish", command);
       const kind = "resolution" in answer ? String((answer.resolution as { readonly kind?: string }).kind) : JSON.stringify(answer);
-      return { kind, code: null, effort: { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0 }, turnMs: 0, findMs: 0, deliverMs: 0 };
+      return { kind, code: null, effort: { looks: 0, parts: 0, questions: 0, again: 0, rounds: 0, unanswered: 0, refused: 0, givenUp: 0, together: 0 }, turnMs: 0, findMs: 0, deliverMs: 0 };
     }, workflowIdOf: (id) => { const w = processInstanceWorkflowId("q", id); ids.push(w); return w; },
       updateIdOf: (stimulus) => inputUpdateId("command", stimulus) }, { program, population: "q", deploymentId: deployed.deploymentId, config }, kind, "t", () => over);
     const began = Date.now();
@@ -43,6 +43,15 @@ for (const kind of ["message", "plain"] as const satisfies readonly Kind[]) {
     assert.equal((await host.hostView(ids[0]!)).view?.status, "completed");
   });
 }
+test("a model with Message names of its own is accepted beside the first", async () => {
+  const population = createMemoryProcessHost({ taskQueue: "q" }).createPopulation("q", config);
+  for (const suffix of ["", "-1", "-64"]) {
+    const program = await ordinary("message", suffix);
+    assert.ok(JSON.stringify(program).includes(`"${confirmed}${suffix}"`));
+    const answer = await population.registerDeployment({ deploymentRequestId: `n${suffix}`, label: null, digest: `n${suffix}`, program });
+    assert.ok("deploymentId" in answer, JSON.stringify(answer));
+  }
+});
 test("the growing instance takes data until it is full, and the waiter is accepted", async () => {
   const host = createMemoryProcessHost({ taskQueue: "q" });
   const population = host.createPopulation("q", config);

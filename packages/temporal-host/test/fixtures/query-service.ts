@@ -46,7 +46,7 @@ export function overQueryService<W extends object>(workflow: W, serve: (query: S
       throw error instanceof ServiceError && error.cause !== undefined ? error.cause : error;
     }
   };
-  return Object.assign(workflow, { connection: { workflowService: { queryWorkflow } }, options: { namespace: "default" } });
+  return Object.assign(workflow, { connection: { workflowService: { queryWorkflow }, withDeadline: (_until: number, call: () => Promise<unknown>) => call() }, options: { namespace: "default" } });
 }
 
 /** A client over Workflows that all run and answer every Query by `answer`, whichever of the host's clients asks; one that `answer` does not find is absent. */
