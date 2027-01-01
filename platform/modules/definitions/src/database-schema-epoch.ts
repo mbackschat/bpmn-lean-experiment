@@ -1,6 +1,6 @@
 import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
 import {
-  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartBusinessKeySqliteColumn, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
 } from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -18,7 +18,9 @@ const keylessDefinitionDatabaseSchemaEpoch = 10;
 const callFreeDefinitionDatabaseSchemaEpoch = 11;
 /** Before the date of a cancelled planned start was free again; its tables are the current ones, but for `definition_schedules`, where an instance belonged to its first entry for good. */
 const dateKeepingDefinitionDatabaseSchemaEpoch = 12;
-const currentDefinitionDatabaseSchemaEpoch = 13;
+/** Before a Message start could name its Message without an Operation; its tables are the current ones, but for `message_start_publications`, which required one. */
+const operationOnlyDefinitionDatabaseSchemaEpoch = 13;
+const currentDefinitionDatabaseSchemaEpoch = 14;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -91,6 +93,7 @@ export const definitionSqliteStore = Object.freeze({
     keylessDefinitionDatabaseSchemaEpoch,
     callFreeDefinitionDatabaseSchemaEpoch,
     dateKeepingDefinitionDatabaseSchemaEpoch,
+    operationOnlyDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -115,8 +118,8 @@ export function requireDefinitionDatabaseSchemaEpoch(
     if (typeof epoch === "number" && epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
-      if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
-      else if (epoch < callFreeDefinitionDatabaseSchemaEpoch) addBusinessKeyColumn(database);
+      if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
+      rebuildTable(database, "message_start_publications", messageStartPublicationsTableSql);
       if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
       if (rebuildTable(database, "definition_schedules", definitionSchedulesTableSql)) database.exec(definitionSchedulesIndexesSql);
       database.exec(
@@ -226,13 +229,7 @@ function migrateSourceOverlayIdentity(database: DatabaseSync): void {
   }
 }
 
-/** Rebuilds both tables of starts with every row, because SQLite cannot widen what a CHECK admits. */
-function rebuildStarts(database: DatabaseSync): void {
-  rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
-  rebuildTable(database, "message_start_publications", messageStartPublicationsTableSql);
-}
-
-/** Gives the table called `name` the definition `sql` with every row it has; `false` where the store has none of that name. */
+/** Gives the table called `name` the definition `sql` with every row it has, because SQLite cannot widen what a constraint admits; `false` where the store has none of that name. */
 function rebuildTable(database: DatabaseSync, name: string, sql: string): boolean {
   if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) === undefined) return false;
   const columns = database.prepare(`PRAGMA table_info(${name})`).all().map((column) => `"${String(column.name)}"`).toString();
@@ -243,11 +240,6 @@ function rebuildTable(database: DatabaseSync, name: string, sql: string): boolea
     DROP TABLE ${name}_before;
   `);
   return true;
-}
-
-function addBusinessKeyColumn(database: DatabaseSync): void {
-  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'message_start_publications'").get() === undefined) return;
-  database.exec(`ALTER TABLE message_start_publications ADD COLUMN ${messageStartBusinessKeySqliteColumn}`);
 }
 
 /** For a store from before timers started instances. */

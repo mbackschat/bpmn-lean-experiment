@@ -79,11 +79,7 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   assert.notStrictEqual(decoded.instances, input.instances);
   assert.notStrictEqual(decoded.instances[0], input.instances[0]);
   assert.equal(decoded.instances.length, 3);
-  assert.equal(
-    decoded.instances[2]?.definition.startCapabilities.messageStarts[0]?.channel
-      .interfaceOperationId,
-    "cancelOrder",
-  );
+  assert.deepEqual(decoded.instances[2]?.definition.startCapabilities, input.instances[2].definition.startCapabilities);
 });
 
 test("a page counts the instances whose record is damaged only where there are any", () => {

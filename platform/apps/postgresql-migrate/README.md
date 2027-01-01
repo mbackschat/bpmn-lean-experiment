@@ -460,6 +460,16 @@ Stop all servers and recovery Workers, as always. The migration writes the table
 
 If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
 
+### Processes that begin with a Message
+
+With migration 0057 a model whose Message start names its Message without an Operation can be deployed, as nearly every model made for CIB Seven. It was refused with `platform.messageStartChannel` before, so deploy such a model again. The migration lets two columns of the stored Message starts be empty and reads that table once. It changes no row, and what was stored before keeps its Interface and its Operation. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
+
+- `startCapabilities` of a version and `messageStart` of a publication have a second kind of `channel`, `{ "kind": "directMessage", "messageId": … }`. A program that reads `interfaceId` or `interfaceOperationId` has to look at `kind` first.
+- `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `messageNames`, with the names of the Messages that start the process.
+- The refusals `message.unspecified`, `message.unnamed` and `message.duplicateName` now say what to change in the model. Their codes are as before.
+
+An earlier recovery Worker that still runs cannot read a publication without an Operation: it reports `storedCorruption` for it and leaves the publication as it is.
+
 ## Tests
 
 The ordinary package loop is database-free:

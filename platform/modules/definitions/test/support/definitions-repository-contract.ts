@@ -648,6 +648,20 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
+  test(`${label}: a Message Start whose Message its Event names without an Operation is stored so, and read so again`, async () => {
+    await usingFixture(createFixture, async ({ definitions, messages }) => {
+      const direct = { startEventId: "MessageStart", channel: { kind: "directMessage", messageId: "Order \u0000 😀" } } as const;
+      const definition = await definitions.allocateNext({ ...messageMetadata(), startCapabilities: { messageStarts: [direct, messageStart()], timerStarts: [] } }, null, []);
+      assert.deepEqual((await definitions.get(definition))?.startCapabilities.messageStarts, [direct, messageStart()]);
+      const stored = { ...messagePublication(definition, "direct", 1), messageStart: direct, state: MessageStartPublicationState.Reserved };
+      assert.deepEqual((await messages.reserve(stored)).record, stored);
+      assert.deepEqual(await messages.get("direct"), stored);
+      const held = { ...stored, identity: { ...stored.identity, commandId: "the one that holds the address" }, state: MessageStartPublicationState.Accepted };
+      const undecided = await messages.compareAndSet(stored, MessageStartPublicationState.Starting);
+      assert.deepEqual(await messages.takeOver(undecided!, held), held);
+    });
+  });
+
   test(`${label}: a Message Start keeps its business key exactly, and has none where it was given none`, async () => {
     await usingFixture(createFixture, async ({ definitions, messages }) => {
       const definition = await definitions.allocateNext(messageMetadata(), null, []);

@@ -24,7 +24,7 @@ declare const capability: PublicMessageStartCapability;
 // @ts-expect-error Start Event identity is immutable.
 capability.startEventId = "replacement";
 // @ts-expect-error Nested channel fields are immutable.
-capability.channel.interfaceOperationId = "replacement";
+capability.channel.messageId = "replacement";
 
 declare const definition: DeployedDefinitionVersion;
 
@@ -40,7 +40,7 @@ declare const request: PutMessageStartPublicationRequest;
 // @ts-expect-error Request definition identity is immutable.
 request.definition.version = 3;
 // @ts-expect-error Request capability identity is deeply immutable.
-request.messageStart.channel.interfaceId = "replacement";
+request.messageStart.channel.messageId = "replacement";
 // @ts-expect-error Message payload is not in the selected public request.
 request.payload;
 // @ts-expect-error Correlation keys are not in the selected public request.
@@ -58,7 +58,7 @@ discriminantPublication.status = "pending";
 // @ts-expect-error Repeated definition identity is deeply immutable.
 publication.definition.source.sha256 = "0".repeat(64);
 // @ts-expect-error Repeated capability identity is deeply immutable.
-publication.messageStart.channel.interfaceOperationId = "replacement";
+publication.messageStart.channel.messageId = "replacement";
 // @ts-expect-error Temporal Workflow identity is not public publication state.
 publication.workflowId;
 // @ts-expect-error Temporal Run identity is not public publication state.

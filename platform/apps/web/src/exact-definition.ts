@@ -1,3 +1,4 @@
+import { sameMessageStart } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
   PublicMessageStartCapability,
@@ -67,13 +68,7 @@ function sameMessageStarts(
 ): boolean {
   return actual.length === expected.length && actual.every((capability, index) => {
     const expectedCapability = expected[index];
-    return expectedCapability !== undefined &&
-      capability.startEventId === expectedCapability.startEventId &&
-      capability.channel.kind === expectedCapability.channel.kind &&
-      capability.channel.interfaceId === expectedCapability.channel.interfaceId &&
-      capability.channel.interfaceOperationId ===
-        expectedCapability.channel.interfaceOperationId &&
-      capability.channel.messageId === expectedCapability.channel.messageId;
+    return expectedCapability !== undefined && sameMessageStart(capability, expectedCapability);
   });
 }
 

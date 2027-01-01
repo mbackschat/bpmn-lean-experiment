@@ -17,7 +17,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
-import { requireOwnPublication, requireTakeOver } from "./message-start-publication-values.js";
+import { requireOwnPublication, requireTakeOver, storedMessageChannel, storedOperation } from "./message-start-publication-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodePostgresqlText,
@@ -142,8 +142,7 @@ async function insertRecord(
       record.definition.version,
       ...metadataSqlValues(record.definition),
       encodePostgresqlText(record.messageStart.startEventId),
-      encodePostgresqlText(record.messageStart.channel.interfaceId),
-      encodePostgresqlText(record.messageStart.channel.interfaceOperationId),
+      ...storedOperation(record.messageStart).map((id) => id === null ? null : encodePostgresqlText(id)),
       encodePostgresqlText(record.messageStart.channel.messageId),
       encodePostgresqlText(record.identity.processInstanceId),
       encodePostgresqlText(record.identity.commandId),
@@ -201,14 +200,10 @@ function snapshotMessageStart(
   value: DefinitionMessageStartCapability,
 ): DefinitionMessageStartCapability {
   requireInputString(value.startEventId, "messageStart.startEventId");
-  if (value.channel.kind !== "operationMessage") {
-    throw new TypeError("messageStart channel must be operationMessage");
+  if (value.channel.kind === "operationMessage") {
+    requireInputString(value.channel.interfaceId, "messageStart.channel.interfaceId");
+    requireInputString(value.channel.interfaceOperationId, "messageStart.channel.interfaceOperationId");
   }
-  requireInputString(value.channel.interfaceId, "messageStart.channel.interfaceId");
-  requireInputString(
-    value.channel.interfaceOperationId,
-    "messageStart.channel.interfaceOperationId",
-  );
   requireInputString(value.channel.messageId, "messageStart.channel.messageId");
   return { startEventId: value.startEventId, channel: { ...value.channel } };
 }
@@ -221,15 +216,11 @@ export function decodePostgresqlMessageStartPublicationRecord(
     definition: decodeNonemptyDefinitionMetadata(row),
     messageStart: {
       startEventId: requireNonemptyByteText(row, "message_start_event_id"),
-      channel: {
-        kind: "operationMessage",
-        interfaceId: requireNonemptyByteText(row, "message_interface_id"),
-        interfaceOperationId: requireNonemptyByteText(
-          row,
-          "message_interface_operation_id",
-        ),
-        messageId: requireNonemptyByteText(row, "message_id"),
-      },
+      channel: storedMessageChannel(
+        requireNonemptyByteText(row, "message_id"),
+        row.message_interface_id === null ? null : requireNonemptyByteText(row, "message_interface_id"),
+        row.message_interface_operation_id === null ? null : requireNonemptyByteText(row, "message_interface_operation_id"),
+      ),
     },
     ...(row.business_key === null ? {} : { businessKey: requireNonemptyByteText(row, "business_key") }),
     identity: {

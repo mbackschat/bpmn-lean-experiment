@@ -16,7 +16,7 @@ const told = {
   },
   [OpenRequestKind.MessageStart]: {
     one: "publication",
-    again: "Enter the same business key and publish again: that asks what became of it and starts no second instance. With another business key it is a new publication.",
+    again: "Publish the same Message with the same business key again: that asks what became of it and starts no second instance. With another Message or business key it is a new publication.",
     forget: "Forget it: a further publication is a new one",
   },
   [OpenRequestKind.CorrelatedMessage]: {

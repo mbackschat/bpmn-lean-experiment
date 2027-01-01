@@ -30,8 +30,8 @@ if (page.instances[0] !== undefined) {
   const capability =
     page.instances[0].definition.startCapabilities.messageStarts[0];
   if (capability !== undefined) {
-    // @ts-expect-error Nested Interface Operation identity is immutable.
-    capability.channel.interfaceOperationId = "replacement";
+    // @ts-expect-error Nested Message identity is immutable.
+    capability.channel.messageId = "replacement";
   }
   // @ts-expect-error Temporal Run identity is not public search state.
   page.instances[0].firstExecutionRunId;

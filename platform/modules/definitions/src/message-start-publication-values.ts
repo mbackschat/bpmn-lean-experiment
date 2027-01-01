@@ -91,16 +91,13 @@ export function clonePutMessageStartPublicationRequest(
 }
 
 export function cloneMessageStart(
-  value: PublicMessageStartCapability | DefinitionMessageStartCapability,
+  value: DefinitionMessageStartCapability,
 ): DefinitionMessageStartCapability {
   requireIdentity(value.startEventId, "startEventId");
-  if (value.channel.kind !== "operationMessage") {
-    throw new MessageStartPublicationValidationError(
-      "messageStart channel must be operationMessage",
-    );
+  if (value.channel.kind === "operationMessage") {
+    requireIdentity(value.channel.interfaceId, "interfaceId");
+    requireIdentity(value.channel.interfaceOperationId, "interfaceOperationId");
   }
-  requireIdentity(value.channel.interfaceId, "interfaceId");
-  requireIdentity(value.channel.interfaceOperationId, "interfaceOperationId");
   requireIdentity(value.channel.messageId, "messageId");
   return {
     startEventId: value.startEventId,
@@ -108,15 +105,16 @@ export function cloneMessageStart(
   };
 }
 
-export function equalMessageStart(
-  left: PublicMessageStartCapability | DefinitionMessageStartCapability,
-  right: PublicMessageStartCapability | DefinitionMessageStartCapability,
-): boolean {
-  return left.startEventId === right.startEventId &&
-    left.channel.kind === right.channel.kind &&
-    left.channel.interfaceId === right.channel.interfaceId &&
-    left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
-    left.channel.messageId === right.channel.messageId;
+/** The stored channel of a Message start: two columns name the Operation, and both are empty where the start names none. */
+export function storedMessageChannel(messageId: string, interfaceId: string | null, interfaceOperationId: string | null): DefinitionMessageStartCapability["channel"] {
+  if (interfaceId === null && interfaceOperationId === null) return { kind: "directMessage", messageId };
+  if (!interfaceId || !interfaceOperationId) throw new TypeError("a stored Message start names an Interface and an Operation, or neither");
+  return { kind: "operationMessage", interfaceId, interfaceOperationId, messageId };
+}
+
+/** The Operation of a Message start as its two columns hold it. */
+export function storedOperation({ channel }: DefinitionMessageStartCapability): readonly [interfaceId: string | null, interfaceOperationId: string | null] {
+  return channel.kind === "operationMessage" ? [channel.interfaceId, channel.interfaceOperationId] : [null, null];
 }
 
 /** Refuses a take-over that no evidence can bring about: an accepted publication is final, and an identity has one address. */

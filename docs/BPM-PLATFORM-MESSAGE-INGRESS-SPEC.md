@@ -30,9 +30,11 @@ type EngineOperationMessageChannel = DeepReadonly<{
   messageId: string;
 }>;
 
+type EngineDirectMessageChannel = DeepReadonly<{ kind: "directMessage"; messageId: string }>;
+
 type EngineMessageStartCapability = DeepReadonly<{
   startEventId: string;
-  channel: EngineOperationMessageChannel;
+  channel: EngineOperationMessageChannel | EngineDirectMessageChannel;
 }>;
 
 type EngineDefinitionStartCapabilities = DeepReadonly<{
@@ -41,7 +43,11 @@ type EngineDefinitionStartCapabilities = DeepReadonly<{
 }>;
 ```
 
-The registered Message Start profile publishes its exact Start Event and complete operation-addressed channel. A definition without a Message start publishes an empty `messageStarts` collection. One whose Message start names no Operation, as nearly every model made for CIB Seven, is refused at deployment with `platform.messageStartChannel`, although the engine accepts it: the public contract has no channel for it yet ([what to do until then](CIB-SEVEN-MIGRATION-GUIDE.md#a-message-start-with-an-operation)). The collection shape preserves multiplicity without claiming that multiple Message Start Events are currently admitted. Product 2 requires exactly one capability equal to the request before reservation.
+A definition publishes each Message start with its exact Start Event and its complete channel, and an empty `messageStarts` collection where it has none. A Message start that names an Operation has the operation-addressed channel. One that names only its Message, as nearly every model made for CIB Seven does, has the direct channel, which holds the `id` of the Message and not its name. Product 2 requires exactly one capability equal to the request before reservation, so the channel of another version, of another Start Event or with an Operation that the model does not name is refused with `422` and starts nothing. Several Message starts of one definition are several capabilities. Under `bpmn-2.0.2` two of them can have the same channel, and the Start Event in the request then decides; a CIB profile refuses two starts whose Messages have the same name (`message.duplicateName`), as CIB Seven does.
+
+A start that names no Message at all is refused at deployment (`message.unspecified`), and so is one whose Message has no name under a CIB profile (`message.unnamed`). Each of these refusals says what to change in the model.
+
+People know a Message by its name, and the channel identifies it. `GET /api/v1/definitions/{processId}/versions/{version}/notices` therefore tells the names of the Messages that start a process, as `messageNames: [{ messageId, name }]`, also of versions deployed long ago. The field is absent where no such Message has a name that the engine reads as a fixed text. The page shows the name beside the `id`, and offers the choice where there are several starts.
 
 The platform engine gateway maps this Product 1 value into a platform-owned capability with the same public fields. `platform/contracts` never imports Product 1. `DeployedDefinitionVersion`, definition-module metadata, SQLite definition rows, and embedded definition snapshots widen atomically from exact `{ timerStarts }` to exact `{ messageStarts, timerStarts }`.
 
@@ -59,9 +65,11 @@ type PublicOperationMessageChannel = Readonly<{
   messageId: string;
 }>;
 
+type PublicDirectMessageChannel = Readonly<{ kind: "directMessage"; messageId: string }>;
+
 type PublicMessageStartCapability = Readonly<{
   startEventId: string;
-  channel: PublicOperationMessageChannel;
+  channel: PublicOperationMessageChannel | PublicDirectMessageChannel;
 }>;
 
 type PutMessageStartPublicationRequest = Readonly<{

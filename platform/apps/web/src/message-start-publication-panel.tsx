@@ -11,6 +11,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { requireSendable } from "./message-start-publication-api.ts";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
+import type { DefinitionApiClient } from "./definitions-api.ts";
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import { refusedStartMessage } from "./start-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
@@ -20,6 +21,8 @@ import styles from "./message-start-publication-panel.module.css";
 
 export type MessageStartPublicationPanelProps = Readonly<{
   api: MessageStartPublicationApiClient;
+  /** Tells what the model calls its Messages. */
+  definitionApi: Pick<DefinitionApiClient, "getNotices">;
   definition: DeployedDefinitionVersion;
   /** The page's requests without an outcome, which outlive this panel. */
   requests: OpenRequests;
@@ -27,11 +30,14 @@ export type MessageStartPublicationPanelProps = Readonly<{
 
 export function MessageStartPublicationPanel({
   api,
+  definitionApi,
   definition,
   requests,
 }: MessageStartPublicationPanelProps) {
   const messageStarts = definition.startCapabilities.messageStarts;
-  const selectedCapability = messageStarts.length === 1 ? messageStarts[0] : undefined;
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedCapability = messageStarts[selectedIndex];
+  const nameOf = useMessageNames(definitionApi, definition);
   const [publicationId, setPublicationId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
@@ -145,21 +151,36 @@ export function MessageStartPublicationPanel({
           <MessageStartCapability
             key={index}
             capability={messageStart}
+            name={nameOf(messageStart)}
           />
         ))}
       </div>
 
-      {selectedCapability === undefined ? (
-        messageStarts.length > 1 ? (
-          <p className={styles.notice}>
-            Publication is unavailable because this version publishes multiple Message Start capabilities.
-          </p>
-        ) : null
-      ) : isOpen ? (
+      {selectedCapability !== undefined && isOpen ? (
         <form
           className={styles.form}
           onSubmit={(event) => { void publish(event); }}
         >
+          {messageStarts.length === 1 ? null : (
+            <label>
+              Message to start with
+              <select
+                name="messageStart"
+                value={selectedIndex}
+                disabled={busy !== null}
+                onChange={(event) => {
+                  setSelectedIndex(Number(event.currentTarget.value));
+                  setPublication(null);
+                }}
+              >
+                {messageStarts.map((messageStart, index) => (
+                  <option key={index} value={index}>
+                    {`${nameOf(messageStart) ?? messageStart.channel.messageId} (Start Event ${messageStart.startEventId})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             Publication ID
             <input
@@ -199,7 +220,7 @@ export function MessageStartPublicationPanel({
       ) : null}
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      <PublicationResult publication={publication} />
+      <PublicationResult publication={publication} messageName={publication === null ? null : nameOf(publication.messageStart)} />
     </section>
   );
 }
@@ -208,38 +229,62 @@ export function MessageStartPublicationPanel({
 const isOver = ({ status }: MessageStartPublication): boolean =>
   status === MessageStartPublicationStatus.Accepted || status === MessageStartPublicationStatus.Refused;
 
+/** What the model calls the Message of a start, `null` where it has no name or the name is not read. */
+function useMessageNames(api: Pick<DefinitionApiClient, "getNotices">, definition: DeployedDefinitionVersion): (start: PublicMessageStartCapability) => string | null {
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const isNeeded = definition.startCapabilities.messageStarts.length > 0;
+  useEffect(() => {
+    if (!isNeeded) return undefined;
+    let isShown = true;
+    api.getNotices(definition).then(({ messageNames = [] }) => {
+      if (isShown) setNames(new Map(messageNames.map(({ messageId, name }) => [messageId, name])));
+      // The identifier stands there in any case, and it is what a publication sends.
+    }, () => undefined);
+    return () => { isShown = false; };
+  }, [api, definition, isNeeded]);
+  return ({ channel }) => names.get(channel.messageId) ?? null;
+}
+
 function MessageStartCapability({
-  capability,
-}: Readonly<{ capability: PublicMessageStartCapability }>) {
+  capability: { startEventId, channel },
+  name,
+}: Readonly<{ capability: PublicMessageStartCapability; name: string | null }>) {
   return (
     <dl>
+      {name === null ? null : (
+        <div>
+          <dt>Message</dt>
+          <dd>{name}</dd>
+        </div>
+      )}
+      <div>
+        <dt>Message ID</dt>
+        <dd><code>{channel.messageId}</code></dd>
+      </div>
       <div>
         <dt>Start Event</dt>
-        <dd><code>{capability.startEventId}</code></dd>
+        <dd><code>{startEventId}</code></dd>
       </div>
-      <div>
-        <dt>Channel</dt>
-        <dd><code>{capability.channel.kind}</code></dd>
-      </div>
-      <div>
-        <dt>Interface</dt>
-        <dd><code>{capability.channel.interfaceId}</code></dd>
-      </div>
-      <div>
-        <dt>Interface Operation</dt>
-        <dd><code>{capability.channel.interfaceOperationId}</code></dd>
-      </div>
-      <div>
-        <dt>Message</dt>
-        <dd><code>{capability.channel.messageId}</code></dd>
-      </div>
+      {channel.kind === "directMessage" ? null : (
+        <>
+          <div>
+            <dt>Interface</dt>
+            <dd><code>{channel.interfaceId}</code></dd>
+          </div>
+          <div>
+            <dt>Interface Operation</dt>
+            <dd><code>{channel.interfaceOperationId}</code></dd>
+          </div>
+        </>
+      )}
     </dl>
   );
 }
 
 function PublicationResult({
   publication,
-}: Readonly<{ publication: MessageStartPublication | null }>) {
+  messageName,
+}: Readonly<{ publication: MessageStartPublication | null; messageName: string | null }>) {
   if (publication === null) {
     return null;
   }
@@ -258,6 +303,10 @@ function PublicationResult({
           <strong>Publication accepted</strong>
           <code>{publication.publicationId}</code>
           <dl>
+            <div>
+              <dt>Message</dt>
+              <dd>{messageName ?? <code>{publication.messageStart.channel.messageId}</code>}</dd>
+            </div>
             <div>
               <dt>Process instance</dt>
               <dd><code>{publication.instance.processInstanceId}</code></dd>

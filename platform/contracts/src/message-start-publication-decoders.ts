@@ -1,6 +1,7 @@
 import {
   decodeDeployedDefinitionVersion,
   decodePublicMessageStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
 import { requireBusinessKey } from "./definition-start-command.js";
 import {
@@ -13,7 +14,6 @@ import {
 import type {
   DeployedDefinitionVersion,
   PublicMessageStartCapability,
-  PublicOperationMessageChannel,
 } from "./definitions.js";
 import {
   MessageStartPublicationStatus,
@@ -113,7 +113,7 @@ function decodePublicationBase(value: object): MessageStartPublicationBase {
   );
   if (
     definition.startCapabilities.messageStarts.filter((capability) =>
-      messageStartCapabilitiesEqual(capability, messageStart)
+      sameMessageStart(capability, messageStart)
     ).length !== 1
   ) {
     throw new TypeError(
@@ -148,7 +148,7 @@ function definitionsEqual(
     left.startCapabilities.messageStarts.every((capability, index) => {
       const other = right.startCapabilities.messageStarts[index];
       return other !== undefined &&
-        messageStartCapabilitiesEqual(capability, other);
+        sameMessageStart(capability, other);
     }) &&
     left.startCapabilities.timerStarts.length ===
       right.startCapabilities.timerStarts.length &&
@@ -158,22 +158,4 @@ function definitionsEqual(
         capability.startEventId === other.startEventId &&
         capability.durationMs === other.durationMs;
     });
-}
-
-function messageStartCapabilitiesEqual(
-  left: PublicMessageStartCapability,
-  right: PublicMessageStartCapability,
-): boolean {
-  return left.startEventId === right.startEventId &&
-    operationMessageChannelsEqual(left.channel, right.channel);
-}
-
-function operationMessageChannelsEqual(
-  left: PublicOperationMessageChannel,
-  right: PublicOperationMessageChannel,
-): boolean {
-  return left.kind === right.kind &&
-    left.interfaceId === right.interfaceId &&
-    left.interfaceOperationId === right.interfaceOperationId &&
-    left.messageId === right.messageId;
 }

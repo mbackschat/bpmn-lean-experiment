@@ -21,6 +21,7 @@ import type {
   DefinitionDeployResult,
   DefinitionListResponse,
   DefinitionNoticesResponse,
+  PublicMessageName,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
   DeploymentNotice,
@@ -59,7 +60,8 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
 export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNoticesResponse {
   requireObject(value, "definition notices");
   const isRegisteredOtherwise = Object.hasOwn(value, "isRegisteredOtherwise");
-  requireExactKeys(value, "definition notices", [...(isRegisteredOtherwise ? ["isRegisteredOtherwise"] : []), "notices", "processId", "version"]);
+  const hasMessageNames = Object.hasOwn(value, "messageNames");
+  requireExactKeys(value, "definition notices", [...(isRegisteredOtherwise ? ["isRegisteredOtherwise"] : []), ...(hasMessageNames ? ["messageNames"] : []), "notices", "processId", "version"]);
   if (isRegisteredOtherwise && readOwn(value, "isRegisteredOtherwise") !== true) throw new TypeError("definition notices.isRegisteredOtherwise must be true where it is present");
   const notices = readOwn(value, "notices");
   return {
@@ -67,7 +69,18 @@ export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNotic
     version: requirePositiveSafeInteger(readOwn(value, "version"), "version"),
     notices: notices === null ? null : decodeNotices(notices),
     ...(isRegisteredOtherwise ? { isRegisteredOtherwise: true } : {}),
+    ...(hasMessageNames ? { messageNames: decodeMessageNames(readOwn(value, "messageNames")) } : {}),
   };
+}
+
+function decodeMessageNames(value: unknown): readonly PublicMessageName[] {
+  if (!Array.isArray(value)) throw new TypeError("messageNames must be an array");
+  return value.map((each: unknown, index) => {
+    const label = `messageNames[${String(index)}]`;
+    requireObject(each, label);
+    requireExactKeys(each, label, ["messageId", "name"]);
+    return { messageId: requireNonemptyString(readOwn(each, "messageId"), `${label}.messageId`), name: requireNonemptyString(readOwn(each, "name"), `${label}.name`) };
+  });
 }
 
 /** Decodes the collection response used by definition-list clients. */

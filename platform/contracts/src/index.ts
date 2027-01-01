@@ -29,6 +29,7 @@ export {
   decodePublicMessageStartCapability,
   decodePublicOperationMessageChannel,
   decodePublicTimerStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
 export * from "./definitions.js";
 export * from "./diagnosed-failure.js";

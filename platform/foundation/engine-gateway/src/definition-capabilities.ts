@@ -1,11 +1,12 @@
 /**
- * Product 2's view of a definition's starts: Message starts on an operation channel, which its publication contract
- * addresses, and Timer starts with the delay the engine resolves for them. A Message start on another channel is
- * outside that contract, so a definition with one is refused at the gateway with a stable code.
+ * Product 2's view of a definition's starts: Message starts with the channel that a publication addresses, and Timer
+ * starts with the delay the engine resolves for them. A Message start that names no Message has no such channel, so a
+ * definition with one would be refused here with a stable code; today the engine refuses it before.
  */
 import type { EngineDefinitionCapabilities, EngineTimerSchedule } from "@bpmn-lean/engine-api";
 import type {
   PublicDefinitionStartCapabilities,
+  PublicMessageName,
   PublicMessageStartCapability,
   PublicOperationMessageChannel,
   PublicTimerStartCapability,
@@ -23,19 +24,18 @@ export type StartCapabilityMapping =
   | Readonly<{ kind: "mapped"; capabilities: DefinitionStartCapabilities }>
   | Readonly<{ kind: "refused"; code: string; element: string; evidence: string }>;
 
-
 export function mapDefinitionStartCapabilities(capabilities: EngineDefinitionCapabilities): StartCapabilityMapping {
   const messageStarts: DefinitionMessageStartCapability[] = [];
   const timerStarts: DefinitionTimerStartCapability[] = [];
   for (const start of capabilities.starts) {
     if (start.trigger.kind === "message") {
       const channel = start.trigger.channel;
-      if (channel.kind !== "operationMessage") {
+      if (channel.kind === "unspecifiedMessage") {
         return {
           kind: "refused",
           code: unaddressableMessageStartCode,
           element: start.startEventId,
-          evidence: "A Message start that names no Operation cannot be addressed by a Product 2 publication.",
+          evidence: "This Start Event names no Message, so nobody could start the process by one. Choose a Message for it in the modeler, or create one and give it a name.",
         };
       }
       messageStarts.push({ startEventId: start.startEventId, channel: { ...channel } });
@@ -46,6 +46,15 @@ export function mapDefinitionStartCapabilities(capabilities: EngineDefinitionCap
     }
   }
   return { kind: "mapped", capabilities: { messageStarts, timerStarts } };
+}
+
+/** The names of the Messages that start a process, by the identifier their channel has; one that has no literal name is left out. */
+export function startMessageNames(capabilities: EngineDefinitionCapabilities): readonly PublicMessageName[] {
+  const names = new Map<string, string>();
+  for (const { trigger } of capabilities.starts) {
+    if (trigger.kind === "message" && trigger.channel.kind !== "unspecifiedMessage" && trigger.messageName !== null) names.set(trigger.channel.messageId, trigger.messageName);
+  }
+  return [...names].map(([messageId, name]) => ({ messageId, name }));
 }
 
 /** The resolved schedule of the Timer start `startEventId`, `null` when the definition publishes no such start. */

@@ -208,6 +208,13 @@ export async function readDefinition(
     refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value, notices: read.notices };
 }
 
+/** What the author of a model can do about its Messages, where the code alone does not tell it. */
+const messageRemedies: ReadonlyMap<string, string> = new Map([
+  ["message.unspecified", "the element names no Message, so choose one for it in the modeler, or create one and give it a name"],
+  ["message.unnamed", "the Message of the element has no name, by which it is addressed, so give it one in the modeler"],
+  ["message.duplicateName", "two Message Events of one process or Sub-Process have Messages of the same name, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events"],
+]);
+
 /**
  * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
  * expanded name, only in the evidence, so the diagnostic's shape stays one element.
@@ -218,7 +225,7 @@ function admissionDiagnostic(program: Program, json: JsonValue, refusal: Admissi
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element);
+  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element) ?? messageRemedies.get(refusal.code) ?? null;
   return { code: refusal.code, element: refusal.element,
     evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === null ? "" : `; ${help}`}.` };
 }

@@ -1,7 +1,7 @@
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, sameMessageStart } from "@bpmn-lean/platform-contracts";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -40,7 +40,6 @@ import type {
 import {
   cloneMessageStart,
   clonePutMessageStartPublicationRequest,
-  equalMessageStart,
   projectMessageStartPublication,
   refusedMessageStartPublication,
   requirePublicationId,
@@ -338,7 +337,7 @@ export class MessageStartPublicationService {
     request: PutMessageStartPublicationRequest,
   ): DefinitionMessageStartCapability {
     const matches = definition.startCapabilities.messageStarts.filter(
-      (candidate) => equalMessageStart(candidate, request.messageStart),
+      (candidate) => sameMessageStart(candidate, request.messageStart),
     );
     if (matches.length !== 1) {
       throw new MessageStartPublicationValidationError(
@@ -584,7 +583,7 @@ export class MessageStartPublicationService {
 function asksFor(record: MessageStartPublicationRecord, request: PutMessageStartPublicationRequest): boolean {
   return record.definition.processId === request.definition.processId &&
     record.definition.version === request.definition.version &&
-    equalMessageStart(record.messageStart, request.messageStart) && record.businessKey === request.businessKey;
+    sameMessageStart(record.messageStart, request.messageStart) && record.businessKey === request.businessKey;
 }
 
 /** The refusal of a new publication, thrown before it is stored, as a refused preparation is. */

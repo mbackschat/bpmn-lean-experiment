@@ -50,6 +50,17 @@ test("an accepted Message start definition carries Product 2's identity and its 
   assert.deepEqual(result.startCapabilities.timerStarts, []);
 });
 
+test("a Message start without an Operation is published by its Message, whose name the notices tell", async () => {
+  const source = (semanticProfile: string) => ({ bytes: new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+<message id="M" name="Order received"/><process id="P" isExecutable="true"><startEvent id="S"><messageEventDefinition messageRef="M"/></startEvent>
+<sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process></definitions>`), resources: [], sourceId: "s", semanticProfile, expectedSha256: undefined });
+  const result = await gateway().compileDefinition(source(standardProfile));
+  assert.equal(result.status, DefinitionCompilationStatus.Accepted);
+  if (result.status !== DefinitionCompilationStatus.Accepted) return;
+  assert.deepEqual(result.startCapabilities.messageStarts, [{ startEventId: "S", channel: { kind: "directMessage", messageId: "M" } }]);
+  assert.deepEqual((await gateway().readDefinitionNotices(source(standardProfile)))?.messageNames, [{ messageId: "M", name: "Order received" }]);
+});
+
 test("the notices of a source and its tasks are read whatever admission says, and a source that cannot be read tells none", async () => {
   const refused = new TextEncoder().encode(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
 <process id="P" isExecutable="false"><userTask id="Review"/></process></definitions>`);

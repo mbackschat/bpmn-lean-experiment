@@ -36,8 +36,7 @@
   background: var(--ui-color-inset);
 }
 
-.capabilities > p,
-.notice {
+.capabilities > p {
   margin: 0;
   color: var(--ui-color-muted);
 }
@@ -95,7 +94,8 @@
   font: var(--ui-font-label);
 }
 
-.form input {
+.form input,
+.form select {
   width: 100%;
   min-height: 44px;
   border: var(--ui-border);

@@ -16,7 +16,7 @@ import type {
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess, PublicMessageName } from "@bpmn-lean/platform-contracts";
 import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -416,12 +416,13 @@ export class DefinitionDeploymentService {
    * that its instances need not do what the notices say. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
    * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
    */
-  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; isRegisteredOtherwise?: true }> | null> {
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null; isRegisteredOtherwise?: true; messageNames?: readonly PublicMessageName[] }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
     const reading = await this.#readRetained(definition, definition.version);
     if (reading === null) return { notices: null };
-    return { notices: modelNotices(reading), ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) };
+    const { messageNames } = reading;
+    return { notices: modelNotices(reading), ...(reading.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(messageNames.length === 0 ? {} : { messageNames }) };
   }
 
   /** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */

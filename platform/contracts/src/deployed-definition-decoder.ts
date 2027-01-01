@@ -96,11 +96,24 @@ export function decodePublicMessageStartCapability(
       readOwn(value, "startEventId"),
       `${label}.startEventId`,
     ),
-    channel: decodePublicOperationMessageChannel(
-      readOwn(value, "channel"),
-      `${label}.channel`,
-    ),
+    channel: decodeMessageStartChannel(readOwn(value, "channel"), `${label}.channel`),
   };
+}
+
+function decodeMessageStartChannel(value: unknown, label: string): PublicMessageStartCapability["channel"] {
+  requireObject(value, label);
+  if (readOwn(value, "kind") !== "directMessage") return decodePublicOperationMessageChannel(value, label);
+  requireExactKeys(value, label, ["kind", "messageId"]);
+  return { kind: "directMessage", messageId: requireNonemptyString(readOwn(value, "messageId"), `${label}.messageId`) };
+}
+
+/** Whether both name the same Start Event and channel, by which a publication selects one of a version's Message starts. */
+export function sameMessageStart(left: PublicMessageStartCapability, right: PublicMessageStartCapability): boolean {
+  const [one, other] = [left.channel, right.channel];
+  if (left.startEventId !== right.startEventId || one.messageId !== other.messageId) return false;
+  return one.kind === "operationMessage"
+    ? other.kind === "operationMessage" && one.interfaceId === other.interfaceId && one.interfaceOperationId === other.interfaceOperationId
+    : other.kind === "directMessage";
 }
 
 /** Decodes the closed public operation-addressed Message channel. */

@@ -24,7 +24,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
-import { requireOwnPublication, requireTakeOver } from "./message-start-publication-values.js";
+import { requireOwnPublication, requireTakeOver, storedMessageChannel, storedOperation } from "./message-start-publication-values.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -167,8 +167,7 @@ implements MessageStartPublicationRepository {
       record.definition.semanticProfile,
       encodeDefinitionStartCapabilities(record.definition.startCapabilities),
       record.messageStart.startEventId,
-      record.messageStart.channel.interfaceId,
-      record.messageStart.channel.interfaceOperationId,
+      ...storedOperation(record.messageStart),
       record.messageStart.channel.messageId,
       record.identity.processInstanceId,
       record.identity.commandId,
@@ -249,15 +248,9 @@ function decodeMessageStart(
 ): DefinitionMessageStartCapability {
   return {
     startEventId: requireNonemptyString(row, "message_start_event_id"),
-    channel: {
-      kind: "operationMessage",
-      interfaceId: requireNonemptyString(row, "message_interface_id"),
-      interfaceOperationId: requireNonemptyString(
-        row,
-        "message_interface_operation_id",
-      ),
-      messageId: requireNonemptyString(row, "message_id"),
-    },
+    channel: storedMessageChannel(
+      requireNonemptyString(row, "message_id"), requireNullableString(row, "message_interface_id"), requireNullableString(row, "message_interface_operation_id"),
+    ),
   };
 }
 

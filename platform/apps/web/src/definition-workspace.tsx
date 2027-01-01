@@ -277,7 +277,7 @@ function DefinitionDetails({
           <div className={styles.triggerPanels}>
             <p>Start or continue processes through messages and schedules.</p>
             <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
-            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} definition={definition} requests={startAttempts.requests} />
+            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} definitionApi={api} definition={definition} requests={startAttempts.requests} />
             <DefinitionSchedulePanel key={`schedule:${definition.processId}:${definition.version}`} api={scheduleApi} definition={definition} />
           </div>
         </InlineDisclosure>

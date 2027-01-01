@@ -83,6 +83,37 @@ test("publishes the exact version-1 Message Start capability after version 2 exi
   await expect(publication).not.toContainText(/workflow|run id|task queue|memo|command|checked|program/iu);
 });
 
+test("a model made for CIB Seven that begins with a Message starts unchanged, by the Message that the person chooses by its name", async ({ page }) => {
+  const processId = `Process_CibMessageStart_Browser_${Date.now()}_${process.pid}`;
+  const begun = [["Shop", "Order received"], ["Phone", "Order by phone"]].map(([id, message]) => ({
+    message: `<bpmn:message id="Message_${id}" name="${message}"/>`,
+    steps: `<bpmn:startEvent id="Start_${id}"><bpmn:outgoing>To_${id}</bpmn:outgoing><bpmn:messageEventDefinition messageRef="Message_${id}"/></bpmn:startEvent>
+      <bpmn:sequenceFlow id="To_${id}" sourceRef="Start_${id}" targetRef="Review_${id}"/><bpmn:userTask id="Review_${id}" name="Review ${id}" camunda:candidateGroups="reviewers"><bpmn:incoming>To_${id}</bpmn:incoming><bpmn:outgoing>From_${id}</bpmn:outgoing></bpmn:userTask>
+      <bpmn:sequenceFlow id="From_${id}" sourceRef="Review_${id}" targetRef="End_${id}"/><bpmn:endEvent id="End_${id}"><bpmn:incoming>From_${id}</bpmn:incoming></bpmn:endEvent>`,
+  }));
+  const source = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  ${begun.map(({ message }) => message).join("")}
+  <bpmn:process id="${processId}" isExecutable="true" camunda:historyTimeToLive="180">${begun.map(({ steps }) => steps).join("")}</bpmn:process></bpmn:definitions>`;
+  await page.goto("/", { timeout: 10_000 });
+  await openDefinitions(page);
+  await deploy(page, processId, source, "cibseven-2.2.0");
+  await expect(page.getByRole("combobox", { name: "Definition" })).toHaveValue(processId);
+  await page.getByRole("region", { name: `${processId}, version 1`, exact: true }).getByRole("button", { name: "Show Triggers", exact: true }).click();
+  const publication = page.getByRole("region", { name: "Message Start publication" });
+  const choice = publication.getByRole("combobox", { name: "Message to start with" });
+  await expect(choice.getByRole("option")).toHaveText(["Order received (Start Event Start_Shop)", "Order by phone (Start Event Start_Phone)"]);
+  await choice.selectOption({ label: "Order by phone (Start Event Start_Phone)" });
+  await publication.getByLabel("Business key (optional)", { exact: true }).fill(processId);
+  await publication.getByRole("button", { name: "Publish Message Start" }).click();
+  await expect(publication.getByText("Publication accepted")).toBeVisible();
+  await expect(publication.getByText(/^bpmn-platform-message-start-instance-sha256:[0-9a-f]{64}$/u)).toBeVisible();
+  await expect(publication.getByText(`${processId}, version 1`, { exact: true })).toBeVisible();
+  // Once beside the start, and once in the answer that says which one began.
+  await expect(publication.getByText("Order by phone", { exact: true })).toHaveCount(2);
+  await expect(publication.getByText("Order received", { exact: true })).toHaveCount(1);
+});
+
 function requireDistinctProcessInstance(
   rendered: string | null,
   publicationId: string,
@@ -96,7 +127,7 @@ function requireDistinctProcessInstance(
   return rendered;
 }
 
-async function deploy(page: Page, processId: string, source: string): Promise<void> {
+async function deploy(page: Page, processId: string, source: string, semanticProfile = profileId): Promise<void> {
   const sourceInput = page.getByLabel("BPMN XML file");
   if (!await sourceInput.isVisible()) {
     await page.getByText("Add BPMN definition", { exact: true }).click();
@@ -106,7 +137,7 @@ async function deploy(page: Page, processId: string, source: string): Promise<vo
     mimeType: "application/bpmn+xml",
     buffer: Buffer.from(source, "utf8"),
   });
-  await page.getByRole("textbox", { name: "Semantic profile ID" }).fill(profileId);
+  await page.getByRole("textbox", { name: "Semantic profile ID" }).fill(semanticProfile);
   await page.getByRole("button", { name: "Deploy definition" }).click();
 }
 

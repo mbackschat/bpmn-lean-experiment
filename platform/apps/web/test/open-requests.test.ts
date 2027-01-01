@@ -201,7 +201,8 @@ function elementsOf(node: ReactNode): readonly Drawn[] {
 
 /** One load of a panel, or one mounting of it after another version was shown, over `requests`. */
 function mounted(panel: ComponentType<object>, own: object) {
-  const page = pageOf(() => (panel as (props: object) => ReactElement)(own));
+  const given = { definitionApi: { getNotices: async () => ({ notices: [] }) }, ...own };
+  const page = pageOf(() => (panel as (props: object) => ReactElement)(given));
   return {
     drawn: () => elementsOf(page.result),
     markup: () => renderToStaticMarkup(page.result),
@@ -269,6 +270,44 @@ test("an ID that the person wrote is sent, whatever is open", async () => {
   await second.submit();
   second.leave();
   assert.equal(sent[1], "mine");
+});
+
+test("where several Messages start a process the person chooses one by its name, and another one is another publication", async () => {
+  const direct = (number: number) => ({ startEventId: `Start_${number}`, channel: { kind: "directMessage", messageId: `Message_${number}` } }) as const;
+  const several = { ...definition, startCapabilities: { messageStarts: [direct(1), direct(2)], timerStarts: [] } } as const satisfies DeployedDefinitionVersion;
+  const sent: unknown[][] = [];
+  const page = mounted(MessageStartPublicationPanel!, {
+    api: { publish: async (id: string, _definition: unknown, messageStart: unknown) => { sent.push([id, messageStart]); throw unanswered; } },
+    definitionApi: { getNotices: async () => ({ notices: [], messageNames: [{ messageId: "Message_1", name: "Order received" }] }) },
+    definition: several, requests: new OpenRequests(tab()),
+  });
+  await page.settle();
+  assert.match(page.markup(), />Order received \(Start Event Start_1\)<[\s\S]*>Message_2 \(Start Event Start_2\)</u);
+  await page.submit();
+  await page.enter("messageStart", "1");
+  await page.submit();
+  await page.enter("messageStart", "0");
+  await page.submit();
+  page.leave();
+  assert.deepEqual(sent.map(([, messageStart]) => messageStart), [direct(1), direct(2), direct(1)]);
+  assert.notEqual(sent[1]![0], sent[0]![0]);
+  assert.equal(sent[2]![0], sent[0]![0], "the first one again asks what became of it");
+});
+
+test("the page tells by which Message an accepted publication started the process, by its identifier where the name cannot be read", async () => {
+  for (const [getNotices, told] of [
+    [async () => ({ notices: [], messageNames: [{ messageId: "Order", name: "Order received" }] }), "Order received"],
+    [async () => { throw unanswered; }, "<code>Order</code>"],
+  ] as const) {
+    const page = mounted(MessageStartPublicationPanel!, {
+      api: { publish: async (publicationId: string, _definition: unknown, messageStart: unknown) => ({ publicationId, definition, messageStart, status: "accepted", instance: { processInstanceId: "I", definition } }) },
+      definitionApi: { getNotices }, definition, requests: new OpenRequests(tab()),
+    });
+    await page.settle();
+    await page.submit();
+    assert.ok(page.markup().split("Publication accepted")[1]!.includes(`<dd>${told}</dd>`), page.markup());
+    page.leave();
+  }
 });
 
 const capability = { catches: [{ elementId: "Catch" }], channel: { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "receive", messageId: "M" }, correlationKeyId: "K" } as const;

@@ -91,25 +91,8 @@ The rows cover the differences found so far by running the same models on both e
 | Your model has | In CIB Seven 2.2.0 | On the BPM platform today | Until then |
 |---|---|---|---|
 | A wait for a Message: a catch Event, a Receive Task, a boundary Event, an Event Sub-Process or an Event-Based Gateway | Any program sends it with `/message` | The model deploys and the instance waits, but nobody can send the Message. Only a Timer or another step of the model ends the wait. The version's page says that it "publishes no correlated Message capability", and the public address answers `404` | **Do not move** such a process yet, or **put** a User Task with one candidate group in the place of the wait. A person of that group, or a program through the public interface, claims and completes it |
-| A process that begins with a Message | Any program starts it with `/message` | The deployment is refused (`platform.messageStartChannel`) unless the Message start names an Operation | **Add** an Interface with an Operation to the file and name it at the start, [as below](#a-message-start-with-an-operation). CIB Seven ignores both, so the model still runs there. The Message then starts the process from the version's page or by a [public request](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#public-contract), with a business key if you like, but without variables |
+| A process that begins with a Message | Any program starts it with `/message`, by the name of the Message alone and with variables | The model deploys unchanged. The Message starts it from "Triggers" on the version's page, or by a [public request](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#public-contract) that names the version, the Start Event and the `id` of the Message, with a business key if you like, but without variables. `startCapabilities` in the answer about the version hold the Start Event and the `id` ready for the request | **Change** a program that starts the process to send that request. Where the process needs variables from the beginning, **add** a Start Event without a trigger beside the others, lead it to the same step and have the program [start the process there](BPM-PLATFORM-HUMAN-WORK-SPEC.md#selected-account) with them |
 | A wait for a Signal, or a process that begins with a Signal or a condition, where the Signal or the evaluation comes from a program outside | `/signal` and `/condition` | The model deploys. Only a Signal that another process instance throws arrives; nobody outside can send one or have a condition evaluated | **Do not move** processes yet that need it from outside. Signals between processes work |
-
-### A Message start with an Operation
-
-The added parts are the `interface` and the `operationRef`. `inMessageRef` names the Message that the start names too ([why CIB Seven does not mind](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0023--cib-ignores-a-message-events-operationref)).
-
-```xml
-<bpmn:message id="Ordered" name="Ordered"/>
-<bpmn:interface id="Shop" name="Shop">
-  <bpmn:operation id="Submit" name="Submit"><bpmn:inMessageRef>Ordered</bpmn:inMessageRef></bpmn:operation>
-</bpmn:interface>
-<bpmn:process id="Order" isExecutable="true">
-  <bpmn:startEvent id="OrderStart">
-    <bpmn:messageEventDefinition id="OnOrder" messageRef="Ordered"><bpmn:operationRef>Submit</bpmn:operationRef></bpmn:messageEventDefinition>
-  </bpmn:startEvent>
-  <!-- the rest of the process, unchanged -->
-</bpmn:process>
-```
 
 ## Signals, messages and conditions
 
