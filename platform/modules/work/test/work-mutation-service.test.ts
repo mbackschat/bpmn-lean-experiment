@@ -112,14 +112,15 @@ test("an operator of another group frees the task for its group, and its holder 
   }
 });
 
-test("nobody but an operator frees a task, not even a colleague of its group, and no trace is left of the attempt", async () => {
+test("nobody but an operator frees a task, not even a colleague of its group: no task is read for the attempt, and no trace is left of it", async () => {
   const harness = await createHarness();
   try {
     await claim(harness);
-    const before = await auditStores(harness);
+    const [before, reads] = [await auditStores(harness), harness.engineReads];
     for (const groups of [["reviewers"], [], ["Operators"]]) {
       await assert.rejects(harness.serviceFor("colleague", groups).freeTask("free-1", freeRequest), ClaimsForbiddenError);
     }
+    assert.equal(harness.engineReads, reads);
     assert.deepEqual(await auditStores(harness), before);
     assert.deepEqual((await harness.repository.getClaim(reference())).claim, { actorId: "demo-user", generation: 1 });
   } finally {
@@ -738,6 +739,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const told: unknown[] = [];
   let eventOrdinal = 0;
   let historyFails = false;
+  let engineReads = 0;
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
       if (historyFails) throw new Error("the history's store fails");
@@ -746,11 +748,14 @@ async function createHarness(options: HarnessOptions = {}) {
     },
   });
   const gateway = {
-    observeOpenWork: async (request: { hostingProcessInstanceId: string }) => ({
-      status: "open" as const,
-      openUserTasks: structuredClone(openTasksByHost.get(request.hostingProcessInstanceId) ?? []),
-      unsupportedTasks: [],
-    }),
+    observeOpenWork: async (request: { hostingProcessInstanceId: string }) => {
+      engineReads += 1;
+      return {
+        status: "open" as const,
+        openUserTasks: structuredClone(openTasksByHost.get(request.hostingProcessInstanceId) ?? []),
+        unsupportedTasks: [],
+      };
+    },
     readWorkDetail: async () => ({
       status: "found" as const,
       detail: {
@@ -824,6 +829,7 @@ async function createHarness(options: HarnessOptions = {}) {
       });
     },
     get completionCalls() { return completionCalls; },
+    get engineReads() { return engineReads; },
     close: async () => {
       await repository.close();
       await rm(root, { recursive: true, force: true });
