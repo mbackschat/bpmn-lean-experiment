@@ -5,11 +5,11 @@ import { after, before, test } from "node:test";
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { completeReview, openLists } from "../support/open-lists.ts";
-import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../support/statement-plans.ts";
-import type { PlanNode } from "../support/statement-plans.ts";
+import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { completeReview, openLists } from "../../support/open-lists.ts";
+import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
+import type { PlanNode } from "../../support/statement-plans.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** So many instances are open, and as many ended whose readings no look has deleted yet. */

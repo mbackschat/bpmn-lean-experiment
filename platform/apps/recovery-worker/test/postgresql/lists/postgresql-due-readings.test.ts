@@ -6,11 +6,11 @@ import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { dueReadingsContract, walkWithTheJudge } from "../support/due-readings-contract.ts";
-import { completeReview, emptyTables, openLists } from "../support/open-lists.ts";
-import { copyStored, tablesOfOne } from "../support/statement-plans.ts";
+import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { processPublication } from "../../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { dueReadingsContract, walkWithTheJudge } from "../../support/due-readings-contract.ts";
+import { completeReview, emptyTables, openLists } from "../../support/open-lists.ts";
+import { copyStored, tablesOfOne } from "../../support/statement-plans.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
