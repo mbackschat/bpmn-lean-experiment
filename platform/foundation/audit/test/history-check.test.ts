@@ -151,6 +151,20 @@ test("an entry that a record lost is no loss of its indexes", async () => {
   assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 2, isTold: true });
 });
 
+test("an index that leads to an entry which the database cannot read is not named for it, and the others are", async () => {
+  const seen = history(1_200);
+  seen.pages.readEntries = true;
+  seen.unreadableEntries.set(seen.records.second, [5]);
+  const [outbox, sink] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"];
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true });
+  seen.lacking.set(seen.records.first, { "hosting_process_instance_id, ordinal": 2 });
+  seen.lacking.set(seen.records.second, { "task_process_instance_id, ordinal": null });
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, indexLosses: [
+    { index: "bpmn_platform.audit_work_task_process_ordinal_idx", table: sink, entries: null },
+    { index: "bpmn_platform.work_audit_outbox_host_ordinal_idx", table: outbox, entries: 2 },
+  ] });
+});
+
 test("a key that the database cannot read, has not or does not use is named, and the other indexes are compared with the fullest of them", async () => {
   const table = "bpmn_platform.audit_work_events";
   const [key, ofPerson] = [`${table}_pkey`, { index: "bpmn_platform.audit_work_actor_ordinal_idx", table, entries: 2 }];

@@ -49,12 +49,16 @@ type Place = readonly (string | null)[];
 /** Before the entries whose first column is empty, which an index holds behind all others and which no comparison with a value finds. */
 const beforeEmpty: Place = [null];
 
+/** Stands for the number of an index that led to an entry of its table which the database cannot read, so that nobody knows how many it holds. */
+const tableUnreadable = "tableUnreadable";
+type Held = number | null | typeof tableUnreadable;
+
 /**
  * How many entries each index holds that is counted to its end, null where the database could not read it or has no such index in use, and how far
  * the next one is counted, `length` entries a statement. `suspected` are the indexes that lacked some at the first count, while they are counted again.
  */
 export type IndexCounting = Readonly<{
-  counted: Readonly<Record<string, number | null>>;
+  counted: Readonly<Record<string, Held>>;
   under: Readonly<{ entries: number; after: Place | null; length: number }> | null;
   suspected: readonly string[] | null;
 }>;
@@ -87,8 +91,8 @@ export async function countedFurther(
     const beganAtMs = Date.now();
     const part = await countedPart(database, table, index, { through, after, length });
     if (part === "tooLong") under = { entries, after, length: Math.ceil(length / 2) };
-    else if (part === null || part.last === null) {
-      counted = { ...counted, [index.name]: part === null ? null : entries + part.entries };
+    else if (part === null || part === tableUnreadable || part.last === null) {
+      counted = { ...counted, [index.name]: part === null || part === tableUnreadable ? part : entries + part.entries };
       under = null;
     } else under = { entries: entries + part.entries, after: part.last, length: Date.now() - beganAtMs < quickMs ? Math.min(longestPart, 2 * length) : length };
     if (under !== null && (part === "tooLong" || under.after !== beforeEmpty) && isOver()) return { counting: { counted, under, suspected }, losses: null };
@@ -108,14 +112,16 @@ function inCountingOrder(history: HistoryName, suspected: readonly string[] | nu
 
 /**
  * What the indexes hold less than the key of their table, or than the fullest of them where the key is of no use. What the key itself lacks the
- * check has told as damaged or missing entries, since it reads them by it.
+ * check has told as damaged or missing entries, since it reads them by it. So it has what the database cannot read in the table, and building an
+ * index anew would fail there: one that was not counted for that reason is not named.
  */
 function lossesOf(history: HistoryName, counted: IndexCounting["counted"]): readonly ActionHistoryIndexLoss[] {
   return indexedRecords[history].flatMap((record) => {
     const heldBy = (name: string) => counted[name] ?? null;
-    const all = heldBy(record.key) ?? Math.max(...record.indexes.map(({ name }) => heldBy(name) ?? 0));
-    return indexesOf(record).map(({ name }) => {
-      const held = heldBy(name);
+    const numberIn = (name: string) => Number.isSafeInteger(counted[name]) ? counted[name] as number : null;
+    const all = numberIn(record.key) ?? Math.max(...record.indexes.map(({ name }) => numberIn(name) ?? 0));
+    return indexesOf(record).filter(({ name }) => heldBy(name) !== tableUnreadable).map(({ name }) => {
+      const held = numberIn(name);
       return { index: name, table: record.table, entries: held === null ? null : Math.max(0, all - held) };
     }).filter(({ entries }) => entries !== 0);
   });
@@ -129,12 +135,13 @@ export function incompleteIndexes(history: HistoryName, losses: readonly Pick<Ac
 
 /**
  * Counts the `length` entries behind `after`, of which `last` is the last, or null where none is left. The answer is null where the database cannot
- * read the index or has none in use, and "tooLong" where it ended the statement, as one that has to read each entry from a slow disk: a table that
- * was just put back from a backup cannot be counted in its index alone.
+ * read the index or has none in use, and `tableUnreadable` where it cannot read an entry of the table to which the index leads. It is "tooLong"
+ * where the database ended the statement, as one that has to read each entry from a slow disk: a table that was just put back from a backup
+ * cannot be counted in its index alone.
  */
 async function countedPart(
   database: Pick<PostgresqlRuntime, "transaction">, table: string, { name, columns }: HistoryIndex, { through, after, length }: Readonly<{ through: number; after: Place | null; length: number }>,
-): Promise<Readonly<{ entries: number; last: Place | null }> | "tooLong" | null> {
+): Promise<Readonly<{ entries: number; last: Place | null }> | "tooLong" | typeof tableUnreadable | null> {
   const [first, ...others] = columns;
   const list = columns.join(", ");
   const values: unknown[] = [through];
@@ -148,15 +155,17 @@ async function countedPart(
     : after.length === 1 ? `${first} IS NULL` : `${first} IS NULL AND ${behind(others, after.slice(1))}`;
   const shown = columns.map((column) => column === "ordinal" ? "ordinal::text" : column === "action_kind" ? "action_kind" : `encode(${column}, 'hex')`).join(", ");
   let row: PostgresqlRow | undefined;
+  let tablePath: unknown;
   try {
     row = await database.transaction(async (session) => {
       // Left to choose, PostgreSQL reads and sorts a small table, and the index goes uncounted. Without the index it would sort the whole table for
       // each part. It ends the statement after half of the time that the connection has, and so before the driver, which would cut the connection.
       const { rows: [settings] } = await session.query<PostgresqlRow>({
-        text: `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false) AS is_usable,
+        text: `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false) AS is_usable, pg_relation_filepath(to_regclass($2)) AS table_path,
           ${["seqscan", "bitmapscan", "sort", "incremental_sort"].map((way) => `set_config('enable_${way}', 'off', true)`).join(", ")},
-          set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name],
+          set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name, table],
       });
+      tablePath = settings?.table_path;
       return settings?.is_usable !== true ? undefined : (await session.query<PostgresqlRow>({ values, text: `
         WITH part AS MATERIALIZED (SELECT ${list} FROM ${table} WHERE ${begins} ORDER BY ${list} LIMIT ${String(length)})
         SELECT (SELECT count(*) FROM part WHERE ordinal <= $1::bigint)::text AS counted, (SELECT ARRAY[${shown}] FROM part OFFSET ${String(length - 1)}) AS last
@@ -165,8 +174,14 @@ async function countedPart(
   } catch (error: unknown) {
     if (sqlStateOf(error) === "57014" && length > 1) return "tooLong";
     if (!isUnreadableRecord(error)) throw error;
-    return null;
+    return typeof tablePath === "string" && namesFile(error, tablePath) ? tableUnreadable : null;
   }
   if (row === undefined) return null;
   return { entries: decodeAuditInteger(row.counted, "entries of an index"), last: (row.last ?? (isAmongEmpty ? null : beforeEmpty)) as Place | null };
+}
+
+/** Whether the database names the file at `path`, or a later gigabyte of it, as what it cannot read. Its message alone says so, and the path stands in it in every language. */
+function namesFile(error: unknown, path: string): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return message.split(path).slice(1).some((behind) => !/^[0-9]/u.test(behind));
 }

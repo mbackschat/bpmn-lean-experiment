@@ -44,17 +44,24 @@ if (baseUrl === undefined) {
       for (const table of [source, sink]) await ask(`UPDATE ${table} SET event_json = event_json WHERE ordinal > $1`, [entries / 2]);
       await ask("CREATE EXTENSION pg_buffercache");
 
+      // Read before any page is lost, since this reads each of them.
+      const pageOf = new Map<string, ReadonlyMap<number, number>>();
+      for (const table of [source, sink]) {
+        const stored = await ask(`SELECT ordinal::integer AS ordinal, (ctid::text::point)[0]::integer AS page FROM ${table} ORDER BY ordinal`);
+        pageOf.set(table, new Map(stored.map(({ ordinal, page }) => [ordinal as number, page as number])));
+      }
+
       /** Overwrites the page of `table` on which the entry stands, as a disk does that loses it, and returns the entries that stood there. */
       const losePage = async (table: string, ordinal: number): Promise<readonly number[]> => {
-        const [found] = await ask(`SELECT lost.page, pg_relation_filepath('${table}'::regclass) AS path, ARRAY(
-            SELECT other.ordinal::integer FROM ${table} AS other WHERE (other.ctid::text::point)[0] = lost.page ORDER BY other.ordinal) AS ordinals
-          FROM (SELECT (ctid::text::point)[0] AS page FROM ${table} WHERE ordinal = $1) AS lost`, [ordinal]);
+        const pages = pageOf.get(table)!;
+        const page = pages.get(ordinal)!;
+        const [found] = await ask(`SELECT pg_relation_filepath('${table}'::regclass) AS path`);
         // What is in memory is written first, and never over the lost page later.
         await ask("SELECT * FROM pg_buffercache_evict_relation($1::regclass)", [table]);
-        const [written] = await ask("SELECT lo_from_bytea(0, overlay(pg_read_binary_file($1) PLACING decode(repeat('5a', 8192), 'hex') FROM $2::integer * 8192 + 1))::text AS object", [found!.path, found!.page]);
+        const [written] = await ask("SELECT lo_from_bytea(0, overlay(pg_read_binary_file($1) PLACING decode(repeat('5a', 8192), 'hex') FROM $2::integer * 8192 + 1))::text AS object", [found!.path, page]);
         await ask("SELECT lo_export($1::oid, current_setting('data_directory') || '/' || $2)", [written!.object, found!.path]);
         await assert.rejects(ask(`SELECT event_json FROM ${table} WHERE ordinal = $1`, [ordinal]), { code: "XX001" });
-        return found!.ordinals as readonly number[];
+        return [...pages].filter(([, other]) => other === page).map(([other]) => other);
       };
       const older = 5_000;
       const lost = { ofSink: [...await losePage(sink, entries), ...await losePage(sink, older)], ofSource: [...await losePage(source, entries - 3_000), ...await losePage(source, older)] };
@@ -82,8 +89,8 @@ if (baseUrl === undefined) {
         const { apply } = await new ActionHistoryCheck(runtime).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 120_000, signal: new AbortController().signal });
         await runtime.transaction(apply);
       }
-      const [checked] = await ask("SELECT result_entries::integer AS entries, result_damaged::integer AS damaged, result_missing::integer AS missing, result_compared AS is_compared FROM bpmn_platform.action_history_checks WHERE history = 'work'");
-      assert.deepEqual(checked, { entries, damaged: isLost.size, missing: 0, is_compared: true });
+      const [checked] = await ask("SELECT result_entries::integer AS entries, result_damaged::integer AS damaged, result_missing::integer AS missing, result_compared AS is_compared, result_index_losses AS index_losses FROM bpmn_platform.action_history_checks WHERE history = 'work'");
+      assert.deepEqual(checked, { entries, damaged: isLost.size, missing: 0, is_compared: true, index_losses: [] }, "no index is named for a page of its table, which building it anew does not bring back");
       statements = 0;
       const ofOlder = await repository.search({ actorId: "person-0", order: "newestFirst", afterOrdinal: older + 200, limit: 50 });
       // Nobody can say whose an entry is that both records lost, so it stands in every selection, whoever acted.

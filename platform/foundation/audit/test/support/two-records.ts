@@ -20,7 +20,7 @@ export function history(head: number) {
   const unreadable = new Set<Stored>();
   /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
   const unreadableEntries = new Map<Stored, readonly number[]>();
-  /** Whether a page reads the entries that it selects, as where not everybody sees a part of the table yet, and not their index alone. */
+  /** Whether a page reads the entries that it selects, and a count those that it counts, as where not everybody sees a part of the table yet, and not their index alone. */
   const pages = { readEntries: false };
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
@@ -86,7 +86,7 @@ export function history(head: number) {
       if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
       return answers("check", [{ ...check, counting: check?.counting == null ? null : JSON.parse(String(check.counting)), now_epoch_ms: "1" }]);
     }
-    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string) }]);
+    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string), table_path: `base/1/${String(values[1])}` }]);
     if (text.includes("AS exceeds")) {
       const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
@@ -99,11 +99,15 @@ export function history(head: number) {
       parts.push(length);
       if (length > counts.atMost) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
       const lacks = lacking.get(record)?.[columns];
-      if (lacks === null) throw Object.assign(new Error("invalid page in block 1"), { code: "XX002" });
+      if (lacks === null) throw Object.assign(new Error('invalid page in block 1 of relation "base/1/100"'), { code: "XX002" });
       const places = placesOf(record, columns.split(", ")).slice(0, -(lacks ?? 0) || undefined);
       const isAmongEmpty = text.includes("IS NULL");
       const after = [...isAmongEmpty ? [null] : [], ...values.slice(1)] as Place;
       const part = places.filter((place) => (place[0] === null) === isAmongEmpty && (after.at(-1) == null || isBehind(place, after))).slice(0, length);
+      // As PostgreSQL does, it names the file with the page.
+      if (pages.readEntries && part.some((place) => unreadableEntries.get(record)?.includes(Number(place.at(-1))) === true)) {
+        throw Object.assign(new Error(`invalid page in block 1 of relation "base/1/${ofFirst ? "bpmn_platform.work_audit_outbox" : "bpmn_platform.audit_work_events"}"`), { code: "XX001" });
+      }
       return answers("count", [{ counted: String(part.filter((place) => Number(place.at(-1)) <= (values[0] as number)).length), last: part.length === length ? part.at(-1)! : null }]);
     }
     const refuse = () => { refusals += 1; throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
