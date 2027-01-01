@@ -1116,6 +1116,34 @@ test("schedule failed: a firing the population refuses before acceptance leaves 
   }
 });
 
+test("two live Schedules of one date begin one instance; what the server keeps of each is read", async (t) => {
+  const { name, config, deployments: [deployment] } = await timerPopulation("v1");
+  if (deployment === undefined) throw new Error("no deployment");
+  const schedules = new ScheduleClient(environment.client, taskQueue);
+  const firing = firstFiring(name, config, deployment);
+  const both = [workflowId("twin-one"), workflowId("twin-two")];
+  const actionAtMs = Math.ceil(firing.dueMs / 1_000) * 1_000;
+  const made = await Promise.all(both.map(async (scheduleId) => await schedules.create({ scheduleId, firing, memo: { witness: scheduleId } })));
+  t.diagnostic(`READING created ${made.join(", ")} ${actionAtMs - Date.now()} ms before the action`);
+  try {
+    await until("a firing of one of them", async () => await Promise.all(both.map(async (scheduleId) => await schedules.describe(scheduleId))),
+      (read) => read.some((stored) => (stored?.recentWorkflowIds.length ?? 0) > 0));
+    await until("a time in which the other would fire", async () => Date.now(), (now) => now > actionAtMs + 10_000);
+    for (const scheduleId of both) {
+      const stored = await schedules.describe(scheduleId);
+      assert.ok(stored !== null);
+      const expected = { scheduleId, dueAtEpochMs: firing.dueMs, taskQueue, memo: { witness: scheduleId },
+        workflowIdBase: timerFiringWorkflowId(name, firing.deploymentId, firing.startEvent, firing.dueMs) };
+      const [now, later] = [assessSchedule(stored, expected), assessSchedule({ ...stored, observedAtEpochMs: actionAtMs + 600_000 }, expected)];
+      t.diagnostic(`READING ${scheduleId}: ${JSON.stringify({ paused: stored.paused, ...counters(stored), now, tenMinutesLater: later })}`);
+    }
+    const instanceId = timerInstanceId(firing.deploymentId, firing.startEvent, firing.dueMs);
+    assert.ok(await client.describe(processInstanceWorkflowId(name, instanceId)) !== null, "the date's one instance");
+  } finally {
+    for (const scheduleId of both) await schedules.delete(scheduleId);
+  }
+});
+
 /** What the server keeps of the one action, as `assessSchedule` reads it. */
 const unspent = { remainingActions: 1, actionsTaken: 0, actionsMissed: 0, actionsSkipped: 0, nextActionEpochMs: [], recentWorkflowIds: [], runningWorkflowIds: [] };
 
