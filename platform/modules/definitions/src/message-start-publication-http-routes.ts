@@ -75,11 +75,15 @@ function undecidedPublication(): Response {
 export class MessageStartPublicationHttpRoutes {
   readonly #publications: PublicationOperations;
   readonly #reportInternalFailure: InternalFailureReporter;
+  readonly #actorId: () => string;
 
+  /** `actorId` tells who sends the request at hand. */
   constructor(
     publications: PublicationOperations,
     reportInternalFailure: InternalFailureReporter,
+    actorId: () => string,
   ) {
+    this.#actorId = actorId;
     this.#publications = publications;
     this.#reportInternalFailure = reportInternalFailure;
   }
@@ -172,7 +176,7 @@ export class MessageStartPublicationHttpRoutes {
     requireNoQuery(request, url);
     requireCallerIdentifier(publicationId, "publicationId");
     const input = await readPublicationRequest(request);
-    const result = await this.#publications.put(publicationId, input);
+    const result = await this.#publications.put(publicationId, input, this.#actorId());
     return jsonResponse(
       putStatus(result.created, result.publication),
       result.publication,

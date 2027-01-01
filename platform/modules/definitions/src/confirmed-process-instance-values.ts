@@ -17,6 +17,7 @@ import type {
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 
 const sha256Pattern = /^[0-9a-f]{64}$/u;
@@ -117,6 +118,32 @@ export function operatePublication({ instance, locator, startCommandBytes }: Con
   return { instance: structuredClone(instance), locator, ...(businessKey === undefined ? {} : { businessKey }) };
 }
 
+/** The member a start has for its starter, none where it is not known. */
+export function starterMember(starter: InstanceStarter | undefined): Readonly<{ starter?: InstanceStarter }> {
+  if (starter === undefined) return {};
+  return { starter: { person: starter.person === null ? null : requireNonemptyWellFormed(starter.person, "starter.person") } };
+}
+
+/** The two columns of a starter, both empty where it is not known. */
+export function storedStarter(starter: InstanceStarter | undefined): readonly [kind: "person" | "nobody" | null, name: string | null] {
+  const known = starterMember(starter).starter;
+  if (known === undefined) return [null, null];
+  return known.person === null ? ["nobody", null] : ["person", known.person];
+}
+
+export function decodeStarter(kind: unknown, name: string | null): InstanceStarter | undefined {
+  if (kind === null && name === null) return undefined;
+  if (kind === "nobody" && name === null) return { person: null };
+  if (kind === "person" && name !== null) return { person: requireNonemptyWellFormed(name, "stored starter") };
+  throw new UndecodableValueError("a stored starter is a person with a name, nobody, or not known");
+}
+
+/** Whether both are persons and not the same one. Of a starter that is not known nothing can be told. */
+export function isOtherPerson(held: InstanceStarter | undefined, asking: InstanceStarter | undefined): boolean {
+  const [holder, asker] = [held?.person ?? null, asking?.person ?? null];
+  return holder !== null && asker !== null && holder !== asker;
+}
+
 export function samePublication(
   left: ConfirmedProcessInstancePublication,
   right: ConfirmedProcessInstancePublication,
@@ -145,7 +172,8 @@ export function sameStartCommandBytes(
 export function sameStart(left: ConfirmedProcessInstanceRecord, right: ConfirmedProcessInstanceRecord): boolean {
   return samePublication(left, right) &&
     sameIntent(left.intent, right.intent) &&
-    sameStartCommandBytes(left.startCommandBytes, right.startCommandBytes);
+    sameStartCommandBytes(left.startCommandBytes, right.startCommandBytes) &&
+    left.starter?.person === right.starter?.person;
 }
 
 export function sameConfirmedRecord(
@@ -200,7 +228,7 @@ export function takenOver(judged: ConfirmedProcessInstanceRecord, held: Confirme
     throw new ConfirmedProcessInstanceIntegrityError(judged.instance.processInstanceId, "only another start of the same address takes the place of an unconfirmed one");
   }
   return snapshotRecord({
-    ...snapshotConfirmedPublication(held), intent: held.intent, startCommandBytes: held.startCommandBytes,
+    ...snapshotConfirmedPublication(held), intent: held.intent, startCommandBytes: held.startCommandBytes, ...starterMember(held.starter),
     state: ConfirmedProcessInstanceState.Confirmed, operatePending: true, workPending: true,
   });
 }

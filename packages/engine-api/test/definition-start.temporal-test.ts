@@ -94,9 +94,9 @@ async function startAndDescribe(start: EngineDefinitionStartRequest) {
 test("a committed start is described matching", async () => {
   const { started, description, retried } = await startAndDescribe(
     await request("user-task-preserved-notation/process.bpmn", "Process_SequentialUserTask", `committed-${randomUUID()}`));
-  assert.equal(started.status, EngineDefinitionStartStatus.Started);
   assert.equal(description, EngineStartDescriptionStatus.Matching);
-  assert.equal(retried.status, EngineDefinitionStartStatus.Started);
+  assert.ok(started.status === EngineDefinitionStartStatus.Started && retried.status === EngineDefinitionStartStatus.Started);
+  assert.deepEqual([started.found, retried.found], [undefined, true], "only the repeat is told that the engine held the start already");
 });
 
 test("a start the kernel refuses is described notCommitted and its retry answers that refusal", async () => {

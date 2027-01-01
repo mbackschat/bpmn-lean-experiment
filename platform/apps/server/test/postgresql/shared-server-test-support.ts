@@ -21,6 +21,8 @@ import {
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
 
+import type { GatewaySettings } from "../../src/gateway-settings.ts";
+
 export const sharedDefinitionProcessId = "Process_ExpenseExceptionReview";
 export const sharedDefinitionProfile =
   "bpmn-2.0.2";
@@ -369,11 +371,13 @@ type SourceBoundRequest = Readonly<{
 }>;
 
 /** One shared API server over the real database; `reports` takes whatever it answered for or behind although something failed. */
-export async function createSharedReplica({ connectionString, engine, reports, actorId = "demo-user" }: Readonly<{
+export async function createSharedReplica({ connectionString, engine, reports, actorId = "demo-user", gateway = null }: Readonly<{
   connectionString: string;
   engine: BpmnEngineGatewayRuntime;
   reports: unknown[];
   actorId?: string;
+  /** What tells who sends a request, in the place of `actorId`. */
+  gateway?: GatewaySettings | null;
 }>) {
   const port = await allocatePort();
   const config = {
@@ -396,6 +400,7 @@ export async function createSharedReplica({ connectionString, engine, reports, a
     operationsGroupId: "operators",
     maxWorkProcesses: 100,
     maxWorkTasks: 500,
+    gateway,
   } as const;
   return await createPlatformServer(config, {
     createSharedServer: async (validated) => await createSharedPlatformServer(

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeDefinitionNoticesResponse, decodeWorkTaskSnapshot, definitionNoticesPath, messageStartPublicationPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { decodeDefinitionNoticesResponse, decodeProcessInstanceSearchPage, decodeWorkTaskSnapshot, definitionNoticesPath, messageStartPublicationPath, processInstancesPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, PublicMessageStartCapability } from "@bpmn-lean/platform-contracts";
 
 import { deploying, withSilenceableServer } from "./support/silenceable-server.ts";
@@ -51,6 +51,8 @@ test("a CIB model that begins with a Message deploys unchanged, and its Message 
     const { status, messageStart } = first.body as Readonly<{ status: string; messageStart: unknown }>;
     assert.deepEqual([status, messageStart], ["accepted", direct("Start_0", ordered.id)]);
     assert.deepEqual(await openTasks(server), [["Task_0", "ORDER-4711"]]);
+    const { instances, startedBy } = decodeProcessInstanceSearchPage((await server.send("GET", processInstancesPath({}))).body);
+    assert.deepEqual(startedBy, [{ processInstanceId: instances[0]?.processInstanceId, person: "demo-user" }], "whoever sent the Message is the one who the server takes the request from");
 
     await server.restart();
     const again = await publish("order-4711", start, "ORDER-4711");

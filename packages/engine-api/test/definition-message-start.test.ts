@@ -107,7 +107,7 @@ test("the selected Message start runs once under its address, opening the model'
   const deployment = await deploymentOf(host);
   const started = await startBpmnDefinitionMessageStart({ ...await request(host), expectedIntent: prepared.intent, deployment });
   assert.deepEqual(started, { status: EngineDefinitionMessageStartStatus.Started });
-  assert.deepEqual(await startBpmnDefinitionMessageStart({ ...await request(host), expectedIntent: prepared.intent, deployment }), started);
+  assert.deepEqual(await startBpmnDefinitionMessageStart({ ...await request(host), expectedIntent: prepared.intent, deployment }), { ...started, found: true });
   const work = await observeOpenWork({
     host,
     locator: engineProcessLocatorForCanonicalProcess(testPopulation, "message-instance"),

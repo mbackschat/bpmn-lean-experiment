@@ -23,10 +23,11 @@ def occurrence (program : Program) (state : State) (item : OpenItem) : Occurrenc
 delivery names: those on the publication's channel, or, for a name, those that resolved that name when they opened
 (only under `MessageNames.addresses`, CIB-LIM-0022), that belong, when the publication carries a business key, to an
 instance with that key, a called instance's own (CIB `processInstanceBusinessKey`), and that accept the criteria
-(`Hooks.correlates`). A reached subscription whose acceptance is refused, a modeled key outside the key domain, refuses
-the publication with the least such refusal (`Step.leastRefusal`): the refusal is the command's, never read as no match. No
-step opens such a subscription (`Step.usableKeys`), so this is the backstop for a state no step of this kernel made.
-Criteria `criteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan. -/
+(`Hooks.correlates`). A reached subscription whose acceptance is refused refuses the publication with the least such
+refusal (`Step.leastRefusal`): the refusal is the command's, never read as no match. It refuses for a modeled key outside
+the key domain, the backstop for a state no step of this kernel made, since no step opens such a subscription
+(`Step.usableKeys`), and, reached by name under `modeledKey`, for a criterion that names no modeled key (`readingAsked`).
+Criteria `publicationCriteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan. -/
 def messageReceivers (hooks : Hooks) (program : Program) (state : State) (publication : Publication) :
     Except Failure (List (OccurrenceRef × MessageChannel)) :=
   -- A publication carries no answers: a population-level script needs the host's request loop over publications first
@@ -124,9 +125,17 @@ def publicationFormRefusal (publication : Publication) : Option Failure :=
     some (.unsupported "command-tenant-selector")
   else none
 
-/-- A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`)
-or a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
-harness defect. -/
+/-- Why `publication`'s criteria refuse it under the `readings` of the registered deployments, or `none`: the first refusal
+(`criteriaRefusal`) of a reading its address asks (`readingAsked`). -/
+def publicationCriteriaRefusal (readings : List MessageCorrelation) (publication : Publication) : Option Failure :=
+  let byName := match publication.message with
+    | .name _ => true
+    | .channel _ => false
+  criteriaRefusal (readings.filter (readingAsked byName)) (publication.mode == .startOnly) publication.criteria
+
+/-- A publication's command-level refusal as its resolution: its criteria's (`publicationCriteriaRefusal`,
+`startCriteriaRefusal`) or a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so
+another failure is a harness defect. -/
 def refusalOf (failure : Failure) : Except String Resolution :=
   match failure.recorded with
   | .ok (.rejected code _) => pure (.rejected code)
@@ -139,9 +148,8 @@ among the instances of its selected deployment, or of every deployment without a
 is not executions-only, start its sole start candidate. The delivery or start takes the command's logical time, so the
 step it causes evaluates `now` and arms Timers from it. Zero is `noMatch` and several are `ambiguous`, either leaving
 every instance unchanged; candidate order never picks a winner. A form `publicationFormRefusal` refuses refuses the
-command first. Criteria `criteriaRefusal` refuses under the reading
-of any registered deployment refuse the command before any receiver or start is sought (`rejected criteria-duplicate`
-or `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
+command first. Criteria `publicationCriteriaRefusal` refuses under the readings of the registered deployments refuse the
+command before any receiver or start is sought (`rejected criteria-duplicate` or `criteria-start-only`, or `unsupported`, which CIB answers by rolling the correlation back), a selector naming no
 registered deployment `rejected definition-not-deployed`, and a reached subscription whose modeled key lies outside the
 key domain `unsupported` with the least code any instance's scan refuses with (`messageReceivers`, `leastRefusal`),
 whatever the instances' order; the sole start candidate it falls through to starts only if
@@ -151,7 +159,7 @@ def publish (hooks : Hooks) (registry : List Deployment) (instances : List Insta
     (publication : Publication) : Except String (List Instance × Resolution × Option String) := do
   if let some failure := publicationFormRefusal publication then return (instances, ← refusalOf failure, none)
   let readings := registry.map (·.program.options.messageCorrelation)
-  if let some failure := criteriaRefusal readings (publication.mode == .startOnly) publication.criteria then
+  if let some failure := publicationCriteriaRefusal readings publication then
     return (instances, ← refusalOf failure, none)
   let some scope := selected registry publication.definition | return (instances, .rejected "definition-not-deployed", none)
   let scans : List (Except Failure (List (Nat × OccurrenceRef × MessageChannel))) :=

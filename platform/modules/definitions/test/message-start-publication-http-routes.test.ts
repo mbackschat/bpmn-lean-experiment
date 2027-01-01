@@ -94,6 +94,7 @@ test("maps first acceptance, accepted retry, and non-success PUT states exactly"
     assert.deepEqual(fixture.puts, [{
       publicationId: "publication/one",
       request: putBody,
+      actorId: "anna",
     }]);
   }
 });
@@ -285,6 +286,7 @@ test("a conflict says what the identity names and what to do about it", async ()
   for (const [held, told] of [
     [HeldStartAddress.OtherStart, "This publication ID was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new publication ID only if you want to start another instance."],
     [HeldStartAddress.OtherDefinition, "This publication ID belongs to a start made when this version number had another file, semantic profile or overlay. This request started nothing. Use a new publication ID only if you want to start another instance."],
+    [HeldStartAddress.OtherPerson, "This publication ID was already used by another person. This request started nothing. The start made with it stays as it is. If it was yours under another name, give the operations group this ID. Use a new publication ID only if you want to start another instance."],
     [HeldStartAddress.Gone, "This publication ID belongs to an earlier start that the engine no longer keeps. This request started nothing. Use a new publication ID only if you want to start another instance."],
   ] as const) {
     const response = await createFixture({ putError: new MessageStartPublicationConflictError(held) }).routes.handle(validPutRequest());
@@ -378,15 +380,17 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
   puts: Array<Readonly<{
     publicationId: string;
     request: PutMessageStartPublicationRequest;
+    actorId: string | null | undefined;
   }>>;
 }> {
   const puts: Array<Readonly<{
     publicationId: string;
     request: PutMessageStartPublicationRequest;
+    actorId: string | null | undefined;
   }>> = [];
   const routes = withTakenErrors(new MessageStartPublicationHttpRoutes({
-    put: async (publicationId, request) => {
-      puts.push({ publicationId, request: structuredClone(request) });
+    put: async (publicationId, request, actorId) => {
+      puts.push({ publicationId, request: structuredClone(request), actorId });
       if (options.putError !== undefined) {
         throw options.putError;
       }
@@ -402,7 +406,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
         options.getResult === undefined ? accepted : options.getResult,
       );
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure), () => (body) => decodePublicApiErrorResponse(body, MessageStartApiErrorCodes));
+  }, options.reportInternalFailure ?? unexpectedInternalFailure, () => "anna"), () => (body) => decodePublicApiErrorResponse(body, MessageStartApiErrorCodes));
   return { routes, puts };
 }
 

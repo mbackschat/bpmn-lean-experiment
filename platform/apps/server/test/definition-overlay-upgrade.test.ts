@@ -39,8 +39,10 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
 
     const oldDefinitions = new DatabaseSync(definitionsFile);
     const { sql } = oldDefinitions.prepare("SELECT sql FROM sqlite_schema WHERE name = 'confirmed_process_instances'").get() as { sql: string };
-    const oldSql = sql.replace(", 'addressTaken'", "").replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND");
-    oldDefinitions.exec(`ALTER TABLE confirmed_process_instances RENAME TO present; ${oldSql}; INSERT INTO confirmed_process_instances SELECT * FROM present; DROP TABLE present`);
+    const oldSql = sql.replace(", 'addressTaken'", "").replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND")
+      .replace(/\s*(?:starter_kind|started_by) TEXT CHECK [^\n]*,(?=\n)/gu, "").replace(/,\s*CHECK \(\(starter_kind [^\n]*/u, "");
+    assert.doesNotMatch(oldSql, /starter/u);
+    oldDefinitions.exec(`ALTER TABLE confirmed_process_instances RENAME TO present; ${oldSql}; INSERT INTO confirmed_process_instances SELECT process_instance_id, public_instance_json, work_locator, direct_intent_json, direct_start_command, state, operate_pending, work_pending FROM present; DROP TABLE present`);
     oldDefinitions.exec("DROP TABLE definition_decision_files; DROP TABLE definition_timer_starts");
     oldDefinitions.exec("ALTER TABLE definition_versions DROP COLUMN source_overlay_id; ALTER TABLE definition_versions DROP COLUMN source_overlay_sha256; UPDATE confirmed_process_instances SET public_instance_json = json_remove(public_instance_json, '$.definition.sourceOverlay'); PRAGMA user_version = 4");
     const priorPrivate = oldDefinitions.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(); oldDefinitions.close();

@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 
 import {
   type PublicWorkTask,
+  processInstancesPath,
   workTaskPath,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -88,7 +89,7 @@ if (connectionString === undefined) {
         await expectJson(origin, "/api/v1/definitions", 200, { definitions: [] });
         await expectJson(origin, "/api/v1/process-instances", 200, {
           instances: [],
-          takenUp: [], released: [], businessKeys: [], nextCursor: null,
+          takenUp: [], released: [], businessKeys: [], startedBy: [], nextCursor: null,
         });
         const work = await expectJson(origin, "/api/v1/work-tasks", 200, {
           tasks: [],
@@ -207,6 +208,36 @@ if (connectionString === undefined) {
       });
       // An accepted publication is answered from its row, so the first server prepares nothing for it.
       assert.deepEqual(await requestJson(firstOrigin, messagePath, 200), published);
+
+      // Behind a gateway each start is that of the person whom its request names, a Message start as one by hand.
+      const secret = "first-secret-0123456789-abcdefghijk";
+      const third = await createSharedReplica({
+        connectionString: connectionString!, engine: createCrossReplicaEngineRuntime(evidence, "second"), reports: failures,
+        gateway: { secrets: [secret], groupsFormat: ",", personHeader: "X-Forwarded-User", groupsHeader: "X-Forwarded-Groups", signOutUrl: null },
+      });
+      try {
+        const thirdOrigin = await third.listen();
+        const from = (person: string, groups: string) => ({ "Bpmn-Gateway-Secret": secret, "X-Forwarded-User": person, "X-Forwarded-Groups": groups });
+        const as = (person: string, body: string) => ({ method: "PUT", body, headers: { "content-type": "application/json", ...from(person, "reviewers") } });
+        const sent = JSON.stringify({ definition: { processId: deployed.processId, version: 1 }, messageStart: sharedMessageStartCapability });
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 201, as("Anna", sent));
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 409, as("Bob", sent));
+        await requestJson(thirdOrigin, "/api/v1/message-start-publications/by-anna", 200, as("Anna", sent));
+        await requestJson(thirdOrigin, startPath, 409, as("Anna", startRequest.body));
+        const byHand = await requestJson(thirdOrigin, `/api/v1/definitions/${deployed.processId}/versions/1/starts/by-anna`, 201, as("Anna", startRequest.body)) as typeof started;
+        const { processInstanceId } = byHand.instance;
+        assert.deepEqual((await preparation.query({
+          text: "SELECT starter_kind, convert_from(started_by, 'UTF8') AS person FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = convert_to($1, 'UTF8')",
+          values: [processInstanceId],
+        })).rows, [{ starter_kind: "person", person: "Anna" }]);
+        const listed = async (groups: string) => (await requestJson(thirdOrigin, processInstancesPath({ processInstanceId }), 200, { headers: from("Bob", groups) }) as Readonly<{ startedBy?: unknown }>).startedBy;
+        assert.deepEqual([await listed("operators"), await listed("reviewers")], [[{ processInstanceId, person: "Anna" }], undefined], "only operators see who started it");
+      } finally {
+        await third.close();
+      }
+      assert.deepEqual((await preparation.query({
+        text: "SELECT convert_from(publication_id, 'UTF8') AS id, convert_from(started_by, 'UTF8') AS person FROM bpmn_platform.message_start_publications WHERE convert_from(publication_id, 'UTF8') IN ('by-anna', 'shared-message') ORDER BY id",
+      })).rows, [{ id: "by-anna", person: "Anna" }, { id: "shared-message", person: "demo-user" }]);
 
       assert.deepEqual(new Set(evidence.sourceDigests), new Set([evidence.sourceSha256]));
       assert.deepEqual(new Set(evidence.operations), new Set([

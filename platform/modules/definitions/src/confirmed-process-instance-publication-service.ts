@@ -20,8 +20,9 @@ import type {
   DirectProcessInstanceIntent,
   DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
-import { operatePublication, sameStart } from "./confirmed-process-instance-values.js";
+import { isOtherPerson, operatePublication, sameIntent, sameStart, starterMember } from "./confirmed-process-instance-values.js";
 import type { UnsentStarts } from "./unsent-starts.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
@@ -55,15 +56,18 @@ export class ConfirmedProcessInstancePublicationService {
   }
 
   /**
-   * Stores and delivers an instance that another start than a direct one began. Its `businessKey` is not kept with the confirmation, so
+   * Stores and delivers an instance that another start than a direct one began, with its `starter`, `undefined` where that is not known. Its `businessKey` is not kept with the confirmation, so
    * a delivery that fails here and is made later goes without it, and Operate then has the key from the instance's steps.
    */
   async publishConfirmed(
     publication: ConfirmedProcessInstancePublication,
+    starter: InstanceStarter | undefined,
     businessKey?: string,
   ): Promise<PublicProcessInstanceIdentity> {
     const { record } = await this.#repository.confirm(
       snapshotPublication(publication),
+      null,
+      starter,
     );
     return await this.#deliver(record, businessKey);
   }
@@ -98,6 +102,9 @@ export class ConfirmedProcessInstancePublicationService {
   ): Promise<ConfirmedProcessInstanceRecord | Readonly<{ record: ConfirmedProcessInstanceRecord; unready: unknown }>> {
     const snapshot = snapshotDirectReservation(reservation);
     let record = (await this.#repository.reserveDirect(snapshot)).record;
+    if (isOtherPerson(record.starter, snapshot.starter)) {
+      throw new ConfirmedProcessInstanceIntegrityError(record.instance.processInstanceId, "another person reserved the same start first");
+    }
     let dispatch: Extract<DirectProcessInstanceReadiness, { status: "ready" }> | null = null;
     if (record.state === ConfirmedProcessInstanceState.Reserved) {
       let readiness: DirectProcessInstanceReadiness | null = null;
@@ -140,7 +147,7 @@ export class ConfirmedProcessInstancePublicationService {
         const result = await dispatch.start();
         switch (result.status) {
           case "started":
-            record = await this.#transitionToConfirmed(record);
+            record = result.found === true ? await this.#confirmFound(record) : await this.#transitionToConfirmed(record);
             break;
           case "addressTaken":
             record = await this.#convergeDefinitiveState(record, ConfirmedProcessInstanceState.AddressTaken);
@@ -198,16 +205,18 @@ export class ConfirmedProcessInstancePublicationService {
   /**
    * Makes the instance of `publication`, which the engine holds and this platform has no record of, a confirmed one and delivers it.
    * `intent` is what its chain retained of a direct start, `null` for another. A failed start at its address gives way to it, and an
-   * open one is left alone, since its own way decides whose the address is. Says whether the instance has its record now.
+   * open one is left alone, since its own way decides whose the address is. Says whether the instance has its record now. Who started
+   * it is not known, unless nobody asked for it (`startedByNobody`), as where a Timer began it, or the failed start was this one.
    */
-  async takeUp(publication: ConfirmedProcessInstancePublication, intent: DirectProcessInstanceIntent | null): Promise<boolean> {
+  async takeUp(publication: ConfirmedProcessInstancePublication, intent: DirectProcessInstanceIntent | null, startedByNobody: boolean): Promise<boolean> {
+    const starter: InstanceStarter | undefined = startedByNobody ? { person: null } : undefined;
     const exact = snapshotPublication(publication);
     const { processInstanceId } = exact.instance;
     const held = await this.#repository.get(processInstanceId);
     if (held === null) {
       let record: ConfirmedProcessInstanceRecord;
       try {
-        ({ record } = await this.#repository.confirm(exact, intent));
+        ({ record } = await this.#repository.confirm(exact, intent, starter));
       } catch (error: unknown) {
         // Another request stored its start there meanwhile.
         const stored = await this.#repository.get(processInstanceId);
@@ -216,7 +225,7 @@ export class ConfirmedProcessInstancePublicationService {
       }
       await this.#deliver(record);
     } else if (held.state === ConfirmedProcessInstanceState.IntegrityFailure || held.state === ConfirmedProcessInstanceState.AddressTaken) {
-      const taken = await this.#repository.takeOver(held, { ...exact, intent, startCommandBytes: null });
+      const taken = await this.#repository.takeOver(held, { ...exact, intent, startCommandBytes: null, ...starterMember(starterOf(held, intent) ?? starter) });
       if (taken === null) return false;
       await this.#deliver(taken);
     } else if (held.state === ConfirmedProcessInstanceState.Confirmed) {
@@ -229,13 +238,15 @@ export class ConfirmedProcessInstancePublicationService {
 
   /**
    * Puts the start `held`, which the engine confirmed at the address of `judged`, in the place of that one, and delivers it; `null`
-   * when the row is no longer `judged`.
+   * when the row is no longer `judged`. Whoever asks for `held` now proves only that it is the same start, and not that it was theirs,
+   * so they never become its starter.
    */
   async takeOver(
     judged: ConfirmedProcessInstanceRecord,
     held: DirectProcessInstanceReservation,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    const taken = await this.#repository.takeOver(judged, snapshotDirectReservation(held));
+    const { instance, locator, intent, startCommandBytes } = snapshotDirectReservation(held);
+    const taken = await this.#repository.takeOver(judged, { instance, locator, intent, startCommandBytes, ...starterMember(starterOf(judged, intent)) });
     if (taken !== null) await this.#deliver(taken);
     return taken;
   }
@@ -345,6 +356,7 @@ export class ConfirmedProcessInstancePublicationService {
       locator: initial.locator,
       intent: { ...initial.intent },
       startCommandBytes: Uint8Array.from(initial.startCommandBytes),
+      ...starterMember(initial.starter),
     };
     if (initial.state === ConfirmedProcessInstanceState.Reserved) {
       const started = await this.#startDirect(reservation, host);
@@ -423,6 +435,21 @@ export class ConfirmedProcessInstancePublicationService {
       record,
       ConfirmedProcessInstanceState.Confirmed,
     );
+  }
+
+  /**
+   * Confirms a sent start that the engine held already, as after a loss of the row that belonged to it. Whoever sent it again is not
+   * known to have begun it, so the row names no starter any more. A reader may move it from `starting` on meanwhile.
+   */
+  async #confirmFound(sent: ConfirmedProcessInstanceRecord): Promise<ConfirmedProcessInstanceRecord> {
+    let current = sent;
+    while (current.state === ConfirmedProcessInstanceState.Starting || current.state === ConfirmedProcessInstanceState.Indeterminate) {
+      const { starter: _sender, ...start } = current;
+      const confirmed = await this.#repository.takeOver(current, start);
+      if (confirmed !== null) return confirmed;
+      current = await this.#requireStart(current);
+    }
+    return await this.#transitionToConfirmed(current);
   }
 
   async #transitionToIntegrity(
@@ -518,6 +545,11 @@ export class ConfirmedProcessInstancePublicationService {
     }
     return record;
   }
+}
+
+/** The starter that a start found in the engine has by the row at its address: that one's, where both are the same start, and otherwise none that is known. */
+function starterOf(held: ConfirmedProcessInstanceRecord, intent: DirectProcessInstanceIntent | null): InstanceStarter | undefined {
+  return held.intent !== null && sameIntent(held.intent, intent) ? held.starter : undefined;
 }
 
 function addressTaken({ instance }: ConfirmedProcessInstanceRecord): ConfirmedProcessInstanceIntegrityError {

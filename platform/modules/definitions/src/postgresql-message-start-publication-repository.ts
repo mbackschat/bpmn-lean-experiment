@@ -131,8 +131,8 @@ async function insertRecord(
         source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
         message_start_event_id, message_interface_id,
         message_interface_operation_id, message_id, process_instance_id,
-        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key, started_by
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       ON CONFLICT (publication_id) DO NOTHING
       RETURNING *
     `,
@@ -151,6 +151,7 @@ async function insertRecord(
       record.intent.intentSha256,
       state,
       record.businessKey === undefined ? null : encodePostgresqlText(record.businessKey),
+      record.startedBy === undefined ? null : encodePostgresqlText(record.startedBy),
     ],
   });
   return result.rows[0];
@@ -179,6 +180,7 @@ function snapshotRecord(
   const definition = snapshotDefinitionMetadata(record.definition);
   const messageStart = snapshotMessageStart(record.messageStart);
   if (record.businessKey !== undefined) requireInputString(record.businessKey, "businessKey");
+  if (record.startedBy !== undefined) requireInputString(record.startedBy, "startedBy");
   requireInputString(record.identity.processInstanceId, "processInstanceId");
   requireInputString(record.identity.commandId, "commandId");
   requireInputString(record.identity.workflowId, "workflowId");
@@ -191,6 +193,7 @@ function snapshotRecord(
     definition,
     messageStart,
     ...(record.businessKey === undefined ? {} : { businessKey: record.businessKey }),
+    ...(record.startedBy === undefined ? {} : { startedBy: record.startedBy }),
     identity: { ...record.identity },
     intent: { ...record.intent },
   };
@@ -223,6 +226,7 @@ export function decodePostgresqlMessageStartPublicationRecord(
       ),
     },
     ...(row.business_key === null ? {} : { businessKey: requireNonemptyByteText(row, "business_key") }),
+    ...(row.started_by === null ? {} : { startedBy: requireNonemptyByteText(row, "started_by") }),
     identity: {
       processInstanceId: requireNonemptyByteText(row, "process_instance_id"),
       commandId: requireNonemptyByteText(row, "command_id"),

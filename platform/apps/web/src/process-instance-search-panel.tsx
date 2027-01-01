@@ -30,6 +30,8 @@ import { releasedLabel } from "./process-stop-label.ts";
 import styles from "./process-instance-search-panel.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { starterLine, startersOf } from "./instance-starter.ts";
+import type { InstanceStarters } from "./instance-starter.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { readAgainWhileSeen } from "./read-again.ts";
@@ -72,6 +74,7 @@ export function ProcessInstanceSearchPanel({
     ReadonlyArray<PublicProcessInstanceIdentity>
   >([]);
   const [takenUp, setTakenUp] = useState<ReadonlySet<string>>(new Set());
+  const [starters, setStarters] = useState<InstanceStarters>(new Map());
   const [released, setReleased] = useState<ReadonlyMap<string, InstanceRelease>>(new Map());
   const [activeRequest, setActiveRequest] = useState<
     ProcessInstanceSearchRequest | null
@@ -103,6 +106,7 @@ export function ProcessInstanceSearchPanel({
   const collectionRequests = useRef(new LatestRequest());
 
   const noteMarks = useCallback((page: ProcessInstanceSearchPage): void => {
+    if (page.startedBy !== undefined) setStarters((known) => new Map([...known, ...startersOf(page)]));
     if (page.released.length > 0) setReleased((known) => new Map([...known, ...page.released.map((release) => [release.processInstanceId, release] as const)]));
     if (page.takenUp.length > 0) setTakenUp((known) => new Set([...known, ...page.takenUp]));
   }, []);
@@ -156,6 +160,15 @@ export function ProcessInstanceSearchPanel({
     restoreFocus.current = false;
     void detailLoader.current.load(initialInstance, executionApi, setDetail);
   }, [executionApi, initialInstance, isActive, routed]);
+
+  const initialId = initialInstance?.processInstanceId;
+  useEffect(() => {
+    if (!isActive || initialId === undefined) return;
+    let current = true;
+    // No list led to this instance, so no answer has told yet who started it.
+    api.search({ processInstanceId: initialId, limit: 1 }).then((page) => { if (current) noteMarks(page); }, () => undefined);
+    return () => { current = false; };
+  }, [api, initialId, isActive, noteMarks]);
 
   useEffect(() => {
     if (!routed || !isActive) return;
@@ -281,6 +294,7 @@ export function ProcessInstanceSearchPanel({
         state={detail}
         takenUp={detailInstance !== undefined
           && (takenUp.has(detailInstance.processInstanceId) || (initialFound && detailInstance.processInstanceId === initialInstance?.processInstanceId))}
+        startedBy={detailInstance === undefined ? null : starterLine(starters, detailInstance.processInstanceId)}
         released={detailInstance === undefined ? null : released.get(detailInstance.processInstanceId) ?? null}
         {...(navigation === undefined ? {} : { navigation })}
       />
@@ -434,6 +448,7 @@ export function ProcessInstanceSearchPanel({
           takenUp={takenUp}
           released={released}
           keys={keys}
+          starters={starters}
           onOpen={(instance, row) => {
             returnFocusKey.current = instance.processInstanceId;
             rowRefs.current.set(instance.processInstanceId, row);
@@ -488,6 +503,7 @@ export function ProcessInstanceSearchTable({
   takenUp = new Set(),
   released = new Map(),
   keys = new Map(),
+  starters = new Map(),
   onOpen = () => undefined,
   registerRow = () => undefined,
 }: Readonly<{
@@ -498,6 +514,8 @@ export function ProcessInstanceSearchTable({
   released?: ReadonlyMap<string, InstanceRelease>;
   /** The business keys that the person may see, by the instances' IDs. */
   keys?: ReadonlyMap<string, ListedInstanceBusinessKeys>;
+  /** Who started them, as far as the person may see it. */
+  starters?: InstanceStarters;
   onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
   registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
 }>) {
@@ -524,7 +542,7 @@ export function ProcessInstanceSearchTable({
         cell: (instance) => <strong>{findProcessShowcase(instance.definition)?.title ?? instance.definition.processId}</strong>,
       }, {
         id: "instance", header: "Instance ID", responsiveLabel: "Instance ID",
-        cell: (instance) => <><code>{instance.processInstanceId}</code>{takenUp.has(instance.processInstanceId) ? <p>Found in the engine</p> : null}{released.has(instance.processInstanceId) ? <p>{releasedLabel}</p> : null}{listedBusinessKeyLines(keys.get(instance.processInstanceId)).map((line) => <p className={styles.businessKey} key={line}>{line}</p>)}</>,
+        cell: (instance) => <><code>{instance.processInstanceId}</code>{takenUp.has(instance.processInstanceId) ? <p>Found in the engine</p> : null}{released.has(instance.processInstanceId) ? <p>{releasedLabel}</p> : null}{[...listedBusinessKeyLines(keys.get(instance.processInstanceId)), starterLine(starters, instance.processInstanceId)].map((line) => line === null ? null : <p className={styles.businessKey} key={line}>{line}</p>)}</>,
       }, {
         id: "version", header: "Definition version", responsiveLabel: "Definition version",
         cell: (instance) => <span>{instance.definition.version}</span>,

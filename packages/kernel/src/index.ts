@@ -10,6 +10,7 @@ export {
   runFixture,
   runHostView,
   runConditionalStartVerdict,
+  runProcessEventStarts,
   runMessageReceivers,
   runPopulation,
   runReachOccurrence,
@@ -52,8 +53,8 @@ export {
 } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, candidateSplit, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, elementStart, programBoundary,
-  keptDouble, programElement, programFramesElement, programItemScope, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, utf8ByteSize,
+  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, VariableEvent, WorkTag, allVariables, assertNever, candidateSplit, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, elementStart, programBoundary,
+  keptDouble, programElement, programFramesElement, programInitiatorOf, programItemScope, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, triggerCondition, utf8ByteSize,
   valueSourceLiteral,
 } from "./il/types.js";
 export type {
@@ -78,7 +79,7 @@ export type {
   MessageChannel, OccurrenceRef, Outcome, RecordedFailure, ScopeOccurrenceId, ScriptRequest, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
 export {
-  criteriaRefusal, leastScanRefusal, messageReceivers, messageStartCandidates, publicationFormRefusal, startCriteriaRefusal,
+  leastScanRefusal, messageReceivers, messageStartCandidates, publicationCriteriaRefusal, publicationFormRefusal, startCriteriaRefusal,
 } from "./population/messages.js";
 export {
   FanOutNextTag,

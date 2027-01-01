@@ -87,6 +87,8 @@ test("a prepared direct dispatch transition changes nothing until its fence appl
             state: "reserved",
             operate_pending: false,
             work_pending: false,
+            starter_kind: null,
+            started_by: null,
           }],
         };
       },
@@ -153,6 +155,8 @@ test("PostgreSQL direct recovery rejects missing, empty, and noncanonical comman
             state: "reserved",
             operate_pending: false,
             work_pending: false,
+            starter_kind: null,
+            started_by: null,
           }],
         }),
       } as never,
@@ -221,6 +225,8 @@ test("PostgreSQL recovery clones the driver bytea before deferred host dispatch"
           state: "reserved",
           operate_pending: false,
           work_pending: false,
+          starter_kind: null,
+          started_by: null,
         }],
       }),
     } as never,
@@ -378,6 +384,8 @@ function directRow() {
     direct_start_command: new TextEncoder().encode('{"initialVariables":[]}'),
     operate_pending: false,
     work_pending: false,
+    starter_kind: null,
+    started_by: null,
   };
 }
 
@@ -410,5 +418,6 @@ function messageRow() {
     intent_protocol: text("message-start-v1"),
     intent_sha256: "c".repeat(64),
     business_key: null,
+    started_by: null,
   };
 }

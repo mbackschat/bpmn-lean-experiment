@@ -20,7 +20,7 @@ import type {
 
 test("records through the structural async publisher contract", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), nobodyKnown);
 
   await service.recordConfirmedProcessInstance(publication(instance("instance-1", 1)));
 
@@ -30,7 +30,7 @@ test("records through the structural async publisher contract", async () => {
 
 test("pages newest-first with an opaque stable insertion boundary", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), nobodyKnown);
   await repository.recordConfirmed(publication(instance("oldest", 1)));
   await repository.recordConfirmed(publication(instance("middle", 2)));
   await repository.recordConfirmed(publication(instance("newest", 3)));
@@ -62,7 +62,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
 
 test("applies exact filters and validates direct service input", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), nobodyKnown);
   await repository.recordConfirmed(publication(instance("first", 1, "Alpha", "a".repeat(64))));
   await repository.recordConfirmed(publication(instance("second", 2, "Beta", "b".repeat(64))));
   await repository.recordConfirmed(publication(instance("third", 2, "Alpha", "b".repeat(64))));
@@ -98,7 +98,7 @@ test("applies exact filters and validates direct service input", async () => {
 
 test("names business keys only where it is asked to, the instance's own and that of a called one which was searched for", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), nobodyKnown);
   for (const [id, businessKey] of [["order", "4711"], ["without", undefined], ["other", "4712"]] as const) {
     await repository.recordConfirmed(publication(instance(id, 1)));
     if (businessKey !== undefined) repository.keys.push({ hostingProcessInstanceId: id, processInstanceId: id, processId: "Process_Search", businessKey });
@@ -126,7 +126,7 @@ test("names business keys only where it is asked to, the instance's own and that
 
 test("a list of instances goes on without keys that cannot be read, and says so to who reads the failures", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), nobodyKnown);
   await repository.recordConfirmed(publication(instance("order", 1)));
   const failures: unknown[] = [];
   const keys = { reportUnread: (failure: unknown) => { failures.push(failure); } };
@@ -151,7 +151,7 @@ test("a damaged row between two pages neither ends the paging nor comes twice, a
       }),
   });
   const reported: DiagnosedFailure[] = [];
-  const service = new ProcessInstanceSearchService(repository, (failure) => { reported.push(failure); });
+  const service = new ProcessInstanceSearchService(repository, (failure) => { reported.push(failure); }, nobodyKnown);
   const all = async (limit: number) => {
     const pages: unknown[] = [];
     for (let cursor: string | null | undefined; cursor !== null;) {
@@ -171,6 +171,36 @@ test("a damaged row between two pages neither ends the paging nor comes twice, a
   // Whoever looks for exactly this one must not be told that there is none.
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "damaged-4" }), /cut/u);
 });
+
+test("tells who started the listed instances only where it is asked to, and one that cannot be read counts as not known and is reported", async () => {
+  const repository = new MemoryRepository();
+  for (const id of ["by anna", "by a date", "before the update", "damaged", "on another page"]) await repository.recordConfirmed(publication(instance(id, 1)));
+  const asked: string[][] = [];
+  const cause = new UndecodableValueError("a starter of another kind");
+  let isAway = false;
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure), { startersOf: async (ids, reportUnreadable) => {
+    asked.push([...ids]);
+    if (isAway) throw cause;
+    if (ids.includes("damaged")) reportUnreadable(cause);
+    return new Map([["by anna", "anna"], ["by a date", null]]);
+  } });
+  const failures: DiagnosedFailure[] = [];
+  const shown = { reportUnread: (failure: DiagnosedFailure) => { failures.push(failure); } };
+
+  for (const keys of [undefined, shown]) assert.equal(Object.hasOwn(await service.searchProcessInstances({}, keys), "startedBy"), false);
+  assert.deepEqual(asked, [], "nobody reads the names for a person who may not see them");
+  const { cursor } = { cursor: (await service.searchProcessInstances({ limit: 1 })).nextCursor! };
+  const page = await service.searchProcessInstances({ cursor }, undefined, shown);
+  assert.deepEqual(page.startedBy, [{ processInstanceId: "by a date", person: null }, { processInstanceId: "by anna", person: "anna" }]);
+  assert.deepEqual(asked, [["damaged", "before the update", "by a date", "by anna"]]);
+  assert.deepEqual(failures.map(({ diagnosis, cause: why }) => [diagnosis, why]), [[FailureDiagnosis.StartersUnreadable, cause]]);
+
+  isAway = true;
+  const without = await service.searchProcessInstances({}, undefined, shown);
+  assert.deepEqual([without.instances.length, without.startedBy, failures.length], [5, [], 2], "the list goes on, and who started them is not known");
+});
+
+const nobodyKnown = { startersOf: async () => new Map<string, string | null>() };
 
 class MemoryRepository implements ProcessInstanceRepository {
   readonly rows: Array<FoundProcessInstance & {
