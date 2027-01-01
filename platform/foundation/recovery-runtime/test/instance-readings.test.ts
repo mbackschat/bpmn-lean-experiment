@@ -5,8 +5,8 @@ import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql, longestUnreadSql, recordLook } from "@bpmn-lean/platform-recovery-runtime";
+import type { PostgresqlQuery, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { dueReadingsSql, longestUnreadSql, recordLook, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 
 import { instanceReadingsContract } from "./support/instance-readings-contract.ts";
 import type { InstanceReadingsStore } from "./support/instance-readings-contract.ts";
@@ -18,7 +18,7 @@ const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
   .replaceAll("statement_timestamp()", "now_ms()")
   .replaceAll("strpos(", "instr(")
-  .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
+  .replaceAll("''::bytea", "x''").replaceAll(/(\$\d+)::bytea(?!\[)/gu, "$1").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
   .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
   // SQLite knows no such subquery and needs none: it finds the rows by their key.
   .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
@@ -35,25 +35,60 @@ for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
 }
 
-test("of very many ended instances each look clears away a part, so that the look itself always ends, and the next ones the rest", async () => {
-  const { session } = sqliteStore();
-  await session.query({
-    text: `WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 45000)
-      INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, readings_in_vain, work_action_head, operate_action_head, schema_epoch)
-      SELECT CAST('ended-' || number AS BLOB), 1000, 'missing', 'missing', 0, 0, 0, ${String(platformSchemaEpoch)} FROM numbers`,
+test("a look goes through any number of readings in slices, and no statement sees more than one of them", async () => {
+  const { session: store } = sqliteStore();
+  const counted = (to: number) => `WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < ${String(to)})`;
+  // Of the open ones 1,920 have moved on, and of 480 the list still lacks a step. Only of one that is in no list is asked whether it is open, and
+  // that each such question goes through the whole view here is a matter of SQLite, so none is registered.
+  await store.query({
+    text: `${counted(12_000)}
+      INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, answered_mark, listed_mark, listed_at_epoch_ms, behind_since_epoch_ms,
+        told_since_epoch_ms, unshown_since_epoch_ms, readings_in_vain, read_again_at_epoch_ms, work_action_head, operate_action_head, schema_epoch)
+      SELECT CAST('open-' || number AS BLOB), 1000, CASE number % 25 WHEN 0 THEN 'run:9' ELSE 'run:1' END, 'run:1', 'run:1', 500, CASE number % 25 WHEN 0 THEN 1000 END,
+        1000, 1000 + number, number % 25 = 0, CASE number % 25 WHEN 0 THEN 6000 END, 0, 0, ${String(platformSchemaEpoch)} FROM numbers`,
   });
-  await session.query({ text: `INSERT INTO bpmn_platform.work_audit_outbox (ordinal, hosting_process_instance_id, action_outcome)
-    SELECT row_number() OVER (), process_instance_id, 'committed' FROM bpmn_platform.instance_readings` });
-  const left: unknown[] = [];
-  for (let at = 1; at <= 4; at += 1) {
-    assert.equal(await recordLook(session, at === 1 ? null : (at - 1) * 10_000, { beganAtEpochMs: at * 10_000, endedAtEpochMs: at * 10_000, restsUntilEpochMs: at * 10_000, listed: [] }), true);
-    const { rows: [row] } = await session.query({
-      text: `SELECT (SELECT count(*) FROM bpmn_platform.instance_readings) AS readings, (SELECT count(*) FROM bpmn_platform.work_audit_outbox WHERE reading_owed) AS owed,
-        (SELECT deleted_readings FROM bpmn_platform.instance_look) AS deleted`,
-    });
-    left.push([row?.readings, row?.owed, row?.deleted]);
+  await store.query({
+    text: `${counted(13_000)}
+      INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, readings_in_vain, work_action_head, operate_action_head, schema_epoch)
+      SELECT CAST('ended-' || number AS BLOB), 1000, 'missing', 'run:1', 0, 0, 0, ${String(platformSchemaEpoch)} FROM numbers`,
+  });
+  const atMost = 5_000;
+  const tooMuch: string[] = [];
+  const session = { query: async (query: PostgresqlQuery) => {
+    const result = await store.query(query);
+    const sizes = [result.rows.length, result.rowCount ?? 0, ...(query.values ?? []).map((value) => Array.isArray(value) ? value.length : 0)];
+    if (Math.max(...sizes) > atMost) tooMuch.push(`${sizes.toString()}: ${query.text.trim().slice(0, 80)}`);
+    return result;
+  } } as unknown as PostgresqlSession;
+  const over = { ...session, transaction: async (run: (session: PostgresqlSession) => Promise<unknown>) => await run(session) } as unknown as PostgresqlRuntime;
+  const listed = Array.from({ length: 12_000 }, (_, index) => ({ processInstanceId: `open-${String(index + 1)}`, mark: (index + 1) % 5 === 0 && (index + 1) % 25 !== 0 ? "run:2" : "run:1", listedAtEpochMs: 20_000 }));
+  assert.equal(await recordLook(over, null, { beganAtEpochMs: 20_000, endedAtEpochMs: 21_000, restsUntilEpochMs: 22_000, listed }), true);
+  assert.deepEqual(tooMuch, []);
+  const { rows } = await store.query({
+    text: `SELECT count(*) AS readings, sum(listed_mark = 'run:2') AS moved, sum(behind_since_epoch_ms IS NOT NULL) AS behind,
+      (SELECT deleted_readings FROM bpmn_platform.instance_look) AS deleted, (SELECT unshown_since_epoch_ms FROM bpmn_platform.instance_look) AS unshown FROM bpmn_platform.instance_readings`,
+  });
+  assert.deepEqual(rows.map((row) => ({ ...row })), [{ readings: 12_000, moved: 1_920, behind: 2_400, deleted: 13_000, unshown: 1_025 }]);
+});
+
+test("a look counts a step that the list lacks also where another Worker learned of it while this one was being stored", async () => {
+  const { session } = sqliteStore();
+  for (const id of ["a", "b"]) {
+    await recordReading(session, { processInstanceId: id, readAtEpochMs: 1_000, mark: "run:1", listedMark: "run:1", lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } });
   }
-  assert.deepEqual(left, [[25_000, 25_000, 20_000], [5_000, 5_000, 40_000], [0, 0, 45_000], [0, 0, 45_000]]);
+  const look = (at: number, mark: string) => ({ beganAtEpochMs: at, endedAtEpochMs: at, restsUntilEpochMs: at, listed: ["a", "b"].map((processInstanceId) => ({ processInstanceId, mark, listedAtEpochMs: at })) });
+  assert.equal(await recordLook(session, null, look(2_000, "run:1")), true);
+  let isFirst = true;
+  const over = {
+    query: async (query: PostgresqlQuery) => await session.query(query),
+    transaction: async (run: (session: PostgresqlSession) => Promise<unknown>) => {
+      if (isFirst) await recordReading(session, { processInstanceId: "b", readAtEpochMs: 3_000, mark: "run:2", listedMark: "run:1", lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } });
+      isFirst = false;
+      return await run(session);
+    },
+  } as unknown as PostgresqlRuntime;
+  assert.equal(await recordLook(over, 2_000, look(10_000, "run:1")), true);
+  assert.deepEqual((await session.query({ text: "SELECT unshown_since_epoch_ms AS since FROM bpmn_platform.instance_look" })).rows.map((row) => ({ ...row })), [{ since: 3_000 }]);
 });
 
 /** SQLite runs the migration's own tables and view and the module's own statements. It has no arrays, so their values go through a table. */
@@ -92,10 +127,11 @@ function sqliteStore(): InstanceReadingsStore {
       for (const index of (arrays[0] ?? []).keys()) database.prepare(`INSERT INTO temp.given VALUES (${arrays.map(() => "?").toString()})`).run(...arrays.map((column) => column[index]!));
       const statement = database.prepare(inSqlite(text));
       for (const [name, value] of Object.entries(parameters)) if (typeof value === "boolean") parameters[name] = Number(value);
-      if (text.trimStart().startsWith("SELECT")) return { rows: statement.all(parameters), rowCount: null };
+      if (statement.columns().length > 0) return { rows: statement.all(parameters), rowCount: null };
       return { rows: [], rowCount: Number(statement.run(parameters).changes) };
     },
-  } as unknown as PostgresqlSession;
+    transaction: async (run: (session: PostgresqlSession) => Promise<unknown>) => await run(session as unknown as PostgresqlSession),
+  } as unknown as PostgresqlRuntime;
   const register = database.prepare("INSERT INTO bpmn_platform.operate_process_instances (process_instance_id, observation) VALUES (?, 'active')");
   const act = (table: string) => database.prepare(`INSERT INTO bpmn_platform.${table} (ordinal, hosting_process_instance_id, action_outcome) VALUES (?, ?, ?)`);
   const acts = { work: act("work_audit_outbox"), operate: act("operate_incident_action_audit_outbox") };

@@ -15,6 +15,8 @@ ALTER TABLE bpmn_platform.instance_readings
 
 CREATE INDEX instance_readings_due_idx ON bpmn_platform.instance_readings (due_at_epoch_ms) WHERE due_at_epoch_ms IS NOT NULL;
 CREATE INDEX instance_readings_history_idx ON bpmn_platform.instance_readings (history_again_at_epoch_ms) WHERE history_again_at_epoch_ms IS NOT NULL;
+-- Those of which the list shows another step than was read: a whole look asks whether it lacks one, and that of these alone.
+CREATE INDEX instance_readings_behind_idx ON bpmn_platform.instance_readings (process_instance_id) WHERE behind_since_epoch_ms IS NOT NULL;
 CREATE INDEX instance_readings_schema_epoch_idx ON bpmn_platform.instance_readings (schema_epoch);
 
 -- The ended instances whose histories are still to be read or counted. The index over all that are not counted holds every open one, too.

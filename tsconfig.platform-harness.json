@@ -115,6 +115,7 @@
   "include": [
     "platform/foundation/bpmn-definition-projection/src/bpmn-moddle-types.d.ts",
     "platform/apps/postgresql-migrate/test/*.ts",
+    "platform/apps/recovery-worker/test/due-readings.test.ts",
     "platform/apps/recovery-worker/test/histories.test.ts",
     "platform/apps/recovery-worker/test/list-requests.test.ts",
     "platform/apps/recovery-worker/test/open-lists.test.ts",
