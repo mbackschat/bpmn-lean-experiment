@@ -244,7 +244,7 @@ export class ScriptProcesses {
   #endOf({ helper }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
     switch (helper.endBy(signal)) {
       case HelperEnd.Outside: return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
-      case HelperEnd.V8Check: return new ScriptProcessLost(`V8 ended the process of a Script by a failed check of its own (${String(signal)})`);
+      case HelperEnd.V8Check: return new ScriptProcessLost("V8 ended the process of a Script by a failed check of its own");
       case HelperEnd.Memory: return new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`);
       case HelperEnd.Itself: return new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
     }

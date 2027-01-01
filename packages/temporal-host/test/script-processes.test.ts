@@ -43,7 +43,7 @@ const own = (limits: Partial<ScriptProcessLimits> = {}, entry?: URL) => new Scri
 const shared = own();
 const failing = (work: Promise<unknown>): Promise<Error> => work.then((answer) => assert.fail(`it answered ${JSON.stringify(answer)}`), (error: Error) => error);
 
-const failedV8Check = "V8 ended the process of a Script by a failed check of its own (SIGTRAP)";
+const failedV8Check = "V8 ended the process of a Script by a failed check of its own";
 
 /**
  * How a Script fails that fills a real heap. There V8 may fail a check of its own instead (`HelperEnd.V8Check`), and the Script is
@@ -282,6 +282,15 @@ test("V8's end over what a Script asks of it is the Script's own, and so is an e
   // Node writes an error that nobody catches, which may quote anything, and ends the process with code 1.
   const quoting = await failing(own({ places: 1 }, standIn).evaluate(scripted("throws V8's words"), patient));
   assert.ok(quoting instanceof ScriptBroken && quoting.message === "the Script ended its process (code 1)", String(quoting));
+});
+
+test("a process that is not gone after V8's last words is ended for them, and its Script has not taken too long", async () => {
+  const processes = own({ places: 1 }, standIn);
+  const within = { ...patient, timeoutMs: 1_000, overrunMs: 4_000 };
+  const full = await failing(processes.evaluate(scripted("fills its heap and stays"), within));
+  assert.ok(full instanceof ScriptBroken && full.failure === "script-memory-exceeded", String(full));
+  const failed = await failing(processes.evaluate(scripted("fails a V8 check and stays"), within));
+  assert.ok(failed instanceof ScriptProcessLost && failed.message === failedV8Check, String(failed));
 });
 
 test("a process without a Script ends after a while, and the next Script gets a new one", async () => {

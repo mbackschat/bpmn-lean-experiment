@@ -227,7 +227,7 @@ export class AdmissionService {
     });
     helper.child.on("error", (cause) => { if (helper.child.pid === undefined) this.#lost(helper, cause, HelperEnd.Itself); });
     helper.child.on("close", (code, signal) => {
-      this.#lost(helper, new HelperEnded(code, signal), helper.endBy(signal));
+      this.#lost(helper, new HelperEnded(code, signal, helper.endedForWords), helper.endBy(signal));
     });
     return helper;
   }

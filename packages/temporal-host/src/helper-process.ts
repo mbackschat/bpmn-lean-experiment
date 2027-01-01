@@ -22,6 +22,16 @@ function note(noted: number, pid: number): void {
   if (at >= 0) Atomics.store(helperPids, at, pid);
 }
 
+/** What V8 writes at the heap limit, and where a check of its own fails. */
+const memoryWords = "JavaScript heap out of memory";
+const checkWords = "# Fatal error in";
+
+/**
+ * How long after `checkWords` a process that writes nothing more is left to itself: another of its threads may still write
+ * `memoryWords`. Ended too early, it is repeated as one that failed a check alone.
+ */
+const lastWordsMs = 500;
+
 /** The signals by which a process ends itself, V8's own end at the heap limit (`SIGABRT`) among them. */
 const ownEnds: ReadonlySet<string | null> = new Set([null, "SIGABRT", "SIGTRAP", "SIGILL", "SIGSEGV", "SIGBUS", "SIGFPE"]);
 
@@ -47,8 +57,9 @@ export class HelperEnded extends Error {
   readonly exitCode?: number;
   readonly signal?: NodeJS.Signals;
 
-  constructor(code: number | null, signal: NodeJS.Signals | null) {
-    super(`a helper process ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`}`);
+  /** With `forWords`, a `SIGKILL` came from here (`HelperProcess.endedForWords`). */
+  constructor(code: number | null, signal: NodeJS.Signals | null, forWords = false) {
+    super(`a helper process ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`}${forWords && signal === "SIGKILL" ? ", sent here after V8's last words" : ""}`);
     if (signal !== null) this.signal = signal;
     else if (code !== null) this.exitCode = code;
   }
@@ -58,6 +69,9 @@ export class HelperProcess {
   readonly child: ChildProcess;
   /** The end of what it wrote to its error output, of which only the words of V8 are read: the rest may quote its work. */
   #told = "";
+  /** Whether it was ended for V8's last words (`#hear`). */
+  endedForWords = false;
+  #lastWords: ReturnType<typeof setTimeout> | undefined;
 
   constructor(entry: URL, heapMb: number, options: readonly string[] = []) {
     const child = fork(fileURLToPath(entry), [], {
@@ -69,20 +83,43 @@ export class HelperProcess {
     this.child = child;
     living.add(child);
     if (child.pid !== undefined) note(0, child.pid);
-    child.stderr?.on("data", (text: Buffer) => { this.#told = (this.#told + text.toString()).slice(-65_536); });
+    child.stderr?.on("data", (text: Buffer) => { this.#hear(text.toString()); });
     child.on("error", () => { if (child.pid === undefined) living.delete(child); });
     child.on("exit", () => {
+      clearTimeout(this.#lastWords);
       living.delete(child);
       note(child.pid!, 0);
     });
   }
 
-  /** What its `close` event, which comes once its error output is read as well, says with `signal`. */
+  /**
+   * Reads what it wrote, and ends it for V8's last words. Nothing of the work goes on after them, but where Linux hands a crashed
+   * process's memory to a reporter (`core_pattern`, as Ubuntu and systemd set it, for containers as well), the process stays until
+   * that is done: over 10 s where 12 ended at once, so that 107 of 2,745 admissions were told as too long (hosted run
+   * 53162524885, 2027-01-01). Only `SIGKILL` breaks that off, and with it a report that would hold the model or the values of a Script.
+   */
+  #hear(text: string): void {
+    this.#told = (this.#told + text).slice(-65_536);
+    const full = this.#told.includes(memoryWords);
+    if (!full && !this.#told.includes(checkWords)) return;
+    clearTimeout(this.#lastWords);
+    const end = (): void => {
+      this.endedForWords = true;
+      this.kill();
+    };
+    if (full) end();
+    else this.#lastWords = setTimeout(end, lastWordsMs).unref();
+  }
+
+  /**
+   * What its `close` event, which comes once its error output is read as well, says with `signal`. V8's words come before the
+   * signal, since a process that wrote them is ended from here (`#hear`), and the memory words first, since V8 may write both:
+   * one thread fails its check while another reports the full heap.
+   */
   endBy(signal: NodeJS.Signals | null): HelperEnd {
-    if (!ownEnds.has(signal)) return HelperEnd.Outside;
-    // First, since V8 may write both: one thread fails its check while another reports the full heap.
-    if (this.#told.includes("JavaScript heap out of memory")) return HelperEnd.Memory;
-    return signal !== null && this.#told.includes("# Fatal error in") ? HelperEnd.V8Check : HelperEnd.Itself;
+    if (this.#told.includes(memoryWords)) return HelperEnd.Memory;
+    if (signal !== null && this.#told.includes(checkWords)) return HelperEnd.V8Check;
+    return ownEnds.has(signal) ? HelperEnd.Itself : HelperEnd.Outside;
   }
 
   /** Whether it keeps this process running, which only one at work may. */

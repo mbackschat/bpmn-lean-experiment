@@ -8,14 +8,21 @@ export const words = [
 ].join("\n");
 const memoryWords = "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n";
 
+/** With `stays` a process is not gone after its words, as where Linux hands its memory to a crash reporter before it ends. */
+interface Staying {
+  readonly stays?: boolean | undefined;
+}
+
 /** The end at a full heap, in V8's words and by its signal, without a heap that fills: there V8 may fail its own check instead. */
-export function fillHeap(): void {
+export function fillHeap({ stays = false }: Staying = {}): void {
   writeSync(2, memoryWords);
-  process.kill(process.pid, "SIGABRT");
+  if (!stays) process.kill(process.pid, "SIGABRT");
 }
 
 /** With `memory` another thread of the same process says meanwhile that the heap is full, as some of these processes did. */
-export function failV8Check({ memory = false } = {}): void {
-  writeSync(2, memory ? words + memoryWords : words);
-  process.kill(process.pid, "SIGTRAP");
+export function failV8Check({ memory = false, stays = false }: Staying & { readonly memory?: boolean } = {}): void {
+  writeSync(2, words);
+  if (memory && stays) setTimeout(() => { writeSync(2, memoryWords); }, 100);
+  else if (memory) writeSync(2, memoryWords);
+  if (!stays) process.kill(process.pid, "SIGTRAP");
 }

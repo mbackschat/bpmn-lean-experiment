@@ -184,6 +184,9 @@ async function checked(): Promise<{ directory: string; checking: (program: Omit<
   return { directory, checking: (program) => ({ ...program, log }), given: async () => (await readFile(log, "utf8")).trimEnd().split("\n") };
 }
 
+/** The process ends by its own signal, or by ours where Linux takes long over its memory. */
+const endOfAFailedCheck = /^Error: a helper process ended by SIG(TRAP|KILL, sent here after V8's last words)$/u;
+
 for (const [place, quickMs] of [["quick", 20_000], ["slow", 20]] as const) {
   test(`an admission whose process V8 ends by a failed check of its own is run once more, in the ${place} place as well, and told once`, async () => {
     const service = new AdmissionService({ ...admissionLimits, quickMs }, standIn("checking"));
@@ -191,7 +194,8 @@ for (const [place, quickMs] of [["quick", 20_000], ["slow", 20]] as const) {
     const { reported, report } = errors();
     assert.deepEqual(await service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, report), { refusals: [], skipped: [] });
     assert.deepEqual(await given(), ["A", "A"]);
-    assert.deepEqual(reported.map((error) => [error.constructor, String(error.cause)]), [[AdmissionRepeated, "Error: a helper process ended by SIGTRAP"]]);
+    assert.deepEqual(reported.map((error) => error.constructor), [AdmissionRepeated]);
+    assert.match(String(reported[0]!.cause), endOfAFailedCheck);
   });
 }
 
@@ -223,13 +227,26 @@ test("a repeated admission that runs out of memory says so, once and for the tim
   assert.deepEqual(await given(), ["A", "A"]);
 });
 
+test("a process that is not gone after V8's last words is ended for them: no admission is told as too long for it", async () => {
+  const service = new AdmissionService({ ...admissionLimits, runMs: 5_000 }, standIn("checking"));
+  const { checking, given } = await checked();
+  for (const then of ["memory", "both"] as const) {
+    unfinishedAs(await service.admit(checking({ name: then, times: 0, stays: true, then }), patientMs, () => undefined), AdmissionOutOfMemory);
+  }
+  const { reported, report } = errors();
+  assert.deepEqual(await service.admit(checking({ name: "A", times: 1, stays: true, then: "answer" }), patientMs, report), { refusals: [], skipped: [] });
+  assert.deepEqual(reported.map((error) => error.constructor), [AdmissionRepeated]);
+  assert.match(String(reported[0]!.cause), /sent here after V8's last words$/u);
+  assert.deepEqual(await given(), ["memory", "both", "A", "A"]);
+});
+
 test("a second failed check of V8's in a row is told once, and the next request begins anew", async () => {
   const service = new AdmissionService(admissionLimits, standIn("checking"));
   const { checking, given } = await checked();
   const { reported, report } = errors();
   const program = checking({ name: "A", times: 2, then: "answer" });
   const unfinished = unfinishedAs(await service.admit(program, patientMs, report), AdmissionProcessFailed);
-  assert.equal(String(unfinished.cause), "Error: a helper process ended by SIGTRAP");
+  assert.match(String(unfinished.cause), endOfAFailedCheck);
   assert.deepEqual(reported, [unfinished]);
   assert.deepEqual(await given(), ["A", "A"]);
   assert.deepEqual(await service.admit(program, patientMs, assert.fail), { refusals: [], skipped: [] });

@@ -155,6 +155,8 @@ An engine Worker runs the Scripts of the models in up to four processes beside i
 
 **Typed arrays are outside the limit.** A Script that fills `Uint8Array`s can take all the memory a container has. Linux then ends the process of a Script before the Worker, and the step fails after the third time. So set the container a limit of memory that leaves room for the four, and look at its models if the Worker's log says that the process of a Script was ended from outside.
 
+**A crash report can hold values.** Where Linux hands the memory of a crashed process to a reporter, as Ubuntu and systemd set it up, for containers too (`/proc/sys/kernel/core_pattern` begins with `|`), the report can hold a model or the values of a Script. The engine ends the processes of its checks and Scripts as soon as V8 says that their memory is full, which breaks such a report off, but what was written before can stay, and after V8's other ends, as of a Script that asks for too long an array, the report is whole. Where that must not be, switch the reporter off on the host.
+
 **A Script has 8 seconds to end when its Worker stops.** That fits the 10 seconds Docker gives a container without `stop_grace_period`, as the evaluation distribution's `bpmn-worker` is. A shorter time loses nothing, but the Script is repeated only after a minute.
 
 ### An engine Worker that hangs
