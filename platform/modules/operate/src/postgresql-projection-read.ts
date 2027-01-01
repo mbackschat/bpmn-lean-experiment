@@ -1,4 +1,5 @@
 import type { ProjectionRead } from "@bpmn-lean/platform-contracts";
+import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlProjectionReadKind = Object.freeze({
   Available: "available",
@@ -41,9 +42,23 @@ export function unavailableProjectionRead(error: unknown): UnavailableProjection
     : { kind: PostgresqlProjectionReadKind.Unavailable, cause: error };
 }
 
+/** When the history of an instance was last read whole, over its rows `process` and `execution`. A registration begins with its own time, which is none of a reading. */
+export function lastReadAtSql(process: string, execution: string): string {
+  return `CASE WHEN ${execution}.head_revision > 0 THEN NULLIF(${process}.history_read_at_epoch_ms, 0) END`;
+}
+
+/**
+ * The time for `requireConfirmedState`, as an expression. Of an instance that is closed without a stored end the reading is deleted, and no
+ * other comes. What is left is the noted time of its last reading, which may lie minutes before that reading and never after it. One that may
+ * go on is read anew instead, as after an update.
+ */
+export function stateConfirmedAtSql(process: string, execution: string): string {
+  return `COALESCE(${historyConfirmedAtSql(process)}, CASE WHEN ${process}.observation = 'closed' THEN ${lastReadAtSql(process, execution)} END)`;
+}
+
 /**
  * When a state was confirmed last, however long ago: whoever shows an old one tells its age with it. Refuses one of which that is not known.
- * `confirmedAt` (`historyConfirmedAtSql`) is a time of the database, 0 where the history was never whole, or `null` where nobody knows one.
+ * `confirmedAt` (`stateConfirmedAtSql`) is a time of the database, 0 where the history was never whole, or `null` where nobody knows one.
  * `of` names in the reason what the state is of.
  */
 export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, of: string): number {

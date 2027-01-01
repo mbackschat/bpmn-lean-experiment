@@ -24,12 +24,13 @@ const finished: Row = {
   registration_ordinal: "1", population_ordinal: "1", registered_at_epoch_ms: "100",
   process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
   source_sha256: digest, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(registration.locator), observation: "closed",
+  execution_process_status: "completed", execution_stopped: null,
   execution_status: "healthy", execution_head_revision: "3", execution_producer_head_revision: "3", confirmed_at_epoch_ms: "900",
   occurrence_status: "healthy", occurrence_head_revision: "3", occurrence_producer_head_revision: "3",
 };
 
 /** What differs where the instance goes on. */
-const running = { contribution_json: '{"headRevision":3,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}', observation: "active" };
+const running = { contribution_json: '{"headRevision":3,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}', observation: "active", execution_process_status: "running" };
 
 test("the metrics count a finished instance of which nobody knows when it was confirmed last, and no such running one", async () => {
   const read = async (changed: Row) => await new PostgresqlFlowNodeMetricsReader({
@@ -68,7 +69,10 @@ test("the metrics count an instance whose execution went on as it was at the rev
   assert.equal(await read({ occurrence_producer_head_revision: "3" }), "unavailable");
   assert.equal(await read({ execution_head_revision: "1" }), "unavailable");
   assert.equal(await read({ occurrence_head_revision: "3", occurrence_producer_head_revision: "3" }), "unavailable", "its steps went on");
-  assert.equal(await read({ observation: "closed", execution_head_revision: "2" }), "unavailable", "its end is not stored yet");
+  const closed = { observation: "closed", execution_head_revision: "2" };
+  assert.deepEqual(await read(closed), asItWas, "it is over, and its end was never read");
+  assert.equal(await read({ ...closed, execution_process_status: "completed" }), "unavailable", "its end is stored, and a step of it is still open");
+  assert.equal(await read({ ...closed, confirmed_at_epoch_ms: null }), "unavailable", "and nobody knows when it was read");
 });
 
 test("the metrics say why there are none", async () => {
@@ -78,7 +82,8 @@ test("the metrics say why there are none", async () => {
   };
   const notWhole = "The platform has not read the whole history of at least one Process instance of this version yet.";
   assert.equal(await why([{ ...unread, now_epoch_ms: "99900" }]), notWhole, "it was registered long ago and never read");
-  assert.match(String(await why([{ ...finished, ...running, confirmed_at_epoch_ms: "0" }])), /has not read the whole history of at least one open Process instance of this version yet\./u);
+  assert.equal(await why([{ ...finished, ...running, confirmed_at_epoch_ms: "0" }]), notWhole);
+  assert.match(String(await why([{ ...finished, ...running, confirmed_at_epoch_ms: null }])), /does not know when the state of at least one open Process instance of this version was last confirmed/u);
   assert.equal(await why([{ ...finished, ...running, now_epoch_ms: "99900" }]), "available", "an old state is counted");
   assert.equal(await why(Array.from({ length: 1_001 }, () => finished)), "This version has more than 1000 Process instances that are open or not yet counted, and the metrics take no more.");
   assert.equal(await why([{ ...finished, registration_count: "2" }]), undefined, "damage is reported to the log alone");
@@ -114,7 +119,7 @@ const noOccurrences = { occurrence_status: null, occurrence_head_revision: null,
 const unread: Row = { ...finished, ...noOccurrences, contribution_json: null, observation: "active", execution_status: null,
   execution_head_revision: null, execution_producer_head_revision: null, confirmed_at_epoch_ms: null };
 
-test("the metrics leave out an instance whose steps were never read and say so, for no longer than the maximum age and never over a fault", async () => {
+test("the metrics leave out an instance whose steps were not read in full and say so, whatever keeps them from it and for how long", async () => {
   const other = { process_instance_id: Buffer.from("Instance_2"), public_identity_json: JSON.stringify({ ...instance, processInstanceId: "Instance_2" }),
     registration_ordinal: "2", population_ordinal: "2" };
   const two = { exact_population_count: "2", population_head: "2", registration_count: "2" };
@@ -133,15 +138,18 @@ test("the metrics leave out an instance whose steps were never read and say so, 
   assert.deepEqual(await read({ ...executed, execution_producer_head_revision: "3" }), leftOut, "a part of its execution was read");
   assert.deepEqual(await read({ ...executed, observation: "closed" }), leftOut, "it is over already");
   assert.deepEqual(await read({ registered_at_epoch_ms: "1", now_epoch_ms: "1001" }), [1, ...leftOut.slice(1)]);
-  assert.equal(await read({ registered_at_epoch_ms: "1", now_epoch_ms: "1002" }), "unavailable", "it is not new any more");
-  assert.equal(await read({ registered_at_epoch_ms: null }), "unavailable", "it is from before the time was stored");
-  assert.equal(await read({ registered_at_epoch_ms: "1001" }), "unavailable", "from the future");
+  const notOld = [900, ...leftOut.slice(1)];
+  assert.deepEqual(await read({ registered_at_epoch_ms: "1", now_epoch_ms: "1002" }), notOld, "it is not new any more, and the age is that of what is counted");
+  assert.deepEqual(await read({ registered_at_epoch_ms: null }), notOld, "it is from before the time was stored");
   assert.equal(await read({ observation: "indeterminate" }), "unavailable");
   for (const status of ["gap", "unavailable"]) {
-    assert.equal(await read({ ...executed, execution_status: status }), "unavailable", status);
-    assert.equal(await read({ ...executed, occurrence_status: status, occurrence_head_revision: "0" }), "unavailable", status);
+    assert.deepEqual(await read({ ...executed, execution_status: status }), notOld, status);
+    assert.deepEqual(await read({ ...executed, occurrence_status: status, occurrence_head_revision: "0" }), notOld, status);
   }
-  assert.equal(await read({ ...executed, occurrence_status: "healthy", occurrence_head_revision: "1", occurrence_producer_head_revision: "2" }), "unavailable", "a part of its steps was read");
+  const partly = { ...executed, occurrence_status: "healthy", occurrence_head_revision: "1", occurrence_producer_head_revision: "2" };
+  assert.deepEqual(await read({ ...partly, confirmed_at_epoch_ms: "0", contribution_json: '{"headRevision":1,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}' }), notOld, "a part of its steps was read");
+  assert.equal(await read(partly), "unavailable", "nobody has counted what was read");
+  assert.deepEqual(await read({ ...finished, ...running, ...other, confirmed_at_epoch_ms: "0" }), notOld, "its history was never whole");
 });
 
 test("the metrics leave out an instance with a gap and say so, however long nobody has read its steps", async () => {
@@ -193,7 +201,8 @@ test("the metrics add the running instances to the totals of the finished ones, 
   assert.deepEqual(full.flowNodes.find(({ elementId }) => elementId === "Task_1"),
     { elementId: "Task_1", frequency: 7_999, running: 1_000, completed: 6_990, cancelled: 7, stopped: 2, completedDuration: null });
   assert.equal(await read(1_001), "unavailable");
-  assert.equal(await read(1, { observation: "closed" }), "unavailable", "its end is not stored yet");
+  const unread = await read(1, { confirmed_at_epoch_ms: "0" });
+  assert.deepEqual(typeof unread === "string" ? unread : [unread.population.processInstances, unread.population.notYetCounted, unread.flowNodes.length], [5_001, 1, 2], "the finished ones stay");
   assert.equal(await read(1, { contribution_json: null }), "unavailable", "nothing was counted of it");
 });
 
@@ -240,7 +249,7 @@ test("the metrics report damage in what is stored, and stay quiet about a projec
     "no occurrences for too long": { ...noOccurrences, contribution_json: null, now_epoch_ms: "100000" },
     "nobody has counted it": { contribution_json: null },
     "closed, and its occurrences are behind for too long": { ...running, now_epoch_ms: "100000", observation: "closed", occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
-    "closed, and an occurrence is still open": { ...running, observation: "closed" },
+    "closed, and an occurrence is still open": { ...running, observation: "closed", execution_process_status: "completed" },
     "the engine did not answer": { ...running, execution_status: "unavailable" },
     "counted before the instance went on": { ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":[]}' },
   })) assert.equal(await reported([{ ...finished, ...changed }]), 0, state);
@@ -285,5 +294,8 @@ test("the metrics count the open step of an instance that stopped without an end
   const unreadSteps = { ...noOccurrences, occurrence_status: "endedOutside", occurrence_head_revision: "0" };
   assert.deepEqual(await counted({ ...unreadSteps, ...contribution(true, "stoppedByEngine", null) }), [0, 1, 1, 0], "its state was read in time and its steps were not");
   assert.equal(await counted({ ...unreadSteps, contribution_json: null }), "unavailable");
-  assert.equal((await read(contribution(false, null))).kind, "unavailable", "its last reading may be from before it closed");
+  assert.equal((await read(contribution(false, null))).kind, "unavailable", "its end is stored, and not that of each step");
+  const last = await read({ ...contribution(false, null), execution_process_status: "running" });
+  assert.deepEqual(last.kind === "available" && last.read.value.kind === "available" ? [last.read.freshness?.observedAfterEpochMs, last.read.value.snapshot.aged?.processInstances] : last, [900, 1],
+    "its end was never read, so it counts as it was read last");
 });

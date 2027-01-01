@@ -256,7 +256,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("the statistics of a version that an instance closed for good are told again after its release, with the gap, and its history stays readable", async () => {
+  test("an instance that is over and whose end was never read counts as it was read last until its release, then with the gap, and its history stays readable", async () => {
     const metrics = async () => {
       const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(registration.instance.definition);
       if (answer.kind !== "available" || answer.read.value.kind !== "available") return "unavailable";
@@ -271,7 +271,7 @@ if (baseUrl === undefined) {
     await store.close("ended");
     await store.unknown("ended", await store.now() - 2 * hour, 1);
     await confirmedLongAgo(runtime);
-    assert.equal(await metrics(), "unavailable");
+    assert.deepEqual(await metrics(), { processInstances: 2, withoutSteps: 0, withGap: 0, notYetCounted: 0, released: 0, stopped: [0, 0, 0], steps: 2 });
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     const old = await reader.page("ended", { afterRevision: 0 });
     assert.deepEqual(old.kind === "available" ? [old.read.value.current?.state.status, old.read.freshness?.observedAfterEpochMs] : old, ["running", 1], "its last known state, with the age");

@@ -23,7 +23,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { historyConfirmedAtSql, joinByKeySql } from "@bpmn-lean/platform-recovery-runtime";
+import { joinByKeySql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationCursorError,
@@ -40,6 +40,7 @@ import {
   requireConfirmedState,
   requirePermittedAge,
   requireProjectionMaximumAge,
+  stateConfirmedAtSql,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
@@ -252,7 +253,7 @@ const executionReadSql = `
     ${inFirstRow("e.current_json")} AS current_json,
     e.current_process_status,
     e.current_stopped,
-    ${inFirstRow(`${historyConfirmedAtSql("p")}::text`)} AS confirmed_at_epoch_ms,
+    ${inFirstRow(`${stateConfirmedAtSql("p", "e")}::text`)} AS confirmed_at_epoch_ms,
     ${inFirstRow(executionGapsSql("p.process_instance_id"))} AS execution_gaps,
     ${inFirstRow(`COALESCE(
       (SELECT s.revision FROM bpmn_platform.operate_execution_publication_records AS s

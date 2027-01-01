@@ -242,6 +242,26 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual([await wished(), await pageOf(p, "opened")], [[], { head: 1, isAged: false }]);
   },
 
+  "an instance that is over and whose end was never read is shown as it was read last, with the time that is still known of that": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("ended-unread");
+    await p.turn();
+    const readAt = Date.now() - 10 * maxAgeMs;
+    const closed = async (at: number | null) => {
+      await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed', history_read_at_epoch_ms = CAST($1 AS bigint)", values: [at] });
+      await runtime.query({ text: "DELETE FROM bpmn_platform.instance_readings" });
+      const read = await p.pages.page("ended-unread", { afterRevision: 0 });
+      return read.kind === "available" ? [read.read.freshness?.observedAfterEpochMs, read.read.value.current?.state.status] : read;
+    };
+    assert.deepEqual(await closed(readAt), [readAt, "running"]);
+    assert.equal(await isExported(p, "ended-unread"), "unavailable");
+    for (const at of [null, 0]) {
+      assert.deepEqual(await closed(at), { kind: "unavailable", why: "The platform does not know when the state of this Process instance was last confirmed, as after an update." });
+    }
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'active', history_read_at_epoch_ms = CAST($1 AS bigint)", values: [readAt] });
+    assert.equal(await pageOf(p, "ended-unread"), "unavailable", "one that may go on is read anew first");
+  },
+
   "a history that the engine holds back is asked for after pauses that grow, and its page is as old as its last whole reading": async (runtime) => {
     const p = openLists(runtime);
     await p.start("held-back");

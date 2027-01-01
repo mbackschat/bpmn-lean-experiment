@@ -174,7 +174,7 @@ if (baseUrl === undefined) {
         text: `UPDATE bpmn_platform.operate_process_instances SET registered_at_epoch_ms = ${registeredAt} WHERE process_instance_id = $1`,
         values: [new TextEncoder().encode("Instance_H_plus_1")],
       });
-      assert.equal((await reader.read(registration.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable, why);
+      assert.deepEqual(notYetCounted(await reader.read(registration.instance.definition)), [2, 1, 2], why);
     }
   });
 
@@ -442,7 +442,7 @@ if (baseUrl === undefined) {
     await new PostgresqlProcessInstanceRepository(runtime).recordObservation(exact.instance.processInstanceId, "closed");
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
     const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 });
-    assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(notYetCounted(await metrics.read(exact.instance.definition)), [1, 0, 2], "it counts as it was read last");
     assert.deepEqual(await unsettledHistories(runtime), [exact.instance.processInstanceId]);
 
     const page = noSuffixExecutionPage();
