@@ -502,6 +502,31 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     // witnessed in packages/engine-api/test/definition-schedule.test.ts.
     assert.equal((await describeCancelled()).state.paused, true);
 
+    // The fourth version's occurrence is planned, cancelled and planned again: it starts its one instance.
+    const versionFour = await deployDefinition(origin, {
+      bytes: versionBytes(4, cancelledTimerDuration.iso),
+      sourceId: "timer-start-version-4.bpmn",
+      semanticProfile: profileId,
+    });
+    const dueAtFour = onlyOccurrenceDueAt(await listScheduleOccurrences(origin, versionFour.value), "version 4");
+    const processesBeforeReplanning = await listWorkflowIds(client, [workflowType]);
+    const [cancelledPlanId, replannedId] = [`cancelled-plan-${process.pid}`, `planned-again-${process.pid}`];
+    await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAtFour);
+    const cancelledPlan = await deleteDefinitionSchedule(origin, versionFour.value, cancelledPlanId);
+    assert.equal(cancelledPlan.value.status, "cancelled");
+    const replanned = await putDefinitionSchedule(origin, versionFour.value, replannedId, dueAtFour);
+    assert.deepEqual([replanned.status, replanned.value.status], [201, "scheduled"]);
+    const repeatedPlan = await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAtFour);
+    assert.deepEqual([repeatedPlan.status, repeatedPlan.value], [200, cancelledPlan.value], "the cancelled one stays so");
+    const replannedStart = await waitForScheduleStatus(origin, versionFour.value, replannedId, DefinitionScheduleStatus.Started);
+    assert.deepEqual((await listDefinitionSchedules(origin, versionFour.value)).value.schedules, [cancelledPlan.value, replannedStart.value]);
+    assert.deepEqual(
+      (await listWorkflowIds(client, [workflowType])).filter((workflowId) => !processesBeforeReplanning.includes(workflowId)),
+      [processInstanceWorkflowId(taskQueue, replannedStart.value.instance.processInstanceId)],
+      "the date starts exactly one Process",
+    );
+    publicCaptures.push(cancelledPlan, replanned, repeatedPlan, replannedStart);
+
     assertPublicResponsesHidePrivateIdentities(publicCaptures, [
       privateScheduleIdOne,
       privateScheduleIdTwo,
