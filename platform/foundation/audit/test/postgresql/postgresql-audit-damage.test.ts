@@ -151,6 +151,30 @@ if (baseUrl === undefined) {
       assert.deepEqual([places(gone), gone.completeness], [[1, [2, "missing"], [3, "notCopied"]], { ...counts, missing: 1, notCopied: 1 }]);
     });
 
+    test(`${name}: a damaged entry that does not tell whom it concerns is never left out without a mark, if it waits for its copy or stands in the one usable record`, async () => {
+      const named = (key: string) => `replace(event_json, '"${key}"', '"another"')`;
+      for (const text of ["'{}'", "'7'", "left(event_json, 60)", named("eventId"), named("actorId"), named("hostingProcessInstanceId")]) {
+        const waiting = await damagedBy([`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`, `UPDATE ${source} SET event_json = ${text} WHERE ordinal = 2`]);
+        const counts = { damaged: 1, missing: 0 };
+        for (const seen of [await all(waiting), await instance(waiting)]) assert.deepEqual(seen.completeness, { comparison: "compared", ...counts, notCopied: 1 }, text);
+        assert.deepEqual(places(await all(waiting)), [1, [2, "unreadable"], [3, "notCopied"]], text);
+        for (const [head, kept] of [[sinkHead, source], [sourceHead, sink]] as const) {
+          const harness = await damagedBy([`UPDATE ${head} SET head = 1`, `UPDATE ${kept} SET event_json = ${text} WHERE ordinal = 2`]);
+          for (const seen of [await all(harness), await instance(harness)]) assert.deepEqual(seen.completeness, { comparison: "oneRecordUsable", ...counts, notCopied: 0 }, `${kept}: ${text}`);
+          assert.deepEqual(places(await all(harness)), [1, [2, "unreadable"], 3], `${kept}: ${text}`);
+          assert.deepEqual(places(await all(harness, "nobody")), [[2, "unreadable"]], `${kept}: ${text}`);
+        }
+      }
+    });
+
+    test(`${name}: an entry beside which the first record names another process is in doubt where nothing else tells of it`, async () => {
+      const another = `UPDATE ${source} SET hosting_process_instance_id = 'another'::bytea WHERE ordinal = 2`;
+      for (const statements of [[`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`], [`UPDATE ${sinkHead} SET head = 1`]]) {
+        const { marks, completeness } = await instance(await damagedBy([...statements, another]));
+        assert.deepEqual([marks[0]?.kind, marks[0]?.position, completeness.damaged], ["inDoubt", 1, 1], statements[0]);
+      }
+    });
+
     test(`${name}: a record whose head alone is set back is of no use, the other is shown by itself, and without one the history is closed`, async () => {
       for (const head of [sourceHead, sinkHead]) {
         const harness = await damagedBy([`UPDATE ${head} SET head = 1`]);
@@ -193,6 +217,18 @@ if (baseUrl === undefined) {
     };
     assert.equal((await wholeEvents(look())).length, 20);
     assert.equal(statements(), 1);
+
+    await run(`CREATE TABLE put_aside AS SELECT * FROM ${source} WHERE ordinal > 999`);
+    const putBack = [`DELETE FROM ${source} WHERE ordinal > 999`, `UPDATE ${sourceHead} SET head = 999`];
+    for (const statement of putBack) await run(statement);
+    const alone = await look();
+    assert.deepEqual([places(alone).slice(0, 2), alone.entries.length, alone.completeness], [[last, last - 1], 20, { comparison: "oneRecordUsable", damaged: 0, missing: 0, notCopied: 0 }]);
+    await run(`UPDATE ${source} SET event_json = event_json || ' ' WHERE ordinal = 500`);
+    await assert.rejects(look(), AuditStreamUnavailableError);
+    await run(`UPDATE ${source} SET event_json = rtrim(event_json) WHERE ordinal = 500`);
+    await run(`INSERT INTO ${source} SELECT * FROM put_aside`);
+    await run(`UPDATE ${sourceHead} SET head = ${last}`);
+    assert.equal((await wholeEvents(look())).length, 20);
 
     const damaged = [1_023, 1_024, 65_535, 65_536, 131_071, 131_072, last];
     await run(`DELETE FROM ${source} WHERE ordinal = ANY ('{${damaged}}')`);

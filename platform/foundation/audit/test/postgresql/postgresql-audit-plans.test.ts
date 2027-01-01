@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
@@ -124,15 +124,15 @@ if (baseUrl === undefined) {
   });
   after(async () => { await database.drop(); });
 
-  /** The first statement of `read` as the product sends it, and what its plan does after `setting`, which is undone. */
-  const carriedOut = async ({ stream, read }: Look, setting = "SELECT 1") => {
+  /** The first statement of `read` with `part` as the product sends it, and what its plan does after `setting`, which is undone. */
+  const carriedOut = async ({ stream, read }: Pick<Look, "stream" | "read">, setting = "SELECT 1", part = "") => {
     const sent: PostgresqlQuery[] = [];
     const watched = {
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await database.runtime.query<Row>(query); },
       transaction: async () => assert.fail("a look opens no transaction"),
     } as unknown as PostgresqlRuntime;
     const answer = await read(watched).catch((error: unknown) => error);
-    const { text, values = [] } = sent[0]!;
+    const { text, values = [] } = sent.find(({ text: statement }) => statement.includes(part))!;
     const explained = await database.runtime.withDedicatedSession(async (session) => {
       await session.query({ text: "BEGIN" });
       try {
@@ -183,6 +183,20 @@ if (baseUrl === undefined) {
       }
     });
   }
+
+  test("the daily check reads no more than the last entry of each table to learn whether one stands behind the head", async (context) => {
+    for (const [history, stream] of Object.entries(streams)) {
+      const read = async (database: PostgresqlRuntime) => {
+        await new ActionHistoryCheck(database).step(Buffer.from(history), { deadlineEpochMs: Date.now(), signal: new AbortController().signal });
+        return [];
+      };
+      for (const setting of settings) {
+        const { source, sink, told } = await carriedOut({ stream, read }, setting, "AS exceeds");
+        context.diagnostic(told);
+        assert.ok(source <= 2 && sink <= 2, told);
+      }
+    }
+  });
 
   test("a look shows the newest events of a long history", async () => {
     const { work, incident } = streams;
