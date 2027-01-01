@@ -2,7 +2,7 @@
 import * as X from './libmain.mjs';import {models,family,gap,gapRun,own,set,rng} from './models.mjs';import {watcher,show} from './watch.mjs';import {shapes} from './shapes.mjs';import {movingOf} from './moving.mjs';
 const {H,js}=X,[,,orders='40',...only]=process.argv;
 const all={...models,...shapes,family20137:()=>family(20137),gap5801:()=>gapRun(5801)};
-const w=watcher({literal:{},carried:{carried:true}},{moving:true,origin:{}});
+const w=watcher({literal:{},carried:{carried:true},carriedHost:{carried:'host'}},{moving:true,origin:{literal:{},carriedHost:{carried:'host'}}});
 const add=(m,k,n=1)=>m.set(k,(m.get(k)??0)+n);let bad=0;
 for(const [name,f] of Object.entries(all)){if(only.length&&!only.includes(name))continue;let m;try{m=f()}catch(e){console.log('##',name,'NOT BUILT',String(e.message).slice(0,200));continue}
  const refused=[...new Set((m.refusals??[]).map(r=>r.code??js(r).slice(0,80)))];w.label=name;w.size=m.program.elements.length;w.on=refused.length===0;

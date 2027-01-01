@@ -31,10 +31,13 @@ const keys=new WeakMap();let made=0;const keyOf=u=>{if(!keys.has(u))keys.set(u,+
 const leaving=state=>{const out=new Set();for(const [,g] of X.entries(state.queuedSignals)){if(g.tag==='cancel'||(g.tag==='complete'&&g.leave.tag==='flows'&&g.leave.selected.length===0))out.add(js(g.occurrence))}return out};
 /**
  * The tenants of `state`, as the paper states them. `option.carried` adds what has fired or been reserved and is about to go on, a boundary
- * Event at the flows that leave it: a stronger statement, measured beside the first and not put in its place.
+ * Event at the flows that leave it: a stronger statement, measured beside the first and not put in its place. Under `carried: 'host'` an
+ * occurrence counts as leaving, too, once an interrupting boundary Event of it is queued to occur.
  */
 export function tenants(program,state,option={}){
  const out=[],gone=option.noLeaving?new Set():leaving(state),parked=new Map(X.entries(state.slots.parked).map(([k,w])=>[js(k),w]));
+ if(option.carried==='host')for(const [,g] of X.entries(state.queuedSignals)){const b=g.tag==='occur'?T.programBoundary(program,g.element):null;if(b===null||!b[1].interrupting)continue;const at=idOf(b[0]);
+  for(const o of K.occurrenceList(state.occurrences))if(o.element===at&&js(o.scope)===js(g.scope))gone.add(js(o.id))}
  const seen=(scope,what,places,kind,element)=>{for(const place of places)out.push({c:js(scope),scope,what,place,kind,element})};
  const boundary=id=>T.programBoundary(program,id),placesOf=id=>{const b=boundary(id);return b!==null?b[1].outgoing.map(f=>'flow:'+f):['element:'+id]};
  for(const o of K.occurrenceList(state.occurrences)){const k=js(o.id);if(!o.begun||parked.has(k)||gone.has(k))continue;const b=boundary(o.element);

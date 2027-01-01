@@ -25,7 +25,7 @@ export function watcher(options={literal:{}},{moving=false,origin=null,without=n
  globalThis.seatedOpen=(program,state)=>{if(!w.on)return;last=null;rest=[];w.batch=null;look(program,state)};
  globalThis.seatedRound=(program,state,round)=>{round_=round.map(slot=>({tag:'join',slot}))};
  globalThis.seatedStep=(program,before,next,slot,unit,state,batch,round)=>{if(!w.on)return;look(program,state);
-  if(origin)for(const k of unexplained(program,before,state,origin))note(w.origins,k+' after '+(next===undefined?'a join':next.tag+' '+(next.signal?.tag??next.token?.tag??'')),'');
+  if(origin)for(const [name,option] of Object.entries(origin))for(const k of unexplained(program,before,state,option))note(w.origins,name+' | '+k+' after '+(next===undefined?'a join':next.tag+' '+(next.signal?.tag??next.token?.tag??'')),'');
   if(!moving)return;
   if(next===undefined){const at=round_.find(u=>u.slot===slot);ran(program,before,at??{tag:'join',slot},round_);round_=round_.filter(u=>u!==at);return}
   const forced=next.tag==='signal'&&X.entries(before.queuedSignals).filter(([k])=>!Key.compareUnitKey(O.batchOf(k),next.batch)).length>0&&w.batch!==undefined&&w.batch!==null&&!Key.compareUnitKey(w.batch,next.batch);

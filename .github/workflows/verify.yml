@@ -44,7 +44,7 @@ jobs:
         continue-on-error: true
         run: |
           status=0
-          timeout 400 node seated/plants.mjs > "$RUNNER_TEMP/plants.log" 2>&1 || status=$?
+          timeout 200 node seated/plants.mjs > "$RUNNER_TEMP/plants.log" 2>&1 || status=$?
           echo "READING planted faults: exit $status" >> "$RUNNER_TEMP/plants.log"
           cat "$RUNNER_TEMP/plants.log"
 
@@ -52,38 +52,54 @@ jobs:
         continue-on-error: true
         run: |
           status=0
-          timeout 400 node seated/named.mjs 150 > "$RUNNER_TEMP/named.log" 2>&1 || status=$?
+          timeout 240 node seated/named.mjs 150 > "$RUNNER_TEMP/named.log" 2>&1 || status=$?
           echo "READING named models: exit $status" >> "$RUNNER_TEMP/named.log"
           cut -c1-900 "$RUNNER_TEMP/named.log"
 
-      # Seed 77 draws a model in which two handlers were due together with a write conflict by one step (2027-01-01).
+      # The first search compared raw maps and reported 16 and 2 models with two results; here the same seeds are compared by content.
+      - name: Compare the results of the first search's models by content
+        continue-on-error: true
+        run: |
+          redraw() { # <log> <first seed> <seeds>
+            status=0
+            timeout 840 node seated/two.mjs "$2" "$3" 780 > "$RUNNER_TEMP/$1.log" 2>&1 || status=$?
+            echo "READING exit $status of: two.mjs $2 $3" >> "$RUNNER_TEMP/$1.log"
+          }
+          redraw two-1 1 4300 &
+          one=$!
+          redraw two-2 4301 4300 &
+          two=$!
+          redraw two-3 8601 4296 &
+          three=$!
+          redraw two-4 5000001 5217 &
+          four=$!
+          for job in "$one" "$two" "$three" "$four"; do wait "$job" || true; done
+
       # Four searches side by side, one for each core; each ends by its own time, and `timeout` ends one that does not.
       - name: Search, and measure the accepted scenarios
         continue-on-error: true
-        env:
-          SEED: ${{ github.run_number }}
         run: |
-          seconds=1800
+          seconds=1500
           run() { # <log> <seconds at most> <arguments of node>
             log="$RUNNER_TEMP/$1.log"; limit=$2; shift 2
             status=0
             timeout "$limit" node --max-old-space-size=3000 "$@" > "$log" 2>&1 || status=$?
             echo "READING exit $status of: $*" >> "$log"
           }
-          { run corpus 1100 seated/corpus.mjs 24; run search-wide 900 seated/search.mjs 750 5000001 generators; run search-seed-77 130 seated/search.mjs 100 77 oracle; } &
+          { run corpus 1000 seated/corpus.mjs 24; run search-wide 600 seated/search.mjs 500 5000001 generators; run search-seed-77 90 seated/search.mjs 60 77 oracle; } &
           one=$!
-          run search-generators 2000 seated/search.mjs "$seconds" 1 generators &
+          run search-generators 1700 seated/search.mjs "$seconds" 1 generators &
           two=$!
-          run search-oracle 2000 seated/search.mjs "$seconds" "$SEED" oracle &
+          run search-oracle 1700 seated/search.mjs "$seconds" 1731 oracle &
           three=$!
-          run search-oracle-2 2000 seated/search.mjs "$seconds" "$((SEED + 500000))" oracle &
+          run search-oracle-2 1700 seated/search.mjs "$seconds" 501731 oracle &
           four=$!
           for job in "$one" "$two" "$three" "$four"; do wait "$job" || true; done
 
       - name: Read the results
         if: always()
         run: |
-          for log in plants named corpus search-generators search-wide search-oracle search-oracle-2 search-seed-77; do
+          for log in two-1 two-2 two-3 two-4 plants named corpus search-generators search-wide search-oracle search-oracle-2 search-seed-77; do
             echo "=== $log"
             if [ -f "$RUNNER_TEMP/$log.log" ]; then cut -c1-1200 "$RUNNER_TEMP/$log.log" | tail -n 260; else echo "READING no log"; fi
           done
