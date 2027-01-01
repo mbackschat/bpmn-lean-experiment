@@ -130,6 +130,15 @@ test("renders complete work and incident identities, actions, actors, and outcom
   ]) assert.match(html, new RegExp(expected, "u"));
 });
 
+test("a freed task names the holder beside the operator, and one that was given back names nobody", () => {
+  const render = (action: object) => renderToStaticMarkup(createElement(module.OperatorAuditCollections, {
+    value: { ...value, work: { ...value.work, events: [{ ...value.work.events[0], actorId: "olga", action }] } } as unknown as OperatorAuditExport,
+  }));
+  const release = { kind: "release", actionId: "free-1", outcome: "released" };
+  assert.match(render({ ...release, heldBy: "anna" }), /Free task held by anna/u);
+  assert.doesNotMatch(render(release), /held by/u);
+});
+
 test("names who released the instance, when, and what was confirmed", () => {
   const render = (release: OperatorAuditExport["release"]) => renderToStaticMarkup(createElement(module.OperatorAuditCollections, { value: { ...value, release } }));
   const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "A. Example", recordedAt: "2026-12-28T15:31:00.000Z", cause: "tooEarly", temporalPutBack: true } as const;

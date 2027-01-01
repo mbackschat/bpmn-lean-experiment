@@ -58,7 +58,7 @@ function tasks({ stored, registered, callers = [], engine = "notFound", withoutR
       };
     },
   };
-  const policies = { actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }), authorization: new TaskAuthorizationPolicy() };
+  const policies = { actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }), authorization: new TaskAuthorizationPolicy("operators") };
   const exact = new ExactCurrentWorkTaskReader({
     ...policies,
     gateway,

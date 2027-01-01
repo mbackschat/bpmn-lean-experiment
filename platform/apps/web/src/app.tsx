@@ -4,6 +4,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 
 import { AppShell, AppWorkspace } from "./app-shell";
 import { LaterPart, laterPart } from "./later-part.ts";
+import { Leaving, leavingFor, ownMoves } from "./leaving.ts";
 import { useSignedInPerson } from "./signed-in-person.ts";
 import { mayLoseSomething } from "./typed-entries.ts";
 import { WorkWorkspace } from "./work-workspace";
@@ -54,44 +55,40 @@ export function App({ origin, productVersion }: AppProps) {
   useBlocker({
     // A page that hid itself is being replaced, and its person has answered the question already.
     enableBeforeUnload: () => !document.body.hidden && mayLoseSomething(retainedRef.current),
-    shouldBlockFn: ({ next }) => {
-      const retained = retainedRef.current;
-      let blocked = false;
-      switch (next.pathname) {
-        case "/work": blocked = retained.work !== undefined && validateWorkSearch(next.search).task !== retained.work; break;
-        case "/operations": blocked = retained.operations !== undefined && validateOperationsSearch(next.search).incident !== retained.operations; break;
-        case "/definitions": blocked = retained.definitions !== undefined && validateDefinitionSearch(next.search).model !== retained.definitions; break;
-        case "/about": break;
-        default: blocked = Object.keys(retained).length > 0;
-      }
-      if (blocked) setNotice("Resolve the pending or uncertain action before leaving its selected item.");
-      return blocked;
+    shouldBlockFn: ({ action, next }) => {
+      const leaving = leavingFor({ action, next, retained: retainedRef.current });
+      if (leaving === Leaving.Unresolved) setNotice("Resolve the pending or uncertain action before leaving its selected item.");
+      return leaving !== Leaving.Goes;
     },
   });
+  const shownPath = useCallback(() => router.state.location.pathname, [router]);
   const workNavigation = useMemo<WorkspaceNavigation<WorkSearch>>(() => ({
     search: workSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/work") void router.navigate({ to: "/work", search, replace });
-      else setSaved((current) => ({ ...current, work: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/work", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/work", search, replace }); },
+      keep: (search) => { setSaved((current) => ({ ...current, work: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Work, key),
-  }), [router, workSearch, retain]);
+  }), [router, shownPath, workSearch, retain]);
   const definitionNavigation = useMemo<WorkspaceNavigation<DefinitionSearch>>(() => ({
     search: definitionSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/definitions") void router.navigate({ to: "/definitions", search, replace, resetScroll: false });
-      else setSaved((current) => ({ ...current, definitions: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/definitions", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/definitions", search, replace, resetScroll: false }); },
+      keep: (search) => { setSaved((current) => ({ ...current, definitions: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Definitions, key),
-  }), [router, definitionSearch, retain]);
+  }), [router, shownPath, definitionSearch, retain]);
   const operationsNavigation = useMemo<WorkspaceNavigation<OperationsSearch>>(() => ({
     search: operationsSearch,
-    navigate: (search, replace = false) => {
-      if (router.state.location.pathname === "/operations") void router.navigate({ to: "/operations", search, replace });
-      else setSaved((current) => ({ ...current, operations: search }));
-    },
+    navigate: ownMoves({
+      pathname: "/operations", shownPath,
+      show: (search, replace) => { void router.navigate({ to: "/operations", search, replace }); },
+      keep: (search) => { setSaved((current) => ({ ...current, operations: search })); },
+    }),
     retainSelection: (key) => retain(AppWorkspace.Operations, key),
-  }), [router, operationsSearch, retain]);
+  }), [router, shownPath, operationsSearch, retain]);
 
   function destination(next: AppWorkspace) {
     switch (next) {

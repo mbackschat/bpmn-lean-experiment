@@ -18,10 +18,12 @@ import type {
   ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
   decodeDirectIntent,
   decodeStartCommandBytes,
+  decodeStarter,
   decodePublicInstance,
   encodeDirectIntent,
   encodePublicInstance,
@@ -37,6 +39,8 @@ import {
   snapshotConfirmedPublication,
   snapshotDirectIntent,
   snapshotStartCommandBytes,
+  starterMember,
+  storedStarter,
   takenOver,
 } from "./confirmed-process-instance-values.js";
 import {
@@ -88,15 +92,34 @@ export class SqliteConfirmedProcessInstanceRepository
     return { recorded: new Set(read.filter(([, one]) => one === 1).map(([id]) => id)), open: new Set(read.filter(([, one]) => one === 0).map(([id]) => id)) };
   }
 
+  /**
+   * Who started each of `processInstanceIds`, by its ID; one that is not in the answer has no starter that is known. One whose
+   * starter cannot be read is none either, and goes to `reportUnreadable`.
+   */
+  async startersOf(processInstanceIds: readonly string[], reportUnreadable: (error: unknown) => void): Promise<ReadonlyMap<string, string | null>> {
+    const starter = this.#database.prepare(`
+      SELECT starter_kind, started_by FROM confirmed_process_instances
+      WHERE process_instance_id = ? AND state = 'confirmed' AND starter_kind IS NOT NULL
+    `);
+    const held = processInstanceIds.flatMap((processInstanceId) => {
+      const row = starter.get(processInstanceId);
+      return row === undefined ? [] : [{ processInstanceId, row }];
+    });
+    return new Map(readableItems(held, ({ processInstanceId, row }) =>
+      [processInstanceId, decodeStarter(row.starter_kind, requireNullableStringField(row, "started_by"))?.person ?? null] as const, reportUnreadable));
+  }
+
   async confirm(
     publication: ConfirmedProcessInstancePublication,
     intent: DirectProcessInstanceIntent | null = null,
+    starter?: InstanceStarter,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return this.#insert(
       publication,
       encodeDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
+      starter,
     );
   }
 
@@ -108,6 +131,7 @@ export class SqliteConfirmedProcessInstanceRepository
       encodeDirectIntent(snapshotDirectIntent(reservation.intent)),
       snapshotStartCommandBytes(reservation.startCommandBytes),
       ConfirmedProcessInstanceState.Reserved,
+      reservation.starter,
     );
   }
 
@@ -173,9 +197,9 @@ export class SqliteConfirmedProcessInstanceRepository
       this.#database.prepare(`
         UPDATE confirmed_process_instances
         SET public_instance_json = ?, work_locator = ?, direct_intent_json = ?, direct_start_command = ?,
-          state = 'confirmed', operate_pending = 1, work_pending = 1
+          state = 'confirmed', operate_pending = 1, work_pending = 1, starter_kind = ?, started_by = ?
         WHERE process_instance_id = ?
-      `).run(encodePublicInstance(taking.instance), taking.locator, encodeDirectIntent(taking.intent), taking.startCommandBytes, processInstanceId);
+      `).run(encodePublicInstance(taking.instance), taking.locator, encodeDirectIntent(taking.intent), taking.startCommandBytes, ...storedStarter(taking.starter), processInstanceId);
       return this.#get(processInstanceId);
     });
   }
@@ -206,6 +230,7 @@ export class SqliteConfirmedProcessInstanceRepository
     intentJson: string | null,
     startCommandBytes: Uint8Array | null,
     state: ConfirmedProcessInstanceState,
+    starter: InstanceStarter | undefined,
   ): ConfirmedProcessInstanceReservationResult {
     const exact = snapshotConfirmedPublication(publication);
     requireDirectEvidence(decodeDirectIntent(intentJson), startCommandBytes, state);
@@ -237,8 +262,10 @@ export class SqliteConfirmedProcessInstanceRepository
           direct_start_command,
           state,
           operate_pending,
-          work_pending
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          work_pending,
+          starter_kind,
+          started_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         exact.instance.processInstanceId,
         encodePublicInstance(exact.instance),
@@ -248,6 +275,7 @@ export class SqliteConfirmedProcessInstanceRepository
         state,
         state === ConfirmedProcessInstanceState.Confirmed ? 1 : 0,
         state === ConfirmedProcessInstanceState.Confirmed ? 1 : 0,
+        ...storedStarter(starter),
       );
       const record = this.#get(exact.instance.processInstanceId);
       if (record === null) {
@@ -312,6 +340,7 @@ function decodeRow(
       state,
       operatePending: requireBooleanIntegerField(row, "operate_pending"),
       workPending: requireBooleanIntegerField(row, "work_pending"),
+      ...starterMember(decodeStarter(row.starter_kind, requireNullableStringField(row, "started_by"))),
     };
   } catch (error: unknown) {
     throw new ConfirmedProcessInstanceStoredValueError(error);

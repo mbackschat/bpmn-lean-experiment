@@ -67,8 +67,8 @@ test("retains subscriber acknowledgements and retries only missing delivery", as
     },
   });
 
-  await assert.rejects(service.publishConfirmed(publication), /work delivery failed/u);
-  const result = await service.publishConfirmed(publication);
+  await assert.rejects(service.publishConfirmed(publication, undefined), /work delivery failed/u);
+  const result = await service.publishConfirmed(publication, undefined);
 
   assert.deepEqual(result, publication.instance);
   assert.deepEqual(operate, [publication]);

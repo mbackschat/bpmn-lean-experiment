@@ -78,7 +78,7 @@ test("a Message start is prepared, started at most once, and described as matchi
   const address = async () => (await gateway.describe({ workflowId: request.workflowId, expectedIntent: null })).status;
   assert.equal(await address(), DefinitionMessageStartDescriptionStatus.Missing, "a caller without an intent learns that the address is free");
   assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started });
-  assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started });
+  assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started, found: true }, "and one that stood already is told as found");
   assert.deepEqual(await gateway.describe({ workflowId: request.workflowId, expectedIntent: prepared.intent }),
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 

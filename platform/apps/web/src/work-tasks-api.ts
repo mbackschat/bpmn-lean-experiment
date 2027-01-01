@@ -20,6 +20,7 @@ import type {
   WorkClaimResult,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkFreeRequest,
   WorkReleaseRequest,
   WorkReleaseResult,
   WorkTaskSnapshot,
@@ -56,7 +57,7 @@ export class WorkProtocolError extends Error {
   }
 }
 
-/** How a call of `work-task-calls.ts` goes to the platform. */
+/** How a call from a file of its own, as `work-task-calls.ts`, goes to the platform. */
 export type WorkApiWay = Readonly<{
   read: (path: string) => Promise<Response>;
   put: (path: string, body: unknown) => Promise<Response>;
@@ -114,6 +115,14 @@ export class WorkApiClient {
 
   async complete(actionId: string, request: WorkCompletionRequest): Promise<WorkCompletionResult> {
     return await (await import("./work-task-calls.ts")).completeWorkTask(this.#way, actionId, request);
+  }
+
+  async listClaimedTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await (await import("./claimed-task-calls.ts")).readClaimedTasks(this.#way, find);
+  }
+
+  async freeTask(actionId: string, request: WorkFreeRequest): Promise<WorkReleaseResult> {
+    return await (await import("./claimed-task-calls.ts")).freeClaimedTask(this.#way, actionId, request);
   }
 
   readAudit(request: WorkAuditRequest = {}): Promise<WorkAuditPage> {

@@ -176,6 +176,14 @@ export const definitionSchedulesIndexesSql = `
       ON definition_schedules (process_instance_id) WHERE state <> 'cancelled'
   `;
 
+/** Who sent a Message start, empty where that is not known. */
+const startedBySqliteColumn = "started_by TEXT CHECK (length(CAST(started_by AS BLOB)) > 0)";
+
+/** Who started a confirmed instance: a person with a name, nobody, or, with both empty, not known. */
+export const instanceStarterSqliteColumnsSql = `starter_kind TEXT CHECK (starter_kind IN ('person', 'nobody')),
+    ${startedBySqliteColumn},`;
+export const instanceStarterSqliteCheckSql = "CHECK ((starter_kind IS 'person') = (started_by IS NOT NULL))";
+
 export const messageStartBusinessKeySqliteColumn = "business_key TEXT CHECK (length(CAST(business_key AS BLOB)) > 0)";
 
 const messageStartOperationSqliteColumnsSql = `message_interface_id TEXT,
@@ -219,6 +227,7 @@ export const messageStartPublicationsTableSql = `
         'reserved', 'starting', 'accepted', 'indeterminate', 'integrityFailure', 'addressTaken'
       )),
       ${messageStartBusinessKeySqliteColumn},
+      ${startedBySqliteColumn},
       ${messageStartOperationSqliteCheckSql}
     ) STRICT
   `;
@@ -234,8 +243,8 @@ export const definitionSqliteTables = [
   { name: "message_start_publications", sql: messageStartPublicationsTableSql },
 ] as const;
 
-/** Prior admission contained no overlay columns and no business key, every Message start had an Operation, and a date belonged to its first planned start for good; all other table meaning is identical. */
+/** Prior admission contained no overlay columns, no business key and no starter, every Message start had an Operation, and a date belonged to its first planned start for good; all other table meaning is identical. */
 export function priorDefinitionSqliteTableSql(currentSql: string): string {
-  return withoutAddressTaken(currentSql).replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,").replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "")
+  return withoutAddressTaken(currentSql).replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,").replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn},\n      ${startedBySqliteColumn}`, "")
     .replace(messageStartOperationSqliteColumnsSql, messageStartOperationSqliteColumnsSql.replaceAll("TEXT,", "TEXT NOT NULL,")).replace(`,\n      ${messageStartOperationSqliteCheckSql}`, "");
 }

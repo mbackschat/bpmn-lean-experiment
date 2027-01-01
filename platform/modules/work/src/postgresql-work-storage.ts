@@ -30,7 +30,8 @@ import {
 import {
   isStoredClaimAction,
   isStoredReleaseAction,
-  sameAuditLogicalEvent,
+  releaseBinding,
+  isToldBy,
 } from "./work-transition-values.js";
 
 export const claimSelectSql = `
@@ -220,14 +221,7 @@ export async function applyRetainedRelease(
   task: WorkTaskReference,
   retained: StoredWorkClaimReleaseAction,
 ): Promise<WorkReleaseTransitionResult> {
-  const expected = {
-    actionId: input.actionId,
-    actorId: input.actorId,
-    task,
-    kind: "release" as const,
-    generation: input.generation,
-  };
-  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, expected)) {
+  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, releaseBinding(input, task))) {
     await writeOutbox(session, input.audit.conflict);
     return { kind: "conflict" };
   }
@@ -269,7 +263,7 @@ export async function writeOutbox(
   });
   if (logical.rows[0] !== undefined) {
     const retained = decodeStoredAuditEvent(logical.rows[0].event_json);
-    if (!sameAuditLogicalEvent(retained, exact)) {
+    if (!isToldBy(retained, exact)) {
       throw new WorkRepositoryIntegrityError(
         `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
       );

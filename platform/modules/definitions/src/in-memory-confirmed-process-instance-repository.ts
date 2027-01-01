@@ -11,6 +11,7 @@ import type {
   ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
   requireAllowedTransition,
@@ -24,6 +25,7 @@ import {
   snapshotDirectIntent,
   snapshotStartCommandBytes,
   snapshotRecord,
+  starterMember,
   takenOver,
 } from "./confirmed-process-instance-values.js";
 
@@ -35,12 +37,14 @@ export class InMemoryConfirmedProcessInstanceRepository
   async confirm(
     publication: ConfirmedProcessInstancePublication,
     intent: DirectProcessInstanceIntent | null = null,
+    starter?: InstanceStarter,
   ): Promise<ConfirmedProcessInstanceReservationResult> {
     return this.#insert(
       publication,
       intent === null ? null : snapshotDirectIntent(intent),
       null,
       ConfirmedProcessInstanceState.Confirmed,
+      starter,
     );
   }
 
@@ -52,6 +56,7 @@ export class InMemoryConfirmedProcessInstanceRepository
       snapshotDirectIntent(reservation.intent),
       snapshotStartCommandBytes(reservation.startCommandBytes),
       ConfirmedProcessInstanceState.Reserved,
+      reservation.starter,
     );
   }
 
@@ -151,6 +156,7 @@ export class InMemoryConfirmedProcessInstanceRepository
     intent: ConfirmedProcessInstanceRecord["intent"],
     startCommandBytes: ConfirmedProcessInstanceRecord["startCommandBytes"],
     state: ConfirmedProcessInstanceState,
+    starter: InstanceStarter | undefined,
   ): ConfirmedProcessInstanceReservationResult {
     const exact = snapshotConfirmedPublication(publication);
     requireDirectEvidence(intent, startCommandBytes, state);
@@ -174,6 +180,7 @@ export class InMemoryConfirmedProcessInstanceRepository
       state,
       operatePending: state === ConfirmedProcessInstanceState.Confirmed,
       workPending: state === ConfirmedProcessInstanceState.Confirmed,
+      ...starterMember(starter),
     };
     this.#records.set(exact.instance.processInstanceId, record);
     return { inserted: true, record: snapshotRecord(record) };

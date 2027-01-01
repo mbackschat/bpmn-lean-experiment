@@ -24,6 +24,12 @@ export type ReleasedProcessInstance = Readonly<{ processInstanceId: string; rele
  */
 export type ListedInstanceBusinessKeys = Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>;
 
+/**
+ * Who started one listed instance: the name of the person or program, or `null` where nobody asked for this start, as where a planned
+ * date, a Timer, a Signal or a Message began it.
+ */
+export type ListedInstanceStarter = Readonly<{ processInstanceId: string; person: string | null }>;
+
 /** One newest-first page of exact public Process-instance identities. */
 export type ProcessInstanceSearchPage = Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
@@ -36,6 +42,11 @@ export type ProcessInstanceSearchPage = Readonly<{
   released: ReadonlyArray<ReleasedProcessInstance>;
   /** Present only for the operations group, with or without a key in it, so that its lack tells nobody else that there is one. */
   businessKeys?: ReadonlyArray<ListedInstanceBusinessKeys>;
+  /**
+   * Present only for the operations group, since nobody else sees the names of other people. Of an instance of the page that is not
+   * named here it is not known who started it: it is from before the platform kept that, was found in the engine, or its record cannot be read.
+   */
+  startedBy?: ReadonlyArray<ListedInstanceStarter>;
   /**
    * How many instances belong here, or may belong here under a filter, whose own record cannot be read, so that nobody can say which they are; present exactly when there are
    * any. Each stands on one page only and takes the place of an instance there, so a page can hold fewer, or none, and not be the last.

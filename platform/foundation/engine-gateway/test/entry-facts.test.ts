@@ -50,7 +50,6 @@ const taskExamples: Readonly<Record<UnsupportedTaskReason, readonly object[]>> =
   groupName: ["a,b", "${group}", "#{group}", " a", "a\n"].map((group) => ({ ...userTask, candidateGroups: [group] })),
   formKey: [{ ...userTask, formKey: "embedded:app:forms/review.html" }],
   severalFormFields: [{ ...userTask, formFields: [...userTask.formFields, { key: "comment", type: "string" }] }],
-  formWithoutGroup: [{ ...userTask, candidateGroups: [] }],
   formFieldType: [{ ...userTask, formFields: [{ key: "amount", type: "long" }] }],
   formFieldKey: [{ ...userTask, formFields: [{ key: "approved ", type: "boolean" }] }],
 };
@@ -93,6 +92,7 @@ test("an entry with none but presented and left-out facts is presented in its st
     { ...userTask, description: "text", dueDate: "2027-01-01T00:00:00Z", priority: "50", owner: "ada", locals: [] },
     { ...userTask, name: null, formFields: [] },
     { ...userTask, candidateGroups: [], formFields: [] },
+    { ...userTask, candidateGroups: [] },
   ].map((detail) => processWorkTask(read(detail).userTask));
   assert.deepEqual(tasks[0], {
     id, name: "Review", state: "active",
@@ -101,6 +101,8 @@ test("an entry with none but presented and left-out facts is presented in its st
       form: { fields: [{ key: "approved", type: "boolean" }] },
     },
   });
+  assert.deepEqual(tasks[2], { id, name: "Review", state: "active" });
+  assert.deepEqual(tasks[3], { id, name: "Review", state: "active", metadata: { form: { fields: [{ key: "approved", type: "boolean" }] } } });
   for (const task of tasks) assert.equal("reason" in task, false);
   assert.equal(userTaskFacts["priority"], FactUse.LeftOut);
 

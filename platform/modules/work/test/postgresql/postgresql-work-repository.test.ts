@@ -236,6 +236,51 @@ if (baseUrl === undefined) {
     assert.deepEqual(await repository.getClaim(task), { claimGeneration: 1, claim: { actorId: "actor", generation: 1 } });
   });
 
+  test("a task is freed at the very moment of another step on it, and the one that comes first decides", { timeout: 60_000 }, async () => {
+    type Step = (repository: PostgresqlWorkRepository) => Promise<Readonly<{ kind: string }>>;
+    const repository = new PostgresqlWorkRepository(runtime);
+    const binding = completionBinding("complete");
+    const held = { actorId: "actor\u0000a", generation: 1 };
+    const free: Step = async (on) => await on.releaseTask(releaseInput("free", "olga", 1, "free", held.actorId));
+    const claimBy = (actorId: string): Step => async (on) => await on.claimTask(claimInput("claim-next", actorId, 2, "claim-next"));
+    const reserve: Step = async (on) => await on.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+    const send: Step = async (on) => await on.beginCompletionSubmission(binding.actionId, binding);
+    const giveBack: Step = async (on) => await on.releaseTask(releaseInput("give-back", held.actorId, 1, "give-back"));
+    /** `first` has the task's lock in its open transaction while `second` waits for it in another. */
+    const meeting = async (first: Step, second: Step): Promise<readonly string[]> => {
+      const [hasLock, goesOn] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const one = first(new PostgresqlWorkRepository(pausingAfterRead(runtime, {
+        work_claims: async () => { hasLock.resolve(); await goesOn.promise; },
+      })));
+      await Promise.race([hasLock.promise, one]);
+      const other = second(repository);
+      try {
+        await someoneWaitsForALock(runtime);
+      } finally {
+        goesOn.resolve();
+      }
+      return (await Promise.all([one, other])).map(({ kind }) => kind);
+    };
+    for (const [before, first, second, kinds, claim] of [
+      [[], free, claimBy("actor-b"), ["released", "claimed"], { actorId: "actor-b", generation: 3 }],
+      [[], claimBy("actor-b"), free, ["conflict", "released"], null],
+      // The holder gives the task back and claims it again: the operator was shown the earlier claim.
+      [[giveBack], free, claimBy(held.actorId), ["notFound", "claimed"], { ...held, generation: 3 }],
+      [[giveBack], claimBy(held.actorId), free, ["claimed", "conflict"], { ...held, generation: 3 }],
+      [[], free, reserve, ["released", "notFound"], null],
+      [[], reserve, free, ["reserved", "released"], null],
+      [[reserve], free, send, ["released", "claimLost"], null],
+      [[reserve], send, free, ["acquired", "completionUnderway"], held],
+    ] as const) {
+      await runtime.query({ text: emptyWork });
+      await repository.recordConfirmedProcessInstance(publication);
+      await repository.claimTask(claimInput("claim", held.actorId, 0, "claim"));
+      for (const step of before) await step(repository);
+      assert.deepEqual(await meeting(first, second), kinds);
+      assert.deepEqual((await repository.getClaim(task)).claim, claim, kinds.join(" "));
+    }
+  });
+
   test("a submission racing a release, and final outcomes racing each other, have one winner", async () => {
     const repositories = [new PostgresqlWorkRepository(runtime), new PostgresqlWorkRepository(runtime)] as const;
     const reserved = async (actionId: string) => {
@@ -252,7 +297,7 @@ if (baseUrl === undefined) {
         repositories[0].beginCompletionSubmission(binding.actionId, binding),
         repositories[1].releaseTask(releaseInput("release", "actor\u0000a", 1, "release")),
       ]);
-      assert.ok(["acquired conflict", "claimLost released"].includes(`${submission.kind} ${release.kind}`));
+      assert.ok(["acquired completionUnderway", "claimLost released"].includes(`${submission.kind} ${release.kind}`), `${submission.kind} ${release.kind}`);
     }
     for (const other of ["indeterminate", "rejected"] as const) {
       for (let round = 0; round < 5; round += 1) {
@@ -395,6 +440,16 @@ function pausingAfterRead(
       });
     }),
   };
+}
+
+/** Comes back once a statement of this database waits for the lock of another transaction, and fails after two seconds without one. */
+async function someoneWaitsForALock(runtime: PostgresqlRuntime): Promise<void> {
+  for (let look = 0; look < 200; look += 1) {
+    const { rows } = await runtime.query({ text: "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'" });
+    if (rows.length > 0) return;
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+  assert.fail("no transaction waited for the other");
 }
 
 function missingReadBarrier(

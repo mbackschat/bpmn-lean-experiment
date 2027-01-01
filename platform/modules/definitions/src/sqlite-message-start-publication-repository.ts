@@ -151,8 +151,8 @@ implements MessageStartPublicationRepository {
         source_decoded_as, source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json,
         message_start_event_id, message_interface_id,
         message_interface_operation_id, message_id, process_instance_id,
-        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        command_id, workflow_id, intent_protocol, intent_sha256, state, business_key, started_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.publicationId,
       record.definition.processId,
@@ -176,6 +176,7 @@ implements MessageStartPublicationRepository {
       record.intent.intentSha256,
       state,
       record.businessKey ?? null,
+      record.startedBy ?? null,
     );
   }
 }
@@ -186,7 +187,7 @@ const selectColumns = `SELECT
   source_overlay_id, source_overlay_sha256, semantic_profile, start_capabilities_json, message_start_event_id,
   message_interface_id, message_interface_operation_id, message_id,
   process_instance_id, command_id, workflow_id, intent_protocol, intent_sha256,
-  state, business_key
+  state, business_key, started_by
 FROM message_start_publications`;
 
 function initializeSchema(database: DatabaseSync): void {
@@ -206,6 +207,7 @@ function decodeRecord(
     definition: decodeDefinition(row, sourceKind, decodedAs),
     messageStart: decodeMessageStart(row),
     ...(row.business_key === null ? {} : { businessKey: requireNonemptyString(row, "business_key") }),
+    ...(row.started_by === null ? {} : { startedBy: requireNonemptyString(row, "started_by") }),
     identity: {
       processInstanceId: requireNonemptyString(row, "process_instance_id"),
       commandId: requireNonemptyString(row, "command_id"),

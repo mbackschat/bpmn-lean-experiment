@@ -29,7 +29,10 @@
  * admission refusal, the published entry (`index.ts`) leaves it out: the package's test-only `./testing` export, this
  * module, offers it to the unit tests' pairing helper (`packages/kernel/test/lean-paired.ts`).
  */
-import { assertNever, compareStrings, defaultBounds, mergeSort, signedDigits, type DefinitionRef, type Program, type TimerRecurrence } from "./il/types.js";
+import {
+  assertNever, compareStrings, defaultBounds, elementScope, mergeSort, programChildren, signedDigits, type DefinitionRef, type Program, type Subscription,
+  type TimerRecurrence,
+} from "./il/types.js";
 import {
   bindingsFromJson, bindingsToJson, decodeExpression, decodeProgram, encodeExpression, encodeProgram, parseStrict, valueCodec,
   type EntryJson, type JsonValue,
@@ -417,6 +420,18 @@ export function runSignalStartReceivers(
  */
 export function runConditionalStartVerdict(program: Program, input: StartInput): ConditionalStartVerdict {
   return conditionalStartVerdict(hooks, program, input);
+}
+
+/**
+ * `Ctx.eventStart` of each Event Sub-Process of the process itself under the registered hooks, with whether it interrupts: a host tells by
+ * them whether a value that it adds to a start would begin one (CIB-EXT-0062).
+ */
+export function runProcessEventStarts(program: Program): readonly (readonly [Subscription, boolean])[] {
+  return programChildren(program, null).flatMap((element) => {
+    const scope = elementScope(element);
+    const start = scope === null ? null : hooks.eventStart(scope[1]);
+    return start === null ? [] : [start];
+  });
 }
 
 /** A scenario stimulus: its command identifier, its input and the Timer firing it states. */

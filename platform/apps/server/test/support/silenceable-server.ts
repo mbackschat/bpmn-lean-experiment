@@ -22,7 +22,9 @@ export type SilenceableServer = Readonly<{
   send: (...sent: Sent) => Promise<Answer>;
   deploy: (sourceId: string, profile: string, source: string | Uint8Array) => Promise<DeployedDefinitionVersion>;
   close: () => Promise<void>;
-  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, asks for business keys every `businessKeyRoundEveryMs` for what the engine has not taken every `engineRoundEveryMs` and for open Messages every `messageRoundEveryMs`, by default as a server that nobody told. */
+  /** Restarts the server with the signed-in person as a member of these groups alone. */
+  actAs: (...groups: readonly string[]) => Promise<void>;
+  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, asks for business keys every `businessKeyRoundEveryMs`, for what the engine has not taken every `engineRoundEveryMs` and for open Messages every `messageRoundEveryMs`, by default as a server that nobody told. */
   restart: (answerLimitMs?: number, businessKeyRoundEveryMs?: number, engineRoundEveryMs?: number, messageRoundEveryMs?: number) => Promise<void>;
   /** Whoever asks the server opened next is this person, in these groups. */
   signIn: (actorId: string, groups: readonly string[]) => void;
@@ -64,6 +66,10 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
     await use({
       dataDirectory, engine, failures, send, close, restart,
       signIn: (fakeActorId, fakeActorGroups) => { person = { fakeActorId, fakeActorGroups }; },
+      actAs: async (...groups) => {
+        person = { ...person, fakeActorGroups: groups };
+        await restart();
+      },
       deploy: async (...input) => {
         const { status, body } = await send(...deploying(...input));
         assert.equal(status, 201, JSON.stringify(body));

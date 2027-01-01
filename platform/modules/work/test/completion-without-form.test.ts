@@ -122,6 +122,22 @@ test("only the person who holds the claim completes it", async (t) => {
   assert.deepEqual(sent, []);
 });
 
+test("an operator claims and completes a task for which the model names no group, with its form or without, and nobody else does", async (t) => {
+  const { metadata: _, ...bare } = plain;
+  const form = { fields: [{ key: "approved", type: "boolean" }] as const } as const;
+  for (const [task, entries] of [[bare, empty], [{ ...bare, metadata: { form } }, oneValue]] as const) {
+    const { service, serviceFor, sent } = await claimed(t, { task, groups: ["operators"] });
+    for (const groups of [["reviewers"], []]) {
+      assert.deepEqual(await serviceFor("demo-user", groups).completeTask("complete-1", entries), { kind: "notFound" });
+      assert.deepEqual(await serviceFor("other", groups).claimTask(task.id, { actionId: "claim-2", expectedGeneration: 1 }), { kind: "notFound" });
+    }
+    assert.deepEqual(sent, []);
+    const answer = await service.completeTask("complete-2", entries);
+    assert.ok(answer.kind === "result" && answer.result.state === "committed", JSON.stringify(answer));
+    assert.deepEqual(sent, [entries.submittedValues.map(({ key, value }) => ({ name: key, value }))]);
+  }
+});
+
 type Port = Parameters<typeof emptyCompletion>[0];
 type Expected = NonNullable<Awaited<ReturnType<Port["userTask"]>>>["expectedEntries"];
 const text = (value: string) => ({ kind: "string", value }) as const;
@@ -203,10 +219,11 @@ type Options = Readonly<{
   task?: PublicWorkTask["task"];
   emptyCompletion?: () => Promise<PublicEmptyCompletion | undefined>;
   catalog?: () => null;
+  groups?: string[];
 }>;
 
-/** The services over one open task that `demo-user` has claimed. */
-async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, { task = plain, emptyCompletion = async () => undefined, catalog = () => null }: Options) {
+/** The services over one open task that `demo-user`, a member of `groups`, has claimed. */
+async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, { task = plain, emptyCompletion = async () => undefined, catalog = () => null, groups = ["reviewers"] }: Options) {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-without-form-"));
   const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
   t.after(async () => {
@@ -228,17 +245,17 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
       return { kind: "semantic" as const, commandId: stimulus.commandId, outcome: "committed" as const };
     },
   };
-  const serviceFor = (id: string, groups = ["reviewers"]) => {
-    const actors = new FakeActorResolver({ id, groups });
+  const serviceFor = (id: string, ofGroups = groups) => {
+    const actors = new FakeActorResolver({ id, groups: ofGroups });
     const work = new WorkService({
       ends: { hasKnownEnd: async () => false }, hasUnrecordedInstances: async () => false, repository, gateway, actors,
-      authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+      authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => catalog(), readCalledDefinition: async () => null }, limits: { maxProcesses: 10, maxTasks: 10 },
       reportUnread: (failure) => assert.fail(failure),
     });
     const details = new WorkTaskDetailService({ work, gateway, emptyCompletion });
     return { details, work, service: new WorkMutationService({
-      work, details, actors, repository, gateway, outbox, reportFailure: () => undefined,
+      work, details, actors, operationsAuthorization: new OperationsAuthorizationPolicy("operators"), repository, gateway, outbox, reportFailure: () => undefined,
       auditEvents: { create: (input: Omit<WorkAuditEvent, "eventId" | "recordedAt">): WorkAuditEvent =>
         ({ eventId: `event-${String(events += 1)}`, recordedAt: "2026-12-29T10:00:00.000Z", ...structuredClone(input) }) },
     }) };
@@ -251,7 +268,7 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
     const { workTask: _workTask, ...rest } = read;
     return rest;
   };
-  return { service, detail, list: async () => await work.listTasks(), sent, answers, serviceFor: (id: string, groups?: string[]) => serviceFor(id, groups).service };
+  return { service, detail, list: async () => await work.listTasks(), sent, answers, serviceFor: (id: string, ofGroups?: string[]) => serviceFor(id, ofGroups).service };
 }
 
 test("a value that a parameter computes from is not said to go nowhere, and what is computed is named", async () => {

@@ -30,10 +30,18 @@ export type DirectProcessInstanceIntent = Readonly<{
   intentSha256: string;
 }>;
 
+/**
+ * Who started an instance: `person` is the name that a person or a program was signed in with, and `null` where nobody asked for this
+ * start, as where a planned date, a Timer, a Signal or another process began it. A start without one says that it is not known, as of
+ * an instance from before this was stored or one that was found in the engine.
+ */
+export type InstanceStarter = Readonly<{ person: string | null }>;
+
 export type DirectProcessInstanceReservation =
   ConfirmedProcessInstancePublication & Readonly<{
     intent: DirectProcessInstanceIntent;
     startCommandBytes: Uint8Array;
+    starter?: InstanceStarter;
   }>;
 
 /** A start that the engine holds; both members are `null` where it is no direct one, and the command where the platform found it there. */
@@ -41,6 +49,7 @@ export type ConfirmedProcessInstanceStart =
   ConfirmedProcessInstancePublication & Readonly<{
     intent: DirectProcessInstanceIntent | null;
     startCommandBytes: Uint8Array | null;
+    starter?: InstanceStarter;
   }>;
 
 export type ConfirmedProcessInstanceRecord =
@@ -59,10 +68,11 @@ export type ConfirmedProcessInstanceSubscriber = "operate" | "work";
 
 /** Atomic persistence operations. No method spans a subscriber or host await. */
 export interface ConfirmedProcessInstanceRepository {
-  /** `intent` is that of a direct start whose command the platform does not know. */
+  /** `intent` is that of a direct start whose command the platform does not know. An instance that is there keeps the starter it has. */
   confirm(
     publication: ConfirmedProcessInstancePublication,
     intent?: DirectProcessInstanceIntent | null,
+    starter?: InstanceStarter,
   ): Promise<ConfirmedProcessInstanceReservationResult>;
   reserveDirect(
     reservation: DirectProcessInstanceReservation,
@@ -82,8 +92,8 @@ export interface ConfirmedProcessInstanceRepository {
   ): Promise<ConfirmedProcessInstanceRecord | null>;
   /**
    * Puts `held`, a start the engine confirmed under its address, in the place of `judged`, which is not `confirmed` or is this start
-   * without its command, while the row is exactly that; `null` when it is another. The row is `confirmed` with it, and pending for
-   * both subscribers.
+   * without its command, while the row is exactly that; `null` when it is another. The row is `confirmed` with it and
+   * its starter, and pending for both subscribers.
    */
   takeOver(
     judged: ConfirmedProcessInstanceRecord,
@@ -135,7 +145,8 @@ export type DirectProcessInstanceDescription = Readonly<{
 }>;
 
 export type DirectProcessInstanceDispatchResult =
-  | Readonly<{ status: "started" }>
+  /** `found`: the engine held this very start already, so whoever asked for it now is not known to have begun it. */
+  | Readonly<{ status: "started"; found?: true }>
   | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";

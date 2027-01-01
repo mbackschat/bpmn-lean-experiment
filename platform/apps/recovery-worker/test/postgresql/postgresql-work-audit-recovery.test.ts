@@ -227,7 +227,7 @@ if (baseUrl === undefined) {
     await reserveCompletion(work, "complete-1");
     await agePastGrace(runtime);
     const loop = completionLoop(runtime, async (commandId) => {
-      assert.deepEqual(await work.releaseTask(releaseInput("release", "actor\u0000a", 1, "release")), { kind: "conflict" });
+      assert.deepEqual(await work.releaseTask(releaseInput("release", "actor\u0000a", 1, "release")), { kind: "completionUnderway" });
       assert.deepEqual(await work.claimTask(claimInput("claim-b", "actor-b", 1, "claim-b")), { kind: "conflict" });
       return { kind: "semantic", commandId, outcome: "committed" };
     });

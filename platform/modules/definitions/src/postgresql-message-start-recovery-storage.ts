@@ -38,12 +38,13 @@ export async function readMessageStartRecoveryRecord(
   }
 }
 
-/** Applies an exact publication transition and optional confirmation atomically. */
+/** Applies an exact publication transition and optional confirmation atomically. `isFound` says that the engine held the start already, so that its starter is not known. */
 export async function applyMessageStartRecovery(
   session: PostgresqlSession,
   expected: MessageStartPublicationRecord,
   next: MessageStartPublicationState | null,
   confirmation: ConfirmedProcessInstancePublication | null,
+  isFound = false,
 ): Promise<boolean> {
   const current = await readMessageStartRecoveryRecord(
     session,
@@ -55,15 +56,15 @@ export async function applyMessageStartRecovery(
     const result = await session.query({
       text: `
         UPDATE bpmn_platform.message_start_publications
-        SET state = $1
+        SET state = $1, started_by = CASE WHEN $4 THEN NULL ELSE started_by END
         WHERE publication_id = $2 AND state = $3
       `,
-      values: [next, encodePostgresqlText(expected.publicationId), expected.state],
+      values: [next, encodePostgresqlText(expected.publicationId), expected.state, isFound],
     });
     if (result.rowCount !== 1) return false;
   }
   if (confirmation !== null) {
-    await confirmProcessInstanceForRecovery(session, confirmation);
+    await confirmProcessInstanceForRecovery(session, confirmation, isFound || expected.startedBy === undefined ? undefined : { person: expected.startedBy });
     await noteStoredConfirmation(session, expected);
   }
   return true;

@@ -458,7 +458,7 @@ With migration 0056 the recovery Workers find the open instances that have to be
 
 Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds nine small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, which took 1 second with 50,000 open instances, 4.4 with 450,000 and 4.7 with 900,000 on a small machine (measured on 2027-01-01). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
 
-If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
+If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, and they do not count as old for it: only the last line below a list, "Every Process instance behind this list was checked by itself at … or later", tells. Once it names a time after the update, all have been read anew.
 
 ### Processes that begin with a Message
 
@@ -470,9 +470,34 @@ With migration 0057 a model whose Message start names its Message without an Ope
 
 Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation, nor a start by hand or a planned start of a version that begins with such a Message. It gives up the recovery of each for good as `storedCorruption`, and no new Worker takes that up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its own identifier (`publicationId`, `startId` or `scheduleId`). In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
 
+### Who started an instance
+
+With migration 0058 the platform stores who started an instance, and its page tells the operations group. Nobody knows that of an instance from before, so its page says "Who started it is not known". That is not the same as an instance that a date or a Timer began, of which the page says so. The migration adds two columns to the stored starts and one to the stored Message starts, all empty. It reads both tables once and changes no row.
+
+- `GET /api/v1/process-instances` has the new optional field `startedBy` for the operations group. A program that refuses fields it does not know has to learn it first.
+- A start, or a Message start, that another person repeats under the same `startId` or `publicationId` is now answered with 409, also with the same details. A program whose starts are repeated by a second one has to send both under the same user. Starts from before the migration can still be repeated by anybody.
+
+Stop all servers and recovery Workers, as always. An earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. An earlier recovery Worker that still runs stores the instances it confirms without their starter, so their pages say that it is not known. After a [restored database](#after-a-restore) it can also leave a wrong name: it does not notice that the engine held a start already, and leaves the name of whoever repeated it.
+
+### Tasks that an operator frees
+
+An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it). No migration belongs to it.
+
+- **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
+- The action `release` in the audit can have the new member `heldBy`, and a release that is refused while a completion is on its way has the code `completionUnderway`, with the status 409 as before, where it was `conflict`. A strict reader of the former answers refuses them.
+
+### Tasks for which the model names no group
+
+The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. Migration 0059 belongs to it. Stop all servers and recovery Workers, as always.
+
+- Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
+- A task that has a form field and no group was only a notice so far. The migration takes these notices out of the stored readings, as a server of this version would take the whole instance for unreadable. The task itself appears once the recovery Workers have read its instance anew, as they do with every open instance after an update. Until then an instance that had no other task and no other notice counts among those that the list says were not read yet. Of one that had others, these stay in the list, which neither names the missing task nor counts as old. The operators' new tasks are all there once the last line below the work list, "Every Process instance behind this list was checked by itself at … or later", names a time after the update. The list of claimed tasks has no such line. Nothing is lost and nothing has to be done.
+- That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
+- In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
+
 ### Messages sent by their names
 
-With migration 0058 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
+With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
 
 - A Message that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
 - The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages whose sending told no answer.

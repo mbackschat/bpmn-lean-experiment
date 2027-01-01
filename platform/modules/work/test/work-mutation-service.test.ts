@@ -18,6 +18,7 @@ import {
 } from "@bpmn-lean/platform-identity-policy";
 
 import {
+  ClaimsForbiddenError,
   SqliteWorkRepository,
   WorkAuditOutboxService,
   WorkMutationService,
@@ -80,6 +81,59 @@ test("claim race has one winner while hidden mutations remain audit-silent", asy
       harness.audit.map((event) => event.action.outcome),
       ["claimed", "conflict"],
     );
+  } finally {
+    await harness.close();
+  }
+});
+
+const freeRequest = { taskId: task.id, heldBy: "demo-user", generation: 1 };
+
+test("an operator of another group frees the task for its group, and its holder then neither completes nor gives it back", async () => {
+  const harness = await createHarness();
+  try {
+    const operator = harness.serviceFor("olga", ["operators"]);
+    assert.deepEqual(await operator.freeTask("free-0", freeRequest), { kind: "notFound" }, "nobody holds it");
+    await claim(harness);
+    const result = { taskId: task.id, claimGeneration: 2, released: true, heldBy: "demo-user" };
+    assert.deepEqual(await operator.freeTask("free-1", freeRequest), { kind: "released", result });
+    assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), { kind: "notFound" });
+    assert.deepEqual(await harness.service.releaseTask(task.id, { actionId: "release-1", generation: 1 }), { kind: "notFound" });
+    assert.equal(harness.completionCalls, 0);
+
+    const colleague = harness.serviceFor("colleague", ["reviewers"]);
+    assert.equal((await colleague.claimTask(task.id, { actionId: "claim-2", expectedGeneration: 2 })).kind, "claimed");
+    assert.deepEqual(await operator.freeTask("free-1", freeRequest), { kind: "idempotent", result });
+    assert.deepEqual(await operator.freeTask("free-2", freeRequest), { kind: "conflict" }, "the claim that the operator was shown is over");
+    assert.deepEqual((await harness.repository.getClaim(reference())).claim, { actorId: "colleague", generation: 3 });
+    assert.deepEqual(harness.audit.flatMap(({ actorId, action }) => action.kind === "release" ? [[actorId, action.outcome, action.heldBy]] : []),
+      [["olga", "released", "demo-user"], ["olga", "idempotent", "demo-user"], ["olga", "conflict", "demo-user"]]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("nobody but an operator frees a task, not even a colleague of its group: no task is read for the attempt, and no trace is left of it", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    const [before, reads] = [await auditStores(harness), harness.engineReads];
+    for (const groups of [["reviewers"], [], ["Operators"]]) {
+      await assert.rejects(harness.serviceFor("colleague", groups).freeTask("free-1", freeRequest), ClaimsForbiddenError);
+    }
+    assert.equal(harness.engineReads, reads);
+    assert.deepEqual(await auditStores(harness), before);
+    assert.deepEqual((await harness.repository.getClaim(reference())).claim, { actorId: "demo-user", generation: 1 });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the action of one operator is not told to another", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    assert.equal((await harness.serviceFor("olga", ["operators"]).freeTask("free-1", freeRequest)).kind, "released");
+    assert.deepEqual(await harness.serviceFor("otto", ["operators"]).freeTask("free-1", freeRequest), { kind: "notFound" });
   } finally {
     await harness.close();
   }
@@ -685,6 +739,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const told: unknown[] = [];
   let eventOrdinal = 0;
   let historyFails = false;
+  let engineReads = 0;
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
       if (historyFails) throw new Error("the history's store fails");
@@ -693,11 +748,14 @@ async function createHarness(options: HarnessOptions = {}) {
     },
   });
   const gateway = {
-    observeOpenWork: async (request: { hostingProcessInstanceId: string }) => ({
-      status: "open" as const,
-      openUserTasks: structuredClone(openTasksByHost.get(request.hostingProcessInstanceId) ?? []),
-      unsupportedTasks: [],
-    }),
+    observeOpenWork: async (request: { hostingProcessInstanceId: string }) => {
+      engineReads += 1;
+      return {
+        status: "open" as const,
+        openUserTasks: structuredClone(openTasksByHost.get(request.hostingProcessInstanceId) ?? []),
+        unsupportedTasks: [],
+      };
+    },
     readWorkDetail: async () => ({
       status: "found" as const,
       detail: {
@@ -730,7 +788,7 @@ async function createHarness(options: HarnessOptions = {}) {
       repository,
       gateway,
       actors,
-      authorization: new TaskAuthorizationPolicy(),
+      authorization: new TaskAuthorizationPolicy("operators"),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       limits: { maxProcesses: 10, maxTasks: 10 },
@@ -741,6 +799,7 @@ async function createHarness(options: HarnessOptions = {}) {
       work,
       details,
       actors,
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       repository,
       gateway,
       outbox,
@@ -770,6 +829,7 @@ async function createHarness(options: HarnessOptions = {}) {
       });
     },
     get completionCalls() { return completionCalls; },
+    get engineReads() { return engineReads; },
     close: async () => {
       await repository.close();
       await rm(root, { recursive: true, force: true });

@@ -7,10 +7,11 @@ import type {
   WorkClaimResult,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkFreeRequest,
   WorkReleaseRequest,
   WorkReleaseResult,
 } from "@bpmn-lean/platform-contracts";
-import type { ActorResolver } from "@bpmn-lean/platform-identity-policy";
+import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import type {
   StoredWorkClaimReleaseAction,
@@ -29,9 +30,11 @@ import type {
   WorkCompletionServiceResult,
 } from "./work-completion-service.js";
 import type {
-  ActorVisibleSystemWorkTask,
+  SystemWorkTask,
   WorkTaskAccess,
+  WorkTaskReader,
 } from "./work-service.js";
+import { requireClaimOverseer } from "./work-task-projection.js";
 
 export type WorkClaimServiceResult =
   | Readonly<{ kind: "claimed" | "idempotent"; result: WorkClaimResult }>
@@ -39,7 +42,7 @@ export type WorkClaimServiceResult =
 
 export type WorkReleaseServiceResult =
   | Readonly<{ kind: "released" | "idempotent"; result: WorkReleaseResult }>
-  | Readonly<{ kind: "conflict" | "notFound" }>;
+  | Readonly<{ kind: "completionUnderway" | "conflict" | "notFound" }>;
 
 export type { WorkCompletionServiceResult } from "./work-completion-service.js";
 export type {
@@ -57,8 +60,9 @@ type WorkMutationServiceOptions = Omit<
   WorkCompletionServiceOptions,
   "actors" | "repository" | "work"
 > & Readonly<{
-  work: WorkTaskAccess;
+  work: WorkTaskAccess & WorkTaskReader;
   actors: ActorResolver;
+  operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
   repository: WorkMutationRepository;
 }>;
 
@@ -94,7 +98,7 @@ export class WorkMutationService {
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
     if (visible === null) return { kind: "notFound" };
-    return this.#claim(actorId, referenceForVisible(visible), request);
+    return this.#claim(actorId, referenceFor(visible), request);
   }
 
   async releaseTask(
@@ -109,7 +113,25 @@ export class WorkMutationService {
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
     if (visible === null || visible.claim.claim === null) return { kind: "notFound" };
-    return this.#release(actorId, referenceForVisible(visible), request);
+    return this.#release(actorId, referenceFor(visible), request);
+  }
+
+  /**
+   * Takes the claim from whoever holds it, for an operator, since a person who is ill or has left cannot give it back. It is a release by
+   * another actor in everything else: the same action store, the same rising generation and one event of the history, which names both.
+   */
+  async freeTask(actionId: string, { taskId, heldBy, generation }: WorkFreeRequest): Promise<WorkReleaseServiceResult> {
+    requireClaimOverseer(this.options);
+    const actorId = this.options.actors.resolveActor().id;
+    const request = { actionId, generation };
+    const retained = await this.options.repository.getClaimReleaseAction(actionId);
+    if (retained !== null) {
+      if (retained.binding.actorId !== actorId) return { kind: "notFound" };
+      return this.#release(actorId, taskReferenceForRetained(retained, taskId), request, heldBy);
+    }
+    const task = await this.options.work.findTask(structuredClone(taskId));
+    if (task === null || task.claim.claim === null) return { kind: "notFound" };
+    return this.#release(actorId, referenceFor(task), request, heldBy);
   }
 
   completeTask(
@@ -165,40 +187,17 @@ export class WorkMutationService {
     actorId: string,
     task: WorkTaskReference,
     request: WorkReleaseRequest,
+    heldBy?: string,
   ): Promise<WorkReleaseServiceResult> {
+    const { actionId, generation } = request;
+    const holder = heldBy === undefined ? {} : { heldBy };
+    const event = (outcome: "released" | "idempotent" | "conflict") => this.#audit(actorId, task, { kind: "release", actionId, outcome, ...holder });
     const result = await this.options.repository.releaseTask({
-      actionId: request.actionId,
-      actorId,
-      task,
-      generation: request.generation,
-      audit: {
-        released: this.#audit(actorId, task, {
-          kind: "release",
-          actionId: request.actionId,
-          outcome: "released",
-        }),
-        idempotent: this.#audit(actorId, task, {
-          kind: "release",
-          actionId: request.actionId,
-          outcome: "idempotent",
-        }),
-        conflict: this.#audit(actorId, task, {
-          kind: "release",
-          actionId: request.actionId,
-          outcome: "conflict",
-        }),
-      },
+      actionId, actorId, task, generation, ...holder,
+      audit: { released: event("released"), idempotent: event("idempotent"), conflict: event("conflict") },
     });
     await this.deliverEvents();
-    switch (result.kind) {
-      case "released":
-      case "idempotent":
-        return result;
-      case "conflict":
-        return { kind: "conflict" };
-      case "notFound":
-        return { kind: "notFound" };
-    }
+    return result;
   }
 
   #audit(
@@ -215,10 +214,10 @@ export class WorkMutationService {
   }
 }
 
-function referenceForVisible(visible: ActorVisibleSystemWorkTask): WorkTaskReference {
+function referenceFor(task: SystemWorkTask): WorkTaskReference {
   return {
-    hostingProcessInstanceId: visible.registration.instance.processInstanceId,
-    taskId: structuredClone(visible.task.id),
+    hostingProcessInstanceId: task.registration.instance.processInstanceId,
+    taskId: structuredClone(task.task.id),
   };
 }
 

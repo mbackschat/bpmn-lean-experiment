@@ -94,7 +94,7 @@ function store(...groups: readonly string[]) {
       shownTasks: 10, reader, lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
       callersOf: () => [],
       withoutRecord: async () => assert.fail("every instance here has a record"),
-      actors: new FakeActorResolver({ id, groups: [group] }), authorization: new TaskAuthorizationPolicy(),
+      actors: new FakeActorResolver({ id, groups: [group] }), authorization: new TaskAuthorizationPolicy("operators"),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });
     return async () => (await service.listTasks()).value.tasks;

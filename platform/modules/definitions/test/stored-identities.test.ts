@@ -383,7 +383,7 @@ test("a delivery is acknowledged for the instance that was delivered, and not fo
     operate: { recordConfirmedProcessInstance: async () => { row().work_locator = Buffer.from("locator:other"); } },
     work: { recordConfirmedProcessInstance: async () => undefined },
   });
-  await assert.rejects(service.publishConfirmed({ instance: instance("a").instance, locator: "locator:a" }), ConfirmedProcessInstanceIntegrityError);
+  await assert.rejects(service.publishConfirmed({ instance: instance("a").instance, locator: "locator:a" }, undefined), ConfirmedProcessInstanceIntegrityError);
   assert.deepEqual([row().operate_pending, row().work_pending], [true, true]);
 });
 

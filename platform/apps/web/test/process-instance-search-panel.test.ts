@@ -50,6 +50,7 @@ const runnablePanel = transformedPanel.code
   .replaceAll('"react"', JSON.stringify(import.meta.resolve("react")))
   .replaceAll('"./process-showcase-catalog.ts"', JSON.stringify(new URL("../src/process-showcase-catalog.ts", import.meta.url).href))
   .replaceAll('"./business-key-search.ts"', JSON.stringify(new URL("../src/business-key-search.ts", import.meta.url).href))
+  .replaceAll('"./instance-starter.ts"', JSON.stringify(new URL("../src/instance-starter.ts", import.meta.url).href))
   .replaceAll('"./why-missing.ts"', JSON.stringify(new URL("../src/why-missing.ts", import.meta.url).href))
   .replaceAll('"./definitions-api.ts"', JSON.stringify(new URL("../src/definitions-api.ts", import.meta.url).href))
   .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts")))
@@ -67,6 +68,7 @@ const panelModule = await import(
     takenUp?: ReadonlySet<string>;
     released?: ReadonlyMap<string, object>;
     keys?: ReadonlyMap<string, ListedInstanceBusinessKeys>;
+    starters?: ReadonlyMap<string, string | null | undefined>;
     onOpen?: (instance: PublicProcessInstanceIdentity, row: HTMLButtonElement) => void;
     registerRow?: (processInstanceId: string, row: HTMLButtonElement | null) => void;
   }>>;
@@ -227,6 +229,18 @@ test("shows the business keys of an instance beneath its ID, and none for one wi
   }));
   assert.match(html, /<code>instance-41<\/code><p[^>]*>Business key · 4711<\/p><p[^>]*>Matched in called process · Items · 4711-2<\/p>/u);
   assert.equal(html.match(/Business key/gu)?.length, 1);
+});
+
+test("says who started an instance, that nobody did, or that it is not known, and nothing to who may not see it", () => {
+  const ids = ["by-anna", "by-a-date", "earlier", "hidden"];
+  const html = renderToStaticMarkup(createElement(ProcessInstanceSearchTable, {
+    instances: ids.map((processInstanceId) => ({ ...instance, processInstanceId })),
+    starters: new Map<string, string | null | undefined>([["by-anna", "anna"], ["by-a-date", null], ["earlier", undefined]]),
+  }));
+  assert.match(html, /<code>by-anna<\/code><p[^>]*>Started by · anna<\/p>/u);
+  assert.match(html, /<code>by-a-date<\/code><p[^>]*>Begun by a date, a Timer, a Signal or a Message<\/p>/u);
+  assert.match(html, /<code>earlier<\/code><p[^>]*>Who started it is not known<\/p>/u);
+  assert.doesNotMatch(html, /<code>hidden<\/code><p/u);
 });
 
 test("an empty answer to a search by a key gives the reasons below a heading, and one to other filters none", () => {

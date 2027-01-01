@@ -12,19 +12,22 @@ const told = {
   [OpenRequestKind.Start]: {
     one: "start",
     again: "Enter the same values and start again: that asks what became of it and gives no second instance. With other values it is a new start.",
+    does: "starts",
     forget: "Forget it: a further start is a new one",
   },
   [OpenRequestKind.MessageStart]: {
     one: "publication",
     again: "Publish the same Message with the same business key again: that asks what became of it and starts no second instance. With another Message or business key it is a new publication.",
+    does: "starts",
     forget: "Forget it: a further publication is a new one",
   },
   [OpenRequestKind.CorrelatedMessage]: {
     one: "Message",
     again: "Choose the same Message, enter the same value and publish again: that asks what became of it and, as long as the engine keeps its answer to the command, does not deliver it twice. With another Message or value it is a new one.",
+    does: "delivers",
     forget: "Forget it: a further publication is a new one",
   },
-} as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; forget: string }>>;
+} as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; does: string; forget: string }>>;
 
 /**
  * What this tab sent for one version and knows no outcome of, also after a reload, so that the person decides whether to ask after it
@@ -49,12 +52,14 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
     (open.length > 0 ? notice : afterwards).current?.focus();
   }, [open]);
   if (open.length === 0) return null;
-  const { one, again, forget } = told[kind];
+  const { one, again, does, forget } = told[kind];
   return (
     <div ref={notice} className={styles.notice} role="status" tabIndex={-1}>
-      {open.map(({ id, sentAt, digest }, index) => (
+      {open.map(({ id, sentAt, digest, taken }, index) => (
         <div key={`${digest}:${id}`}>
-          <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
+          <p id={`${entries}${index}`}>{taken === true
+            ? <>The ID <code>{id}</code> of the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time> is used up. Sending the same again brings the same answer and {does} nothing.</>
+            : <>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</>}</p>
           <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => {
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);

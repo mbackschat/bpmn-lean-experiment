@@ -9,6 +9,7 @@ import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery } from "./task-detail-reading.ts";
 import {
   createRetainedCompletionOperation,
+  isCompletionUnresolved,
   outdatesTaskDetail,
   resolveCompletionError,
   resolveCompletionResult,
@@ -137,6 +138,16 @@ export function OpenWorkTask({
                 complete.mutate(operation);
               }}
               onReadAgain={() => { void reading.refetch(); }}
+              // While a completion is open, only its answer says what becomes of the task.
+              claimAgain={isCompletionUnresolved(completionView) ? undefined : {
+                isPending: isClaiming,
+                error: claimError,
+                // What was refused is that of the claim before, and would keep the form closed under the new one.
+                onPress: () => {
+                  setCompletionView({ kind: WorkCompletionViewKind.Idle });
+                  onClaim(detail.workTask);
+                },
+              }}
             />
           )}
         </>

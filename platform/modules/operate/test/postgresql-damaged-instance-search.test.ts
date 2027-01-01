@@ -31,7 +31,7 @@ test("a damaged row of the shared store is told to who can pass it over, and ref
 
 test("a page of the shared store counts its damaged instances, and the look for exactly one of them fails", async () => {
   const reported: unknown[] = [];
-  const service = new ProcessInstanceSearchService(repository, ({ diagnosis, processInstanceId }) => { reported.push([diagnosis, processInstanceId]); });
+  const service = new ProcessInstanceSearchService(repository, ({ diagnosis, processInstanceId }) => { reported.push([diagnosis, processInstanceId]); }, { startersOf: async () => new Map() });
   const page = await service.searchProcessInstances({});
   assert.deepEqual([page.instances.length, page.unnamed, reported], [2, 3, ["cut", "another", "release"].map((id) => [FailureDiagnosis.InstanceRecordDamaged, id])]);
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "cut" }));
@@ -40,7 +40,7 @@ test("a page of the shared store counts its damaged instances, and the look for 
 test("a mistake in the program passes over its instance alone and is not told as damage, and fails the look for exactly this one", async () => {
   const mistaken = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [row(2, "b"), Object.defineProperty(row(1, "a"), "source_sha256", { get: () => { throw mistake; } })] }) } as never);
   const reported: unknown[] = [];
-  const service = new ProcessInstanceSearchService(mistaken, ({ diagnosis, processInstanceId, cause }) => { reported.push([diagnosis, processInstanceId, cause]); });
+  const service = new ProcessInstanceSearchService(mistaken, ({ diagnosis, processInstanceId, cause }) => { reported.push([diagnosis, processInstanceId, cause]); }, { startersOf: async () => new Map() });
   const { instances, unnamed } = await service.searchProcessInstances({});
   assert.deepEqual([instances.map(({ processInstanceId }) => processInstanceId), unnamed, reported], [["b"], 1, [[FailureDiagnosis.RecordNotUnderstood, "a", mistake]]]);
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "a" }), mistake);

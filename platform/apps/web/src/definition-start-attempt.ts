@@ -8,7 +8,7 @@ import type {
 import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { adviseUnlessRefused } from "./definition-submission-advice.ts";
-import { nothingDone, OpenRequestKind, OpenRequests, rememberedRequests } from "./open-requests.ts";
+import { isTaken, nothingDone, OpenRequestKind, OpenRequests, rememberedRequests } from "./open-requests.ts";
 
 /** Whoever looks a start up needs these; from the start ID the server's README leads to what became of it. */
 const tellOperations = (startId: string): string =>
@@ -88,6 +88,7 @@ export class DefinitionStartAttempts {
       // The advice added to a failure wraps the server's answer, which says whether anything was done.
       const answer = cause instanceof Error && cause.cause !== undefined ? cause.cause : cause;
       if (nothingDone(answer, sentBefore || sendings > 1)) sending.answered();
+      else if (isTaken(answer)) sending.taken();
       else sending.unanswered();
       throw cause;
     }
@@ -113,6 +114,8 @@ export class DefinitionStartAttempts {
       } catch (cause: unknown) {
         // The answer says itself what is known of the start.
         if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.OperatorNeeded) throw cause;
+        // No repeat helps here, and the message speaks of an ID that the page shows nowhere else.
+        if (isTaken(cause)) throw new Error(`${(cause as DefinitionApiError).message} The start ID is ${startId}.`, { cause });
         if (!isUndecided(cause)) return await adviseUnlessRefused(adviceAfter(startId), sentBefore || repeats > 0, sent);
         if (repeats === undecidedStartRepeats) throw new Error(undecidedStart(startId), { cause });
         onUndecided();

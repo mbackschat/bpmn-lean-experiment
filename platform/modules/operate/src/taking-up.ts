@@ -8,7 +8,7 @@ type TakingUpOptions = Readonly<{
     recordConfirmedProcessInstance(publication: ConfirmedProcessOperationsPublication): Promise<void>;
     recordObservation(processInstanceId: string, observation: "closed"): Promise<void>;
   }>;
-  starts: Readonly<{ takeUp(publication: ConfirmedProcessOperationsPublication, intent: InstanceToTakeUp["directIntent"]): Promise<boolean> }>;
+  starts: Readonly<{ takeUp(publication: ConfirmedProcessOperationsPublication, intent: InstanceToTakeUp["directIntent"], startedByNobody: boolean): Promise<boolean> }>;
   locators: Readonly<{ canonicalLocator(processInstanceId: string): string }>;
 }>;
 
@@ -24,6 +24,7 @@ export function takingUp({ operate, work, starts, locators }: TakingUpOptions): 
     await operate.takeUp(publication, ended, !startedByEngine);
     await work.recordConfirmedProcessInstance(publication);
     if (ended) await work.recordObservation(processInstanceId, "closed");
-    return await starts.takeUp(publication, directIntent);
+    // Somebody asked for each direct start, whoever it was.
+    return await starts.takeUp(publication, directIntent, startedByEngine && directIntent === null);
   };
 }

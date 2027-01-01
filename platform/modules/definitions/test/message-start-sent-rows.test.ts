@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
 import { SqliteMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
 import type { DefinitionMetadata } from "@bpmn-lean/platform-definitions";
@@ -47,4 +50,28 @@ registerMessageStartSentRowsContract("the shared worker over a local row", async
   const local = store(publications, async (publicationId, reader) =>
     await recoverThroughWorker(rowRuntime(publications, publicationId), local.artifacts, publicationId, reader));
   return local;
+});
+
+test("the shared worker stores who sent a Message start with its instance, and that it is not known where the row does not tell", async () => {
+  for (const [startedBy, stored] of [["anna", ["person", "anna"]], [undefined, [null, null]]] as const) {
+    const publications = new SqliteMessageStartPublicationRepository(":memory:");
+    try {
+      const local = store(publications, async () => undefined);
+      const { record } = await publications.reserve({
+        publicationId: "one", definition, messageStart: definition.startCapabilities.messageStarts[0]!, ...(startedBy === undefined ? {} : { startedBy }),
+        identity: { processInstanceId: "instance:one", commandId: "command:one", workflowId: "workflow:one" }, intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
+      });
+      await publications.compareAndSet(record, "starting");
+      const runtime = rowRuntime(publications, "one");
+      await recoverThroughWorker(runtime, local.artifacts, "one", {
+        definitions: local.definitions,
+        host: { prepare: async () => assert.fail("prepares nothing"), ready: async () => assert.fail("sends nothing"), describe: async () => ({ status: "matching" }) },
+        identities: { processInstanceId: (id) => `instance:${id}`, commandId: (id) => `command:${id}`, workflowId: () => "workflow:one" },
+      });
+      const { rows: [row] } = await runtime.query({ text: "SELECT * FROM bpmn_platform.confirmed_process_instances" });
+      assert.deepEqual([row?.starter_kind, row?.started_by === null ? null : String(row?.started_by)], stored);
+    } finally {
+      publications.close();
+    }
+  }
 });

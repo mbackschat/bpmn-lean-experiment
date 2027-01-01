@@ -125,6 +125,7 @@ import {
   WorkCompletionReconciliationService,
   WorkHttpRoutes,
   WorkMutationService,
+  WorkTaskList,
   WorkService,
   WorkTaskDetailService,
   emptyCompletion,
@@ -304,6 +305,7 @@ async function createLocalPlatformServer(
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
       (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
+      confirmedRepository,
     );
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
@@ -321,7 +323,7 @@ async function createLocalPlatformServer(
       incidentAuditRepository,
     );
     const actors = new RequestActors();
-    const authorization = new TaskAuthorizationPolicy();
+    const authorization = new TaskAuthorizationPolicy(snapshot.operationsGroupId);
     const operationsAuthorization = new OperationsAuthorizationPolicy(
       snapshot.operationsGroupId,
     );
@@ -529,6 +531,7 @@ async function createLocalPlatformServer(
     const publicationRoutes = new MessageStartPublicationHttpRoutes(
       publicationService,
       reportInternalFailure,
+      () => actors.resolveActor().id,
     );
     const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
       correlatedMessageService,
@@ -673,6 +676,7 @@ async function createLocalPlatformServer(
       work: workService,
       details: workDetails,
       actors,
+      operationsAuthorization,
       repository: work,
       isReleased,
       gateway: engineRuntime.processWork,
@@ -730,11 +734,17 @@ async function createLocalPlatformServer(
           value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find)), find),
           freshness: null,
         }),
+        listClaimedTasks: async (find) => ({
+          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed), find, true),
+          freshness: null,
+        }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),
         claimTask: (taskId, request) =>
           workMutations.claimTask(taskId, request),
         releaseTask: (taskId, request) =>
           workMutations.releaseTask(taskId, request),
+        freeTask: (actionId, request) =>
+          workMutations.freeTask(actionId, request),
         completeTask: (actionId, request) =>
           workMutations.completeTask(actionId, request),
       },

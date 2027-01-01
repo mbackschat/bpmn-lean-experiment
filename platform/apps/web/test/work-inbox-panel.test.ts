@@ -162,6 +162,15 @@ test("renders one global task inbox through TanStack Query and native table sema
   assert.doesNotMatch(html, /workflow|run id|task queue|event history/iu);
 });
 
+test("a task for which the model names no group says so in the group's place", () => {
+  const { metadata: _, ...bare } = task.task;
+  const client = createQueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [{ ...task, task: bare }] });
+  const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }) }));
+  assert.match(markup, />The model names no group</u);
+  assert.doesNotMatch(markup, /Unavailable/u);
+});
+
 test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
   const client = createQueryClient();
   const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };
@@ -239,7 +248,8 @@ test("keeps completion unavailable until the current actor owns the claim", () =
     task,
   }));
 
-  assert.match(html, /Claim this task before completing it\./u);
+  assert.match(html, /role="status".*Nobody holds this task now: it was given back, or an operator freed it\. What you entered is still on this page/u);
+  assert.match(html, /approved/u, "the form stays, and with it what was entered");
   assert.doesNotMatch(html, /Complete task/u);
   assert.throws(
     () => createRetainedCompletionOperation(
@@ -989,6 +999,48 @@ test("an open completion closes the way back and goes again as it was sent, and 
   assert.deepEqual(told, ["retained", "released", "completed"]);
   page.result.props.onBack();
   assert.equal(told.at(-1), "back");
+  page.leave();
+  client.clear();
+});
+
+test("whoever lost the claim while the form was open keeps the form, claims again from it and completes under the new claim", async () => {
+  const own = claimedBooleanDetail();
+  const withClaim = (claim: PublicWorkTask["claim"], claimGeneration: number): PublicTaskDetail => ({ ...own, workTask: { ...own.workTask, claim, claimGeneration } });
+  let detail: PublicTaskDetail = own;
+  const client = createQueryClient();
+  const sent: number[] = [];
+  const claimed: number[] = [];
+  const page = pageOf(() => (OpenWorkTask as (props: OpenWorkTaskProps) => ReactElement<WorkTaskPageProps>)({
+    api: { getTask: async () => detail, complete: async (actionId, request) => {
+      sent.push(request.expectedClaimGeneration);
+      if (sent.length > 1) return committedResult(actionId);
+      detail = withClaim(null, 2);
+      return { state: "rejected", actionId, taskId: own.workTask.task.id, engineResult: { kind: "semantic", outcome: "rejected", reason: "taskNotOpen" } } as WorkCompletionResult;
+    } },
+    createActionId: () => `completion-${String(sent.length + 1)}`, rowId: workTaskRowId(task), listed: own.workTask, claimError: null, isClaiming: false, earlierMayComplete: false,
+    onEarlierMayComplete: () => undefined, onClaim: ({ claimGeneration }) => { claimed.push(claimGeneration); }, onBack: () => undefined, onCompleted: () => undefined,
+  }), (children) => createElement(QueryClientProvider, { client, children }));
+  const settle = async (): Promise<void> => {
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await page.settle();
+    } while (client.isFetching() + client.isMutating() > 0);
+    page.draw();
+  };
+  const workspace = () => (elements(page.result).find((props) => "onComplete" in props) ?? assert.fail("the form is not shown")) as unknown as WorkTaskDetailWorkspaceProps;
+  await settle();
+  workspace().onComplete({ kind: "boolean", value: true });
+  await settle();
+  assert.equal(page.result.props.completionView.kind, "rejected");
+  assert.equal(workspace().detail.workTask.claim, null);
+  workspace().claimAgain?.onPress();
+  detail = withClaim({ actorId: "demo-user", generation: 3 }, 3);
+  await client.invalidateQueries({ queryKey: ["work"] });
+  await settle();
+  assert.deepEqual([claimed, page.result.props.completionView.kind], [[2], "idle"]);
+  workspace().onComplete({ kind: "boolean", value: true });
+  await settle();
+  assert.deepEqual(sent, [1, 3]);
   page.leave();
   client.clear();
 });

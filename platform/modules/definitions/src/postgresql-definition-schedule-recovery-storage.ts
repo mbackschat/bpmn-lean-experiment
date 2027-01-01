@@ -87,7 +87,7 @@ export async function applyDefinitionScheduleRecovery(
     if (result.rowCount !== 1) return;
   }
   if (confirmation !== null) {
-    await confirmProcessInstanceForRecovery(session, confirmation);
+    await confirmProcessInstanceForRecovery(session, confirmation, { person: null });
   }
 }
 

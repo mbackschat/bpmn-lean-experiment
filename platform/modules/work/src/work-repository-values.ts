@@ -278,6 +278,7 @@ export function requireAuditMatches(
     actionId: string;
     kind: "claim" | "release" | "completion";
     outcome: string;
+    heldBy?: string;
   }>,
 ): void {
   if (
@@ -286,7 +287,8 @@ export function requireAuditMatches(
     !sameJson(event.taskId, expected.task.taskId) ||
     event.action.actionId !== expected.actionId ||
     event.action.kind !== expected.kind ||
-    event.action.outcome !== expected.outcome
+    event.action.outcome !== expected.outcome ||
+    (event.action.kind === "release" ? event.action.heldBy : undefined) !== expected.heldBy
   ) {
     throw new TypeError("Work audit event does not match its repository transition");
   }
@@ -460,7 +462,7 @@ export function decodeStoredClaimReleaseAction(
           throw new UndecodableValueError("stored release result disagrees with its binding");
         }
         return {
-          binding: { actionId, actorId, task, kind: "release", generation },
+          binding: { actionId, actorId, task, kind: "release", generation, ...(result.heldBy === undefined ? {} : { heldBy: result.heldBy }) },
           result,
         };
       }

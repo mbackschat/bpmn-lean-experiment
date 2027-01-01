@@ -1,6 +1,6 @@
 import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
 import {
-  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+  definitionEngineRegistrationsTableSql, definitionSchedulesIndexesSql, definitionSchedulesTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, instanceStarterSqliteCheckSql, instanceStarterSqliteColumnsSql, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
 } from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,7 +20,9 @@ const callFreeDefinitionDatabaseSchemaEpoch = 11;
 const dateKeepingDefinitionDatabaseSchemaEpoch = 12;
 /** Before a Message start could name its Message without an Operation; its tables are the current ones, but for `message_start_publications`, which required one. */
 const operationOnlyDefinitionDatabaseSchemaEpoch = 13;
-const currentDefinitionDatabaseSchemaEpoch = 14;
+/** Before a start told who began it; its tables are the current ones, but for `confirmed_process_instances` and `message_start_publications`, which had no column for that. */
+const starterFreeDefinitionDatabaseSchemaEpoch = 14;
+const currentDefinitionDatabaseSchemaEpoch = 15;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -55,6 +57,7 @@ export const confirmedProcessInstancesTableSql = `
     ),
     operate_pending INTEGER NOT NULL CHECK (operate_pending IN (0, 1)),
     work_pending INTEGER NOT NULL CHECK (work_pending IN (0, 1)),
+    ${instanceStarterSqliteColumnsSql}
     CHECK (
       (state = 'confirmed') OR (operate_pending = 0 AND work_pending = 0)
     ),
@@ -65,13 +68,15 @@ export const confirmedProcessInstancesTableSql = `
         AND direct_start_command IS NOT NULL
         AND length(direct_start_command) > 0
       )
-    )
+    ),
+    ${instanceStarterSqliteCheckSql}
   ) STRICT
 `;
 
-/** The table before a start could end as `addressTaken` and before one without a command could tell its intent. */
+/** The table before a start could end as `addressTaken`, before one without a command could tell its intent and before any told who began it. */
 const priorConfirmedProcessInstancesTableSql = withoutAddressTaken(confirmedProcessInstancesTableSql)
-  .replace(confirmedWithoutCommandSql, "(direct_intent_json IS NULL AND direct_start_command IS NULL AND state = 'confirmed')");
+  .replace(confirmedWithoutCommandSql, "(direct_intent_json IS NULL AND direct_start_command IS NULL AND state = 'confirmed')")
+  .replace(`    ${instanceStarterSqliteColumnsSql}\n`, "").replace(`,\n    ${instanceStarterSqliteCheckSql}`, "");
 
 /** Raised before table access when durable Product 2 data predates the current pre-release schema. */
 export class DefinitionSchemaResetRequiredError extends DiagnosedFailure {
@@ -94,6 +99,7 @@ export const definitionSqliteStore = Object.freeze({
     callFreeDefinitionDatabaseSchemaEpoch,
     dateKeepingDefinitionDatabaseSchemaEpoch,
     operationOnlyDefinitionDatabaseSchemaEpoch,
+    starterFreeDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -118,7 +124,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
     if (typeof epoch === "number" && epoch !== 0 && definitionSqliteStore.readableEpochs.some((readable) => readable === epoch)) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
-      if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
+      rebuildTable(database, "confirmed_process_instances", confirmedProcessInstancesTableSql);
       rebuildTable(database, "message_start_publications", messageStartPublicationsTableSql);
       if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
       if (rebuildTable(database, "definition_schedules", definitionSchedulesTableSql)) database.exec(definitionSchedulesIndexesSql);

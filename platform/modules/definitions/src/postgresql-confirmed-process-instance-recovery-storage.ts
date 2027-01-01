@@ -6,6 +6,7 @@ import {
 import type {
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import {
   encodeDirectIntent,
@@ -14,9 +15,11 @@ import {
   sameConfirmedRecord,
   samePublication,
   snapshotConfirmedPublication,
+  starterMember,
 } from "./confirmed-process-instance-values.js";
 import {
   decodePostgresqlConfirmedProcessInstanceRecord,
+  postgresqlStarter,
 } from "./postgresql-confirmed-process-instance-repository.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 import {
@@ -44,11 +47,12 @@ export async function readConfirmedRecoveryRecord(
   }
 }
 
-/** Applies a transition only while the exact prepared row remains current. */
+/** Applies a transition only while the exact prepared row remains current. `isFound` says that the engine held the start already, so that its starter is not known. */
 export async function applyConfirmedRecoveryState(
   session: PostgresqlSession,
   expected: ConfirmedProcessInstanceRecord,
   next: ConfirmedProcessInstanceRecord["state"],
+  isFound = false,
 ): Promise<boolean> {
   const current = await readConfirmedRecoveryRecord(
     session,
@@ -61,22 +65,26 @@ export async function applyConfirmedRecoveryState(
       UPDATE bpmn_platform.confirmed_process_instances
       SET state = $1,
         operate_pending = ($1 = 'confirmed'),
-        work_pending = ($1 = 'confirmed')
+        work_pending = ($1 = 'confirmed'),
+        starter_kind = CASE WHEN $4 THEN NULL ELSE starter_kind END,
+        started_by = CASE WHEN $4 THEN NULL ELSE started_by END
       WHERE process_instance_id = $2 AND state = $3
     `,
     values: [
       next,
       encodePostgresqlText(expected.instance.processInstanceId),
       expected.state,
+      isFound,
     ],
   });
   return result.rowCount === 1;
 }
 
-/** Inserts or compares one exact confirmation without resetting delivery markers. */
+/** Inserts or compares one exact confirmation without resetting delivery markers; `starter` is `undefined` where it is not known, and one that is stored stays. */
 export async function confirmProcessInstanceForRecovery(
   session: PostgresqlSession,
   publicationValue: ConfirmedProcessInstancePublication,
+  starter: InstanceStarter | undefined,
 ): Promise<void> {
   const publication = snapshotConfirmedPublication(publicationValue);
   await session.query({
@@ -84,14 +92,15 @@ export async function confirmProcessInstanceForRecovery(
       INSERT INTO bpmn_platform.confirmed_process_instances (
         process_instance_id, public_instance_json, work_locator,
         direct_intent_json, direct_start_command,
-        state, operate_pending, work_pending
-      ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true)
+        state, operate_pending, work_pending, starter_kind, started_by
+      ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true, $4, $5)
       ON CONFLICT (process_instance_id) DO NOTHING
     `,
     values: [
       encodePostgresqlText(publication.instance.processInstanceId),
       encodePublicInstance(publication.instance),
       encodePostgresqlText(publication.locator),
+      ...postgresqlStarter(starter),
     ],
   });
   const retained = await readConfirmedRecoveryRecord(
@@ -124,5 +133,6 @@ export function directReservation(
       intentSha256: string;
     },
     startCommandBytes: Uint8Array.from(record.startCommandBytes),
+    ...starterMember(record.starter),
   };
 }

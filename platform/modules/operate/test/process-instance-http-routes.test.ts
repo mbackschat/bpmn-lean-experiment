@@ -138,6 +138,15 @@ test("only the operations group gets business keys or an answer to a filter for 
   assert.deepEqual(search.requests, []);
 });
 
+test("only the operations group is told who started an instance, and another person's answer does not say that it lacks that", async () => {
+  const startedBy = [{ processInstanceId: "instance-1", person: "anna" }];
+  const search = new StubSearch({ ...page(instance("instance-1", 1)), startedBy });
+  for (const [groups, answer] of [[["operations"], { ...page(instance("instance-1", 1)), startedBy }], [["clerks"], page(instance("instance-1", 1))]] as const) {
+    const response = await routesOver(search, { groups }).handle(new Request("http://platform.test/api/v1/process-instances"));
+    assert.deepEqual([response?.status, await response?.json()], [200, answer]);
+  }
+});
+
 test("a key that could not be read is reported with the route and leaves the answer whole", async () => {
   const search = new StubSearch(page(instance("instance-1", 1)));
   search.unread = new DiagnosedFailure(FailureDiagnosis.BusinessKeysUnreadable);
@@ -205,6 +214,7 @@ class StubSearch {
   async searchProcessInstances(
     request: ProcessInstanceSearchRequest,
     keys?: Readonly<{ reportUnread(failure: DiagnosedFailure): void }>,
+    starters?: Readonly<{ reportUnread(failure: DiagnosedFailure): void }>,
   ): Promise<ProcessInstanceSearchPage> {
     if (this.unread !== null) keys?.reportUnread(this.unread);
     this.requests.push(structuredClone(request));
@@ -212,8 +222,10 @@ class StubSearch {
       throw this.failure;
     }
     if (keys !== undefined) this.namedKeys += 1;
-    const { businessKeys, ...result } = structuredClone(this.result);
-    return keys === undefined || businessKeys === undefined ? result : { ...result, businessKeys };
+    const { businessKeys, startedBy, ...result } = structuredClone(this.result);
+    return {
+      ...result, ...(keys === undefined || businessKeys === undefined ? {} : { businessKeys }), ...(starters === undefined || startedBy === undefined ? {} : { startedBy }),
+    };
   }
 }
 

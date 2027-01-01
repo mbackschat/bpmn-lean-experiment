@@ -12,19 +12,26 @@ import { build } from "vite";
 import { DefinitionStartAttempts } from "../src/definition-start-attempt.ts";
 import { DefinitionApiError } from "../src/definitions-api.ts";
 import { OpenRequestKind, OpenRequests, rememberedRequests, tabStorage } from "../src/open-requests.ts";
-import type { RequestStorage } from "../src/open-requests.ts";
+import type { OpenRequest, RequestStorage } from "../src/open-requests.ts";
 import { pageOf } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 
-async function bundled(source: string): Promise<Record<string, ComponentType<object>>> {
+/** What `sources` export, in one bundle: a class that two of them name is the same one there, and another one than this file's own. */
+async function bundled(...sources: readonly string[]): Promise<Record<string, ComponentType<object>>> {
+  const entry = "virtual:bundled";
   const built = await build({
     configFile: false, logLevel: "silent",
+    plugins: [{
+      name: "bundled-sources",
+      resolveId: (id) => id === entry ? id : null,
+      load: (id) => id === entry ? sources.map((source) => `export * from ${JSON.stringify(fileURLToPath(new URL(source, import.meta.url)))};`).join("\n") : null,
+    }],
     build: {
       minify: false, write: false, target: "esnext",
-      ssr: fileURLToPath(new URL(source, import.meta.url)),
-      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+      ssr: true,
+      rollupOptions: { input: entry, external: (id) => dependencies.includes(id as typeof dependencies[number]) },
     },
   });
   if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected open request test bundle.");
@@ -38,8 +45,10 @@ async function bundled(source: string): Promise<Record<string, ComponentType<obj
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`);
 }
 
-const { MessageStartPublicationPanel } = await bundled("../src/message-start-publication-panel.tsx");
-const { CorrelatedMessagePanel } = await bundled("../src/correlated-message-panel.tsx");
+const { MessageStartPublicationPanel, DefinitionApiError: AnswerOfPanel } = await bundled("../src/message-start-publication-panel.tsx", "../src/definitions-api.ts") as unknown as
+  Readonly<{ MessageStartPublicationPanel: ComponentType<object>; DefinitionApiError: typeof DefinitionApiError }>;
+const { CorrelatedMessagePanel, DefinitionApiError: AnswerOfCorrelated } = await bundled("../src/correlated-message-panel.tsx", "../src/definitions-api.ts") as unknown as
+  Readonly<{ CorrelatedMessagePanel: ComponentType<object>; DefinitionApiError: typeof DefinitionApiError }>;
 const { OpenRequestNotice } = await bundled("../src/open-request-notice.tsx");
 
 const definition = {
@@ -258,6 +267,30 @@ test("a publication without an answer goes under its ID again after another vers
   assert.notEqual(sent[4], sent[0], "an accepted one is over");
 });
 
+// The same answer is told of somebody else's start and of the person's own that the engine refused or no longer keeps, and only operations can look it up, by its ID.
+for (const message of ["This publication ID was already used by another person.", "The engine refused the start with this publication ID, and nothing runs under it.",
+  "This publication ID belongs to an earlier start that the engine no longer keeps."]) test(`after the answer "${message}" the page says by its ID that the request is used up, also over a reload, and forgets it at the person's word`, async () => {
+  const storage = tab();
+  const answers: Error[] = [unanswered, new AnswerOfPanel(409, "conflict", message), unanswered];
+  const api = { publish: async () => { throw answers.shift()!; } };
+  const panel = mounted(MessageStartPublicationPanel!, { api, definition, requests: new OpenRequests(storage) });
+  const sentAgain = /asks what became of it/u;
+  await panel.submit();
+  const [{ id }] = new OpenRequests(storage).open(OpenRequestKind.MessageStart, definition) as [OpenRequest];
+  const usedUp = new RegExp(`The ID <code>${id}</code> of the publication sent at <time[^>]*>[^<]*</time> is used up\\. Sending the same again brings the same answer and starts nothing\\.`, "u");
+  assert.match(panel.markup(), sentAgain);
+  await panel.submit();
+  for (const markup of [panel.markup(), mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } }).markup()]) {
+    assert.match(markup, usedUp);
+    assert.doesNotMatch(markup, sentAgain);
+  }
+  assert.ok(panel.markup().includes(message));
+  panel.leave();
+  const notice = mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } });
+  await notice.press("Forget it: a further publication is a new one");
+  assert.equal(storage.read(), "[]");
+});
+
 test("an ID that the person wrote is sent, whatever is open", async () => {
   const sent: string[] = [];
   const api = { publish: async (publicationId: string) => { sent.push(publicationId); throw unanswered; } };
@@ -333,6 +366,21 @@ test("a Message to waiting instances without an answer goes under its command ID
   assert.notEqual(sent[3], sent[0]);
   assert.equal(sent[4], sent[3]);
   assert.doesNotMatch(storage.read(), /Order-1|Order-2/u);
+});
+
+test("after a conflict a Message to waiting instances is told as used up by its ID, without the advice to send it again", async () => {
+  const storage = tab();
+  const answers: Error[] = [unanswered, new AnswerOfCorrelated(409, "conflict", "The command identity conflicts with another correlated Message publication.")];
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async () => { throw answers.shift()!; } };
+  const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(storage) });
+  await panel.settle();
+  await panel.enter("messageValue", "Order-1");
+  await panel.submit();
+  assert.match(panel.markup(), /asks what became of it/u);
+  await panel.submit();
+  const [{ id }] = new OpenRequests(storage).open(OpenRequestKind.CorrelatedMessage, definition) as [OpenRequest];
+  assert.match(panel.markup(), new RegExp(`The ID <code>${id}</code> of the Message sent at <time[^>]*>[^<]*</time> is used up\\. Sending the same again brings the same answer and delivers nothing\\.`, "u"));
+  assert.doesNotMatch(panel.markup(), /asks what became of it/u);
 });
 
 test("an ID that the person chose is chosen for one sending: the next values get one by the same rules as ever", async () => {

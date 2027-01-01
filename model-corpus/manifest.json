@@ -133,7 +133,7 @@
       "pipelineCaseId": "parallel-fork-join-a-then-b",
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact profile publishes metadata-free User Tasks, which Product 2 intentionally hides and refuses to mutate; no honest claim-and-complete journey exists without a different retained model or an approved assignment/form extension."
+        "reason": "The exact profile publishes metadata-free User Tasks, which Product 2 gives to the operations group alone; no browser journey is kept that claims and completes them."
       }
     },
     {
@@ -3422,7 +3422,7 @@
       "pipelineCaseId": "activity-data-input-present",
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact profile publishes a metadata-free User Task and its one selected input collection only; no honest claim-and-complete journey exists until an assignment/form extension or a different retained model does."
+        "reason": "The exact profile publishes a metadata-free User Task, which Product 2 gives to the operations group alone, and its one selected input collection only; no browser journey is kept that claims and completes it."
       }
     },
     {

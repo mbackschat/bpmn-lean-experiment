@@ -16,6 +16,8 @@ import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
 import type {
   PublicWorkTask,
+  PublicWorkTaskAssignment,
+  PublicWorkTaskForm,
   PublicWorkTaskId,
   PublicWorkTaskMetadata,
   WorkTaskSnapshot,
@@ -165,43 +167,44 @@ function decodeTask(value: unknown, label: string): PublicWorkTask["task"] {
 function decodeMetadata(value: unknown, label: string): PublicWorkTaskMetadata {
   requireObject(value, label);
   const hasForm = Object.hasOwn(value, "form");
-  requireExactKeys(value, label, hasForm ? ["assignment", "form"] : ["assignment"]);
-  const assignment = readOwn(value, "assignment");
-  requireObject(assignment, `${label}.assignment`);
-  requireExactKeys(assignment, `${label}.assignment`, ["candidates"]);
-  const candidates = readOwn(assignment, "candidates");
+  // Without a form there is a group, so that metadata which say nothing are refused.
+  const hasAssignment = !hasForm || Object.hasOwn(value, "assignment");
+  requireExactKeys(value, label, [...(hasAssignment ? ["assignment"] : []), ...(hasForm ? ["form"] : [])]);
+  if (!hasForm) return decodeAssignment(readOwn(value, "assignment"), `${label}.assignment`);
+  const form = decodeForm(readOwn(value, "form"), `${label}.form`);
+  return hasAssignment ? { ...decodeAssignment(readOwn(value, "assignment"), `${label}.assignment`), ...form } : form;
+}
+
+function decodeAssignment(value: unknown, label: string): PublicWorkTaskAssignment {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["candidates"]);
+  const candidates = readOwn(value, "candidates");
   if (!Array.isArray(candidates) || candidates.length !== 1) {
-    throw new UndecodableValueError(`${label}.assignment.candidates must contain exactly one group`);
+    throw new UndecodableValueError(`${label}.candidates must contain exactly one group`);
   }
   const candidate = candidates[0];
-  requireObject(candidate, `${label}.assignment.candidates[0]`);
-  requireExactKeys(candidate, `${label}.assignment.candidates[0]`, ["id", "kind"]);
+  requireObject(candidate, `${label}.candidates[0]`);
+  requireExactKeys(candidate, `${label}.candidates[0]`, ["id", "kind"]);
   if (readOwn(candidate, "kind") !== "group") {
-    throw new UndecodableValueError(`${label}.assignment.candidates[0].kind must be group`);
+    throw new UndecodableValueError(`${label}.candidates[0].kind must be group`);
   }
-  const exactAssignment = { candidates: [{
-    kind: "group" as const,
-    id: requireCandidateGroupId(
-      readOwn(candidate, "id"),
-      `${label}.assignment.candidates[0].id`,
-    ),
-  }] as const };
-  if (!hasForm) return { assignment: exactAssignment };
-  const form = readOwn(value, "form");
-  requireObject(form, `${label}.form`);
-  requireExactKeys(form, `${label}.form`, ["fields"]);
-  const fields = readOwn(form, "fields");
+  return { assignment: { candidates: [{ kind: "group", id: requireCandidateGroupId(readOwn(candidate, "id"), `${label}.candidates[0].id`) }] } };
+}
+
+function decodeForm(value: unknown, label: string): PublicWorkTaskForm {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["fields"]);
+  const fields = readOwn(value, "fields");
   if (!Array.isArray(fields) || fields.length !== 1) {
-    throw new UndecodableValueError(`${label}.form.fields must contain exactly one field`);
+    throw new UndecodableValueError(`${label}.fields must contain exactly one field`);
   }
   const field = fields[0];
-  requireObject(field, `${label}.form.fields[0]`);
-  requireExactKeys(field, `${label}.form.fields[0]`, ["key", "type"]);
+  requireObject(field, `${label}.fields[0]`);
+  requireExactKeys(field, `${label}.fields[0]`, ["key", "type"]);
   return {
-    assignment: exactAssignment,
     form: { fields: [{
-      key: requireMetadataIdentity(readOwn(field, "key"), `${label}.form.fields[0].key`),
-      type: decodeFieldType(readOwn(field, "type"), `${label}.form.fields[0].type`),
+      key: requireMetadataIdentity(readOwn(field, "key"), `${label}.fields[0].key`),
+      type: decodeFieldType(readOwn(field, "type"), `${label}.fields[0].type`),
     }] },
   };
 }
