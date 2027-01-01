@@ -495,6 +495,41 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 - That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
+### A look at the action history no longer compares all of it
+
+A look compares the newest 10,000 entries and those that it shows, and the daily check all others. Before, every look compared everything and was refused from about 900,000 entries on. The sentence on top of each history says [what was compared and when](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#how-long-the-action-history-takes).
+
+`completeness` of the incident audit, of the Work audit and in the operator audit export has the new optional member `older`. It is there once a history has more than 10,000 entries. The new optional member `incompleteIndexes` is there once the daily check found an index that lacks entries. A strict reader has to accept both. `recovery.actionHistory` in `GET /api/v1/history-losses` is never null any more and has the new mandatory members `unmarked`, `indexLosses`, the indexes that lack entries, and `uncountedTables`, the tables whose indexes could not be counted. Before the first check of both histories has ended, its `checkedAt` is null and only `isLate` stands beside it. Reload the pages that are open.
+
+Migration 0060 adds the small table `action_history_damage` with the numbers of the damaged and missing entries that the daily check of the action history found, and seven indexes on the tables of that history. They are built while the migration runs, which reads each of these tables once per index, and take room on the disk. With 13 million entries of task actions and 1.3 million of operator actions, the largest index took 37 seconds and the whole migration 108 to 138 (hosted runner with 4 processors, 2027-01-01). Each index may take five minutes, which gets tight from about 80 million entries on (derived). If one takes longer, the command fails and this migration has changed nothing. [Build the indexes before the update](#building-the-indexes-of-the-action-history-before-the-update) then. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. No entry is changed. The recovery Workers check the whole history anew as soon as they start.
+
+**Note the numbers that the page Incidents shows for the action history before you update.** The results of the earlier checks are deleted, since they did not say which entries are damaged, and the page tells nothing of that damage until the first new check of both histories has ended.
+
+#### Building the indexes of the action history before the update
+
+With about 80 million entries or more, build the indexes while the version from before the update still runs. Nobody has to wait for that, no limit of time applies, and the migration leaves out those that it finds. Run this with `psql`, as the role that runs the migrations and not in one transaction. Each statement may take many minutes:
+
+```sql
+SET statement_timeout = 0;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_work_actor_kind_ordinal_idx ON bpmn_platform.audit_work_events (actor_id, action_kind, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_incident_actor_kind_ordinal_idx ON bpmn_platform.audit_incident_events (actor_id, action_kind, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_incident_kind_ordinal_idx ON bpmn_platform.audit_incident_events (action_kind, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_work_task_process_ordinal_idx ON bpmn_platform.audit_work_events (task_process_instance_id, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_incident_process_ordinal_idx ON bpmn_platform.audit_incident_events (incident_process_instance_id, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS work_audit_outbox_host_ordinal_idx ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS operate_incident_action_audit_outbox_host_ordinal_idx ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id, ordinal);
+```
+
+Then ask for those that are not finished, since a statement that was interrupted leaves its index behind, which nothing uses:
+
+```sql
+SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
+```
+
+Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, and run its statement again. Update once the answer is empty. If you miss one, the daily check names it on the page Incidents, as one that cannot be used.
+
+A database from before migration 0052 lacks the column of the last two, so these two statements fail there. The update builds both, and if that takes too long, it ends at migration 0060 with all before it carried out. An update that ended there goes on the same way: run the statements, now with the platform stopped, and then the update again.
+
 ### Deploying and planning need the operations group
 
 Only the operations group now [deploys a model, plans or cancels a start for a date and sends a Message to a waiting instance](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.

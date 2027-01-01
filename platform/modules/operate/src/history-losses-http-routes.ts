@@ -14,13 +14,15 @@ import { EngineRetention } from "./engine-retention.js";
 import { publicHistoryInstances } from "./history-instances.js";
 import type { HistoryInstancesReading } from "./history-instances.js";
 
+type FoundByCheck = Extract<PublicActionHistoryCheck, Readonly<{ checkedAt: string }>>;
+
 /** What the platform's store tells: `recovery` is `null` where no recovery Worker reads the histories. */
 export type HistoryLossesReading = Readonly<{
   withGap: HistoryInstancesReading;
   recovery: Readonly<{
     atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
     givenUp: HistoryInstancesReading;
-    actionHistory: Omit<PublicActionHistoryCheck, "checkedAt"> & Readonly<{ checkedAtEpochMs: number }> | null;
+    actionHistory: Omit<FoundByCheck, "checkedAt"> & Readonly<{ checkedAtEpochMs: number }> | Readonly<{ checkedAtEpochMs: null; isLate: boolean }>;
   }> | null;
 }>;
 
@@ -104,8 +106,8 @@ export class HistoryLossesHttpRoutes {
   }
 }
 
-function publicCheck(check: NonNullable<HistoryLossesReading["recovery"]>["actionHistory"]): PublicActionHistoryCheck | null {
-  if (check === null) return null;
+function publicCheck(check: NonNullable<HistoryLossesReading["recovery"]>["actionHistory"]): PublicActionHistoryCheck {
+  if (check.checkedAtEpochMs === null) return { checkedAt: null, isLate: check.isLate };
   const { checkedAtEpochMs, ...found } = check;
   return { ...found, checkedAt: new Date(checkedAtEpochMs).toISOString() };
 }

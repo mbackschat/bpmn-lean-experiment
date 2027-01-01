@@ -874,18 +874,28 @@ type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
-    /** What the last daily check of the two action histories found together, `null` before the first has ended for both. */
+    /** What the last daily check of the two action histories found together. */
     actionHistory: {
+      /** Before the first has ended for both. `isLate` then says whether one began two days ago and did not end. */
+      checkedAt: null;
+      isLate: boolean;
+    } | {
       /** The older of the two times. */
       checkedAt: string;
       /** Whether none has ended for two days. */
       isLate: boolean;
-      /** Whether the two records could be compared entry by entry. If not, the numbers are what was found until then. */
+      /** Whether the two records could be compared. If not, nobody knows how far one of them goes, and the numbers are what was found until then. */
       isCompared: boolean;
       entries: number;
       damaged: number;
       missing: number;
-    } | null;
+      /** How many of these the history marks only where a page reaches them: those beyond the first 1,000 that the check names. */
+      unmarked: number;
+      /** Each index that lacks entries of its table, with their number, or `null` where the database cannot use or read it. */
+      indexLosses: { index: string; table: string; entries: number | null }[];
+      /** Each table of which some index could not be counted, because the database cannot read an entry of the table. */
+      uncountedTables: string[];
+    };
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
   retentionMs: number | null;
@@ -898,7 +908,7 @@ Nobody knows when a step that was not read happened, so the age is that of the l
 
 `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good): the execution of an instance, its steps, or both, and the instance counts once. The tasks and incidents of such an instance stay current. Where only the steps were given up, the execution is still read, so the instance can stand in `atRisk` too, and in `withGap`. The history of an instance in `givenUp` may not be available, nor the step metrics of its definition version. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
 
-`actionHistory` is what the [daily check](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#the-daily-check-of-the-action-history) of who did what found. The section speaks of it only where the check is late, could not compare, or found damage, and repeats that until a later check finds none.
+`actionHistory` is what the [daily check](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#the-daily-check-of-the-action-history) of who did what found. The section speaks of it only where the check is late, could not compare, found damage, or found an index that lacks entries, for which it names the command that builds the indexes of the table anew, or could not count the indexes of a table, and repeats that until a later check finds none.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
