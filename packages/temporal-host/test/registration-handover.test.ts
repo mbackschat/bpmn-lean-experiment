@@ -259,3 +259,24 @@ test("the verdicts kept are those on what chains handed over, the newest first t
   assert.equal(held.verdict("C", 1, 2), null, "other addresses at the same revision, as after a Reset, are not what the registry holds");
   assert.deepEqual(await held.verdict("C", 0, 1), superseded, "an older one is not told what became of the newer");
 });
+
+test("who only asks whether a registration is known leaves no rejection behind when the ingress is cancelled under it", async () => {
+  const unhandled: unknown[] = [];
+  const note = (error: unknown): void => { unhandled.push(error); };
+  process.on("unhandledRejection", note);
+  try {
+    let cancel: (error: Error) => void = () => assert.fail();
+    const order = new RegistrationOrder(() => new Promise((_, reject) => { cancel = reject; }), () => null, 1);
+    const registration = { workflowId: "chain", processInstanceId: "instance", deploymentId: 1, revision: 1, addresses: [] } as unknown as KeyedRegistration;
+    const asked = order.take({ id: "first", registration }, true);
+    assert.notEqual(order.verdict({ workflowId: "chain", id: "first", revision: 1 }), null);
+    cancel(new Error("cancelled"));
+    await assert.rejects(asked, /cancelled/u);
+    // Whoever waits for the verdict is told of it all the same.
+    await assert.rejects(order.verdict({ workflowId: "chain", id: "first", revision: 1 }) ?? Promise.resolve(), /cancelled/u);
+    await new Promise(setImmediate);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", note);
+  }
+});
