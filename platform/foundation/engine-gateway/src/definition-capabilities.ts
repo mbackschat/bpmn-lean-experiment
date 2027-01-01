@@ -3,7 +3,7 @@
  * starts with the delay the engine resolves for them. A Message start that names no Message has no such channel, so a
  * definition with one would be refused here with a stable code; today the engine refuses it before.
  */
-import type { EngineDefinitionCapabilities, EngineTimerSchedule } from "@bpmn-lean/engine-api";
+import type { EngineAcceptedDefinitionCompilation, EngineDefinitionCapabilities, EngineDefinitionNotice, EngineTimerSchedule } from "@bpmn-lean/engine-api";
 import type {
   PublicDefinitionStartCapabilities,
   PublicMessageName,
@@ -55,6 +55,16 @@ export function startMessageNames(capabilities: EngineDefinitionCapabilities): r
     if (trigger.kind === "message" && trigger.channel.kind !== "unspecifiedMessage" && trigger.messageName !== null) names.set(trigger.channel.messageId, trigger.messageName);
   }
   return [...names].map(([messageId, name]) => ({ messageId, name }));
+}
+
+/** The Message starts that no publication of Product 2 begins, since none carries what the start stores. The version is taken all the same, for its other starts. */
+export function contentNotices({ startsNeedingPayload, capabilities: { starts } }: Pick<EngineAcceptedDefinitionCompilation, "startsNeedingPayload" | "capabilities">):
+  readonly EngineDefinitionNotice[] {
+  const others = starts.some(({ startEventId }) => !startsNeedingPayload.includes(startEventId));
+  return startsNeedingPayload.map((element) => ({ code: "platform.messageStartNeedsContent", element,
+    detail: "it stores what its Message brings, and a Message sent through the platform cannot bring anything yet. So its Message is refused and starts nothing. " +
+      `${others ? "The other Start Events of the process work. For this Message" : startsNeedingPayload.length > 1 ? "No other Start Event of the process works either. For this Message" : "The process has no other Start Event. For the Message"} ` +
+      "to start it now, take the data output out of this Start Event and deploy the file again." }));
 }
 
 /** The resolved schedule of the Timer start `startEventId`, `null` when the definition publishes no such start. */

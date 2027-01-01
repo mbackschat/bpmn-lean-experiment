@@ -43,7 +43,7 @@ import type {
   VariableBinding as PlatformVariableBinding,
 } from "@bpmn-lean/platform-contracts";
 
-import { startMessageNames } from "./definition-capabilities.js";
+import { contentNotices, startMessageNames } from "./definition-capabilities.js";
 import type { DefinitionStartCapabilities } from "./definition-capabilities.js";
 import { platformCompilationResult, rejectedCompilation } from "./definition-compilation-result.js";
 import { BpmnDefinitionCorrelatedMessageGateway } from "./definition-correlated-message-host.js";
@@ -243,6 +243,12 @@ export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrit
 /** The code of a refused registration with a Message start whose name another process has. */
 export const definitionMessageNameTakenCode = "deployment.messageStartName";
 
+/** The code of an undecided registration for whose Message starts a name has no place left, which a new version of another process can free. */
+export { engineMessageStartersFullCode as definitionMessageStartersFullCode } from "@bpmn-lean/engine-api";
+
+/** The codes of a refused registration whose stored file the engine reads otherwise than it was stored, or no more. */
+export const definitionStoredFileUnfitCodes: ReadonlySet<string> = new Set([EngineDeploymentIntegrityCode.IdentityDrift, EngineDeploymentIntegrityCode.CompilationRejected]);
+
 /** The code of a registration in whose reading of the called processes another file was deployed each time. */
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
@@ -354,7 +360,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
     if (!("notices" in read)) return null;
     const isOtherwise = version !== undefined && await this.#isRegisteredOtherwise(read.compiled, version);
-    return { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, messageNames: startMessageNames(read.compiled.compilation.capabilities), ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
+    return { notices: [...read.notices, ...contentNotices(read.compiled.compilation)], userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, messageNames: startMessageNames(read.compiled.compilation.capabilities), ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
   }
 
   /** `false` also where the engine does not say it in time: the notices are not kept back for it. */

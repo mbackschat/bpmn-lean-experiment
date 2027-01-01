@@ -44,6 +44,29 @@ test("the first process too many with one Message name is refused with the limit
   });
 });
 
+test("where two deployments come at once for the last place of a Message name, the one that waits is told the name, the limit and what helps, and so are those behind it", { timeout: 90_000 }, async () => {
+  await withSilenceableServer(async (server) => {
+    const message = (body: unknown): string => (body as Readonly<{ error: { message: string } }>).error.message;
+    const place = (processId: string, name = "Prices changed") => server.send(...deploying("shared.bpmn", "bpmn-2.0.2", begunBy(processId, [name])));
+    for (let number = 1; number <= 63; number += 1) await server.deploy("shared.bpmn", "bpmn-2.0.2", begunBy(`Process_${number}`, ["Prices changed"]));
+    server.engine.fallSilent((name) => name === "registerDeployment");
+    const both = [place("Process_64"), place("Process_65")];
+    while (server.engine.unanswered() < 2) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    server.engine.answerAgain();
+    const answers = await Promise.all(both);
+    assert.deepEqual(answers.map(({ status }) => status).toSorted(), [201, 409]);
+    const waiting = answers[0]!.status === 409 ? "Process_64" : "Process_65";
+    const cause = "64 other processes begin with a Message named `Prices changed`. The engine takes at most 64. " +
+      "Deploy a new version of one of them that does not begin with it; the version that waits is then taken by itself, which can take up to five minutes. " +
+      `A new version of \`${waiting}\` would wait too. To go on at once, deploy the model under another process ID and give the Message another name there.`;
+    assert.equal(message(answers.find(({ status }) => status === 409)!.body), `Version 1 of \`${waiting}\` is saved. The engine has not taken it yet. ${cause}`);
+    const later = await place(waiting, "Prices dropped");
+    assert.deepEqual([later.status, message(later.body)], [409, `Version 2 of \`${waiting}\` is saved. The engine has not taken version 1, which comes first, yet. ${cause}`]);
+    await server.deploy("shared.bpmn", "bpmn-2.0.2", begunBy("Process_1", ["Prices dropped"]));
+    assert.equal((await server.deploy("shared.bpmn", "bpmn-2.0.2", begunBy(waiting, ["Prices dropped"]))).version, 3, "the advice works");
+  });
+});
+
 test("in a CIB model a Message name belongs to one process: a second one is told so", { timeout: 30_000 }, async () => {
   await withSilenceableServer(async (server) => {
     await server.deploy("order.bpmn", cib, begunBy("Order", ["Order received"]));

@@ -56,13 +56,28 @@ function limitWords(code: ModelRefusalCode, { key, keys, names }: ReturnType<typ
  * deployment can still come between this and the registration, which then keeps the version waiting.
  */
 export async function messageStartersRefusal(host: EngineHost, decoded: Program): Promise<EngineFailure | null> {
-  const { key, names } = countedOf(decoded);
-  if (names.length === 0) return null;
-  const most = populationCapacity.messageStartSubscribers;
-  const full = (await startersOf(host, names)).find(({ keys }) => keys.filter((each) => each !== key).length >= most);
+  const [full] = await fullNames(host, countedOf(decoded));
   return full === undefined ? null : { code: messageStartSubscribersBoundCode,
-    evidence: `${String(most)} other processes begin with a Message named \`${full.name}\`. The engine takes at most ${String(most)}. ` +
-      `Give the Message another name, or deploy one of those processes without it first.` };
+    evidence: `${startersWords([full])} Give the Message another name, or deploy one of those processes without it first.` };
+}
+
+/** What a registration was refused for with `messageStartSubscribersBoundCode`: by every name of the document where the population does not say which. */
+export async function messageStartersEvidence(host: EngineHost, decoded: Program): Promise<string> {
+  const counted = countedOf(decoded);
+  const full = await fullNames(host, counted);
+  return startersWords(full.length === 0 ? counted.names : full);
+}
+
+/** The names of `counted` with which as many other processes begin already as the engine takes. */
+async function fullNames(host: EngineHost, { key, names }: ReturnType<typeof countedOf>): Promise<readonly string[]> {
+  if (names.length === 0) return [];
+  return (await startersOf(host, names)).filter(({ keys }) => keys.filter((each) => each !== key).length >= populationCapacity.messageStartSubscribers).map(({ name }) => name);
+}
+
+function startersWords(names: readonly string[]): string {
+  const most = String(populationCapacity.messageStartSubscribers);
+  const named = names.map((name) => `\`${name}\``).reduce((words, name) => `${words} or ${name}`);
+  return `${most} other processes begin with a Message named ${named}. The engine takes at most ${most}.`;
 }
 
 /** `[]` where the population does not say it in time or at all. */

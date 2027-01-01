@@ -2,14 +2,14 @@
 import { EngineDefinitionCompilationStatus, type EngineDeployableCompilation } from "@bpmn-lean/engine-api";
 import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
 
-import { mapDefinitionStartCapabilities } from "./definition-capabilities.js";
+import { contentNotices, mapDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { platformIdentity, platformSource } from "./gateway-context.js";
 import type { DefinitionCompilationResult, DefinitionDiagnostic } from "./index.js";
 import { timerStartSchedule } from "./timer-start-gateway.js";
 import { definitionUserTask } from "./user-task-gateway.js";
 
 /**
- * An accepted answer keeps the engine's notices unchanged; one whose start capabilities Product 2 cannot publish
+ * An accepted answer keeps the engine's notices unchanged, with those of the starts that Product 2 cannot serve behind them; one whose start capabilities Product 2 cannot publish
  * becomes a refusal.
  */
 export function platformCompilationResult(result: EngineDeployableCompilation): DefinitionCompilationResult {
@@ -24,7 +24,7 @@ export function platformCompilationResult(result: EngineDeployableCompilation): 
         status: EngineDefinitionCompilationStatus.Accepted,
         source: platformSource(result.source),
         diagnostics: [],
-        notices: result.notices,
+        notices: [...result.notices, ...contentNotices(result)],
         definition: platformIdentity(result.definition),
         startCapabilities: mapped.capabilities,
         timerStartSchedule: timerStartSchedule(result.capabilities),

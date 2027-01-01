@@ -23,7 +23,7 @@ import type {
 import { LayoutLimit, LayoutUnsupportedError } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DefinitionDrawingUnusableError } from "./definition-presentation-contracts.js";
 import {
-  definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, engineDeploymentCapacity,
+  definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, definitionStoredFileUnfitCodes, engineDeploymentCapacity,
 } from "@bpmn-lean/platform-engine-gateway";
 
 import {
@@ -260,6 +260,9 @@ export class DefinitionHttpRoutes {
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === versionReplacedCode) {
         return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error));
+      }
+      if (error instanceof DefinitionEngineRegistrationError && definitionStoredFileUnfitCodes.has(error.code)) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, unfitStoredFile(error));
       }
       if (error instanceof DefinitionEngineRegistrationError) {
         return errorResponse(409, PublicApiErrorCode.Conflict, refusedVersion(error));
@@ -694,6 +697,12 @@ function replacedVersion({ definition: { processId, version }, evidence }: Defin
 function refusedVersion({ definition: { processId, version }, code }: DefinitionEngineRegistrationError): string {
   return `The engine refused version ${version} of ${processId} for good (${code}). That version cannot be started and is not listed. ` +
     "Sending the same file again does not help: change what the code names and deploy the changed file.";
+}
+
+function unfitStoredFile({ definition: { processId, version }, code }: DefinitionEngineRegistrationError): string {
+  return `The engine refused version ${version} of ${processId} for good (${code}), because it no longer reads the stored file as the platform did. ` +
+    "That version cannot be started and is not listed. Send the file again: it becomes a new version, or the answer says what to change in it. " +
+    "If this message comes again, tell whoever operates this platform.";
 }
 
 function noDiagram({ processId, version }: DefinitionReference, limit: LayoutLimit): string {

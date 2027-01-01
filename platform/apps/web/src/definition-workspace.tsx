@@ -457,6 +457,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "platform.entryNotDeclared":
     case "platform.fieldNamedLikeLoopCounter":
       return <>Task <code>{element}</code>: {detail}</>;
+    case "platform.messageStartNeedsContent":
+      return <>Start Event <code>{element}</code>: {detail}</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     case "reader.outputCollectionIgnored":
