@@ -159,7 +159,7 @@ CIB Seven sends a Message by its name over `/message`. Its open web application,
 - Different by contract: the form is a tab **Messages** under Operations, since a Message can also begin a process, and below it stand the Messages sent last, with who sent each, when, its name, its business key and its result. **Send a Message** on an instance's page opens that form with this instance filled in. Nobody is chosen as the receiver beforehand: the person says whether the Message goes to an instance that waits, begins a process, or does either.
 - Excluded: the batch, and a list of names to choose from. Values that are compared with the waiting step alone (`matchLocal`) and lists of texts are for programs.
 
-Everybody who is signed in sends a Message that begins a process. Only the operations group reaches an instance that waits and sees the list, so the form offers everybody else no choice, says so and names who can. **Send a Message** is not shown to them.
+Everybody who is signed in sends a Message that begins a process. Only the operations group reaches an instance that waits and sees the list, so the form offers everybody else no choice, says so and names who can. **Send a Message** is not shown to them. What was entered for an instance that waits never becomes the start of a process by itself, as where the person was taken out of the group meanwhile: the entries stay, **Send** refuses them with the reason, and **Let it begin a process instead** is a press of its own. While the platform has not said yet who may what, **Send** takes no press.
 
 Each result says what happened and what the person can do next:
 

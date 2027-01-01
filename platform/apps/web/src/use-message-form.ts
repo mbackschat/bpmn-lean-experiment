@@ -20,6 +20,9 @@ export type MessageTold = Readonly<{ message: SentMessage }> | Readonly<{ failur
 /** Whether the Message did something or may have, which a further press must not do again unasked. */
 const mayHaveActed = ({ result: { kind } }: SentMessage): boolean => kind === "delivered" || kind === "started" || kind === "mayHaveBeenDelivered";
 
+const isMeantForInstance = ({ receivers, processInstanceId, match }: MessageEntries): boolean =>
+  receivers === null ? processInstanceId !== "" || match.length > 0 : receivers !== "start";
+
 /**
  * The form that sends a Message by its name. One press sends one Message: while it is under way no other is taken, and once it did something the
  * same entries are sent anew only after `allowAgain`. `onAnswer` is told whenever something may stand in the list of Messages that did not before.
@@ -44,8 +47,10 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
   const [panel] = useState(() => ({}));
   useEffect(() => { requests.show(OpenRequestKind.SentMessage, panel); }, [requests, panel]);
 
-  // Whoever is no operator can only begin a process, so there is nothing to choose.
-  const entries: MessageEntries = operator.isOperator === true ? entered : { ...entered, receivers: "start" };
+  // Whoever is no operator can only begin a process, so there is nothing to choose. But what is meant for an instance that waits stays so, or it
+  // would begin a process where the person was taken out of the group meanwhile.
+  const isForOperators = operator.isOperator !== true && isMeantForInstance(entered);
+  const entries: MessageEntries = operator.isOperator === true || isForOperators ? entered : { ...entered, receivers: "start" };
 
   const takeSendTo = useRef(onSendToTaken);
   takeSendTo.current = onSendToTaken;
@@ -86,6 +91,11 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
 
   /** `onDone` is told that the entries were sent and did something, so that nothing of them is lost with the page. */
   async function send(onDone: () => void): Promise<void> {
+    if (isUnderWay.current || operator.isOperator === null) return;
+    if (isForOperators) {
+      setTold({ failure: "This try sent nothing. Only members of the operations group can send a Message to an instance that waits. Ask one of them to send it." });
+      return;
+    }
     const pressed = wanted();
     if (pressed !== null && sent.refuses(pressed)) return;
     await alone("send", async () => {
@@ -121,6 +131,15 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
     entries,
     change: (change: Partial<MessageEntries>): void => { setEntered((current) => ({ ...current, ...change })); },
     busy, isStillAsking, told, send, ask,
+    /** Whether nobody has said yet whom the person may send to, so that **Send** takes no press. */
+    isWaitingForRight: operator.isOperator === null,
+    /** Whether what is entered is meant for an instance that waits, and the person is not known to be an operator. */
+    isForOperators,
+    /** Lets the same Message begin a process, which drops what only an instance that waits can have. */
+    beginInstead: (): void => {
+      setTold(null);
+      setEntered((current) => ({ ...current, receivers: "start", processInstanceId: "", match: [] }));
+    },
     /** Whether the same entries were sent just now, so that **Send** takes no press. */
     isSent: now !== null && sent.isSpentOn(now),
     allowAgain: sent.again,

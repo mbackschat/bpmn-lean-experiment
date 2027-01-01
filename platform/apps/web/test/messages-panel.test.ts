@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { DefinitionApiError } from "../src/definitions-api.ts";
+import { noEntries } from "../src/message-entries.ts";
 import type { MessageEntries } from "../src/message-entries.ts";
 import { OpenRequestKind, OpenRequests, noVersion } from "../src/open-requests.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -146,19 +147,50 @@ test("a Message without an answer stays open, and pressing again or asking does 
   assert.equal(sent.length, before);
 });
 
-test("whoever is no operator can only begin a process, and one who was an operator is asked for again", async (t) => {
+test("nothing goes while the right is unknown, and whoever is no operator can only begin a process", async (t) => {
   const { page, sent, answers, enter, press, told, counts, given } = formPage(t, { isOperator: null });
-  enter({ ...payment, match: [{ id: 1, name: "", kind: "string", value: "" }] });
-  assert.equal(page.result.entries.receivers, "start");
+  enter({ name: "payment received", businessKey: "4711" });
+  assert.equal(page.result.isWaitingForRight, true);
+  await press();
+  assert.deepEqual([sent, told()], [[], ""]);
+  given.isOperator = false;
+  page.draw();
+  assert.deepEqual([page.result.isWaitingForRight, page.result.entries.receivers], [false, "start"]);
   await press();
   assert.deepEqual(sent.map(([, request]) => request), [{ name: "payment received", receivers: "start", businessKey: "4711" }]);
   given.isOperator = true;
   page.draw();
-  assert.equal(page.result.entries.receivers, "waiting", "the choice is there once the right is known");
-  enter({ match: [] });
+  assert.equal(page.result.entries.receivers, null, "an operator chooses");
+  enter(payment);
   answers.push(new DefinitionApiError(403, "forbidden", "No."));
   await press();
   assert.deepEqual([counts.asked, /Only members of the operations group/u.test(told())], [1, true]);
+});
+
+test("a Message that is meant for an instance that waits never begins a process because the right went meanwhile", async (t) => {
+  for (const aimed of [
+    { receivers: "waiting" }, { receivers: "waitingOrStart" }, { receivers: null, processInstanceId: "order-1" }, { receivers: null, match: [{ id: 1, name: "customer", kind: "string", value: "7" }] },
+  ] as const) {
+    const { page, sent, enter, press, told, given } = formPage(t);
+    enter({ ...payment, ...aimed });
+    given.isOperator = false;
+    page.draw();
+    assert.deepEqual([page.result.entries, page.result.isForOperators], [{ ...noEntries, ...payment, ...aimed }, true], "nothing that was entered goes");
+    await press();
+    assert.match(told(), /^This try sent nothing\. Only members of the operations group/u);
+    assert.deepEqual(sent, []);
+    page.result.beginInstead();
+    page.draw();
+    assert.equal(page.result.isForOperators, false);
+    await press();
+    assert.deepEqual(sent.map(([, request]) => request), [{ name: "payment received", receivers: "start", businessKey: "4711" }]);
+  }
+  const handed = formPage(t, { isOperator: false, sendTo: "order-1" });
+  await handed.page.settle();
+  handed.page.draw();
+  handed.enter({ name: "payment received" });
+  await handed.press();
+  assert.deepEqual([handed.sent, handed.page.result.isForOperators], [[], true]);
 });
 
 test("the form takes over the instance whose page led to it, once, and keeps what was entered", async (t) => {
@@ -196,11 +228,11 @@ test("the operators choose who may receive it and see the list, and everybody el
   for (const label of ["An instance that waits for it, or a new one if none waits", "Only an instance that waits for it", "Only a process that begins with it"]) assert.ok(ofOperator.includes(label), label);
   assert.equal(ofOperator.match(/type="radio"[^>]*checked/gu), null, "nobody is chosen for the person");
   assert.match(ofOperator, /Messages sent last/u);
-  for (const [isOperator, told] of [[false, /Only members of the operations group can send one to an instance that waits\. Ask one of them/u], [null, /Checking whether you can also send one/u]] as const) {
+  for (const [isOperator, told] of [[false, /Only members of the operations group can send one to an instance that waits\. Ask one of them/u], [null, /Checking to whom you can send a Message/u]] as const) {
     const html = panelMarkup(isOperator);
     assert.match(html, told);
     assert.doesNotMatch(html, /type="radio"|Messages sent last|Values the instance must have/u);
-    assert.match(html, />Send</u);
+    assert.equal(/<button[^>]* disabled=""[^>]*>Send</u.test(html), isOperator === null);
   }
 });
 
