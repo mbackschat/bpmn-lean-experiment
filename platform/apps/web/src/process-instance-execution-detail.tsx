@@ -46,6 +46,7 @@ import { useExecutionDownload } from "./use-execution-download.ts";
 import type { ExecutionDownload } from "./use-execution-download.ts";
 import { useInstanceCancellation } from "./use-instance-cancellation.ts";
 import type { InstanceCancellation } from "./use-instance-cancellation.ts";
+import { takesClick } from "./takes-click.ts";
 
 export { ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
 export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
@@ -357,7 +358,7 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost, 
   if (over) return null;
   return (
     <>
-      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
+      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onClick={(click) => { if (takesClick(click)) setAsked(true); }}>Cancel Process</Button>
       <CancelProcessDialog
         isOpen={asked}
         processInstanceId={processInstanceId}

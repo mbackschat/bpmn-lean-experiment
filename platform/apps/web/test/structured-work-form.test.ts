@@ -368,11 +368,17 @@ function opened(of: PublicStructuredTaskFormV1) {
       const wrapper = props((candidate) => candidate["data-validation-target"] === key);
       wrapper.ref!({ querySelector: () => ({ focus: () => undefined, validity: { badInput: true } }), matches: () => false });
     },
-    press: (label: string) => { props(({ children, onPress }) => children === label && onPress !== undefined).onPress!(); page.draw(); },
+    /** A mouse click at this moment; `detail` 2 is the second of a pair. */
+    press: (label: string, detail = 1) => {
+      const { onClick, onPress } = props((candidate) => candidate.children === label && (candidate.onClick ?? candidate.onPress) !== undefined);
+      if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
+      else onPress!();
+      page.draw();
+    },
   };
 }
 
-type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>) => void }>;
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {
@@ -407,6 +413,14 @@ test("a value left alone that another step changed is followed, told with what i
     }
     assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [5_000]);
   }
+});
+
+test("the second click of a quick pair submits nothing, as where the first click opened the task and put an action under it", () => {
+  const page = opened(amount(500));
+  page.press("Approve", 2);
+  assert.equal(page.sent.length, 0);
+  page.press("Approve");
+  assert.equal(page.sent.length, 1);
 });
 
 test("an entered value stays when the stored one changes, and both stored values are told before it replaces them", () => {

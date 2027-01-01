@@ -7,7 +7,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
-import { takesClick } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 
 const told = {
   [OpenRequestKind.Start]: {

@@ -15,7 +15,7 @@ import {
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
-import { takesClick } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;

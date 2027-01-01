@@ -1,4 +1,5 @@
 import { ConfirmationDialog } from "@bpmn-lean/platform-ui-kit";
+import { takesClick } from "./takes-click.ts";
 
 export type CancelProcessDialogProps = Readonly<{
   isOpen: boolean;
@@ -17,7 +18,7 @@ export function CancelProcessDialog({ isOpen, onCancel, onConfirm, processInstan
       isOpen={isOpen}
       title="Cancel root Process?"
       onCancel={onCancel}
-      onConfirm={onConfirm}
+      onConfirm={(click) => { if (takesClick(click)) onConfirm(); }}
     >
       <p style={{ overflowWrap: "anywhere" }}>Instance <code>{processInstanceId}</code></p>
       <p>This ends the instance and every instance it called. It cannot be undone.</p>
