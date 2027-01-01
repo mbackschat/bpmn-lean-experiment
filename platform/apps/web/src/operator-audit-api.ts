@@ -1,6 +1,7 @@
 import {
   decodeCanonicalOperatorAuditExport,
   decodePublicApiErrorResponse,
+  isOperatorAuditWhole,
   operatorAuditExportFilename,
   operatorAuditExportPath,
   OperatorAuditApiErrorCodes,
@@ -78,21 +79,22 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
     this.#requireCurrent(generation);
     if (response.status !== 200) await this.#throwApiError(response);
     requireCanonicalJsonMediaType(response);
-    const filename = requireAttachmentFilename(
-      response.headers.get("content-disposition"),
-      operatorAuditExportFilename(instance.processInstanceId),
-    );
     const bytes = new Uint8Array(await response.arrayBuffer());
     this.#requireCurrent(generation);
+    let value: OperatorAuditExport;
     try {
-      const value = decodeCanonicalOperatorAuditExport(bytes, instance);
-      return { bytes: bytes.slice(), filename, value };
+      value = decodeCanonicalOperatorAuditExport(bytes, instance);
     } catch (cause: unknown) {
       throw new OperatorAuditProtocolError(
         "operator audit export is not the exact canonical representation",
         { cause },
       );
     }
+    const filename = requireAttachmentFilename(
+      response.headers.get("content-disposition"),
+      operatorAuditExportFilename(instance.processInstanceId, isOperatorAuditWhole(value)),
+    );
+    return { bytes: bytes.slice(), filename, value };
   }
 
   #requireCurrent(generation: number): void {

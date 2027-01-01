@@ -6,6 +6,7 @@ import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** The highest number the platform counts to here; it stands for itself and for every higher one. */
 export const maximumCountedHistories = 10_000;
@@ -24,6 +25,17 @@ export type PublicHistoryInstances = DeepReadonly<{
   unnamed?: number;
 }>;
 
+export type PublicActionHistoryCheck = Readonly<{
+  checkedAt: string;
+  /** Whether a day went by without a check. */
+  isLate: boolean;
+  /** Whether the two records of each action could be compared one by one. If not, the numbers are what was found until then. */
+  isCompared: boolean;
+  entries: number;
+  damaged: number;
+  missing: number;
+}>;
+
 /** The histories that lack steps, those that may come to lack some, and those that are not read on. */
 export type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
@@ -39,6 +51,8 @@ export type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
+    /** What the daily check of the action history found last, `null` before the first one ended. */
+    actionHistory: PublicActionHistoryCheck | null;
   } | null;
   /** For how long Temporal keeps an ended Run, `null` where it did not tell it and `assumedRetentionMs` was taken. */
   retentionMs: number | null;
@@ -97,10 +111,24 @@ export function decodePublicHistoryInstances(value: unknown, label: string): Pub
 function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["recovery"] {
   if (value === null) return null;
   requireObject(value, label);
-  requireExactKeys(value, label, ["atRisk", "givenUp"]);
+  requireExactKeys(value, label, ["actionHistory", "atRisk", "givenUp"]);
   return {
     atRisk: decodeAtRisk(readOwn(value, "atRisk"), `${label}.atRisk`),
     givenUp: decodePublicHistoryInstances(readOwn(value, "givenUp"), `${label}.givenUp`),
+    actionHistory: decodeActionHistoryCheck(readOwn(value, "actionHistory"), `${label}.actionHistory`),
+  };
+}
+
+function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHistoryCheck | null {
+  if (value === null) return null;
+  requireObject(value, label);
+  requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "isCompared", "isLate", "missing"]);
+  const [entries, damaged, missing] = (["entries", "damaged", "missing"] as const).map((key) => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`)) as [number, number, number];
+  if (damaged + missing > entries) throw new TypeError(`${label} counts more damage than entries`);
+  return {
+    checkedAt: decodeCanonicalUtcInstant(readOwn(value, "checkedAt"), `${label}.checkedAt`),
+    isLate: requireBoolean(readOwn(value, "isLate"), `${label}.isLate`), isCompared: requireBoolean(readOwn(value, "isCompared"), `${label}.isCompared`),
+    entries, damaged, missing,
   };
 }
 

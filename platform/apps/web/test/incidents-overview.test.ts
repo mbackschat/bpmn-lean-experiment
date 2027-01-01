@@ -11,7 +11,7 @@ const { IncidentsOverview } = await loadIncidentsPage();
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } };
 const [nobody, one] = [{ count: 0, first: [] }, { count: 1, first: [instance] }];
-const recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: nobody };
+const recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: nobody, actionHistory: null };
 const whole = { withGap: nobody, recovery, retentionMs: 86_400_000 };
 const atRisk = { ...whole, recovery: { ...recovery, atRisk: { instances: 1, oldestReadAt: null } } };
 const incident = {

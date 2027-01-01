@@ -8,6 +8,8 @@ import {
   muePreviewAlphaExecutionPage,
 } from "./mue-preview-alpha-fixtures.ts";
 
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
+
 export enum ExecutionPublicationFixtureState {
   Available = "available",
   Delayed = "delayed",
@@ -301,8 +303,8 @@ export async function installExecutionPublicationFixtures(
       const body = {
         format: "bpmn-lean.operator-audit.v1",
         instance: selectedInstance,
-        work: { headEventId: null, events: [] },
-        incidentActions: { headEventId: null, events: [] },
+        work: { headEventId: null, events: [], ...wholeHistory },
+        incidentActions: { headEventId: null, events: [], ...wholeHistory },
         release: null,
       } as const;
       publicResponses.push(body);

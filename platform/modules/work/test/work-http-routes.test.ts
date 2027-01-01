@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
-  AuditDeliveryStandsStillMessage,
+  ActionHistoryUnusableMessage,
   DiagnosedFailure,
   FailureDiagnosis,
   PublicApiErrorCode,
@@ -26,8 +26,7 @@ import {
 } from "@bpmn-lean/platform-work";
 import {
   recordingInternalFailures,
-  unexpectedInternalFailure,
-} from "@bpmn-lean/platform-contracts/testing";
+  unexpectedInternalFailure, wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const taskId = {
@@ -431,7 +430,7 @@ test("maps release, completion, and self-audit closed results", async () => {
     "http://platform.test/api/v1/work-audit?actionKind=claim",
   ));
   assert.equal(audit?.status, 200);
-  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null });
+  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null, ...wholeHistory });
 });
 
 test("maps structured validation issues to the closed 422 Work error", async () => {
@@ -505,11 +504,11 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   assert.equal(structuredCalls, 2);
 });
 
-for (const [why, diagnosis] of [["waited in vain for the delivery", FailureDiagnosis.ActionHistoryUndelivered], ["found the history at odds with the actions", FailureDiagnosis.ActionHistoryDisagrees]] as const) test(`a look that ${why} is told as the history standing still, and names its reason in the log`, async () => {
+test("a look at a history whose records contradict each other tells what a person can do, and names its reason in the log", async () => {
   const recorded = recordingInternalFailures();
-  const failure = new Error("unavailable", { cause: new DiagnosedFailure(diagnosis) });
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees) });
   const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
-  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: AuditDeliveryStandsStillMessage } }]);
+  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: ActionHistoryUnusableMessage } }]);
   assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
 });
 
@@ -531,7 +530,7 @@ function createRoutes(
       listTasks: async () => ({ value: { tasks: [] }, freshness: null }),
       ...overrides,
     } as never,
-    audit: { search: async () => { await reconcileAll(); return { events: [], nextCursor: null }; } },
+    audit: { search: async () => { await reconcileAll(); return { events: [], nextCursor: null, ...wholeHistory }; } },
     hasUnrecordedInstances,
     reportInternalFailure,
   }), () => decodeWorkApiErrorResponse);

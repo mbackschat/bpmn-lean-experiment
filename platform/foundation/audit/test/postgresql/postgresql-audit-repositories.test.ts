@@ -3,24 +3,25 @@ import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
 import {
-  AuditStoredValueError,
-  AuditStreamUnavailableError,
-  IncidentAuditStoredValueError,
-  IncidentAuditStreamUnavailableError,
+  AuditEventIntegrityError,
+  IncidentAuditEventIntegrityError,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import type { HistoryReading } from "@bpmn-lean/platform-audit";
+import { HistoryComparison } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
   incidentItem,
   registerAuditRepositoryContract,
+  wholeEvents,
   workItem,
 } from "../support/audit-repository-contract.ts";
 import type {
   AuditRepositoryHarness,
 } from "../support/audit-repository-contract.ts";
-import { createHarness, createTestRuntime, migrateAuditDatabase } from "../support/postgresql-audit-harness.ts";
+import { createHarness, createTestRuntime, migrateAuditDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const incidentGenerationsMigration = new URL(
@@ -46,6 +47,7 @@ if (baseUrl === undefined) {
   registerAuditRepositoryContract(
     "PostgreSQL audit repositories",
     async () => await createHarness(runtime),
+    HistoryComparison.OneRecordUsable,
   );
 
   test("migration 0020 keeps every recorded incident event and admits the later generations", async () => {
@@ -94,7 +96,7 @@ if (baseUrl === undefined) {
         runtime.transaction(async (session) => { await session.query({ text: sql }); }),
         /unexpected schema epoch before migration 0020/u,
       );
-      assert.deepEqual(await harness.incident.search({ limit: 10 }), items);
+      assert.deepEqual(await wholeEvents(harness.incident.search({ limit: 10 })), items);
     } finally {
       await harness.dispose();
     }
@@ -119,9 +121,9 @@ if (baseUrl === undefined) {
     const incident = new PostgresqlIncidentAuditRepository(counting);
     const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
     const looks = Promise.all([
-      work.search({ actorId: "actor", limit: 10 }).then((items) => items.map(({ event }) => event.eventId)),
+      wholeEvents(work.search({ actorId: "actor", limit: 10 })).then((items) => items.map(({ event }) => event.eventId)),
       work.snapshotHostingProcessInstance("host", limits).then(({ events }) => events.map(({ eventId }) => eventId)),
-      incident.search({ limit: 10 }).then((items) => items.map(({ event }) => event.eventId)),
+      wholeEvents(incident.search({ limit: 10 })).then((items) => items.map(({ event }) => event.eventId)),
       incident.snapshotHostingProcessInstance("host", limits).then(({ events }) => events.map(({ eventId }) => eventId)),
     ]);
     // A look that fails first ends the test with its reason.
@@ -136,16 +138,18 @@ if (baseUrl === undefined) {
     assert.ok(answers > 4, String(answers));
   });
 
-  test("a look is unavailable while the delivery keeps failing, and complete after it", async () => {
+  test("a look marks what is not copied while the delivery keeps failing, and is whole after it", async () => {
     const harness = await createHarness(runtime, { limitMs: 200, intervalMs: 50 });
     await harness.publishWork(workItem(1));
     await harness.publishIncident(incidentItem(1));
-    await assert.rejects(harness.work.search({ actorId: "actor", limit: 10 }), AuditStreamUnavailableError);
-    await assert.rejects(harness.incident.search({ limit: 10 }), IncidentAuditStreamUnavailableError);
+    for (const look of [harness.work.search({ actorId: "actor", limit: 10 }), harness.incident.search({ limit: 10 })]) {
+      const { entries, completeness } = await look;
+      assert.deepEqual([entries.map(({ kind }) => kind), completeness], [["notCopied"], { comparison: "compared", damaged: 0, missing: 0, notCopied: 1 }]);
+    }
     await harness.work.record(workItem(1));
     await harness.incident.record(incidentItem(1));
-    assert.equal((await harness.work.search({ actorId: "actor", limit: 10 })).length, 1);
-    assert.equal((await harness.incident.search({ limit: 10 })).length, 1);
+    assert.equal((await wholeEvents(harness.work.search({ actorId: "actor", limit: 10 }))).length, 1);
+    assert.equal((await wholeEvents(harness.incident.search({ limit: 10 }))).length, 1);
   });
 
   test("applied retries revalidate both retained producer rows", async () => {
@@ -163,11 +167,8 @@ if (baseUrl === undefined) {
       await runtime.query({
         text: "DELETE FROM bpmn_platform.operate_incident_action_audit_outbox WHERE ordinal = 1",
       });
-      await assert.rejects(
-        harness.work.search({ actorId: "actor", limit: 10 }),
-        /unavailable/u,
-      );
-      await assert.rejects(harness.incident.search({ limit: 10 }), /unavailable/u);
+      assert.deepEqual((await harness.work.search({ actorId: "actor", limit: 10 })).entries, [{ ...work, kind: "oneRecord" }]);
+      assert.deepEqual((await harness.incident.search({ limit: 10 })).entries, [{ ...incident, kind: "oneRecord" }]);
       await assert.rejects(harness.work.record(work), /unavailable/u);
       await assert.rejects(harness.incident.record(incident), /unavailable/u);
     } finally {
@@ -212,15 +213,9 @@ if (baseUrl === undefined) {
         new PostgresqlAuditRepository(runtime).record(second),
       ]);
       assert.equal(results[0]?.status, "fulfilled");
-      if (results[1]?.status === "rejected") {
-        await assert.rejects(
-          harness.work.search({ actorId: "actor", limit: 10 }),
-          /unavailable/u,
-        );
-        assert.equal(await harness.work.record(second), 2);
-      }
+      if (results[1]?.status === "rejected") assert.equal(await harness.work.record(second), 2);
       assert.deepEqual(
-        (await harness.work.search({ actorId: "actor", limit: 10 })).map(({ ordinal }) => ordinal),
+        (await wholeEvents(harness.work.search({ actorId: "actor", limit: 10 }))).map(({ ordinal }) => ordinal),
         [1, 2],
       );
       const firstIncident = incidentItem(1);
@@ -232,16 +227,48 @@ if (baseUrl === undefined) {
         new PostgresqlIncidentAuditRepository(runtime).record(secondIncident),
       ]);
       assert.equal(incidentResults[0]?.status, "fulfilled");
-      if (incidentResults[1]?.status === "rejected") {
-        await assert.rejects(harness.incident.search({ limit: 10 }), /unavailable/u);
-        assert.equal(await harness.incident.record(secondIncident), 2);
-      }
+      if (incidentResults[1]?.status === "rejected") assert.equal(await harness.incident.record(secondIncident), 2);
       assert.deepEqual(
-        (await harness.incident.search({ limit: 10 })).map(({ ordinal }) => ordinal),
+        (await wholeEvents(harness.incident.search({ limit: 10 }))).map(({ ordinal }) => ordinal),
         [1, 2],
       );
     } finally {
       await harness.dispose();
+    }
+  });
+
+  test("an event is taken only behind the one before it, and one that waits is shown in its place", async () => {
+    const harness = await createHarness(runtime, { limitMs: 100, intervalMs: 50 });
+    const histories = [
+      {
+        ...storedStreams.work, publish: async (ordinal: number) => { await harness.publishWork(workItem(ordinal)); },
+        record: async (ordinal: number) => await harness.work.record(workItem(ordinal)), refused: AuditEventIntegrityError,
+        look: async () => await harness.work.search({ actorId: "actor", limit: 10 }), second: workItem(2).event,
+      },
+      {
+        ...storedStreams.incident, publish: async (ordinal: number) => { await harness.publishIncident(incidentItem(ordinal)); },
+        record: async (ordinal: number) => await harness.incident.record(incidentItem(ordinal)), refused: IncidentAuditEventIntegrityError,
+        look: async () => await harness.incident.search({ limit: 10 }), second: incidentItem(2).event,
+      },
+    ] as const;
+    for (const { sink, sinkHead, publish, record, refused, look, second } of histories) {
+      const stored = async () => await harness.ask(`SELECT head::integer, (SELECT count(*)::integer FROM ${sink}) AS events FROM ${sinkHead}`);
+      await publish(1);
+      await publish(2);
+      await assert.rejects(record(2), refused);
+      assert.deepEqual(await stored(), [{ head: 0, events: 0 }], sink);
+
+      assert.equal(await record(1), 1);
+      const { entries, completeness } = await look();
+      assert.deepEqual(entries.map(({ ordinal, kind }) => [ordinal, kind]), [[1, "whole"], [2, "notCopied"]], sink);
+      assert.deepEqual(entries[1], { ordinal: 2, kind: "notCopied", event: second });
+      assert.deepEqual(completeness, { comparison: "compared", damaged: 0, missing: 0, notCopied: 1 });
+
+      await publish(3);
+      await assert.rejects(record(3), refused);
+      assert.deepEqual(await stored(), [{ head: 1, events: 1 }], sink);
+      for (const ordinal of [2, 3]) assert.equal(await record(ordinal), ordinal);
+      assert.deepEqual((await wholeEvents<unknown>(look())).map(({ ordinal }) => ordinal), [1, 2, 3], sink);
     }
   });
 
@@ -356,7 +383,7 @@ if (baseUrl === undefined) {
       const workRepository = new PostgresqlAuditRepository(counting);
       const incidentRepository = new PostgresqlIncidentAuditRepository(counting);
       queries = 0;
-      await workRepository.search({ actorId: "actor", limit: 10 });
+      await wholeEvents(workRepository.search({ actorId: "actor", limit: 10 }));
       assert.equal(queries, 1);
       queries = 0;
       await workRepository.snapshotHostingProcessInstance("host", {
@@ -365,7 +392,7 @@ if (baseUrl === undefined) {
       });
       assert.equal(queries, 1);
       queries = 0;
-      await incidentRepository.search({ limit: 10 });
+      await wholeEvents(incidentRepository.search({ limit: 10 }));
       assert.equal(queries, 1);
       queries = 0;
       await incidentRepository.snapshotHostingProcessInstance("host", {
@@ -379,7 +406,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a filter column that contradicts its event is reported before the filter can hide the row", async () => {
+  test("an entry whose column contradicts its event is marked, which the filter would hide", async () => {
     const { incidentId } = incidentItem(1).event;
     const another = Buffer.from("another");
     const incidentFilters = [
@@ -398,13 +425,12 @@ if (baseUrl === undefined) {
       ["action_kind", "release", { actionKind: "claim" }],
     ] as const;
     const pages = [{ limit: 10 }, { afterOrdinal: 1, limit: 10 }];
-    const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
     const damaged = async (
       table: string,
       column: string,
       value: Buffer | number | string,
-      error: typeof AuditStoredValueError | typeof IncidentAuditStoredValueError,
-      reads: (harness: AuditRepositoryHarness) => readonly (() => Promise<unknown>)[],
+      others: readonly number[],
+      reads: (harness: AuditRepositoryHarness) => readonly (() => Promise<HistoryReading<unknown>>)[],
     ): Promise<void> => {
       const harness = await createHarness(runtime);
       try {
@@ -414,65 +440,27 @@ if (baseUrl === undefined) {
           await harness.publishIncident(incidentItem(ordinal));
           await harness.incident.record(incidentItem(ordinal));
         }
-        for (const read of reads(harness)) await read();
+        for (const read of reads(harness)) await wholeEvents(read());
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${column} = $1 WHERE ordinal = 1`, values: [value] });
-        for (const [index, read] of reads(harness).entries()) await assert.rejects(read(), error, `${table}.${column}, read ${index}`);
+        const whole = others.map((ordinal) => [ordinal, "whole"]);
+        const shown = await Promise.all(reads(harness).map(async (read) => await read()));
+        assert.deepEqual(shown.map(({ entries }) => entries.map(({ ordinal, kind }) => [ordinal, kind])), [[[1, "oneRecord"], ...whole], whole], `${table}.${column}`);
+        for (const { completeness } of shown) assert.deepEqual(completeness, { comparison: "compared", damaged: 1, missing: 0, notCopied: 0 });
       } finally {
         await harness.dispose();
       }
     };
     for (const [column, value, filter] of incidentFilters) {
-      await damaged("audit_incident_events", column, value, IncidentAuditStoredValueError, ({ incident }) => [
+      // Each event is about an incident of its own.
+      await damaged("audit_incident_events", column, value, "incidentId" in filter ? [] : [2], ({ incident }) => [
         ...pages.map((page) => () => incident.search({ ...filter, ...page })),
-        () => incident.snapshotHostingProcessInstance("host", limits),
       ]);
     }
     for (const [column, value, filter] of workFilters) {
-      await damaged("audit_work_events", column, value, AuditStoredValueError, ({ work }) => [
+      // As is each about a task of its own.
+      await damaged("audit_work_events", column, value, "taskProcessInstanceId" in filter ? [] : [2], ({ work }) => [
         ...pages.map((page) => () => work.search({ actorId: "actor", ...filter, ...page })),
-        () => work.snapshotHostingProcessInstance("host", limits),
       ]);
-    }
-  });
-
-  test("privileged source, sink, canonical, and redundant corruption fails reads", async () => {
-    const harness = await createHarness(runtime);
-    try {
-      const work = workItem(1);
-      const incident = incidentItem(1);
-      await harness.publishWork(work);
-      await harness.publishIncident(incident);
-      await harness.work.record(work);
-      await harness.incident.record(incident);
-      await runtime.query({
-        text: "UPDATE bpmn_platform.audit_work_events SET actor_id = decode('636f7272757074', 'hex') WHERE ordinal = 1",
-      });
-      await runtime.query({
-        text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = ' ' || event_json WHERE ordinal = 1",
-      });
-      await assert.rejects(
-        harness.work.search({ actorId: "corrupt", limit: 10 }),
-        /stored audit|unavailable/u,
-      );
-      await assert.rejects(harness.incident.search({ limit: 10 }), /unavailable/u);
-      await runtime.query({
-        text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = $1 WHERE ordinal = 1",
-        values: [JSON.stringify(incident.event)],
-      });
-      await runtime.query({
-        text: "UPDATE bpmn_platform.audit_incident_events SET event_json = ' ' || event_json WHERE ordinal = 1",
-      });
-      await assert.rejects(harness.incident.search({ limit: 10 }), /unavailable/u);
-      await runtime.query({ text: "DELETE FROM bpmn_platform.audit_work_events WHERE ordinal = 1" });
-      await assert.rejects(
-        harness.work.snapshotHostingProcessInstance("host", {
-          maxEvents: 10,
-          maxStoredBytes: 10_000,
-        }),
-        /unavailable/u,
-      );
-    } finally {
-      await harness.dispose();
     }
   });
 }

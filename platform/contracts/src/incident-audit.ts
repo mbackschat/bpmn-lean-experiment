@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { AuditOrder } from "./audit-cursor.js";
+import type { HistoryCompleteness, HistoryMark } from "./history-marks.js";
 import type { PublicHeldStepId } from "./held-steps.js";
 import type { IncidentActionRequest, PublicEffectIncidentId, PublicEffectOccurrenceId } from "./incidents.js";
 
@@ -101,4 +102,6 @@ export type IncidentAuditRequest = DeepReadonly<{
 export type IncidentAuditPage = DeepReadonly<{
   events: IncidentAuditEvent[];
   nextCursor: string | null;
+  marks: HistoryMark<IncidentAuditEvent>[];
+  completeness: HistoryCompleteness;
 }>;

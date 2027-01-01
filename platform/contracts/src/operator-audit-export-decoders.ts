@@ -4,12 +4,13 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeMarkedHistory, HistoryComparison, HistoryMarkKind } from "./history-marks.js";
 import { decodeIncidentAuditEvent } from "./incident-audit-decoders.js";
 import {
   OperatorAuditMaximumEventsPerStream,
   operatorAuditExportFormat,
 } from "./operator-audit-export.js";
-import type { InstanceReleaseAudit, OperatorAuditExport } from "./operator-audit-export.js";
+import type { InstanceReleaseAudit, OperatorAuditExport, OperatorAuditStream } from "./operator-audit-export.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { sameCanonicalJsonBytes, serializeCanonicalJsonValue } from "./canonical-json.js";
@@ -97,9 +98,9 @@ function decodeStream<Event>(
   value: unknown,
   label: string,
   decodeEvent: (value: unknown, label: string) => Event,
-): Readonly<{ headEventId: string | null; events: readonly Event[] }> {
+): OperatorAuditStream<Event> {
   requireObject(value, label);
-  requireExactKeys(value, label, ["events", "headEventId"]);
+  requireExactKeys(value, label, ["completeness", "events", "headEventId", "marks"]);
   const eventsValue = readOwn(value, "events");
   if (!isDenseArray(eventsValue)) {
     throw new TypeError(`${label}.events must be a dense array`);
@@ -121,7 +122,24 @@ function decodeStream<Event>(
   } else if (headEventId !== requireEventId(events.at(-1), `${label}.events`)) {
     throw new TypeError(`${label}.headEventId must equal the last event identity`);
   }
-  return { headEventId, events };
+  const { marks, completeness } = decodeMarkedHistory(value, label, events.length, decodeEvent);
+  const marked = { damaged: 0, missing: 0, notCopied: 0 };
+  for (const mark of marks) marked[countedAs(mark.kind)] += "count" in mark ? mark.count : 1;
+  const hidden = completeness.comparison === HistoryComparison.OneRecordUsable ? completeness.notCopied : 0;
+  if (completeness.missing !== marked.missing || completeness.damaged !== marked.damaged || completeness.notCopied !== marked.notCopied + hidden) {
+    throw new TypeError(`${label}.completeness contradicts its marks`);
+  }
+  return { headEventId, events, marks, completeness } as OperatorAuditStream<Event>;
+}
+
+function countedAs(kind: HistoryMarkKind): "damaged" | "missing" | "notCopied" {
+  switch (kind) {
+    case HistoryMarkKind.OneRecord:
+    case HistoryMarkKind.InDoubt:
+    case HistoryMarkKind.Unreadable: return "damaged";
+    case HistoryMarkKind.Missing: return "missing";
+    case HistoryMarkKind.NotCopied: return "notCopied";
+  }
 }
 
 function requireEventId(value: unknown, label: string): string {

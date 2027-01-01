@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import {
+  ActionHistoryCheck,
   AuditEventFactory,
+  dueActionHistoryChecksSql,
   IncidentAuditEventFactory,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
@@ -69,6 +71,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  columnKey,
   instanceLookDueSql,
   InstanceLookService,
   PostgresqlInstanceLookRepository,
@@ -96,6 +99,7 @@ import type {
 } from "./config.js";
 import {
   createRecoveryLoops,
+  handleActionHistoryCheck,
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
   handleInstanceLook,
@@ -342,6 +346,8 @@ function createDomainRecoveryBindings(
     everyMs: config.projectionRefreshAfterMs,
     reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
   });
+  const actionHistoryCheck = new ActionHistoryCheck(database);
+  const checkCandidates = new RecoveryCandidatePager();
   const lookCandidates = new RecoveryCandidatePager();
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
     runtime: database,
@@ -568,6 +574,13 @@ function createDomainRecoveryBindings(
       listWished: async () => await instanceReading.listWished(),
       listAtRest: async () => await instanceReading.listTurn(),
       handle: async (lease, context) => await instanceReading.handle(lease, context),
+    },
+    {
+      family: RecoveryWorkerFamily.ActionsHistoryCheck,
+      listCandidateKeys: async () => await checkCandidates.page(
+        database, { family: RecoveryWorkerFamily.ActionsHistoryCheck, text: dueActionHistoryChecksSql, key: columnKey("candidate_key") }, config.candidateLimit,
+      ),
+      handle: async (lease, context) => await handleActionHistoryCheck(actionHistoryCheck, lease.itemKey, context),
     },
   ];
 }

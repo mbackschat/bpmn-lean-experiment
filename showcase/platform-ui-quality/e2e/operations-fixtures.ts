@@ -393,11 +393,13 @@ async function fulfillIncidentAudit(
     case FixtureIncidentAuditState.Error:
       return json(route, apiError("Incident audit is unavailable.", "internalFailure"), 500);
     case FixtureIncidentAuditState.Empty:
-      return json(route, { events: [], nextCursor: null });
+      return json(route, { events: [], nextCursor: null, ...wholeHistory });
     case FixtureIncidentAuditState.Normal:
       return json(route, auditPage(url));
   }
 }
+
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } };
 
 function auditPage(url: URL) {
   const secondPage = url.searchParams.has("cursor");
@@ -406,6 +408,7 @@ function auditPage(url: URL) {
       ? "committed"
       : "reserved")],
     nextCursor: secondPage ? null : "v1.cGFnZS0y",
+    ...wholeHistory,
   };
 }
 

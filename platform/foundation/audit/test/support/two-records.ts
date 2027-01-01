@@ -1,0 +1,120 @@
+/** The statements of the shared mode's history answered from two lists, for tests without a database. */
+import { createHash } from "node:crypto";
+
+import { ActionHistoryCheck, AuditSearchService, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import type { HistoryCompleteness, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { workItem } from "./audit-repository-contract.ts";
+import { workRows } from "./stored-audit-rows.ts";
+
+export type Stored = Map<number, PostgresqlRow>;
+
+export const event = (ordinal: number): WorkAuditEvent => workItem(ordinal).event;
+
+/** A delivered history of `head` entries, its looks for the actor of all of them, and the kinds of statement that the last look sent. */
+export function history(head: number) {
+  const second: Stored = new Map(workRows(head).map((row) => [Number(row.ordinal), row]));
+  const first: Stored = new Map([...second].map(([ordinal, { event_id, action_id, action_outcome, event_json }]) =>
+    [ordinal, { ordinal: String(ordinal), event_id, action_id, action_outcome, event_json, hosting_process_instance_id: Buffer.from(event(ordinal).hostingProcessInstanceId) }]));
+  const heads = { first: head, second: head };
+  /** The records that the database refuses to read. */
+  const unreadable = new Set<Stored>();
+  let statements: string[] = [];
+  /** What the daily check stored, by the column. */
+  let check: PostgresqlRow | undefined;
+  const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
+    statements.push(kind);
+    return { rows, rowCount: rows.length };
+  };
+  const textOf = (record: Stored, ordinal: number) => record.get(ordinal)?.event_json as string | undefined;
+  const sorted = (ordinals: Iterable<number>) => [...ordinals].toSorted((one, other) => one - other);
+  const totalsOf = (record: Stored, but: readonly number[] = []) => {
+    const left = sorted(record.keys()).filter((ordinal) => !but.includes(ordinal));
+    return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
+  };
+  const query = async ({ text, values = [] }: PostgresqlQuery) => {
+    if (text.includes("bpmn_platform.action_history_checks")) {
+      if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
+      return answers("check", [{ ...check, now_epoch_ms: "1" }]);
+    }
+    if (text.includes("AS exceeds")) {
+      const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
+      return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
+    }
+    const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
+    if ((ofFirst && unreadable.has(first)) || (ofSecond && unreadable.has(second))) {
+      throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" });
+    }
+    const [record, recordHead] = ofFirst ? [first, heads.first] : [second, heads.second];
+    if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
+      const [from, to] = values as readonly [number, number];
+      return answers("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
+    }
+    if (/AS own_head\b/u.test(text)) return answers("head", [{ own_head: String(text.includes("source_head") ? heads.first : heads.second) }]);
+    if (/AS own_count\b/u.test(text)) {
+      const { count, ...totals } = totalsOf(record);
+      return answers("count", [{ own_count: count, ...totals }]);
+    }
+    if (text.includes("IS NOT JSON OBJECT")) {
+      const [after, through] = text.includes("generate_series") ? values as readonly number[] : [0, recordHead];
+      const places = Array.from({ length: through! - after! }, (_, index) => after! + index + 1);
+      return answers("lost", places.filter((ordinal) => !textOf(record, ordinal)?.endsWith("}")).map((ordinal) => ({ found: String(ordinal) })));
+    }
+    if (/AS found\b/u.test(text)) {
+      const last = Math.min(heads.first, values[1] as number);
+      const differing = Array.from({ length: text.includes("LIMIT") ? values[2] as number : last }, (_, index) => index + 1)
+        .filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
+      return answers("search", text.includes("LIMIT") ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 || heads.second > heads.first ? [{ found: "1" }] : []);
+    }
+    const direction = text.includes("DESC") ? -1 : 1;
+    if (/AS stored\b/u.test(text)) {
+      const [after, through, but] = values as readonly [number, number, readonly number[]];
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal > after && ordinal <= through && !but.includes(ordinal) && textOf(record, ordinal)!.includes(String(values[3])));
+      return answers("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
+    }
+    if (!text.includes("WITH heads")) {
+      return answers("entries", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [{ ...record.get(ordinal)!, selected: true }] : []));
+    }
+    const through = values[0] as number | null ?? heads.first;
+    const but = text.includes("<> ALL ($2") ? values[1] as readonly number[] : [];
+    const isCovered = heads.second >= through;
+    const side = (name: string, { count, first: from, last, sum }: ReturnType<typeof totalsOf>) =>
+      ({ [`${name}_count`]: count, [`${name}_first`]: from, [`${name}_last`]: last, [`${name}_sum`]: sum });
+    const asked = isCovered ? sorted(second.keys()).filter((ordinal) => !but.includes(ordinal) && ordinal <= through) : [];
+    if (direction === -1) asked.reverse();
+    asked.splice(values.at(-1) as number);
+    const compared = sorted(new Set([...first.keys(), ...second.keys()])).filter((ordinal) => ordinal <= heads.second && !but.includes(ordinal));
+    const status = {
+      source_head: String(heads.first), sink_head: String(heads.second), filter_contradicted: false,
+      ...side("source", totalsOf(isCovered ? first : new Map(), but)), ...side("sink", totalsOf(isCovered ? second : new Map(), but)),
+      exact_coverage: !isCovered || compared.every((ordinal) => textOf(first, ordinal) === textOf(second, ordinal)),
+      page_ordinals: createHash("sha256").update(JSON.stringify(asked)).digest("hex"),
+    };
+    return answers("page", asked.length === 0 ? [{ ...status, ordinal: null }] : asked.map((ordinal) => ({ ...status, ...second.get(ordinal)! })));
+  };
+  const told: HistoryCompleteness[] = [];
+  const service = new AuditSearchService(new PostgresqlAuditRepository(
+    { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); }));
+  return {
+    records: { first, second }, heads, unreadable, told,
+    sent: () => statements,
+    /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
+    check: async (leftMs = 10_000) => {
+      const session = { query } as unknown as PostgresqlRuntime;
+      const { apply, damage } = await new ActionHistoryCheck(session).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
+      await apply(session);
+      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, isTold: damage !== null };
+    },
+    look: async (query: Readonly<{ order?: "newestFirst" }> = {}) => {
+      statements = [];
+      return await service.search({ actorId: "actor", limit: 50, ...query });
+    },
+  };
+}
+
+/** Gives the entry another text, or takes it away. */
+export function damage(record: Stored, ordinal: number, text: string | null): void {
+  if (text === null) record.delete(ordinal);
+  else record.set(ordinal, { ...record.get(ordinal)!, event_json: text });
+}

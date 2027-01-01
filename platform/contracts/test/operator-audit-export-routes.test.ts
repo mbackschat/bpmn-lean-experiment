@@ -50,13 +50,14 @@ test("requires bodyless GET and exposes the exact filename algorithm", () => {
   assert.throws(() => requireOperatorAuditExportRequestBodyLength("GET", 1), /body/u);
   assert.throws(() => requireOperatorAuditExportRequestBodyLength("POST", 0), /GET/u);
   assert.equal(
-    operatorAuditExportFilename(" __A//B__ "),
+    operatorAuditExportFilename(" __A//B__ ", true),
     "operator-audit-___A_B___.json",
   );
-  assert.equal(operatorAuditExportFilename("🚀"), "operator-audit-_.json");
-  assert.equal(operatorAuditExportFilename(""), "operator-audit-process-instance.json");
+  assert.equal(operatorAuditExportFilename("🚀", true), "operator-audit-_.json");
+  assert.equal(operatorAuditExportFilename("order-1", false), "operator-audit-INCOMPLETE-order-1.json");
+  assert.equal(operatorAuditExportFilename("", true), "operator-audit-process-instance.json");
   assert.equal(
-    operatorAuditExportFilename("a".repeat(81)),
+    operatorAuditExportFilename("a".repeat(81), true),
     `operator-audit-${"a".repeat(80)}.json`,
   );
 });

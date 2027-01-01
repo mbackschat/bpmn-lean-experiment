@@ -874,6 +874,18 @@ type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
+    /** What the last daily check of the two action histories found together, `null` before the first has ended for both. */
+    actionHistory: {
+      /** The older of the two times. */
+      checkedAt: string;
+      /** Whether none has ended for two days. */
+      isLate: boolean;
+      /** Whether the two records could be compared entry by entry. If not, the numbers are what was found until then. */
+      isCompared: boolean;
+      entries: number;
+      damaged: number;
+      missing: number;
+    } | null;
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
   retentionMs: number | null;
@@ -885,6 +897,8 @@ Every number ends at 10,000, which stands for itself and every higher one, and e
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
 `givenUp` is what a recovery Worker [gave up for good](../platform/apps/recovery-worker/README.md#items-given-up-for-good): the execution of an instance, its steps, or both, and the instance counts once. The tasks and incidents of such an instance stay current. Where only the steps were given up, the execution is still read, so the instance can stand in `atRisk` too, and in `withGap`. The history of an instance in `givenUp` may not be available, nor the step metrics of its definition version. The [instances Temporal does not know](#instances-temporal-does-not-know) have a section of their own.
+
+`actionHistory` is what the [daily check](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#the-daily-check-of-the-action-history) of who did what found. The section speaks of it only where the check is late, could not compare, or found damage, and repeats that until a later check finds none.
 
 What can still be saved asks for an operator: `atRisk` stands above the incidents, and with it the page does not say that there are no incidents. `givenUp` and `withGap` stay for ever and do not hide that sentence.
 
@@ -1099,7 +1113,7 @@ type IncidentAuditEvent = DeepReadonly<{
 
 Action transition and exact event snapshot commit in one `BEGIN IMMEDIATE` transaction. A globally unique `eventId` makes sink insertion idempotent and changed content under the same ID an integrity failure. Unique `(actionId, outcome)` prevents equivalent retries or repeated indeterminate reconciliation from adding another logical event, while a later terminal outcome remains distinct. In shared mode neither a server nor the recovery Worker waits for a delivery, as [for tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#platform-audit): each event commits with its transition, and the `operate.incident-audit` family delivers it. In local mode the start and every action deliver the pending events once, after what they had to do, and every look at the audit does so first. A delivery that fails is told in the log and ends neither the start nor an action, only the look. While another program holds the history's file, each delivery waits five seconds for it, and with it the whole local server. A history file that is damaged, missing beside the other files, or held while the start opens it still ends the start. Authorization denial and pre-reservation conflict create no event.
 
-An event that cannot be read ends the delivery there: it and all behind it stay pending in their order, and none is ever passed over. Until it can be read, every look at the audit is refused, since it would lack events without a word. No action is held back by it in either mode, also not the one whose own request the event is: its row holds the whole binding, and its outcome is a later event with the same actor (the root's decision, 2026-12-31). Before, one such event kept back every later action, and a cancellation went out when it could be read, also at an instance that somebody had repaired meanwhile.
+An event that cannot be read ends the delivery there: it and all behind it stay pending in their order, and none is ever passed over. Until it can be read, a look at the audit in shared mode marks it `unreadable` and those behind it [`notCopied`](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), and in local mode every look is refused, since it would lack events without a word. No action is held back by it in either mode, also not the one whose own request the event is: its row holds the whole binding, and its outcome is a later event with the same actor (the root's decision, 2026-12-31). Before, one such event kept back every later action, and a cancellation went out when it could be read, also at an instance that somebody had repaired meanwhile.
 
 The strict public audit transport is:
 
@@ -1119,9 +1133,13 @@ type IncidentAuditRequest = DeepReadonly<{
 
 type IncidentAuditPage = DeepReadonly<{
   events: IncidentAuditEvent[];
+  marks: HistoryMark<IncidentAuditEvent>[];
+  completeness: HistoryCompleteness;
   nextCursor: string | null;
 }>;
 ```
+
+`HistoryMark` and `HistoryCompleteness` are those of the [Work audit](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness).
 
 The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use a private, monotonically increasing insertion ordinal, ascending or, with `order` `newestFirst`, descending; a cursor resumes exclusively after the last returned ordinal in that order and is refused in the other one, so later insertion cannot duplicate or reorder an earlier page. The [rules of the two orders](BPM-PLATFORM-HUMAN-WORK-SPEC.md#audit-search) are those of the Work audit. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
 
@@ -1142,7 +1160,7 @@ The public routes are:
 - `GET /api/v1/stopped-instances` for the [instances that stopped without an end](#an-instance-that-stopped-without-an-end), the ones noticed last first and with `?cursor=` the ones before them, with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` while what was done before is not delivered to it: in local mode where an event cannot be read, in shared mode where the recovery Worker has not delivered it two seconds after the look began, for that reason or because no Worker runs. It is the same in both modes while the audit is damaged or contradicts what the platform stored of the actions, which does not pass by itself. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A look at the audit is 503 `operatorNeeded` in local mode while an event that cannot be read waits for its delivery, and in both modes where nobody can tell [which record is right](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness), which does not pass by itself. Single damaged entries, and in shared mode those that are not delivered two seconds after the look began, are marked instead. The log says why. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 

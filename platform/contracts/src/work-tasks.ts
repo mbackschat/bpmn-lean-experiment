@@ -2,6 +2,7 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { PublicAgedReadings } from "./aged-readings.js";
 import type { AuditOrder } from "./audit-cursor.js";
+import type { HistoryCompleteness, HistoryMark } from "./history-marks.js";
 import type { PublicCalledProcess } from "./called-process.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
@@ -291,6 +292,8 @@ export type WorkAuditEvent = DeepReadonly<{
 export type WorkAuditPage = DeepReadonly<{
   events: WorkAuditEvent[];
   nextCursor: string | null;
+  marks: HistoryMark<WorkAuditEvent>[];
+  completeness: HistoryCompleteness;
 }>;
 
 export type WorkAuditRequest = DeepReadonly<{

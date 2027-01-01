@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { IncidentAuditSearchService, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import { decodeIncidentAuditEvent } from "@bpmn-lean/platform-contracts";
 import {
   IncidentActionAuditOutboxService,
@@ -68,6 +68,7 @@ if (baseUrl === undefined) {
   test("an action left open before the upgrade keeps its state and ends as unknown once the engine refuses it", async () => {
     const actions = new PostgresqlIncidentActionRepository(runtime);
     const sink = new PostgresqlIncidentAuditRepository(runtime);
+    const history = new IncidentAuditSearchService(sink);
     await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const auditStep = new PostgresqlIncidentAuditRecoveryStep({ source: actions, sink });
     const deliver = async (): Promise<void> => {
@@ -152,7 +153,7 @@ if (baseUrl === undefined) {
     await migrateTo(platformSchemaEpoch);
     assert.deepEqual([await stored(), await events()], [actionsAt28, eventsAt28]);
     assert.deepEqual((await actions.get(release.actionId))?.binding, release);
-    assert.deepEqual((await sink.search({ actionKind: "releaseHeldStep", limit: 100 })).map(({ event }) => event), [incidentAudit(release, "reserved")]);
+    assert.deepEqual((await history.search({ actionKind: "releaseHeldStep", limit: 100 })).events, [incidentAudit(release, "reserved")]);
 
     const mutations = new IncidentMutationService({
       reportFailure: () => undefined,
@@ -183,7 +184,7 @@ if (baseUrl === undefined) {
     await deliver();
     assert.deepEqual((await actions.get(uncertain.actionId))?.result, unknown);
     assert.deepEqual(
-      (await sink.search({ limit: 100 })).map(({ event }) => [event.actionId, "incidentId" in event ? event.incidentId.generation : null, event.outcome]),
+      (await history.search({ limit: 100 })).events.map((event) => [event.actionId, "incidentId" in event ? event.incidentId.generation : null, event.outcome]),
       [
         ["uncertain-before", 1, "reserved"],
         ["sending-before", 2, "reserved"],
@@ -201,7 +202,7 @@ if (baseUrl === undefined) {
     await actions.reserve(cancellation, incidentAudit(cancellation, "reserved"));
     await deliver();
     assert.deepEqual((await actions.get(cancellation.actionId))?.binding, cancellation);
-    assert.deepEqual((await sink.search({ actionKind: "cancelInstance", limit: 100 })).map(({ event }) => event), [incidentAudit(cancellation, "reserved")]);
+    assert.deepEqual((await history.search({ actionKind: "cancelInstance", limit: 100 })).events, [incidentAudit(cancellation, "reserved")]);
     for (const [kind, table, damage] of [
       ["releaseHeldStep", "operate_incident_actions", "incident_generation = 1"],
       ["releaseHeldStep", "operate_incident_actions", "held_step_number = NULL"],

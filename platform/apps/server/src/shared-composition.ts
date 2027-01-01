@@ -8,7 +8,10 @@ import {
   IncidentAuditSearchService,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
+  readActionHistoryCheck,
+  historyFailure,
 } from "@bpmn-lean/platform-audit";
+import type { HistoryDamageReport } from "@bpmn-lean/platform-audit";
 import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
@@ -267,8 +270,9 @@ function composeSharedPlatformServer(
   );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
-  const workAuditRepository = new PostgresqlAuditRepository(database);
-  const incidentAuditRepository = new PostgresqlIncidentAuditRepository(database);
+  const reportHistoryDamage: HistoryDamageReport = (completeness) => { reportServiceFailure(ServiceFailureFamily.ActionHistory, historyFailure(completeness)); };
+  const workAuditRepository = new PostgresqlAuditRepository(database, undefined, reportHistoryDamage);
+  const incidentAuditRepository = new PostgresqlIncidentAuditRepository(database, undefined, reportHistoryDamage);
   const readingWishes = new PostgresqlReadingWishes({
     runtime: database,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),
@@ -661,7 +665,10 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     engine: dependencies.processOperations,
-    read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
+    read: async (atRiskAfterMs) => {
+      const { withGap, recovery } = await readPostgresqlHistoryLosses(database, atRiskAfterMs);
+      return { withGap, recovery: { ...recovery, actionHistory: await readActionHistoryCheck(database) } };
+    },
     reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });

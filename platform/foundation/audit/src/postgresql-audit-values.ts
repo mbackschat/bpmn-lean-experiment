@@ -55,3 +55,11 @@ export function requireAuditLimits(limits: Readonly<{
 export function equalAuditBytes(left: unknown, right: Buffer): boolean {
   return left instanceof Uint8Array && Buffer.from(left).equals(right);
 }
+
+/** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
+export function numberedParameters(values: unknown[]): (value: string | number, column: string | null) => string {
+  return (value, column) => {
+    values.push(typeof value === "string" && column !== null && column !== "action_kind" ? encodeAuditText(value, column) : value);
+    return `$${values.length}`;
+  };
+}

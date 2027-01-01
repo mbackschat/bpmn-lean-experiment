@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import type {
+  HistoryCompleteness,
   IncidentAuditEvent,
+  IncidentAuditPage,
   IncidentAuditRequest,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
@@ -16,6 +18,9 @@ import {
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
+import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
+import { historyRows, joinedHistory } from "./history-rows.ts";
+import type { HistoryRow } from "./history-rows.ts";
 import { LatestRequest } from "./latest-request.ts";
 import {
   beginIncidentAuditLoad,
@@ -41,7 +46,8 @@ export function IncidentAuditPanel({
   fixedIncident,
   isActive,
 }: IncidentAuditPanelProps) {
-  const [events, setEvents] = useState<readonly IncidentAuditEvent[]>([]);
+  const [history, setHistory] = useState<Pick<IncidentAuditPage, "events" | "marks">>({ events: [], marks: [] });
+  const [completeness, setCompleteness] = useState<HistoryCompleteness | null>(null);
   const [request, setRequest] = useState<IncidentAuditRequest>(() =>
     fixedIncidentRequest(fixedIncident));
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -64,7 +70,8 @@ export function IncidentAuditPanel({
     try {
       const page = await api.readAudit(exact);
       if (!sequence.current.isCurrent(activeLoad.generation)) return;
-      setEvents((current) => append ? [...current, ...page.events] : page.events);
+      setHistory((current) => append ? joinedHistory(current, page) : { events: page.events, marks: page.marks });
+      setCompleteness(page.completeness);
       setNextCursor(page.nextCursor);
       setSearched(true);
       queueAuditFocus(
@@ -111,6 +118,7 @@ export function IncidentAuditPanel({
     void load({ ...request, cursor: nextCursor, limit: 25 }, true, "firstNew");
   }
 
+  const rows = historyRows(history);
   return (
     <section className={styles.panel} data-ui="incident-audit" aria-labelledby={fixedIncident === undefined ? "incident-audit-heading" : "incident-detail-audit-heading"}>
       <div className={styles.heading}>
@@ -133,13 +141,14 @@ export function IncidentAuditPanel({
       ) : null}
 
       <p ref={status} tabIndex={-1} className={styles.status} role="status">
-        {loading ? "Loading incident action audit…" : searched ? recordedEventCountText(events.length) : "Incident action audit is ready."}
+        {loading ? "Loading incident action audit…" : searched ? recordedEventCountText(history.events.length) : "Incident action audit is ready."}
       </p>
+      {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} />}
       {error === null ? null : <p role="alert" ref={errorAlert} tabIndex={-1} className={styles.error}>{error}</p>}
-      {!loading && error === null && searched && events.length === 0
+      {!loading && error === null && searched && rows.length === 0
         ? <p className={styles.empty}>No platform incident actions match these filters.</p>
         : null}
-      {events.length === 0 ? null : <IncidentAuditTable events={events} />}
+      {rows.length === 0 ? null : <IncidentAuditTable rows={rows} />}
       {nextCursor === null ? null : (
         <Button
           variant={ButtonVariant.Secondary}
@@ -183,7 +192,7 @@ function AuditFilters({
   );
 }
 
-function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAuditEvent[] }>) {
+function IncidentAuditTable({ rows }: Readonly<{ rows: readonly HistoryRow<IncidentAuditEvent>[] }>) {
   const columns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
     id: "event",
     header: "Event",
@@ -224,10 +233,10 @@ function IncidentAuditTable({ events }: Readonly<{ events: readonly IncidentAudi
   return (
     <DataTable
       aria-label="Incident action audit"
-      columns={columns}
+      columns={historyColumns(columns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }
