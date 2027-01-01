@@ -294,7 +294,7 @@ A Run past its 1,900 Updates, or past 32 MiB of history or 21 MiB of weight, tak
 | 2 | A missed date that throws a Signal | the Signals that the instance threw before | they are settled |
 | 3 | A step that would take away a Timer due before it, as a deadline does with the reminders of its task | that Timer | it went, or is held |
 | 4 | A step of a date after which more Timers would be open than before, and more than 64 | everything that is due already, else the Timer that ends next | that one ended, and again as long as one ends within an hour. If none does, the step is held |
-| 5 | The same with 57 to 64 Timers | the same, but no Timer that ends in more than a minute or in longer than the step is late already | that one ended, once; then the step goes |
+| 5 | The same with 57 to 64 Timers | the same, but no Timer that ends in more than a minute or in longer than the step is late already | that one ended, once; then the step goes, and at once if nothing ends so soon |
 | 6 | A step of an element that went within the last minute, unless it is for a later missed date | the next turn | a second is over at most |
 | 7 | A step that came while the answer of an input is owed | that answer | it stands in Event History |
 
