@@ -29,7 +29,7 @@ If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few mi
 
 **Only the computer that runs the stack reaches the page.** Product 2 has no sign-in yet: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that.
 
-**With a Docker Engine older than 28.0.0, computers in the same network segment may still reach the port,** although it is open at `127.0.0.1` alone ([Docker](https://docs.docker.com/engine/network/port-publishing/)). `docker version` tells yours under **Server**. Update it, or block the port in a firewall.
+**With a Docker Engine older than 28.0.0, computers in the same network segment may still reach the port,** although it is open at `127.0.0.1` alone ([Docker](https://docs.docker.com/engine/network/port-publishing/)). `docker version` tells yours under **Server**. Update it.
 
 To open the page to others, choose the way on purpose:
 
@@ -39,7 +39,7 @@ To open the page to others, choose the way on purpose:
 
 Set the variables at every `docker compose up`: one without them closes the port again. `docker compose port platform-api 3000` shows where it is open, `127.0.0.1:3000` if only here.
 
-**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process, complete a task or download a decision table, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
+**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process, complete a task, see a diagram or download a decision table, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
 
 ## Try the release candidate with Docker or Rancher Desktop
 
