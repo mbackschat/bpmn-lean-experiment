@@ -38,8 +38,9 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
      */
     withoutSteps: number;
     /**
-     * How many of the instances add no steps, because the platform does not know them in full or cannot date them: it is new, the engine is
-     * silent since its start, nobody has read it since an update, or something keeps it from being read. They are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
+     * How many of the instances add no steps, because the platform cannot count them at the moment: it is new, the engine is silent since
+     * its start, nobody has read it or counted its stored steps since an update, something keeps it from being read, or its stored steps are
+     * damaged. They are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
      */
     notYetCounted: number;
     /**

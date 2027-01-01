@@ -36,8 +36,8 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
-  requireConfirmedState,
   requireProjectionMaximumAge,
+  stateConfirmedAt,
   stateConfirmedAtSql,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
@@ -48,9 +48,7 @@ import type { StepContribution } from "./step-contribution.js";
 
 /** How many instances that the totals do not hold one statistics answer takes. */
 export const maximumOpenStoredInstances = 1_000;
-const oneOpen = "at least one open Process instance of this version";
-const notWhole = "The platform has not read the whole history of at least one Process instance of this version yet.";
-const nothingKnown = "The platform does not know the steps of any Process instance of this version in full, or cannot date them.";
+const nothingKnown = "The platform cannot count the steps of any Process instance of this version at the moment. This usually passes by itself while the engine answers. Where it does not, the Incidents page or the platform's log names the instances.";
 
 /** Configuration for one exact-definition PostgreSQL metrics reader. */
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
@@ -65,9 +63,9 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
  * comes with its stored contribution, whose steps must be whole at its revision and confirmed there. So each counts at one moment of its
- * own, however long ago: the age of the answer is that of the oldest one, and `aged` says how many are older than the maximum age. No history is read: while recovery has not counted an instance, there is no answer. An instance
+ * own, however long ago: the age of the answer is that of the oldest one, and `aged` says how many are older than the maximum age. No history is read. An instance
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
- * steps were not read in full, or were last confirmed at a time that is not known, as after an update, or still to come, adds nothing and is
+ * steps were not read in full, or not counted yet by recovery, which cannot count damaged ones and then names the instance, or were last confirmed at a time that is not known, as after an update, or still to come, adds nothing and is
  * only told of, so that it does not take away the numbers of the others; where that is so of each, there is no answer, unless all are new. One of whose steps some can no longer be reached is only
  * told of too, however long ago that was. One that is closed without a stored end counts as it was read last. An
  * empty exact population is available with empty metrics. Records of instances that are lost are told of by their number, with
@@ -265,9 +263,9 @@ function decodeMetricsRead(
     if (registration.observation === "indeterminate") {
       throw new ProjectionNotCurrentError("Nobody knows whether one of the Process instances of this version is still open.");
     }
-    // Its steps are stored and only wait to be counted, as those of many after an update: the sum would lack them all.
-    if (contribution === null && isNotCounted(row)) throw new ProjectionNotCurrentError(notWhole);
-    if (contribution === null || !isKnownInFull(row, registration, contribution, nowEpochMs)) {
+    const isWhole = contribution !== null && isReadInFull(row, registration, contribution);
+    const confirmedAt = !isWhole || isSettled(contribution) ? null : stateConfirmedAt(row.confirmed_at_epoch_ms, nowEpochMs);
+    if (!isWhole || typeof confirmedAt === "string") {
       tally.addUnread();
       const newSinceEpochMs = contribution === null ? registrationOfNew(row, nowEpochMs, maxAgeMs) : null;
       // Nothing is known of a new one since its registration. The age of an old one is not that of the sum, which goes on without it.
@@ -275,14 +273,14 @@ function decodeMetricsRead(
       else observedAfterEpochMs = Math.min(observedAfterEpochMs, newSinceEpochMs);
       continue;
     }
-    if (!isSettled(contribution)) confirmed.push(requireConfirmedState(row.confirmed_at_epoch_ms, nowEpochMs, oneOpen));
+    if (confirmedAt !== null) confirmed.push(confirmedAt);
     isAnyCounted = true;
     tally.add(contribution);
   }
   if (isAnyLeftOutForLong && !isAnyCounted) throw new ProjectionNotCurrentError(nothingKnown);
   observedAfterEpochMs = confirmed.reduce((oldest, epochMs) => Math.min(oldest, epochMs), observedAfterEpochMs);
   const aged = publicAgedReadings(confirmed, {
-    openInstances: members.filter(({ contribution }) => contribution?.final !== true).length,
+    openInstances: members.filter(({ contribution, registration }) => contribution === null ? registration.observation !== "closed" : !contribution.final).length,
     // What is counted was read, so nothing is told as read earlier than that.
     lastReadingEpochMs: confirmed.reduce((last, epochMs) => Math.max(last, epochMs), Math.min(nowEpochMs, nonnegative(first.last_answer_at_epoch_ms))),
     nowEpochMs, maxAgeMs,
@@ -322,11 +320,6 @@ function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProc
   };
 }
 
-/** Whether the stored steps of an instance without a contribution are there to be counted. */
-function isNotCounted(row: MetricsReadRow): boolean {
-  return row.occurrence_status !== null && row.occurrence_status !== FlowNodeOccurrenceProjectionStatus.Gap && nonnegative(row.occurrence_head_revision) > 0;
-}
-
 /** When an instance was registered of which nothing could be read yet, `null` where that is too long ago, or where a fault or nobody tells when. */
 function registrationOfNew(row: MetricsReadRow, nowEpochMs: number, maxAgeMs: number): number | null {
   const isWithoutFault = row.occurrence_status === null &&
@@ -342,21 +335,17 @@ function isSettled(contribution: StepContribution): boolean {
 }
 
 /**
- * Whether the steps of an instance were whole at the revision that `contribution` was counted at, which they still stand at, and were confirmed
- * there at a time that is known. The execution may
+ * Whether the steps of an instance were whole at the revision that `contribution` was counted at, which they still stand at. The execution may
  * have gone on since, even to its end: the instance then counts as it was, and so does one that is closed and whose end was never read. One
  * whose end is stored at that revision lacks the end of a step.
  */
-function isKnownInFull(row: MetricsReadRow, registration: OperateProcessRegistration, contribution: StepContribution, nowEpochMs: number): boolean {
+function isReadInFull(row: MetricsReadRow, registration: OperateProcessRegistration, contribution: StepContribution): boolean {
   if (isSettled(contribution)) return true;
   const { headRevision } = contribution;
   const executionHead = row.execution_head_revision === null ? 0 : nonnegative(row.execution_head_revision);
   const isOver = row.execution_process_status !== ProcessStatus.Running || row.execution_stopped !== null;
-  const confirmedAtEpochMs = Number(row.confirmed_at_epoch_ms ?? 0);
-  // A time that no writer leaves is none of these: whoever reads it next reports it.
-  const isUndated = confirmedAtEpochMs === 0 || confirmedAtEpochMs > nowEpochMs;
   return row.execution_status === ExecutionPublicationProjectionStatus.Healthy && row.occurrence_status === FlowNodeOccurrenceProjectionStatus.Healthy &&
-    executionHead >= headRevision && !isUndated &&
+    executionHead >= headRevision &&
     [row.occurrence_head_revision, row.occurrence_producer_head_revision].every((head) => head !== null && nonnegative(head) === headRevision) &&
     !(registration.observation === "closed" && isOver && executionHead === headRevision);
 }

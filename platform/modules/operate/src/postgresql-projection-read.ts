@@ -48,7 +48,7 @@ export function lastReadAtSql(process: string, execution: string): string {
 }
 
 /**
- * The time for `requireConfirmedState`, as an expression. Of an instance that is closed without a stored end the reading is deleted, and no
+ * The time for `stateConfirmedAt`, as an expression. Of an instance that is closed without a stored end the reading is deleted, and no
  * other comes. What is left is the noted time of its last reading, which may lie minutes before that reading and never after it. One that may
  * go on is read anew instead, as after an update.
  */
@@ -56,22 +56,43 @@ export function stateConfirmedAtSql(process: string, execution: string): string 
   return `COALESCE(${historyConfirmedAtSql(process)}, CASE WHEN ${process}.observation = 'closed' THEN ${lastReadAtSql(process, execution)} END)`;
 }
 
-/**
- * When a state was confirmed last, however long ago: whoever shows an old one tells its age with it. Refuses one of which that is not known.
- * `confirmedAt` (`stateConfirmedAtSql`) is a time of the database, 0 where the history was never whole, or `null` where nobody knows one.
- * `of` names in the reason what the state is of.
- */
-export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, of: string): number {
-  if (confirmedAt === null) throw new ProjectionNotCurrentError(`The platform does not know when the state of ${of} was last confirmed, as after an update.`);
-  const confirmedAtEpochMs = Number(confirmedAt);
-  if (!Number.isSafeInteger(confirmedAtEpochMs) || confirmedAtEpochMs < 0) throw new TypeError("the time at which the state was confirmed is damaged");
-  if (confirmedAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError(`The state of ${of} was confirmed at a time that is still to come, as after the clock of the database was put back.`);
-  if (confirmedAtEpochMs === 0) throw new ProjectionNotCurrentError(`The platform has not read the whole history of ${of} yet.`);
-  return confirmedAtEpochMs;
+/** Why nobody can tell how old a state is. */
+export enum Undated {
+  Unknown = "unknown",
+  StillToCome = "stillToCome",
+  NeverWhole = "neverWhole",
 }
 
 /**
- * For what may not be old even where its age is told: an export, which is kept as a file without it, and an instance that counts as new.
+ * When a state was confirmed last, however long ago: whoever shows an old one tells its age with it. It alone decides which state can be
+ * dated, for one instance as for many. `confirmedAt` (`stateConfirmedAtSql`) is a time of the database, 0 where the history was never whole,
+ * or `null` where nobody knows one.
+ */
+export function stateConfirmedAt(confirmedAt: unknown, nowEpochMs: number): number | Undated {
+  if (confirmedAt === null) return Undated.Unknown;
+  const confirmedAtEpochMs = Number(confirmedAt);
+  if (!Number.isSafeInteger(confirmedAtEpochMs) || confirmedAtEpochMs < 0) throw new TypeError("the time at which the state was confirmed is damaged");
+  if (confirmedAtEpochMs > nowEpochMs) return Undated.StillToCome;
+  return confirmedAtEpochMs === 0 ? Undated.NeverWhole : confirmedAtEpochMs;
+}
+
+/** `stateConfirmedAt` of a state that is refused where nobody knows it. `of` names in the reason what the state is of. */
+export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, of: string): number {
+  const at = stateConfirmedAt(confirmedAt, nowEpochMs);
+  switch (at) {
+    case Undated.Unknown:
+      throw new ProjectionNotCurrentError(`The platform does not know when the state of ${of} was last confirmed, as after an update.`);
+    case Undated.StillToCome:
+      throw new ProjectionNotCurrentError(`The state of ${of} was confirmed at a time that is still to come, as after the clock of the database was put back.`);
+    case Undated.NeverWhole:
+      throw new ProjectionNotCurrentError(`The platform has not read the whole history of ${of} yet.`);
+    default:
+      return at;
+  }
+}
+
+/**
+ * For what may not be old even where its age is told: an export, which is kept as a file without it.
  * `why` is given the age and the permitted one in words.
  */
 export function requirePermittedAge(sinceEpochMs: number, nowEpochMs: number, maxAgeMs: number, why: (age: string, permitted: string) => string): void {

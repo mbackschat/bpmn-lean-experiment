@@ -80,11 +80,10 @@ test("the metrics say why there are none", async () => {
     const read = await new PostgresqlFlowNodeMetricsReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 }).read(instance.definition);
     return read.kind === "unavailable" ? read.why : read.kind;
   };
-  const notWhole = "The platform has not read the whole history of at least one Process instance of this version yet.";
-  const nothingKnown = "The platform does not know the steps of any Process instance of this version in full, or cannot date them.";
+  const nothingKnown = "The platform cannot count the steps of any Process instance of this version at the moment. This usually passes by itself while the engine answers. Where it does not, the Incidents page or the platform's log names the instances.";
   assert.equal(await why([{ ...unread, now_epoch_ms: "99900" }]), nothingKnown, "it was registered long ago and never read");
   for (const at of ["0", null, "1001"]) assert.equal(await why([{ ...finished, ...running, confirmed_at_epoch_ms: at }]), nothingKnown, String(at));
-  assert.equal(await why([{ ...finished, contribution_json: null }]), notWhole, "its steps are stored and not counted yet");
+  assert.equal(await why([{ ...finished, contribution_json: null }]), nothingKnown, "its steps are stored and not counted yet");
   assert.equal(await why([{ ...finished, ...running, now_epoch_ms: "99900" }]), "available", "an old state is counted");
   assert.equal(await why(Array.from({ length: 1_001 }, () => finished)), "This version has more than 1000 Process instances that are open or not yet counted, and the metrics take no more.");
   assert.equal(await why([{ ...finished, registration_count: "2" }]), undefined, "damage is reported to the log alone");
@@ -149,7 +148,11 @@ test("the metrics leave out an instance whose steps were not read in full or can
   }
   const partly = { ...executed, occurrence_status: "healthy", occurrence_head_revision: "1", occurrence_producer_head_revision: "2" };
   assert.deepEqual(await read({ ...partly, confirmed_at_epoch_ms: "0", contribution_json: '{"headRevision":1,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}' }), notOld, "a part of its steps was read");
-  assert.equal(await read(partly), "unavailable", "nobody has counted what was read");
+  assert.deepEqual(await read(partly), notOld, "nobody has counted what was read, or its stored steps are damaged and nobody can");
+  const openOnes = await new PostgresqlFlowNodeMetricsReader({ runtime: { query: async () => ({ rows: [{ ...finished, ...running, ...two, now_epoch_ms: "99900" },
+    { ...finished, ...other, ...two, contribution_json: null }] }) } as never, maxAgeMs: 1_000 }).read(instance.definition);
+  assert.equal(openOnes.kind === "available" && openOnes.read.value.kind === "available" ? openOnes.read.value.snapshot.aged?.ofProcessInstances : openOnes.kind, 1,
+    "one that is over and not counted yet is no open one");
   const counted = { ...finished, ...running, ...other };
   assert.deepEqual(await read({ ...counted, confirmed_at_epoch_ms: "0" }), notOld, "its history was never whole");
   assert.deepEqual(await read({ ...counted, confirmed_at_epoch_ms: null }), notOld, "nobody has read it since an update");
@@ -208,7 +211,8 @@ test("the metrics add the running instances to the totals of the finished ones, 
   assert.equal(await read(1_001), "unavailable");
   const unread = await read(1, { confirmed_at_epoch_ms: "0" });
   assert.deepEqual(typeof unread === "string" ? unread : [unread.population.processInstances, unread.population.notYetCounted, unread.flowNodes.length], [5_001, 1, 2], "the finished ones stay");
-  assert.equal(await read(1, { contribution_json: null }), "unavailable", "nothing was counted of it");
+  const uncounted = await read(1, { contribution_json: null });
+  assert.deepEqual(typeof uncounted === "string" ? uncounted : [uncounted.population.notYetCounted, uncounted.flowNodes.length], [1, 2], "nothing was counted of it");
 });
 
 test("the metrics go on where records of instances are lost, and say by how many they may be wrong", async () => {
