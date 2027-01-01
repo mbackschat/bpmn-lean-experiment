@@ -49,12 +49,12 @@ type Place = readonly (string | null)[];
 /** Before the entries whose first column is empty, which an index holds behind all others and which no comparison with a value finds. */
 const beforeEmpty: Place = [null];
 
-/** Stands for the number of an index that led to an entry of its table which the database cannot read, so that nobody knows how many it holds. */
-const tableUnreadable = "tableUnreadable";
-type Held = number | null | typeof tableUnreadable;
+/** Stands for the number of an index where the database refused to count and did not say that it is the index which it cannot read. */
+const refused = "refused";
+type Held = number | null | typeof refused;
 
 /**
- * How many entries each index holds that is counted to its end, null where the database could not read it or has no such index in use, and how far
+ * How many entries each index holds that is counted to its end, null where the database cannot read it or has no such index in use, and how far
  * the next one is counted, `length` entries a statement. `suspected` are the indexes that lacked some at the first count, while they are counted again.
  */
 export type IndexCounting = Readonly<{
@@ -62,6 +62,9 @@ export type IndexCounting = Readonly<{
   under: Readonly<{ entries: number; after: Place | null; length: number }> | null;
   suspected: readonly string[] | null;
 }>;
+
+/** The indexes that hold fewer entries than their table or are of no use, and the tables of which one could not be counted, because the database cannot read an entry of the table. */
+export type FoundByCounting = Readonly<{ losses: readonly ActionHistoryIndexLoss[]; uncountedTables: readonly string[] }>;
 
 export const noIndexCounted: IndexCounting = { counted: {}, under: null, suspected: null };
 
@@ -77,13 +80,16 @@ const quickMs = 250;
  */
 export async function countedFurther(
   database: Pick<PostgresqlRuntime, "transaction">, history: HistoryName, through: number, { counted, under, suspected }: IndexCounting, isOver: () => boolean,
-): Promise<Readonly<{ counting: IndexCounting; losses: readonly ActionHistoryIndexLoss[] | null }>> {
+): Promise<Readonly<{ counting: IndexCounting; found: FoundByCounting | null }>> {
   for (;;) {
-    const next = inCountingOrder(history, suspected).find(({ index }) => !Object.hasOwn(counted, index.name));
+    const next = inCountingOrder(history).find(({ index }) => !Object.hasOwn(counted, index.name));
     if (next === undefined) {
-      const losses = lossesOf(history, counted).filter(({ index }) => suspected?.includes(index) !== false);
-      if (suspected !== null || losses.length === 0) return { counting: { counted, under, suspected }, losses };
-      [counted, suspected] = [{}, losses.map(({ index }) => index)];
+      const { losses: lacking, uncountedTables } = foundBy(history, counted);
+      const losses = lacking.filter(({ index }) => suspected?.includes(index) !== false);
+      if (suspected !== null || losses.length === 0) return { counting: { counted, under, suspected }, found: { losses, uncountedTables } };
+      suspected = losses.map(({ index }) => index);
+      const again = new Set(inCountingOrder(history).filter(({ table }) => losses.some((loss) => loss.table === table)).map(({ index }) => index.name));
+      counted = Object.fromEntries(Object.entries(counted).filter(([name]) => !again.has(name)));
       continue;
     }
     const { table, index } = next;
@@ -91,11 +97,11 @@ export async function countedFurther(
     const beganAtMs = Date.now();
     const part = await countedPart(database, table, index, { through, after, length });
     if (part === "tooLong") under = { entries, after, length: Math.ceil(length / 2) };
-    else if (part === null || part === tableUnreadable || part.last === null) {
-      counted = { ...counted, [index.name]: part === null || part === tableUnreadable ? part : entries + part.entries };
+    else if (part === null || part === refused || part.last === null) {
+      counted = { ...counted, [index.name]: part === null || part === refused ? part : entries + part.entries };
       under = null;
     } else under = { entries: entries + part.entries, after: part.last, length: Date.now() - beganAtMs < quickMs ? Math.min(longestPart, 2 * length) : length };
-    if (under !== null && (part === "tooLong" || under.after !== beforeEmpty) && isOver()) return { counting: { counted, under, suspected }, losses: null };
+    if (under !== null && (part === "tooLong" || under.after !== beforeEmpty) && isOver()) return { counting: { counted, under, suspected }, found: null };
   }
 }
 
@@ -104,27 +110,33 @@ export function indexesOf({ key, indexes }: IndexedRecord): readonly HistoryInde
   return [...indexes, { name: key, columns: ["ordinal"] }];
 }
 
-/** All indexes of a history, or those of each table of which one is among `suspected`. */
-function inCountingOrder(history: HistoryName, suspected: readonly string[] | null): readonly Readonly<{ table: string; index: HistoryIndex }>[] {
-  return indexedRecords[history].filter((record) => suspected === null || indexesOf(record).some(({ name }) => suspected.includes(name)))
-    .flatMap((record) => indexesOf(record).map((index) => ({ table: record.table, index })));
+function inCountingOrder(history: HistoryName): readonly Readonly<{ table: string; index: HistoryIndex }>[] {
+  return indexedRecords[history].flatMap((record) => indexesOf(record).map((index) => ({ table: record.table, index })));
 }
 
 /**
  * What the indexes hold less than the key of their table, or than the fullest of them where the key is of no use. What the key itself lacks the
- * check has told as damaged or missing entries, since it reads them by it. So it has what the database cannot read in the table, and building an
- * index anew would fail there: one that was not counted for that reason is not named.
+ * check has told as damaged or missing entries, since it reads them by it.
+ *
+ * Where the database refused to count by an index, its words do not tell whose fault that is: it names the table too if an index leads behind the
+ * end of a sound one, and nothing at all for an entry with a damaged header. The key leads to every entry, so where it was counted to its end the
+ * table can be read, and the index is at fault; the other indexes show the same of the key. Otherwise nobody knows, and building the indexes anew
+ * would fail at that entry, which the check has told as damaged.
  */
-function lossesOf(history: HistoryName, counted: IndexCounting["counted"]): readonly ActionHistoryIndexLoss[] {
-  return indexedRecords[history].flatMap((record) => {
-    const heldBy = (name: string) => counted[name] ?? null;
-    const numberIn = (name: string) => Number.isSafeInteger(counted[name]) ? counted[name] as number : null;
-    const all = numberIn(record.key) ?? Math.max(...record.indexes.map(({ name }) => numberIn(name) ?? 0));
-    return indexesOf(record).filter(({ name }) => heldBy(name) !== tableUnreadable).map(({ name }) => {
+function foundBy(history: HistoryName, counted: IndexCounting["counted"]): FoundByCounting {
+  const records = indexedRecords[history].map((record) => {
+    const numberIn = (name: string) => typeof counted[name] === "number" ? counted[name] : null;
+    const ofKey = numberIn(record.key);
+    const fullest = Math.max(-1, ...record.indexes.map(({ name }) => numberIn(name) ?? -1));
+    const isUncounted = (name: string) => counted[name] === refused && (name === record.key ? fullest === -1 : ofKey === null);
+    const names = indexesOf(record).map(({ name }) => name);
+    const losses = names.filter((name) => !isUncounted(name)).map((name) => {
       const held = numberIn(name);
-      return { index: name, table: record.table, entries: held === null ? null : Math.max(0, all - held) };
+      return { index: name, table: record.table, entries: held === null ? null : Math.max(0, (ofKey ?? fullest) - held) };
     }).filter(({ entries }) => entries !== 0);
+    return { losses, uncountedTables: names.some(isUncounted) ? [record.table] : [] };
   });
+  return { losses: records.flatMap(({ losses }) => losses), uncountedTables: records.flatMap(({ uncountedTables }) => uncountedTables) };
 }
 
 /** How many of the `losses` that a check stored concern a look with `filters`. PostgreSQL can find its entries by every index whose first column it asks for, and reads each by the key. */
@@ -135,13 +147,13 @@ export function incompleteIndexes(history: HistoryName, losses: readonly Pick<Ac
 
 /**
  * Counts the `length` entries behind `after`, of which `last` is the last, or null where none is left. The answer is null where the database cannot
- * read the index or has none in use, and `tableUnreadable` where it cannot read an entry of the table to which the index leads. It is "tooLong"
+ * read the index or has none in use, and `refused` where it cannot read something else, or does not say what. It is "tooLong"
  * where the database ended the statement, as one that has to read each entry from a slow disk: a table that was just put back from a backup
  * cannot be counted in its index alone.
  */
 async function countedPart(
   database: Pick<PostgresqlRuntime, "transaction">, table: string, { name, columns }: HistoryIndex, { through, after, length }: Readonly<{ through: number; after: Place | null; length: number }>,
-): Promise<Readonly<{ entries: number; last: Place | null }> | "tooLong" | typeof tableUnreadable | null> {
+): Promise<Readonly<{ entries: number; last: Place | null }> | "tooLong" | typeof refused | null> {
   const [first, ...others] = columns;
   const list = listSql(columns);
   const values: unknown[] = [through];
@@ -155,17 +167,17 @@ async function countedPart(
     : after.length === 1 ? `${first} IS NULL` : `${first} IS NULL AND ${behind(others, after.slice(1))}`;
   const shown = listSql(columns.map((column) => column === "ordinal" ? "ordinal::text" : column === "action_kind" ? "action_kind" : `encode(${column}, 'hex')`));
   let row: PostgresqlRow | undefined;
-  let tablePath: unknown;
+  let indexPath: unknown;
   try {
     row = await database.transaction(async (session) => {
       // Left to choose, PostgreSQL reads and sorts a small table, and the index goes uncounted. Without the index it would sort the whole table for
       // each part. It ends the statement after half of the time that the connection has, and so before the driver, which would cut the connection.
       const { rows: [settings] } = await session.query<PostgresqlRow>({
-        text: `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false) AS is_usable, pg_relation_filepath(to_regclass($2)) AS table_path,
+        text: `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false) AS is_usable, pg_relation_filepath(to_regclass($1)) AS index_path,
           ${listSql(["seqscan", "bitmapscan", "sort", "incremental_sort"].map((way) => `set_config('enable_${way}', 'off', true)`))},
-          set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name, table],
+          set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name],
       });
-      tablePath = settings?.table_path;
+      indexPath = settings?.index_path;
       return settings?.is_usable !== true ? undefined : (await session.query<PostgresqlRow>({ values, text: `
         WITH part AS MATERIALIZED (SELECT ${list} FROM ${table} WHERE ${begins} ORDER BY ${list} LIMIT ${String(length)})
         SELECT (SELECT count(*) FROM part WHERE ordinal <= $1::bigint)::text AS counted, (SELECT ARRAY[${shown}] FROM part OFFSET ${String(length - 1)}) AS last
@@ -174,7 +186,7 @@ async function countedPart(
   } catch (error: unknown) {
     if (sqlStateOf(error) === "57014" && length > 1) return "tooLong";
     if (!isUnreadableRecord(error)) throw error;
-    return typeof tablePath === "string" && namesFile(error, tablePath) ? tableUnreadable : null;
+    return sqlStateOf(error) === indexCorrupted || [indexPath, name.slice(name.indexOf(".") + 1)].some((own) => typeof own === "string" && names(error, own)) ? null : refused;
   }
   if (row === undefined) return null;
   return { entries: decodeAuditInteger(row.counted, "entries of an index"), last: (row.last ?? (isAmongEmpty ? null : beforeEmpty)) as Place | null };
@@ -185,8 +197,11 @@ function listSql(expressions: readonly string[]): string {
   return expressions.map((expression, index) => index === 0 ? expression : `, ${expression}`).join("");
 }
 
-/** Whether the database names the file at `path`, or a later gigabyte of it, as what it cannot read. Its message alone says so, and the path stands in it in every language. */
-function namesFile(error: unknown, path: string): boolean {
+/** PostgreSQL's code for an index whose content contradicts itself. */
+const indexCorrupted = "XX002";
+
+/** Whether the message of the database has this name or path of a file in it, which stands there alike in every language. */
+function names(error: unknown, own: string): boolean {
   const message = error instanceof Error ? error.message : "";
-  return message.split(path).slice(1).some((behind) => !/^[0-9]/u.test(behind));
+  return message.split(own).slice(1).some((behind) => !/^\w/u.test(behind));
 }

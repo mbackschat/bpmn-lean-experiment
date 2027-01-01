@@ -220,7 +220,7 @@ if (baseUrl === undefined) {
       assert.equal(await step("incident", 120_000), false);
       const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
       assert.ok(checkedAtEpochMs !== null);
-      assert.deepEqual(found, { isLate: false, entries, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [] });
+      assert.deepEqual(found, { isLate: false, entries, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [], uncountedTables: [] });
     } finally {
       await drop();
     }
@@ -259,7 +259,7 @@ if (baseUrl === undefined) {
       }
       const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
       assert.ok(checkedAtEpochMs! > 1);
-      assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [] });
+      assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [], uncountedTables: [] });
     } finally {
       await drop();
     }

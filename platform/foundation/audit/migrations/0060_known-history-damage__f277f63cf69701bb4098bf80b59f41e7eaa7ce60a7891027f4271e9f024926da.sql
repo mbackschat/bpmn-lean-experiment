@@ -14,14 +14,16 @@ ALTER TABLE bpmn_platform.action_history_checks
   -- Once every entry is compared they are counted through each index by which a look finds them: how many each holds, and how far the next is counted.
   ADD COLUMN counting jsonb,
   -- The indexes that held fewer entries than their table, or that could not be read.
-  ADD COLUMN result_index_losses jsonb CHECK (jsonb_typeof(result_index_losses) = 'array');
+  ADD COLUMN result_index_losses jsonb CHECK (jsonb_typeof(result_index_losses) = 'array'),
+  -- The tables with an entry that the database cannot read, so that some of their indexes could not be counted.
+  ADD COLUMN result_uncounted_tables jsonb CHECK (jsonb_typeof(result_uncounted_tables) = 'array');
 
 -- Both histories are checked anew at once, since the checks of before did not store which entries they found.
 DELETE FROM bpmn_platform.action_history_checks;
 
 ALTER TABLE bpmn_platform.action_history_checks
   ADD CONSTRAINT action_history_checks_counting_check CHECK (num_nulls(through_ordinal, counting) IN (0, 2)),
-  ADD CONSTRAINT action_history_checks_result_began_check CHECK (num_nulls(result_at_epoch_ms, result_began_at_epoch_ms, result_index_losses) IN (0, 3));
+  ADD CONSTRAINT action_history_checks_result_began_check CHECK (num_nulls(result_at_epoch_ms, result_began_at_epoch_ms, result_index_losses, result_uncounted_tables) IN (0, 4));
 
 -- A page of one kind of a person's actions is read from its end, and no longer from among all that the person ever did.
 CREATE INDEX audit_work_actor_kind_ordinal_idx ON bpmn_platform.audit_work_events (actor_id, action_kind, ordinal);

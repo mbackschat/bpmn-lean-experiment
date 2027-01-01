@@ -47,6 +47,8 @@ export type PublicActionHistoryCheck = Readonly<{ checkedAt: null; isLate: boole
   /** How many of these the history marks only where a page reaches them: those beyond the first 1,000 that the check names. */
   unmarked: number;
   indexLosses: readonly ActionHistoryIndexLoss[];
+  /** The tables, with their schema, of which the check could not count some index, because the database cannot read an entry of the table. Nobody knows whether these indexes lack entries. */
+  uncountedTables: readonly string[];
 }>;
 
 /** The histories that lack steps, those that may come to lack some, and those that are not read on. */
@@ -139,7 +141,7 @@ function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHi
     requireExactKeys(value, label, ["checkedAt", "isLate"]);
     return { checkedAt: null, isLate };
   }
-  requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "indexLosses", "isCompared", "isLate", "missing", "unmarked"]);
+  requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "indexLosses", "isCompared", "isLate", "missing", "uncountedTables", "unmarked"]);
   const [entries, damaged, missing, unmarked] = (["entries", "damaged", "missing", "unmarked"] as const)
     .map((key) => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`)) as [number, number, number, number];
   if (damaged + missing > entries || unmarked > damaged + missing) throw new TypeError(`${label} counts more damage than there can be`);
@@ -147,6 +149,7 @@ function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHi
     checkedAt: decodeCanonicalUtcInstant(readOwn(value, "checkedAt"), `${label}.checkedAt`),
     isLate, isCompared: requireBoolean(readOwn(value, "isCompared"), `${label}.isCompared`),
     entries, damaged, missing, unmarked, indexLosses: decodeIndexLosses(readOwn(value, "indexLosses"), `${label}.indexLosses`),
+    uncountedTables: decodeTables(readOwn(value, "uncountedTables"), `${label}.uncountedTables`),
   };
 }
 
@@ -156,14 +159,20 @@ function decodeIndexLosses(value: unknown, label: string): readonly ActionHistor
     const at = `${label}[${position}]`;
     requireObject(loss, at);
     requireExactKeys(loss, at, ["entries", "index", "table"]);
-    const [index, table] = ["index", "table"].map((key) => {
-      const name = readOwn(loss, key);
-      if (typeof name !== "string" || !/^[a-z_]+\.[a-z_]+$/u.test(name)) throw new TypeError(`${at}.${key} is no name`);
-      return name;
-    }) as [string, string];
+    const [index, table] = ["index", "table"].map((key) => requireRelation(readOwn(loss, key), `${at}.${key}`)) as [string, string];
     const entries = readOwn(loss, "entries");
     return { index, table, entries: entries === null ? null : requirePositiveSafeInteger(entries, `${at}.entries`) };
   });
+}
+
+function decodeTables(value: unknown, label: string): readonly string[] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  return value.map((name: unknown, position) => requireRelation(name, `${label}[${position}]`));
+}
+
+function requireRelation(name: unknown, label: string): string {
+  if (typeof name !== "string" || !/^[a-z_]+\.[a-z_]+$/u.test(name)) throw new TypeError(`${label} is no name`);
+  return name;
 }
 
 function decodeAtRisk(value: unknown, label: string): NonNullable<PublicHistoryLosses["recovery"]>["atRisk"] {

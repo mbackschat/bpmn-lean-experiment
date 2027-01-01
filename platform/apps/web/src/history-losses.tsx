@@ -40,7 +40,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
   const { givenUp, actionHistory } = recovery ?? withoutRecovery;
-  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing + actionHistory.indexLosses.length > 0));
+  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing + actionHistory.indexLosses.length + actionHistory.uncountedTables.length > 0));
   if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0 && !isHistoryDamaged) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
@@ -85,7 +85,7 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
       </p>
     );
   }
-  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked, indexLosses } = check;
+  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked, indexLosses, uncountedTables } = check;
   const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>
@@ -121,7 +121,15 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
           ))}
         </p>
       )}
-      {isCompared && damaged + missing + indexLosses.length === 0 ? null : (
+      {uncountedTables.length === 0 ? null : (
+        <p role="status">
+          The last check of the action history, at {at}, could not count the entries through each index of {uncountedTables.map((table, position) => (
+            <span key={table}>{position === 0 ? null : " and "}<code>{table}</code></span>
+          ))}, because the database cannot read an entry there. Until a check after the repair has counted them, nobody knows whether an index lacks entries,
+          which a history of one person or one instance would then lack without a mark.
+        </p>
+      )}
+      {isCompared && damaged + missing + indexLosses.length + uncountedTables.length === 0 ? null : (
         <p>That does not pass by itself. Have the disk of the database checked, and keep the backups from before the damage.</p>
       )}
     </>

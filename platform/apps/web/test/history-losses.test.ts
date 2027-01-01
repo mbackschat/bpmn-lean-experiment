@@ -85,7 +85,7 @@ test("local mode says that it does not warn", () => {
 });
 
 test("the daily check of the action history tells what it found, and nothing where it found nothing in time", () => {
-  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [] as readonly ActionHistoryIndexLoss[] };
+  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [] as readonly ActionHistoryIndexLoss[], uncountedTables: [] as readonly string[] };
   const text = (over: Partial<typeof check>) => render(losses({ actionHistory: { ...check, ...over } })).replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
   assert.match(text({}), /The last check of the action history, at .*, found 2 damaged entries and 1 missing among 1,200\. The history marks them in their place and shows all others/u);
   assert.match(text({ damaged: 1, missing: 0 }), /found 1 damaged entry among 1,200\./u);
@@ -102,6 +102,9 @@ test("the daily check of the action history tells what it found, and nothing whe
   assert.ok(ofIndexes.includes("counted the entries through each index. bpmn_platform.audit_work_actor_ordinal_idx lacks 4,960 entries. bpmn_platform.audit_work_host_ordinal_idx cannot be used or read. bpmn_platform.work_audit_outbox_host_ordinal_idx lacks 1 entry. A history that shows a selection, as of one person or one instance, can lack entries without a mark."), ofIndexes);
   assert.ok(ofIndexes.includes("stand still: REINDEX TABLE bpmn_platform.audit_work_events; REINDEX TABLE bpmn_platform.work_audit_outbox;"), ofIndexes);
   assert.ok(ofIndexes.includes("Have the disk of the database checked"), ofIndexes);
+  const uncounted = text({ damaged: 0, missing: 0, uncountedTables: [sink, "bpmn_platform.work_audit_outbox"] });
+  assert.match(uncounted, /could not count the entries through each index of bpmn_platform\.audit_work_events and bpmn_platform\.work_audit_outbox, because the database cannot read an entry there\. Until a check after the repair/u);
+  assert.ok(uncounted.includes("Have the disk of the database checked"), uncounted);
   const before = (isLate: boolean) => render(losses({ actionHistory: { checkedAt: null, isLate } })).replaceAll(/\s+/gu, " ");
   assert.equal(before(false), "");
   assert.match(before(true), /A check of the action history began more than two days ago, and none has ended yet, which should happen every day\. Check that a recovery Worker/u);

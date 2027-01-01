@@ -8,7 +8,7 @@ import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stre
 import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
 import { decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { countedFurther, noIndexCounted } from "./postgresql-history-indexes.js";
-import type { IndexCounting } from "./postgresql-history-indexes.js";
+import type { FoundByCounting, IndexCounting } from "./postgresql-history-indexes.js";
 import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, KnownDamage, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
 import { isUnreadableRecord, readableParts, upToRefusals } from "./postgresql-history-parts.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
@@ -31,7 +31,7 @@ export const dueActionHistoryChecksSql = `
  * `isCompared` is false where a head is lost or cannot be read, or an entry stands behind one, so that nobody knows how far the history goes.
  * The numbers are then only what was found until that showed. What the database cannot read counts as damaged.
  */
-type Result = Readonly<{ entries: number; damaged: number; missing: number; isCompared: boolean; indexLosses: readonly ActionHistoryIndexLoss[] }>;
+type Result = Readonly<{ entries: number; damaged: number; missing: number; isCompared: boolean; indexLosses: readonly ActionHistoryIndexLoss[]; uncountedTables: readonly string[] }>;
 
 /** What the last checks of both histories found together, and how many of these entries it did not name; `checkedAtEpochMs` is the time of the older one, and `isLate` says that a day went by without one. */
 export type ActionHistoryCheckResult = Result & Readonly<{ unmarked: number; checkedAtEpochMs: number; isLate: boolean }>;
@@ -82,18 +82,18 @@ export class ActionHistoryCheck {
     let progress = running ?? { beganAtEpochMs: nowEpochMs, through: 0, checked: 0, damaged: 0, missing: 0, counting: noIndexCounted };
     const after = progress.checked;
     const named: NotWhole[] = [];
-    const ended = (isCompared: boolean, indexLosses: readonly ActionHistoryIndexLoss[]) => {
+    const ended = (isCompared: boolean, { losses: indexLosses, uncountedTables }: FoundByCounting) => {
       const { through: entries, damaged, missing } = progress;
-      const isWhole = isCompared && damaged + missing + indexLosses.length === 0;
+      const isWhole = isCompared && damaged + missing + indexLosses.length + uncountedTables.length === 0;
       return {
-        apply: async (session: PostgresqlSession) => { await store(session, history, progress, { named, after, through: isCompared ? null : progress.checked }, { nowEpochMs, entries, damaged, missing, isCompared, indexLosses }); },
+        apply: async (session: PostgresqlSession) => { await store(session, history, progress, { named, after, through: isCompared ? null : progress.checked }, { nowEpochMs, entries, damaged, missing, isCompared, indexLosses, uncountedTables }); },
         damage: isWhole ? null : new DiagnosedFailure(FailureDiagnosis.ActionHistoryDamaged),
       };
     };
     const heads = await this.#heads(stream);
     const paused = () => ({ apply: async (session: PostgresqlSession) => { await store(session, history, progress, { named, after, through: progress.checked }, null); }, damage: null });
     const isOver = () => Date.now() >= endsAtMs || signal.aborted;
-    if (heads === null) return ended(false, []);
+    if (heads === null) return ended(false, { losses: [], uncountedTables: [] });
     // As far as the copies go: a look judges each entry behind that by itself, and one that the first record lost with its head belongs here.
     if (running === null) progress = { ...progress, through: heads.sink };
     while (progress.checked < progress.through) {
@@ -105,9 +105,9 @@ export class ActionHistoryCheck {
       named.push(...notWhole.slice(0, nameable));
       if (progress.checked < progress.through && isOver()) return paused();
     }
-    const { counting, losses } = await countedFurther(this.database, history, progress.through, progress.counting, isOver);
+    const { counting, found } = await countedFurther(this.database, history, progress.through, progress.counting, isOver);
     progress = { ...progress, counting };
-    return losses === null ? paused() : ended(true, losses);
+    return found === null ? paused() : ended(true, found);
   }
 
   async #heads(stream: PostgresqlAuditTables): ReturnType<typeof readHeads> {
@@ -166,16 +166,16 @@ export class ActionHistoryCheck {
 /** `result` ends the check, and null leaves the last one in its place. What is known of entries that this attempt did not read stays as it is. */
 async function store(session: PostgresqlSession, history: string, progress: Progress, found: Found, result: Result & Readonly<{ nowEpochMs: number }> | null): Promise<void> {
   const running = result === null ? [progress.through, progress.checked, progress.damaged, progress.missing, JSON.stringify(progress.counting)] : [null, null, null, null, null];
-  const ended = result === null ? [null, null, null, null, null, null, null]
-    : [result.nowEpochMs, result.entries, result.damaged, result.missing, result.isCompared, progress.beganAtEpochMs, JSON.stringify(result.indexLosses)];
+  const ended = result === null ? [null, null, null, null, null, null, null, null]
+    : [result.nowEpochMs, result.entries, result.damaged, result.missing, result.isCompared, progress.beganAtEpochMs, JSON.stringify(result.indexLosses), JSON.stringify(result.uncountedTables)];
   const kept = result === null ? "" : `, result_at_epoch_ms = EXCLUDED.result_at_epoch_ms, result_entries = EXCLUDED.result_entries, result_damaged = EXCLUDED.result_damaged,
       result_missing = EXCLUDED.result_missing, result_compared = EXCLUDED.result_compared, result_began_at_epoch_ms = EXCLUDED.result_began_at_epoch_ms,
-      result_index_losses = EXCLUDED.result_index_losses`;
+      result_index_losses = EXCLUDED.result_index_losses, result_uncounted_tables = EXCLUDED.result_uncounted_tables`;
   await session.query({
     text: `
       INSERT INTO ${checksTable} (history, began_at_epoch_ms, through_ordinal, checked_ordinal, found_damaged, found_missing, counting,
-        result_at_epoch_ms, result_entries, result_damaged, result_missing, result_compared, result_began_at_epoch_ms, result_index_losses)
-      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14::jsonb)
+        result_at_epoch_ms, result_entries, result_damaged, result_missing, result_compared, result_began_at_epoch_ms, result_index_losses, result_uncounted_tables)
+      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb)
       ON CONFLICT (history) DO UPDATE SET began_at_epoch_ms = EXCLUDED.began_at_epoch_ms, through_ordinal = EXCLUDED.through_ordinal, checked_ordinal = EXCLUDED.checked_ordinal,
         found_damaged = EXCLUDED.found_damaged, found_missing = EXCLUDED.found_missing, counting = EXCLUDED.counting${kept}`,
     values: [history, progress.beganAtEpochMs, ...running, ...ended],
@@ -195,12 +195,13 @@ export async function readActionHistoryCheck(session: Pick<PostgresqlSession, "q
     SELECT count(result_at_epoch_ms)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, COALESCE(bool_or(${isLateSql("COALESCE(result_at_epoch_ms, began_at_epoch_ms)")}), false) AS is_late,
       sum(result_entries)::text AS entries, sum(result_damaged)::text AS damaged, sum(result_missing)::text AS missing,
       bool_and(result_compared) AS is_compared, sum(${unmarkedSql})::text AS unmarked,
-      (SELECT COALESCE(jsonb_agg(loss.value ORDER BY loss.value ->> 'index'), '[]') FROM ${checksTable} AS of_history CROSS JOIN LATERAL jsonb_array_elements(of_history.result_index_losses) AS loss) AS index_losses
+      (SELECT COALESCE(jsonb_agg(loss.value ORDER BY loss.value ->> 'index'), '[]') FROM ${checksTable} AS of_history CROSS JOIN LATERAL jsonb_array_elements(of_history.result_index_losses) AS loss) AS index_losses,
+      (SELECT COALESCE(jsonb_agg(uncounted.name ORDER BY uncounted.name), '[]') FROM ${checksTable} AS of_history CROSS JOIN LATERAL jsonb_array_elements_text(of_history.result_uncounted_tables) AS uncounted (name)) AS uncounted_tables
     FROM ${checksTable} AS stored
   ` });
   const isLate = row?.is_late === true;
   if (row === undefined || Number(row.histories) < Object.keys(HistoryName).length) return { checkedAtEpochMs: null, isLate };
   const [checkedAtEpochMs, entries, damaged, missing, unmarked] = [row.checked_at, row.entries, row.damaged, row.missing, row.unmarked]
     .map((value) => decodeAuditInteger(value, "stored check")) as [number, number, number, number, number];
-  return { checkedAtEpochMs, isLate, entries, damaged, missing, unmarked, isCompared: row.is_compared === true, indexLosses: row.index_losses as readonly ActionHistoryIndexLoss[] };
+  return { checkedAtEpochMs, isLate, entries, damaged, missing, unmarked, isCompared: row.is_compared === true, indexLosses: row.index_losses as readonly ActionHistoryIndexLoss[], uncountedTables: row.uncounted_tables as readonly string[] };
 }

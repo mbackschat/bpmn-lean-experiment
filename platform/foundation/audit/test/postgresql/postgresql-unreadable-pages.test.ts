@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ActionHistoryCheck, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, PostgresqlAuditRepository, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type { HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -18,9 +18,18 @@ const { source, sink, sourceHead, sinkHead } = storedStreams.work;
 if (baseUrl === undefined) {
   test("unreadable pages of the action history require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  test("a page of a record that the database refuses to read hides nothing but what both records lost, from anybody", async () => {
+  /** A database whose history of tasks has `entries` delivered entries, of which every one in `people` is of the same person and every one in `instances` of the same instance. Nothing of it was cleaned. */
+  const filled = async (entries: number) => {
     const { runtime, drop } = await createOwnDatabase(baseUrl);
     const ask = async (text: string, values: readonly unknown[] = []) => (await runtime.query({ text, values })).rows;
+    /** Writes over the file of `relation` what the SQL of `bytesOf` makes of its content, as a disk does that loses or mixes up what it holds. */
+    const overwrite = async (relation: string, bytesOf: (content: string) => string, values: readonly unknown[] = []) => {
+      // What is in memory is written first, and never over the changed file later.
+      await ask("SELECT * FROM pg_buffercache_evict_relation($1::regclass)", [relation]);
+      const [file] = await ask("SELECT pg_relation_filepath($1::regclass) AS path", [relation]);
+      const [written] = await ask(`SELECT lo_from_bytea(0, ${bytesOf(`pg_read_binary_file('${String(file!.path)}')`)})::text AS object`, values);
+      await ask("SELECT lo_export($1::oid, current_setting('data_directory') || '/' || $2)", [written!.object, file!.path]);
+    };
     try {
       const json = JSON.stringify(workItem(1, {
         eventId: "event-<ordinal>", actorId: "<person>", hostingProcessInstanceId: "<instance>", taskId: { processInstanceId: "<instance>", elementId: "Activity_CheckInvoice", activation: 1 },
@@ -31,7 +40,7 @@ if (baseUrl === undefined) {
       const bytes = (text: string) => `convert_to(${text}, 'UTF8')`;
       for (const table of [source, sink]) await ask(`ALTER TABLE ${table} SET (autovacuum_enabled = false)`);
       for (let first = 1; first <= entries; first += 5_000) {
-        const values = [first, first + 4_999, json];
+        const values = [first, Math.min(entries, first + 4_999), json];
         await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
           SELECT ordinal, ${bytes("'event-' || ordinal")}, ${bytes("'action-' || ordinal")}, 'claimed', ${event}, true, ${bytes("instance")} FROM ${stored}`, values);
         await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
@@ -39,10 +48,30 @@ if (baseUrl === undefined) {
           FROM ${stored}`, values);
       }
       for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = $1`, [entries]);
+      await ask("CREATE EXTENSION pg_buffercache");
+    } catch (error: unknown) {
+      await drop();
+      throw error;
+    }
+    return { runtime, drop, ask, overwrite };
+  };
+  /** One attempt at each history, long enough for all, and what both tell. */
+  const checked = async (runtime: PostgresqlRuntime) => {
+    for (const history of ["work", "incident"]) {
+      const { apply } = await new ActionHistoryCheck(runtime).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 120_000, signal: new AbortController().signal });
+      await runtime.transaction(apply);
+    }
+    const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
+    assert.ok(checkedAtEpochMs !== null);
+    return found;
+  };
+
+  test("a page of a record that the database refuses to read hides nothing but what both records lost, from anybody", async () => {
+    const { runtime, drop, ask, overwrite } = await filled(entries);
+    try {
       // Of the older half PostgreSQL knows that everybody sees it, as in a table that is in use, and reads the index alone. The newer one it has to read.
       for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
       for (const table of [source, sink]) await ask(`UPDATE ${table} SET event_json = event_json WHERE ordinal > $1`, [entries / 2]);
-      await ask("CREATE EXTENSION pg_buffercache");
 
       // Read before any page is lost, since this reads each of them.
       const pageOf = new Map<string, ReadonlyMap<number, number>>();
@@ -55,11 +84,7 @@ if (baseUrl === undefined) {
       const losePage = async (table: string, ordinal: number): Promise<readonly number[]> => {
         const pages = pageOf.get(table)!;
         const page = pages.get(ordinal)!;
-        const [found] = await ask(`SELECT pg_relation_filepath('${table}'::regclass) AS path`);
-        // What is in memory is written first, and never over the lost page later.
-        await ask("SELECT * FROM pg_buffercache_evict_relation($1::regclass)", [table]);
-        const [written] = await ask("SELECT lo_from_bytea(0, overlay(pg_read_binary_file($1) PLACING decode(repeat('5a', 8192), 'hex') FROM $2::integer * 8192 + 1))::text AS object", [found!.path, page]);
-        await ask("SELECT lo_export($1::oid, current_setting('data_directory') || '/' || $2)", [written!.object, found!.path]);
+        await overwrite(table, (content) => `overlay(${content} PLACING decode(repeat('5a', 8192), 'hex') FROM $1::integer * 8192 + 1)`, [page]);
         await assert.rejects(ask(`SELECT event_json FROM ${table} WHERE ordinal = $1`, [ordinal]), { code: "XX001" });
         return [...pages].filter(([, other]) => other === page).map(([other]) => other);
       };
@@ -85,12 +110,8 @@ if (baseUrl === undefined) {
       const ofInstance = await repository.snapshotHostingProcessInstance(`instance-${String(older % instances)}`, { maxEvents: 100, maxStoredBytes: 1_000_000 });
       assert.deepEqual([ofInstance.events.length, ofInstance.marks.filter(({ kind }) => kind === "unreadable")], [entries / instances - 1, [{ kind: "unreadable", position: 2, count: 1 }]]);
 
-      for (const history of ["work", "incident"]) {
-        const { apply } = await new ActionHistoryCheck(runtime).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 120_000, signal: new AbortController().signal });
-        await runtime.transaction(apply);
-      }
-      const [checked] = await ask("SELECT result_entries::integer AS entries, result_damaged::integer AS damaged, result_missing::integer AS missing, result_compared AS is_compared, result_index_losses AS index_losses FROM bpmn_platform.action_history_checks WHERE history = 'work'");
-      assert.deepEqual(checked, { entries, damaged: isLost.size, missing: 0, is_compared: true, index_losses: [] }, "no index is named for a page of its table, which building it anew does not bring back");
+      assert.deepEqual(await checked(runtime), { entries, damaged: isLost.size, missing: 0, unmarked: 0, isLate: false, isCompared: true, indexLosses: [], uncountedTables: [sink, source] },
+        "no index is named for a page of its table, which building it anew does not bring back");
       statements = 0;
       const ofOlder = await repository.search({ actorId: "person-0", order: "newestFirst", afterOrdinal: older + 200, limit: 50 });
       // Nobody can say whose an entry is that both records lost, so it stands in every selection, whoever acted.
@@ -98,6 +119,44 @@ if (baseUrl === undefined) {
       assert.deepEqual(places(ofOlder), expected(inPage));
       assert.deepEqual([ofOlder.completeness.damaged, ofOlder.completeness.missing], [isLost.size, 0]);
       assert.ok(statements < 600, `${String(statements)} statements`);
+    } finally {
+      await drop();
+    }
+  });
+
+  test("an index that leads behind the end of its table is named, and none is for a damaged entry of a table, whatever PostgreSQL says of both", async () => {
+    const { runtime, drop, ask, overwrite } = await filled(2_000);
+    try {
+      // The index of a longer table with the same entries: each stands behind where the shorter one ends.
+      await ask(`CREATE TABLE longer WITH (autovacuum_enabled = false) AS SELECT * FROM ${source}`);
+      await ask("INSERT INTO longer SELECT * FROM longer");
+      await ask("DELETE FROM longer");
+      await ask(`INSERT INTO longer SELECT * FROM ${source}`);
+      await ask("CREATE INDEX of_longer ON longer (hosting_process_instance_id, ordinal)");
+      await ask("SELECT * FROM pg_buffercache_evict_relation('of_longer'::regclass)");
+      const index = `${source}_host_ordinal_idx`;
+      await overwrite(index, () => "pg_read_binary_file(pg_relation_filepath('of_longer'::regclass))");
+      const [table] = await ask("SELECT pg_relation_filepath($1::regclass) AS path", [source]);
+      await assert.rejects(runtime.transaction(async (session) => {
+        for (const way of ["seqscan", "bitmapscan"]) await session.query({ text: `SET LOCAL enable_${way} = off` });
+        await session.query({ text: `SELECT ordinal FROM ${source} WHERE hosting_process_instance_id = convert_to('instance-7', 'UTF8') ORDER BY ordinal` });
+      }), (error: Error & { code?: string }) => error.code === "XX001" && error.message.includes(`"${String(table!.path)}"`), "PostgreSQL names the table");
+
+      // The header of one entry says that a transaction stored it which the database never had. The page is as sound as before, with a checksum of its own.
+      await ask("CREATE EXTENSION pageinspect");
+      const damaged = 500;
+      const [place] = await ask(`SELECT (ctid::text::point)[0]::integer AS page, (ctid::text::point)[1]::integer AS item FROM ${sink} WHERE ordinal = $1`, [damaged]);
+      await overwrite(sink, (content) => `(
+        WITH file AS MATERIALIZED (SELECT ${content} AS bytes), stored AS MATERIALIZED (SELECT substring(bytes FROM $1::integer * 8192 + 1 FOR 8192) AS page FROM file),
+          item AS (SELECT lp_off::integer AS header FROM stored, heap_page_items(stored.page) WHERE lp = $2::integer),
+          changed AS MATERIALIZED (SELECT set_byte(overlay(page PLACING decode('f0f0f0f0', 'hex') FROM header + 1), header + 21, get_byte(page, header + 21) & 252) AS page FROM stored, item),
+          summed AS (SELECT page, page_checksum(page, $1::integer)::integer AS checksum FROM changed)
+        SELECT overlay(bytes PLACING set_byte(set_byte(page, 8, checksum & 255), 9, (checksum >> 8) & 255) FROM $1::integer * 8192 + 1) FROM file, summed)`, [place!.page, place!.item]);
+      await assert.rejects(ask(`SELECT event_json FROM ${sink} WHERE ordinal = $1`, [damaged]), { code: "58P01", message: "could not access status of transaction 4042322160" });
+
+      assert.deepEqual(await checked(runtime), {
+        entries: 2_000, damaged: 1, missing: 0, unmarked: 0, isLate: false, isCompared: true, indexLosses: [{ index, table: source, entries: null }], uncountedTables: [sink],
+      });
     } finally {
       await drop();
     }

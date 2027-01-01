@@ -24,8 +24,8 @@ export function history(head: number) {
   const pages = { readEntries: false };
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
-  /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it. */
-  const lacking = new Map<Stored, Readonly<Record<string, number | null>>>();
+  /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it, or what it says instead of counting. */
+  const lacking = new Map<Stored, Readonly<Record<string, number | null | Error>>>();
   /** The indexes that the database has not, or does not use. */
   const unusable = new Set<string>();
   /** How many entries one statement can count before the database ends it. */
@@ -86,7 +86,7 @@ export function history(head: number) {
       if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
       return answers("check", [{ ...check, counting: check?.counting == null ? null : JSON.parse(String(check.counting)), now_epoch_ms: "1" }]);
     }
-    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string), table_path: `base/1/${String(values[1])}` }]);
+    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string), index_path: `base/1/${String(values[0])}` }]);
     if (text.includes("AS exceeds")) {
       const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
@@ -99,7 +99,8 @@ export function history(head: number) {
       parts.push(length);
       if (length > counts.atMost) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
       const lacks = lacking.get(record)?.[columns];
-      if (lacks === null) throw Object.assign(new Error('invalid page in block 1 of relation "base/1/100"'), { code: "XX002" });
+      if (lacks === null) throw Object.assign(new Error("right sibling's left-link doesn't match"), { code: "XX002" });
+      if (lacks instanceof Error) throw lacks;
       const places = placesOf(record, columns.split(", ")).slice(0, -(lacks ?? 0) || undefined);
       const isAmongEmpty = text.includes("IS NULL");
       const after = [...isAmongEmpty ? [null] : [], ...values.slice(1)] as Place;
@@ -196,7 +197,7 @@ export function history(head: number) {
       const session = { query, transaction: async <Result>(run: (own: Readonly<{ query: typeof query }>) => Promise<Result>) => await run({ query }) } as unknown as PostgresqlRuntime;
       const { apply, damage } = await new ActionHistoryCheck(session).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
       await apply(session);
-      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
+      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, uncountedTables: JSON.parse(String(check!.result_uncounted_tables ?? "null")), indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
     look: async (query: Readonly<{ order?: "newestFirst" }> = {}, signal?: AbortSignal) => {
       statements = [];

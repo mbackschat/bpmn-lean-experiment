@@ -9,7 +9,7 @@ const instance = (processInstanceId: string) => ({ processInstanceId, definition
 } });
 const listed = (count: number) => ({ count, first: Array.from({ length: Math.min(count, maximumNamedHistories) }, (_, index) => instance(`order-${index}`)) });
 const recovery = { atRisk: { instances: 3, oldestReadAt: "2026-12-28T00:00:00.000Z" }, givenUp: listed(51), actionHistory: { checkedAt: null, isLate: false } };
-const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [] };
+const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [], uncountedTables: ["bpmn_platform.audit_work_events"] };
 const losses = { withGap: listed(2), recovery, retentionMs: 604_800_000 };
 
 test("counts, the instances named, the oldest reading and the retention period are read as they are, and what is not known is null", () => {
@@ -27,6 +27,9 @@ test("the last check of the action history is read as it is, and numbers that no
   }
   for (const wrong of [undefined, null, {}, [null], [{ ...loss, entries: 0 }], [{ ...loss, entries: undefined }], [{ ...loss, table: "audit; DROP" }], [{ ...loss, index: 1 }], [{ ...loss, more: 1 }]]) {
     assert.throws(() => decodePublicHistoryLosses(withCheck({ ...check, indexLosses: wrong })), TypeError, JSON.stringify(wrong));
+  }
+  for (const wrong of [undefined, null, "audit", [null], ["audit_work_events"], ["audit.events; DROP"]]) {
+    assert.throws(() => decodePublicHistoryLosses(withCheck({ ...check, uncountedTables: wrong })), TypeError, JSON.stringify(wrong));
   }
   const { checkedAt: _, ...withoutTime } = check;
   for (const wrong of [undefined, null, withoutTime, { ...check, checkedAt: null }, { checkedAt: null }, { ...check, more: 1 }, { ...check, checkedAt: "today" }, { ...check, isLate: null }, { ...check, damaged: -1 }, { ...check, entries: 2 }, { ...check, unmarked: 4 }, { ...check, unmarked: undefined }]) {

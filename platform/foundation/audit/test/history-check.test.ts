@@ -6,7 +6,7 @@ import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
 
 import { damage, event, history } from "./support/two-records.ts";
 
-const whole = (entries: number) => ({ isOver: true, entries, damaged: 0, missing: 0, isCompared: true, indexLosses: [], isTold: false });
+const whole = (entries: number) => ({ isOver: true, entries, damaged: 0, missing: 0, isCompared: true, indexLosses: [], uncountedTables: [], isTold: false });
 
 test("a whole history is checked to its end without a word, also an empty one and one that is not copied yet, as far as it is copied", async () => {
   assert.deepEqual(await history(0).check(), whole(0));
@@ -156,13 +156,39 @@ test("an index that leads to an entry which the database cannot read is not name
   seen.pages.readEntries = true;
   seen.unreadableEntries.set(seen.records.second, [5]);
   const [outbox, sink] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"];
-  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true });
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, uncountedTables: [sink] });
   seen.lacking.set(seen.records.first, { "hosting_process_instance_id, ordinal": 2 });
   seen.lacking.set(seen.records.second, { "task_process_instance_id, ordinal": null });
-  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, indexLosses: [
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, uncountedTables: [sink], indexLosses: [
     { index: "bpmn_platform.audit_work_task_process_ordinal_idx", table: sink, entries: null },
     { index: "bpmn_platform.work_audit_outbox_host_ordinal_idx", table: outbox, entries: 2 },
   ] });
+});
+
+test("an index that leads behind the end of its table is named, though the database names the table, and the key too where another index leads to every entry", async () => {
+  const sink = "bpmn_platform.audit_work_events";
+  const behindTheEnd = () => Object.assign(new Error(`could not read blocks 99999..99999 in file "base/1/${sink}": read only 0 of 8192 bytes`), { code: "XX001" });
+  for (const [columns, index] of [["actor_id, ordinal", "bpmn_platform.audit_work_actor_ordinal_idx"], ["ordinal", `${sink}_pkey`]] as const) {
+    const seen = history(1_200);
+    seen.lacking.set(seen.records.second, { [columns]: behindTheEnd() });
+    assert.deepEqual(await seen.check(), { ...whole(1_200), isTold: true, indexLosses: [{ index, table: sink, entries: null }] });
+  }
+});
+
+test("where the database refuses an entry without naming a file, no index is blamed, but one that it names is", async () => {
+  const seen = history(1_200);
+  const sink = "bpmn_platform.audit_work_events";
+  seen.unreadableEntries.set(seen.records.second, [5]);
+  const refusals = (own: Readonly<Record<string, Error>>) => Object.fromEntries(["actor_id", "actor_id, action_kind", "hosting_process_instance_id", "task_process_instance_id", ""]
+    .map((columns) => columns === "" ? "ordinal" : `${columns}, ordinal`)
+    .map((columns) => [columns, own[columns] ?? Object.assign(new Error("could not access status of transaction 4042322160"), { code: "58P01" })]));
+  seen.lacking.set(seen.records.second, refusals({}));
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, uncountedTables: [sink] });
+  const index = "bpmn_platform.audit_work_host_ordinal_idx";
+  for (const message of [`invalid page in block 3 of relation "base/1/${index}"`, 'index "audit_work_host_ordinal_idx" contains unexpected zero page at block 3']) {
+    seen.lacking.set(seen.records.second, refusals({ "hosting_process_instance_id, ordinal": Object.assign(new Error(message), { code: "XX001" }) }));
+    assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 1, isTold: true, uncountedTables: [sink], indexLosses: [{ index, table: sink, entries: null }] }, message);
+  }
 });
 
 test("a key that the database cannot read, has not or does not use is named, and the other indexes are compared with the fullest of them", async () => {
