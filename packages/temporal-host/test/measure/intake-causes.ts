@@ -41,7 +41,10 @@ async function runsOf(world: World, workflowId: string, firstRunId: string): Pro
 
 /** The completions of this Workflow that the server says it refused, those of which it writes no Event included. */
 async function refusedByLog(workflowId: string, sinceMs: number): Promise<number> {
-  return (await logsOf("temporal", sinceMs)).split("\n").filter((line) => line.includes("Failing the workflow task") && line.includes(workflowId) && /UnhandledCommand/u.test(line)).length;
+  const lines = (await logsOf("temporal", sinceMs)).split("\n");
+  const refused = lines.filter((line) => line.includes("Failing the workflow task") && line.includes(workflowId) && /unhandled_?command/iu.test(line)).length;
+  if (refused === 0) reading("the server's log names no refused completion; its lines on failures begin:", { lines: lines.length, like: lines.filter((line) => /Failing|nhandled/u.test(line)).slice(0, 2).map((line) => line.slice(0, 400)) });
+  return refused;
 }
 
 /** One part, to which entries come and go at a steady rate, each from another Workflow that only stores what it hears. */
@@ -182,6 +185,7 @@ async function change(): Promise<void> {
       const home = await world.homeOf(entries.id);
       ended = { events: entries.events, atMs: Date.now() };
       await docker("rm", "--force", home);
+      world.workers.names.splice(world.workers.names.indexOf(home), 1);
       reading(`${name}: ended`, `${home} at ${String(ended.events)} Events`);
       await until(120, async () => await world.homeOf(entries.id) !== home);
       await sleep(8_000);

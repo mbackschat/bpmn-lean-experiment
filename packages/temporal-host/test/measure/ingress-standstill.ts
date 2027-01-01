@@ -100,7 +100,8 @@ async function arm(wantedS: number): Promise<void> {
       const stopMs = Date.now();
       await docker("stop", "--time", "30", workers.names[0]!);
       const stopped = await standing();
-      await workers.stop();
+      await docker("rm", "--force", workers.names[0]!);
+      workers.names.length = 0;
       await workers.start(name, 1, () => ({}), eighth);
       const readyMs = Date.now();
       const firstAfter = (kind: "message" | "start"): number | null => answers.filter((each) => each.kind === kind && each.atMs > readyMs).reduce<number | null>((least, { atMs }) => Math.min(least ?? Infinity, atMs), null);
