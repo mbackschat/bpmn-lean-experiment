@@ -24,6 +24,12 @@ export function history(head: number) {
   const twice = new Map<Stored, readonly number[]>();
   /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it. */
   const lacking = new Map<Stored, Readonly<Record<string, number | null>>>();
+  /** The indexes that the database has not, or does not use. */
+  const unusable = new Set<string>();
+  /** How many entries one statement can count before the database ends it. */
+  const counts = { atMost: Number.POSITIVE_INFINITY };
+  /** How many entries each statement that counts through an index asked for. */
+  let parts: number[] = [];
   /** The kinds of statement that take too long. */
   const late = new Set<string>();
   /** What happens once, right behind the first answer to a statement of this kind. */
@@ -78,18 +84,25 @@ export function history(head: number) {
       if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
       return answers("check", [{ ...check, counting: check?.counting == null ? null : JSON.parse(String(check.counting)), now_epoch_ms: "1" }]);
     }
-    if (text.includes("set_config(")) return answers("settings", [{ is_usable: true }]);
+    if (text.includes("set_config(")) return answers("settings", [{ is_usable: !unusable.has(values[0] as string) }]);
     if (text.includes("AS exceeds")) {
       const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
     }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
     const record = ofFirst ? first : second;
-    const counted = text.includes("AS counted") ? /ORDER BY ([^)]+) LIMIT/u.exec(text)?.[1] : undefined;
-    if (counted !== undefined) {
-      const lacks = lacking.get(record)?.[counted];
+    const counted = text.includes("AS counted") ? /ORDER BY ([^)]+) LIMIT (\d+)/u.exec(text) : null;
+    if (counted !== null) {
+      const [columns, length] = [counted[1]!, Number(counted[2])];
+      parts.push(length);
+      if (length > counts.atMost) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+      const lacks = lacking.get(record)?.[columns];
       if (lacks === null) throw Object.assign(new Error("invalid page in block 1"), { code: "XX002" });
-      return answers("count", [{ counted: String(text.includes("IS NULL") ? 0 : [...record.keys()].filter((ordinal) => ordinal <= (values[0] as number)).length - (lacks ?? 0)), last: null }]);
+      const places = placesOf(record, columns.split(", ")).slice(0, -(lacks ?? 0) || undefined);
+      const isAmongEmpty = text.includes("IS NULL");
+      const after = [...isAmongEmpty ? [null] : [], ...values.slice(1)] as Place;
+      const part = places.filter((place) => (place[0] === null) === isAmongEmpty && (after.at(-1) == null || isBehind(place, after))).slice(0, length);
+      return answers("count", [{ counted: String(part.filter((place) => Number(place.at(-1)) <= (values[0] as number)).length), last: part.length === length ? part.at(-1)! : null }]);
     }
     const refuse = () => { refusals += 1; throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
     // A statement about one record alone names the rows that it reads, and a page is read from an index. Any other names a range or its entries.
@@ -158,6 +171,13 @@ export function history(head: number) {
   const service = new AuditSearchService(repository);
   return {
     records: { first, second }, heads, unreadable, unreadableEntries, twice, lacking, late, following, told,
+    unusable, counts,
+    /** The lengths of the parts since this was asked last. */
+    parts: () => {
+      const asked = parts;
+      parts = [];
+      return asked;
+    },
     sent: () => statements,
     refusals: () => refusals,
     passDays: () => { isLate = true; },
@@ -177,6 +197,30 @@ export function history(head: number) {
     },
     lookAtInstance: async (id: string) => await repository.snapshotHostingProcessInstance(id, { maxEvents: 50, maxStoredBytes: 100_000 }),
   };
+}
+
+type Place = readonly (string | null)[];
+
+const hexOf = new WeakMap<Uint8Array, string>();
+
+/** The entries of an index on `columns` in its order, each with the values that it holds there: the empty ones are its last. */
+function placesOf(record: Stored, columns: readonly string[]): readonly Place[] {
+  return [...record.values()].map((row) => columns.map((column) => {
+    const value = row[column] ?? null;
+    if (!(value instanceof Uint8Array)) return value === null ? null : String(value);
+    const hex = hexOf.get(value) ?? Buffer.from(value).toString("hex");
+    hexOf.set(value, hex);
+    return hex;
+  })).toSorted((one, other) => isBehind(one, other) ? 1 : -1);
+}
+
+/** Whether `place` stands behind `other` in an index that ends with the number of the entry. */
+function isBehind(place: Place, other: Place): boolean {
+  const differs = place.findIndex((value, index) => value !== other[index]);
+  if (differs === -1) return false;
+  const [value, against] = [place[differs]!, other[differs]!];
+  if (value === null || against === null) return value === null;
+  return differs === place.length - 1 ? Number(value) > Number(against) : value > against;
 }
 
 /** Gives the entry another text, or takes it away. */

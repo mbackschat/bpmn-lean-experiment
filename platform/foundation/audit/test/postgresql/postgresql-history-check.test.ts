@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
+import type { IncidentAuditEvent } from "@bpmn-lean/platform-contracts";
 
-import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
+import { cancellationItem, incidentItem, workItem } from "../support/audit-repository-contract.ts";
 import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+
+const { indexedRecords, indexesOf } = await import(new URL("../../dist/postgresql-history-indexes.js", import.meta.url).href) as typeof import("../../src/postgresql-history-indexes.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const day = 86_400_000;
@@ -156,11 +159,68 @@ if (baseUrl === undefined) {
       assert.deepEqual(await losses(), named);
       const ofPerson = (await harness.work.search({ actorId: "actor", limit: 5 })).completeness;
       const ofInstance = (await harness.work.snapshotHostingProcessInstance(workItem(1).event.hostingProcessInstanceId, { maxEvents: 50, maxStoredBytes: 100_000 })).completeness;
-      assert.deepEqual([ofPerson.incompleteIndexes, ofInstance.incompleteIndexes], [undefined, 1], "only a look that can ask the index says so");
+      const ofKind = (await harness.incident.search({ actionKind: "cancelInstance", limit: 5 })).completeness;
+      const ofOperator = (await harness.incident.search({ actorId: "operator", limit: 5 })).completeness;
+      assert.deepEqual([ofPerson, ofInstance, ofKind, ofOperator].map(({ incompleteIndexes }) => incompleteIndexes), [1, 1, 1, undefined], "only a look that can ask the index says so");
       for (const table of new Set(named.map((loss) => loss.table))) await ask(`REINDEX TABLE ${table}`);
       assert.deepEqual(await losses(), []);
       await ask("DROP INDEX bpmn_platform.audit_work_host_ordinal_idx");
-      assert.deepEqual(await losses(), [{ index: "bpmn_platform.audit_work_host_ordinal_idx", table: "bpmn_platform.audit_work_events", entries: null }]);
+      const table = "bpmn_platform.audit_work_events";
+      const gone = { index: "bpmn_platform.audit_work_host_ordinal_idx", table, entries: null };
+      assert.deepEqual(await losses(), [gone]);
+      await ask(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = '${table}_pkey'::regclass`);
+      assert.deepEqual(await losses(), [{ index: `${table}_pkey`, table, entries: null }, gone], "a key that the database does not use is no sound one");
+    } finally {
+      await drop();
+    }
+  });
+
+  test("the counted indexes have the columns that the check names, of which only the first can be empty", async () => {
+    const { ask, drop } = await histories(0);
+    try {
+      for (const record of Object.values(indexedRecords).flat()) for (const { name, columns } of indexesOf(record)) {
+        const stored = await ask(`SELECT attribute.attname::text AS name, attribute.attnotnull AS is_filled, index.indrelid = '${record.table}'::regclass AS is_of_table, index.indpred IS NULL AS is_of_all
+          FROM pg_index AS index CROSS JOIN LATERAL unnest(index.indkey::int2[]) WITH ORDINALITY AS key (number, place)
+          JOIN pg_attribute AS attribute ON attribute.attrelid = index.indrelid AND attribute.attnum = key.number WHERE index.indexrelid = '${name}'::regclass ORDER BY key.place`);
+        assert.deepEqual(stored.map((column) => column.name), columns, name);
+        assert.ok(stored.every(({ is_of_table, is_of_all }) => is_of_table === true && is_of_all === true), name);
+        assert.ok(stored.slice(1).every(({ is_filled }) => is_filled === true), `${name}: a comparison with an empty value behind the first column finds no entry`);
+      }
+    } finally {
+      await drop();
+    }
+  });
+
+  test("a long history of operators is counted whole through each index, with actions on whole instances, which have no incident", async () => {
+    const { ask, step, drop, runtime } = await histories(0);
+    try {
+      const { source, sink, sourceHead, sinkHead } = storedStreams.incident;
+      // More than one statement counts, and more than that of each kind.
+      const entries = 60_000;
+      const event = (json: string) => `replace('${json}', '<ordinal>', ordinal::text)`;
+      const [retry, cancellation] = [incidentItem(1).event, cancellationItem(1).event].map((of) => ({ ...of, eventId: "event-<ordinal>", actionId: "action-<ordinal>" })) as [IncidentAuditEvent, IncidentAuditEvent];
+      const ofBoth = (one: string, other: string) => `CASE WHEN ordinal % 2 = 0 THEN ${one} ELSE ${other} END`;
+      const [json, outcome] = [ofBoth(event(JSON.stringify(cancellation)), event(JSON.stringify(retry))), ofBoth(`'${cancellation.outcome}'`, `'${retry.outcome}'`)];
+      const { effectId, generation } = incidentItem(1).event.incidentId;
+      const named = (prefix: string) => `convert_to('${prefix}-' || ordinal, 'UTF8')`;
+      const hosting = ofBoth(`'${cancellation.hostingProcessInstanceId}'::bytea`, `'${retry.hostingProcessInstanceId}'::bytea`);
+      await ask(`ALTER TABLE ${source} DISABLE TRIGGER ALL`);
+      for (let first = 1; first <= entries; first += 10_000) {
+        const ordinals = `generate_series(${String(first)}, ${String(first + 9_999)}) AS ordinal`;
+        await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+          SELECT ordinal, ${named("event")}, ${named("action")}, ${outcome}, ${json}, true, ${hosting} FROM ${ordinals}`);
+        await ask(`INSERT INTO ${sink} (ordinal, event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation,
+            action_kind, action_id, outcome, event_json)
+          SELECT ordinal, ${named("event")}, '${retry.actorId}'::bytea, ${hosting}, ${ofBoth("NULL", `'${effectId.processInstanceId}'::bytea`)}, ${ofBoth("NULL", `'${effectId.elementId}'::bytea`)},
+            ${ofBoth("NULL", String(effectId.activation))}, ${ofBoth("NULL", String(generation))}, ${ofBoth("'cancelInstance'", `'${retry.actionKind}'`)}, ${named("action")}, ${outcome}, ${json}
+          FROM ${ordinals}`);
+      }
+      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = ${String(entries)}`);
+      await step("work");
+      assert.equal(await step("incident", 120_000), false);
+      const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
+      assert.ok(checkedAtEpochMs !== null);
+      assert.deepEqual(found, { isLate: false, entries, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [] });
     } finally {
       await drop();
     }

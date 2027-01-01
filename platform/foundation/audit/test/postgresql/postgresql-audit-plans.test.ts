@@ -222,7 +222,7 @@ if (baseUrl === undefined) {
     const { events } = streams.work;
     // Every entry is compared already.
     await run(`INSERT INTO bpmn_platform.action_history_checks (history, began_at_epoch_ms, through_ordinal, checked_ordinal, found_damaged, found_missing, counting)
-      VALUES ('work', 1, $1, $1, 0, 0, '{"counted":{},"under":null}')`, [events]);
+      VALUES ('work', 1, $1, $1, 0, 0, '{"counted":{},"under":null,"suspected":null}')`, [events]);
     const check = new ActionHistoryCheck(database.runtime);
     const counting = async () => (await run("SELECT counting FROM bpmn_platform.action_history_checks WHERE history = 'work'"))[0]!.counting as Readonly<{ counted: Readonly<Record<string, number>> }> | null;
     let [attempts, last]: [number, Awaited<ReturnType<typeof counting>>] = [0, null];

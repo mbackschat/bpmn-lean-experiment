@@ -104,7 +104,8 @@ test("a check goes on to the end behind any damage, names the first thousand ent
   for (let attempt = 1; attempt <= 5; attempt += 1) await seen.check(0);
   assert.deepEqual([seen.known().length, seen.known().at(-1)], [1_000, 2_499]);
   // Cured among those that were named: as many others take their places.
-  for (let ordinal = 1_500; ordinal < 1_800; ordinal += 1) seen.records.first.set(ordinal, history(1_800).records.first.get(ordinal)!);
+  const cured = history(1_800).records.first;
+  for (let ordinal = 1_500; ordinal < 1_800; ordinal += 1) seen.records.first.set(ordinal, cured.get(ordinal)!);
   assert.equal((await seen.check()).damaged, 901);
   assert.deepEqual([seen.known().length, seen.known()[0], seen.known().at(-1)], [902, 1_800, 4_950]);
 });
@@ -137,20 +138,64 @@ test("an index that lacks entries or cannot be read is named with their number a
   ] };
   for (let day = 1; day <= 2; day += 1) assert.deepEqual(await seen.check(), found);
   const { completeness } = await seen.look();
-  assert.deepEqual([completeness.damaged, completeness.incompleteIndexes, isHistoryWhole(completeness)], [0, 1, false], "only one of them serves a look at a person");
+  assert.deepEqual([completeness.damaged, completeness.incompleteIndexes, isHistoryWhole(completeness)], [0, 2, false], "those that begin with the person can serve a look at one, whatever else they hold");
   assert.equal((await seen.lookAtInstance("nobody's")).completeness.incompleteIndexes, 1);
   seen.lacking.clear();
   assert.deepEqual(await seen.check(), whole(1_200));
   assert.equal("incompleteIndexes" in (await seen.look()).completeness, false);
 });
 
-test("an entry that a record lost is no loss of its indexes, and where the key of a table cannot be read nothing is said of them", async () => {
+test("an entry that a record lost is no loss of its indexes", async () => {
   const seen = history(1_200);
   for (const ordinal of [3, 4]) damage(seen.records.second, ordinal, null);
   assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 2, isTold: true });
-  const unreadable = history(9);
-  unreadable.lacking.set(unreadable.records.second, { ordinal: null, "actor_id, ordinal": 2 });
-  assert.deepEqual(await unreadable.check(), whole(9));
+});
+
+test("a key that the database cannot read, has not or does not use is named, and the other indexes are compared with the fullest of them", async () => {
+  const table = "bpmn_platform.audit_work_events";
+  const [key, ofPerson] = [`${table}_pkey`, { index: "bpmn_platform.audit_work_actor_ordinal_idx", table, entries: 2 }];
+  for (const how of ["unreadable", "unusable"]) {
+    const seen = history(9);
+    seen.lacking.set(seen.records.second, { "actor_id, ordinal": 2, ...(how === "unreadable" ? { ordinal: null } : {}) });
+    if (how === "unusable") seen.unusable.add(key);
+    assert.deepEqual(await seen.check(), { ...whole(9), isTold: true, indexLosses: [ofPerson, { index: key, table, entries: null }] }, how);
+    assert.equal((await seen.look()).completeness.incompleteIndexes, 2, "each entry is read by the key");
+    assert.equal((await seen.lookAtInstance("nobody's")).completeness.incompleteIndexes, 1);
+  }
+});
+
+test("what was put back while the indexes were counted is taken for no loss, and nor is what one of two counts found", async () => {
+  const seen = history(9);
+  const [lost, kept] = [seen.records.second.get(4)!, seen.records.second];
+  kept.delete(4);
+  // Behind the count of the first index, which begins with the person.
+  seen.following.set("count", () => { kept.set(4, lost); });
+  const { indexLosses, damaged } = await seen.check();
+  assert.deepEqual([indexLosses, damaged], [[], 1]);
+  seen.lacking.set(kept, { "actor_id, ordinal": 1 });
+  assert.equal((await seen.check()).isTold, true);
+});
+
+test("entries whose first column is empty are counted in every index, also where a part ends among them", async () => {
+  const seen = history(30);
+  for (const [ordinal, row] of seen.records.first) if (ordinal % 3 === 0) seen.records.first.set(ordinal, { ...row, hosting_process_instance_id: null });
+  for (const atMost of [Number.POSITIVE_INFINITY, 7, 1]) {
+    seen.counts.atMost = atMost;
+    assert.deepEqual(await seen.check(), whole(30), String(atMost));
+  }
+});
+
+test("a part that the database takes too long to count is halved, in as many attempts as it takes, and nothing is compared anew", async () => {
+  const seen = history(1_500);
+  seen.counts.atMost = 400;
+  let attempts = 1;
+  for (; !(await seen.check(0)).isOver; attempts += 1) assert.ok(attempts < 200);
+  const parts = seen.parts();
+  assert.deepEqual(parts.slice(0, 8), [25_000, 12_500, 6_250, 3_125, 1_563, 782, 391, 782], "a quick part is followed by a longer one");
+  assert.ok(attempts > 8 && attempts < 120, String(attempts));
+  assert.deepEqual(await seen.check(), whole(1_500));
+  seen.counts.atMost = 0;
+  await assert.rejects(seen.check(), { code: "57014" });
 });
 
 test("where a head is lost or an entry stands behind one, the two records cannot be compared", async () => {
