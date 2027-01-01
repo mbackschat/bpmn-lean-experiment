@@ -114,6 +114,24 @@ test("a refused Message start tells its author what to change", { timeout: 30_00
       evidence: refusing("message.unnamed; the Message of the element has no name, by which it is addressed, so give it one in the modeler") }]);
     const same = [{ id: "Message_A", name: "Same" }, { id: "Message_B", name: "Same" }];
     assert.deepEqual(await findings(modelled("SameName", same, ["Message_A", "Message_B"])), [{ code: "message.duplicateName", element: null,
-      evidence: refusing("message.duplicateName; two Message Events of one process or Sub-Process have Messages of the same name, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events") }]);
+      evidence: refusing("message.duplicateName; the Start Events `Start_0` and `Start_1` have Messages of the same name `Same`, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events") }]);
+    const boundary = (index: number): string => `<bpmn:boundaryEvent id="Late_${index}" attachedToRef="Task_0"><bpmn:messageEventDefinition id="By_${index}" messageRef="${same[index]!.id}"/></bpmn:boundaryEvent>
+      <bpmn:sequenceFlow id="Out_${index}" sourceRef="Late_${index}" targetRef="End"/>`;
+    assert.deepEqual(await findings(modelled("SameBoundary", same, ["Message_A"]).replace("</bpmn:process>", `${boundary(0)}${boundary(1)}</bpmn:process>`)), [{ code: "message.duplicateName", element: null,
+      evidence: refusing("message.duplicateName; two Start Events of the process, two Event Sub-Processes side by side, two boundary Events of one step or two Events behind one Event-Based Gateway have Messages of the same name, " +
+        "so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events") }]);
+    assert.deepEqual(await findings(modelled("Computed", [{ id: "Message_A", name: "Order ${number}" }], ["Message_A"])), [{ code: "start.messageNameExpression", element: "Start_0",
+      evidence: refusing("start.messageNameExpression; the Message begins the process, when there is no variable yet to compute its name from, so give it a fixed name without an expression") }]);
+  });
+});
+
+test("where BPMN's own profile lets a Message have no name, an empty or blank one counts as none, and the Message still starts the process", { timeout: 30_000 }, async () => {
+  await withSilenceableServer(async (server) => {
+    for (const [processId, name] of [["Empty", ""], ["Blank", "  "]] as const) {
+      const definition = await server.deploy("nameless.bpmn", "bpmn-2.0.2", modelled(processId, [{ id: "Message_A", name }], ["Message_A"]));
+      assert.deepEqual(decodeDefinitionNoticesResponse((await server.send("GET", definitionNoticesPath(processId, 1))).body).messageNames ?? [], [], processId);
+      assert.equal((await publishing(server, definition)(processId, direct("Start_0", "Message_A"))).status, 201);
+    }
+    assert.deepEqual(server.failures.reports, []);
   });
 });

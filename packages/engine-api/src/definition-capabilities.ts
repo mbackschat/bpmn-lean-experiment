@@ -26,7 +26,7 @@ export type EngineTimerSchedule =
 
 /**
  * How a start fires, by the vocabulary's `startTrigger` kind; a Message start names its channel and its literal Message
- * name (`null` when the name is no literal).
+ * name (`null` when the name is no literal, or an empty or blank one, by which nobody could tell the Message).
  */
 export type EngineStartTrigger =
   | Readonly<{ kind: "none" }>
@@ -164,7 +164,8 @@ function startTriggerFromJson(json: unknown, name: string): EngineStartTrigger {
       return {
         kind,
         channel: engineMessageChannelFromJson(member(trigger, "channel"), `${name}.channel`),
-        messageName: messageName === undefined ? null : requireWireString(messageName, `${name}.messageName`),
+        messageName: messageName === undefined || (typeof messageName === "string" && messageName.trim() === "")
+          ? null : requireWireString(messageName, `${name}.messageName`),
       };
     }
     case "none":

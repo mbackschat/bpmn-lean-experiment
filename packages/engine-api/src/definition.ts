@@ -212,8 +212,21 @@ export async function readDefinition(
 const messageRemedies: ReadonlyMap<string, string> = new Map([
   ["message.unspecified", "the element names no Message, so choose one for it in the modeler, or create one and give it a name"],
   ["message.unnamed", "the Message of the element has no name, by which it is addressed, so give it one in the modeler"],
-  ["message.duplicateName", "two Message Events of one process or Sub-Process have Messages of the same name, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events"],
+  ["start.messageNameExpression", "the Message begins the process, when there is no variable yet to compute its name from, so give it a fixed name without an expression"],
 ]);
+
+/** What the author of a model can do about a refusal of its Messages, `null` where the code alone tells it. */
+function messageRemedy(program: Program, code: string): string | null {
+  if (code !== "message.duplicateName") return messageRemedies.get(code) ?? null;
+  const starts = programCapabilities(program).starts.flatMap(({ startEventId, trigger }) =>
+    trigger.kind === "message" && trigger.messageName !== null ? [{ startEventId, name: trigger.messageName }] : []);
+  // The kernel names no element of the two. All Start Events of the process wait in one place, so two of them with one name are such a pair.
+  const pair = starts.flatMap((first, index) => starts.slice(index + 1).filter(({ name }) => name === first.name).map((second) => ({ first, second })))[0];
+  const which = pair === undefined
+    ? "two Start Events of the process, two Event Sub-Processes side by side, two boundary Events of one step or two Events behind one Event-Based Gateway have Messages of the same name"
+    : `the Start Events \`${pair.first.startEventId}\` and \`${pair.second.startEventId}\` have Messages of the same name \`${pair.first.name}\``;
+  return `${which}, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events`;
+}
 
 /**
  * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
@@ -225,7 +238,7 @@ function admissionDiagnostic(program: Program, json: JsonValue, refusal: Admissi
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element) ?? messageRemedies.get(refusal.code) ?? null;
+  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element) ?? messageRemedy(program, refusal.code);
   return { code: refusal.code, element: refusal.element,
     evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === null ? "" : `; ${help}`}.` };
 }
