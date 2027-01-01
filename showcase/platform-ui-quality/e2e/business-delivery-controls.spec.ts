@@ -555,22 +555,43 @@ test("a double click on “Start” whose start fails at once sends once and for
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true });
 
+  /**
+   * Gives every event the time that the test says, so that how far apart two taps lie does not depend on the machine. The
+   * time is never zero, in place of which React takes the clock.
+   */
+  async function clockOfEvents(page: Page): Promise<(milliseconds: number) => Promise<void>> {
+    await page.addInitScript(() => {
+      Object.defineProperty(Event.prototype, "timeStamp", { get: () => (window as Window & { eventTime?: number }).eventTime ?? performance.now() });
+    });
+    return async (milliseconds) => {
+      await page.evaluate((time) => { (window as Window & { eventTime?: number }).eventTime = time; }, milliseconds);
+    };
+  }
+
   test("a second tap right after “Remove from the list” cancels no other planned start", async ({ page }) => {
+    const at = await clockOfEvents(page);
     const cancelled = await openSchedules(page);
     const list = page.getByRole("list", { name: "Definition schedules", exact: true });
     const remove = await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true }));
+    await at(1_000);
     await page.touchscreen.tap(...remove);
     await expect(list.getByRole("listitem")).toHaveCount(1);
     // For whoever reads the run: whether the next entry's button has come to where the second tap of the pair goes.
     const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", remove);
     console.log(`under the finger after the entry went: ${under}`);
+    await at(1_200);
     await page.touchscreen.tap(...remove);
     // Nothing is to happen, which only time shows.
     await page.waitForTimeout(600);
     expect(cancelled).toEqual(["first"]);
+    // A tap that is meant, a second later, cancels.
+    await at(2_200);
+    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Cancel", exact: true })));
+    await expect.poll(() => cancelled).toEqual(["first", "second"]);
   });
 
   test("two quick taps on “Start” start one instance", async ({ page }) => {
+    const at = await clockOfEvents(page);
     await installPublicApiFixtures(page);
     let starts = 0;
     await page.route("**/versions/7/starts/*", async (route) => {
@@ -598,15 +619,18 @@ test.describe("on a touch screen", () => {
     };
 
     const start = await middleOf(panel.getByRole("button", { name: "Start version 7", exact: true }));
+    await at(1_000);
     await page.touchscreen.tap(...start);
     await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+    await at(1_200);
     await page.touchscreen.tap(...start);
     await expect.poll(() => taps.length).toBe(2);
 
     // Nothing is to happen, which only time shows.
     await page.waitForTimeout(600);
     expect(starts).toBe(1);
-    // A tap that is meant then starts one more.
+    // A tap that is meant, a second later, starts one more.
+    await at(2_200);
     await page.touchscreen.tap(...start);
     await expect.poll(() => starts).toBe(2);
   });
