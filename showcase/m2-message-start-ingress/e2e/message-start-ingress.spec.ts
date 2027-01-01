@@ -112,6 +112,15 @@ test("a model made for CIB Seven that begins with a Message starts unchanged, by
   // Once beside the start, and once in the answer that says which one began.
   await expect(publication.getByText("Order by phone", { exact: true })).toHaveCount(2);
   await expect(publication.getByText("Order received", { exact: true })).toHaveCount(1);
+  await publication.getByRole("button", { name: "Publish another Message" }).click();
+  await expect(publication.getByText("Publication accepted")).toHaveCount(0);
+  await expect(publication.getByLabel("Business key (optional)", { exact: true })).toHaveValue("");
+  await choice.selectOption({ label: "Order received (Start Event Start_Shop)" });
+  await publication.getByRole("button", { name: "Publish Message Start" }).click();
+  await expect(publication.getByText("Publication accepted")).toBeVisible();
+  await expect(publication.getByText("Order received", { exact: true })).toHaveCount(2);
+  await publication.getByRole("button", { name: "View instance in Operations" }).click();
+  await expect(publication).not.toBeVisible();
 });
 
 function requireDistinctProcessInstance(

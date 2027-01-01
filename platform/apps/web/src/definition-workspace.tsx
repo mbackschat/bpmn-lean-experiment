@@ -246,6 +246,7 @@ function DefinitionDetails({
   deployment: DefinitionDeployResult | null;
 }>) {
   const [localTriggers, setLocalTriggers] = useState(false);
+  const notices = useVersionNotices({ api, definition, deployment });
   const details = useRef<HTMLElement>(null);
   const triggers = useRef<HTMLDivElement>(null);
   const section = navigation?.search.tab;
@@ -266,7 +267,8 @@ function DefinitionDetails({
         {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
       />
       <DefinitionDiagram api={api} definition={definition} />
-      <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} deployment={deployment} />
+      {/* The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */}
+      <NoticesReading key={`notices:${definition.processId}:${definition.version}`} reading={notices.reading} readAgain={notices.readAgain} />
       <DefinitionCalls key={`calls:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
@@ -277,7 +279,7 @@ function DefinitionDetails({
           <div className={styles.triggerPanels}>
             <p>Start or continue processes through messages and schedules.</p>
             <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
-            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} definitionApi={api} definition={definition} requests={startAttempts.requests} />
+            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} names={{ reading: notices.read, readAgain: notices.readAgain }} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
             <DefinitionSchedulePanel key={`schedule:${definition.processId}:${definition.version}`} api={scheduleApi} definition={definition} />
           </div>
         </InlineDisclosure>
@@ -325,8 +327,10 @@ function DeployedTimer({ timer, choice }: Readonly<{ timer: PublicTimerStart; ch
   );
 }
 
-/** What came of asking for a version's notices, `null` until there is an answer, and how to ask again. */
-export type VersionNoticesReading = Readonly<{ reading: Readonly<{ answer: DefinitionNoticesResponse } | { error: string }> | null; readAgain: () => void }>;
+type NoticesAnswer = Readonly<{ answer: DefinitionNoticesResponse } | { error: string }>;
+
+/** What came of asking for a version's notices, `null` until there is an answer or where its deployment told them already, and how to ask again. */
+export type VersionNoticesReading = Readonly<{ reading: NoticesAnswer | null; readAgain: () => void }>;
 
 type VersionNoticesProps = Readonly<{
   api: Pick<DefinitionApiClient, "getNotices">;
@@ -335,28 +339,28 @@ type VersionNoticesProps = Readonly<{
   deployment: DefinitionDeployResult | null;
 }>;
 
-export function useVersionNotices({ api, definition, deployment }: VersionNoticesProps): VersionNoticesReading {
+/** With the answer itself as `read`, for what no deployment tells: the names of the Messages that start the process. */
+export type VersionReading = VersionNoticesReading & Readonly<{ read: NoticesAnswer | null }>;
+
+export function useVersionNotices({ api, definition, deployment }: VersionNoticesProps): VersionReading {
   const told = deployment?.status === DefinitionDeployStatus.Deployed && deployment.definition.processId === definition.processId &&
     deployment.definition.version === definition.version;
-  const [reading, setReading] = useState<VersionNoticesReading["reading"]>(null);
+  const isNeeded = !told || definition.startCapabilities.messageStarts.length > 0;
+  const [held, setHeld] = useState<Readonly<{ of: DeployedDefinitionVersion; reading: NoticesAnswer }> | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    setReading(null);
-    if (told) return undefined;
+    setHeld(null);
+    if (!isNeeded) return undefined;
     void api.getNotices(definition).then(
-      (answer) => { if (current) setReading({ answer }); },
-      (cause: unknown) => { if (current) setReading({ error: cause instanceof Error ? cause.message : "Unknown platform failure" }); },
+      (answer) => { if (current) setHeld({ of: definition, reading: { answer } }); },
+      (cause: unknown) => { if (current) setHeld({ of: definition, reading: { error: cause instanceof Error ? cause.message : "Unknown platform failure" } }); },
     );
     return () => { current = false; };
-  }, [api, attempt, definition, told]);
-  // An answer that came before the deployment's stands in the state until the effect above has run.
-  return { reading: told ? null : reading, readAgain: () => setAttempt((count) => count + 1) };
-}
-
-/** The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */
-function VersionNotices(props: VersionNoticesProps) {
-  return <NoticesReading {...useVersionNotices(props)} />;
+  }, [api, attempt, definition, isNeeded]);
+  // The answer of another version stands in the state until the effect above has run.
+  const read = held?.of === definition ? held.reading : null;
+  return { reading: told ? null : read, read, readAgain: () => setAttempt((count) => count + 1) };
 }
 
 export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {

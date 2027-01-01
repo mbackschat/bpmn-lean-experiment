@@ -31,12 +31,19 @@ export function refusedDateMessage(code: string, date: StartDate, reason?: Engin
   return `${cause === "" ? "" : `${cause}${model} A start at a date brings no values, so another date can end the same way. `}Tell whoever maintains the process model, with the code ${code}.`;
 }
 
+/** The engine's refusal of a Message without content at an Event that stores it. */
+const contentRequiredCode = "message-payload-required";
+
 type Told = Readonly<{ cause: string; help: string; model?: string }>;
 
 /** Why the engine refused a start and what the person who sent it can do now. */
 export function refusedStartMessage(refusal: EngineRefusal | null, input: StartInput): string {
   if (refusal === null) {
     return `Nothing was started, and nothing runs. Why the engine refused this start is no longer known. ${again(input)} If it is refused again, the reason stands here.`;
+  }
+  if (refusal.code === contentRequiredCode) {
+    return "Nothing was started, and nothing runs. The Start Event stores what the Message brings, and the platform cannot send a Message with content yet. " +
+      "No other business key helps: tell whoever maintains the process model, with the code above, to remove the data output from the Start Event, or add a Start Event without a trigger beside it, which takes values.";
   }
   const { cause, help, model = "" } = refusal.reason === undefined ? outcomeText(refusal.outcome) : reasonText(refusal.reason, input);
   const advice = input === "values"

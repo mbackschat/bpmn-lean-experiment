@@ -135,3 +135,17 @@ test("where BPMN's own profile lets a Message have no name, an empty or blank on
     assert.deepEqual(server.failures.reports, []);
   });
 });
+
+test("a Message start that stores what its Message brings deploys, and is refused with its reason, since no publication has content yet", { timeout: 30_000 }, async () => {
+  await withSilenceableServer(async (server) => {
+    const storing = modelled("Storing", [ordered], [ordered.id])
+      .replace(`<bpmn:messageEventDefinition id="Definition_0"`, `<bpmn:dataOutput id="Content" name="content"/>
+        <bpmn:dataOutputAssociation id="Kept"><bpmn:sourceRef>Content</bpmn:sourceRef><bpmn:targetRef>Order</bpmn:targetRef></bpmn:dataOutputAssociation>
+        <bpmn:outputSet id="Out"><bpmn:dataOutputRefs>Content</bpmn:dataOutputRefs></bpmn:outputSet><bpmn:messageEventDefinition id="Definition_0"`)
+      .replace(`historyTimeToLive="180">`, `historyTimeToLive="180"><bpmn:property id="Order" name="Order"/>`);
+    const definition = await server.deploy("storing.bpmn", profile, storing);
+    const { status, body } = await publishing(server, definition)("without-content", direct("Start_0", ordered.id));
+    assert.deepEqual([status, (body as Readonly<{ refusal: unknown }>).refusal], [422, { outcome: "rejected", code: "message-payload-required" }]);
+    assert.deepEqual(await openTasks(server), []);
+  });
+});

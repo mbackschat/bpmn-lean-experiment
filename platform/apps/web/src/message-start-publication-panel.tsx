@@ -3,15 +3,16 @@ import type { FormEvent } from "react";
 
 import { MessageStartPublicationStatus } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionNoticesResponse,
   DeployedDefinitionVersion,
   MessageStartPublication,
   PublicMessageStartCapability,
+  PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { requireSendable } from "./message-start-publication-api.ts";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
-import type { DefinitionApiClient } from "./definitions-api.ts";
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import { refusedStartMessage } from "./start-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
@@ -19,25 +20,36 @@ import { nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
 import styles from "./message-start-publication-panel.module.css";
 
+/** What came of asking what the model calls its Messages, `null` until there is an answer, and how to ask again. */
+export type MessageNamesReading = Readonly<{
+  reading: Readonly<{ answer: Pick<DefinitionNoticesResponse, "messageNames"> } | { error: string }> | null;
+  readAgain: () => void;
+}>;
+
+type OpenInstance = (instance: PublicProcessInstanceIdentity, found: boolean) => void;
+
 export type MessageStartPublicationPanelProps = Readonly<{
   api: MessageStartPublicationApiClient;
-  /** Tells what the model calls its Messages. */
-  definitionApi: Pick<DefinitionApiClient, "getNotices">;
+  names: MessageNamesReading;
   definition: DeployedDefinitionVersion;
   /** The page's requests without an outcome, which outlive this panel. */
   requests: OpenRequests;
+  onOpenInstance?: OpenInstance;
 }>;
 
 export function MessageStartPublicationPanel({
   api,
-  definitionApi,
+  names,
   definition,
   requests,
+  onOpenInstance,
 }: MessageStartPublicationPanelProps) {
   const messageStarts = definition.startCapabilities.messageStarts;
   const [selectedIndex, setSelectedIndex] = useState(0);
   const selectedCapability = messageStarts[selectedIndex];
-  const nameOf = useMessageNames(definitionApi, definition);
+  const messageNames = new Map(names.reading !== null && "answer" in names.reading ? names.reading.answer.messageNames?.map(({ messageId, name }) => [messageId, name]) : []);
+  /** What the model calls the Message of a start, `null` where it has no name or the name is not read. */
+  const nameOf = ({ channel }: PublicMessageStartCapability): string | null => messageNames.get(channel.messageId) ?? null;
   const [publicationId, setPublicationId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
@@ -49,6 +61,9 @@ export function MessageStartPublicationPanel({
   const [publication, setPublication] = useState<MessageStartPublication | null>(null);
   const [busy, setBusy] = useState<"publish" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Two presses can come before React draws the button as pending. */
+  const isSending = useRef(false);
+  const isBegunAgain = useRef(false);
 
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));
@@ -63,13 +78,29 @@ export function MessageStartPublicationPanel({
     }
   }
 
+  /** Shows the form for a further publication. One whose outcome is not known stays among the open requests, and its values ask after it. */
+  function beginAnother(): void {
+    isBegunAgain.current = true;
+    setPublication(null);
+    setError(null);
+    setBusinessKey("");
+    setPublicationId(globalThis.crypto.randomUUID());
+    setIdChosen(false);
+  }
+  useEffect(() => {
+    if (publication !== null || !isBegunAgain.current) return;
+    isBegunAgain.current = false;
+    publicationIdField.current?.focus();
+  }, [publication]);
+
   const isOpen = publication === null || publication.status === MessageStartPublicationStatus.Refused;
 
   async function publish(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (selectedCapability === undefined) {
+    if (selectedCapability === undefined || isSending.current) {
       return;
     }
+    isSending.current = true;
     setBusy("publish");
     setError(null);
     setPublication(null);
@@ -96,6 +127,7 @@ export function MessageStartPublicationPanel({
       else sending?.unanswered();
       setError(errorMessage(cause));
     } finally {
+      isSending.current = false;
       setBusy(null);
     }
   }
@@ -155,6 +187,12 @@ export function MessageStartPublicationPanel({
           />
         ))}
       </div>
+      {messageStarts.length === 0 || names.reading === null || !("error" in names.reading) ? null : (
+        <div className={styles.unnamed}>
+          <p role="alert">What the model calls its Messages could not be read, so only their IDs stand here: {names.reading.error}</p>
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={names.readAgain}>Read the names again</Button>
+        </div>
+      )}
 
       {selectedCapability !== undefined && isOpen ? (
         <form
@@ -221,6 +259,13 @@ export function MessageStartPublicationPanel({
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
       <PublicationResult publication={publication} messageName={publication === null ? null : nameOf(publication.messageStart)} />
+      {isOpen ? null : (
+        <div className={styles.next}>
+          {publication.status !== MessageStartPublicationStatus.Accepted || onOpenInstance === undefined ? null
+            : <Button everyPress onPress={() => { onOpenInstance(publication.instance, false); }}>View instance in Operations</Button>}
+          <Button variant={ButtonVariant.Secondary} isDisabled={busy !== null} onPress={beginAnother}>Publish another Message</Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -228,22 +273,6 @@ export function MessageStartPublicationPanel({
 /** Whether the platform knows what became of a publication, so that the next one is another. */
 const isOver = ({ status }: MessageStartPublication): boolean =>
   status === MessageStartPublicationStatus.Accepted || status === MessageStartPublicationStatus.Refused;
-
-/** What the model calls the Message of a start, `null` where it has no name or the name is not read. */
-function useMessageNames(api: Pick<DefinitionApiClient, "getNotices">, definition: DeployedDefinitionVersion): (start: PublicMessageStartCapability) => string | null {
-  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
-  const isNeeded = definition.startCapabilities.messageStarts.length > 0;
-  useEffect(() => {
-    if (!isNeeded) return undefined;
-    let isShown = true;
-    api.getNotices(definition).then(({ messageNames = [] }) => {
-      if (isShown) setNames(new Map(messageNames.map(({ messageId, name }) => [messageId, name])));
-      // The identifier stands there in any case, and it is what a publication sends.
-    }, () => undefined);
-    return () => { isShown = false; };
-  }, [api, definition, isNeeded]);
-  return ({ channel }) => names.get(channel.messageId) ?? null;
-}
 
 function MessageStartCapability({
   capability: { startEventId, channel },

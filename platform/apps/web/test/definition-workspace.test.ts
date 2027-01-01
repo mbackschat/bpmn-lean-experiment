@@ -10,7 +10,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DefinitionApiClient, DefinitionDeploymentInput } from "../src/definitions-api.ts";
 import type { FurtherCallers } from "../src/definition-calls.tsx";
-import type { DefinitionWorkspaceProps, VersionNoticesReading } from "../src/definition-workspace.tsx";
+import type { DefinitionWorkspaceProps, VersionNoticesReading, VersionReading } from "../src/definition-workspace.tsx";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { build } from "vite";
 
@@ -54,7 +54,7 @@ const { DefinitionWorkspace, NoticesOfVersion, NoticesReading, TimerStartChoice,
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
   NoticesOfVersion: ComponentType<Readonly<{ answer: DefinitionNoticesResponse }>>;
   NoticesReading: ComponentType<VersionNoticesReading>;
-  useVersionNotices: (asked: Readonly<{ api: Pick<DefinitionApiClient, "getNotices">; definition: DeployedDefinitionVersion; deployment: DefinitionDeployResult | null }>) => VersionNoticesReading;
+  useVersionNotices: (asked: Readonly<{ api: Pick<DefinitionApiClient, "getNotices">; definition: DeployedDefinitionVersion; deployment: DefinitionDeployResult | null }>) => VersionReading;
   TimerStartChoice: ComponentType<Readonly<{ disabled: boolean }>>;
 }>;
 
@@ -303,6 +303,29 @@ test("the notices of the version just deployed stand once on the page, and those
   };
   assert.deepEqual(await asked(review), []);
   assert.deepEqual(await asked({ ...review, version: 2 }), [2]);
+});
+
+test("the names of the Messages that start a process are read also for the version just deployed, and those of one version never stand for another", async () => {
+  const named = (version: number) => ({ processId: "Order", version, notices: [], messageNames: [{ messageId: "M", name: `Name ${version}` }] });
+  const started = (version: number): DeployedDefinitionVersion =>
+    ({ ...review, version, startCapabilities: { messageStarts: [{ startEventId: "S", channel: { kind: "directMessage", messageId: "M" } }], timerStarts: [] } });
+  const [one, two] = [started(1), started(2)];
+  const api = { getNotices: async ({ version }: DeployedDefinitionVersion) => named(version) };
+  let definition = one;
+  const drawn: unknown[] = [];
+  const page = pageOf(() => {
+    const told = useVersionNotices({ api, definition, deployment: { status: "deployed", definition: one, notices: [], timerStart: null } });
+    drawn.push([definition.version, told.reading, told.read !== null && "answer" in told.read ? told.read.answer.version : null]);
+    return told;
+  });
+  await page.settle();
+  assert.deepEqual(drawn.at(-1), [1, null, 1]);
+  drawn.length = 0;
+  definition = two;
+  page.draw();
+  await page.settle();
+  page.leave();
+  assert.deepEqual([(drawn[0] as unknown[])[2], (drawn.at(-1) as unknown[])[2]], [null, 2]);
 });
 
 test("whichever comes first, the version's own answer or its deployment's, no drawing of the page shows the notices twice", async () => {

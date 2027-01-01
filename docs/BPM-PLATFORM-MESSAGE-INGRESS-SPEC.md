@@ -47,7 +47,9 @@ A definition publishes each Message start with its exact Start Event and its com
 
 A start that names no Message at all is refused at deployment (`message.unspecified`), and so is one whose Message has no name under a CIB profile (`message.unnamed`). Each of these refusals says what to change in the model.
 
-People know a Message by its name, and the channel identifies it. `GET /api/v1/definitions/{processId}/versions/{version}/notices` therefore tells the names of the Messages that start a process, as `messageNames: [{ messageId, name }]`, also of versions deployed long ago. The field is absent where no such Message has a name that the engine reads as a fixed text. The page shows the name beside the `id`, and offers the choice where there are several starts.
+A Message start that stores what its Message brings (`dataOutput`) deploys, and every publication to it is refused with `message-payload-required`, since a publication carries no content yet. The page says so and what to change.
+
+People know a Message by its name, and the channel identifies it. `GET /api/v1/definitions/{processId}/versions/{version}/notices` therefore tells the names of the Messages that start a process, as `messageNames: [{ messageId, name }]`, also of versions deployed long ago. The field is absent where no such Message has a name that the engine reads as a fixed text, an empty or blank one included. The page shows the name beside the `id`, and offers the choice where there are several starts. Where the names cannot be read it says so and offers to read them again. After a publication it opens the started instance, and a further publication begins in an empty form with a new `publicationId`; one whose outcome is not known yet stays named above that form until an answer decides it.
 
 The platform engine gateway maps this Product 1 value into a platform-owned capability with the same public fields. `platform/contracts` never imports Product 1. `DeployedDefinitionVersion`, definition-module metadata, SQLite definition rows, and embedded definition snapshots widen atomically from exact `{ timerStarts }` to exact `{ messageStarts, timerStarts }`.
 
