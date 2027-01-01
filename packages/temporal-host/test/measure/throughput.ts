@@ -49,7 +49,6 @@ const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
 class World {
   readonly name: string;
   readonly workers = new Workers(image);
-  readonly #connection: Connection;
   readonly client: Client;
   readonly population: PopulationClient;
   readonly processes: ProcessClient;
@@ -58,7 +57,6 @@ class World {
 
   private constructor(name: string, connection: Connection) {
     this.name = name;
-    this.#connection = connection;
     this.client = new Client({ connection, namespace });
     this.population = new PopulationClient(this.client, name, config);
     this.processes = new ProcessClient(this.client, name);
@@ -109,8 +107,8 @@ class World {
   async close(): Promise<void> {
     this.#isOver = true;
     await this.workers.stop();
-    await this.#connection.close().catch(() => undefined);
-    // What still waited for an answer fails with the connection, and ends by itself.
+    // The connection stays open until this process ends: a call that the client library is about to repeat throws from its timer on a
+    // closed one, which ended 16 of 19 parts after their first phase (run 53157187558). What still waits ends at its own deadline.
     await sleep(1_000);
   }
 }
