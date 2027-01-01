@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 
 import { ProcessInstanceStartStatus } from "@bpmn-lean/platform-contracts";
 import type {
@@ -19,7 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { isMeantClick, useMovedAt, useSpentPress } from "./use-spent-press.ts";
+import { isMeantClick, useListClicks, useSpentPress } from "./use-spent-press.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -62,7 +62,7 @@ export function DefinitionStartPanel({
   const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
   const isSpent = spent.isSpentOn(typed);
   /* The input rows, and what comes and goes above them: “Remove input” acts at once. */
-  const rowsMovedAt = useMovedAt(JSON.stringify([isSpent, inputs.map(({ id }) => id)]));
+  const rowClicks = useListClicks(JSON.stringify([isSpent, inputs.map(({ id }) => id)]));
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));
@@ -144,28 +144,31 @@ export function DefinitionStartPanel({
           <h3>Start inputs</h3>
           <p>Add named String values when this definition requires initial data. Values are supplied exactly as entered.</p>
           {inputs.map((input, index) => (
-            <fieldset className={styles.inputRow} key={input.id} disabled={starting}>
-              <legend>Input {index + 1} · String</legend>
-              <label>
-                Name
-                <input autoFocus type="text" value={input.name} onChange={(event) => {
-                  const name = event.currentTarget.value;
-                  setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, name } : row));
-                }} />
-              </label>
-              <label>
-                String value
-                <input type="text" value={input.value} onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
-                }} />
-              </label>
-              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
-                if (!isMeantClick(click, rowsMovedAt.current)) return;
-                setInputs((rows) => rows.filter((row) => row.id !== input.id));
-                addInputButton.current?.focus();
-              }}>Remove input</Button>
-            </fieldset>
+            <Fragment key={input.id}>
+              <fieldset className={styles.inputRow} disabled={starting}>
+                <legend>Input {index + 1} · String</legend>
+                <label>
+                  Name
+                  <input autoFocus type="text" value={input.name} onChange={(event) => {
+                    const name = event.currentTarget.value;
+                    setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, name } : row));
+                  }} />
+                </label>
+                <label>
+                  String value
+                  <input type="text" value={input.value} onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
+                  }} />
+                </label>
+                <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
+                  if (!rowClicks.takes(click, String(input.id))) return;
+                  setInputs((rows) => rows.filter((row) => row.id !== input.id));
+                  addInputButton.current?.focus();
+                }}>Remove input</Button>
+              </fieldset>
+              {rowClicks.told(String(input.id))}
+            </Fragment>
           ))}
           <Button ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
             const id = nextInputId.current++;

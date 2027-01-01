@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 
 /**
  * Takes a button out of use once what it sent has been done, until the person changes what it would send or asks for another.
@@ -42,7 +42,7 @@ export const isMeantClick = ({ detail, timeStamp }: Readonly<{ detail: number; t
  * When what `shown` stands for last changed while it was shown, `undefined` while there is nothing to show yet: an entry that went,
  * or a message that came above it, can have brought another button under a pointer or a finger since.
  */
-export function useMovedAt(shown: string | undefined) {
+function useMovedAt(shown: string | undefined) {
   const movedAt = useRef(-Infinity);
   const seen = useRef(shown);
   useEffect(() => {
@@ -50,4 +50,33 @@ export function useMovedAt(shown: string | undefined) {
     seen.current = shown;
   }, [shown]);
   return movedAt;
+}
+
+/** What is told at a button whose click was dropped only because of when it came. */
+const droppedText = "The list had just changed, so this click was not taken. Press again.";
+
+/**
+ * The rule for the buttons of a list that act at once, where `shown` stands for the list and what stands above it. A click that was
+ * meant as one and is not taken is told at its button until the next press, also to a screen reader.
+ */
+export function useListClicks(shown: string | undefined) {
+  const movedAt = useMovedAt(shown);
+  const [dropped, setDropped] = useState<string | null>(null);
+  useEffect(() => {
+    if (dropped === null) return;
+    // Not the second click of a pair, which follows the dropped one before anybody has read of it.
+    const press = ({ detail }: Readonly<{ detail: number }>): void => { if (detail <= 1) setDropped(null); };
+    globalThis.document?.addEventListener("click", press, true);
+    return () => { globalThis.document?.removeEventListener("click", press, true); };
+  }, [dropped]);
+  return {
+    /** Whether the click on the button called `button` is taken. */
+    takes(click: Readonly<{ detail: number; timeStamp: number }>, button: string): boolean {
+      const isTaken = isMeantClick(click, movedAt.current);
+      if (click.detail <= 1) setDropped(isTaken ? null : button);
+      return isTaken;
+    },
+    /** What stands after that button: nothing, unless its last click was dropped. */
+    told: (button: string) => dropped === button ? createElement("p", { role: "alert" }, droppedText) : null,
+  };
 }

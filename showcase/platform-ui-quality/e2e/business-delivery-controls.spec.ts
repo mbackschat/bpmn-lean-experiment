@@ -500,15 +500,17 @@ async function openSchedules(page: Page): Promise<string[]> {
   await page.route("**/versions/7/schedule-occurrences*", (route) => route.fulfill({ json: { definition: planned, timerStart, occurrences: [] } }));
   await page.route("**/versions/7/schedules/*", async (route) => {
     const scheduleId = new URL(route.request().url()).pathname.split("/").at(-1)!;
-    cancelled.push(scheduleId);
-    await route.fulfill({ json: entry(scheduleId, scheduleId === "first" ? "outcomeUnknown" : "cancelled") });
+    // A second click of a pair can land on “Refresh”, which only reads.
+    const isCancel = route.request().method() === "DELETE";
+    if (isCancel) cancelled.push(scheduleId);
+    await route.fulfill({ json: entry(scheduleId, scheduleId === "first" ? "outcomeUnknown" : isCancel ? "cancelled" : "scheduled") });
   });
   await openDefinitions(page);
-  const dates = page.waitForResponse("**/versions/7/schedule-occurrences*");
   await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
-  await dates;
   await expect(page.getByRole("list", { name: "Definition schedules", exact: true }).getByRole("listitem")).toHaveCount(2);
-  // The dates come after the list and move it, and what was moved takes no pointer for half a second.
+  // The folded section reads the list and then the dates as soon as the version is shown. The dates move the list, so wait for
+  // what the person sees of them; what they moved takes no pointer for half a second.
+  await expect(page.getByText("No later occurrence of this Timer Start remains.", { exact: true })).toBeVisible();
   await page.waitForTimeout(600);
   return cancelled;
 }
@@ -530,9 +532,14 @@ test("a double click on “Remove from the list” cancels no other planned star
   console.log(`under the pointer after the entry went: ${under}`);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  // And on the button itself, wherever the style sheets put it, later than any rule of time holds it.
-  await page.waitForTimeout(600);
+  // A single click right after the entry went is not taken either, and is told at its button.
   const cancel = list.getByRole("button", { name: "Cancel", exact: true });
+  await expect(list.getByRole("alert")).toHaveCount(0);
+  await expect(cancel).toBeEnabled();
+  await page.mouse.click(...await centreOf(cancel));
+  await expect(list.getByRole("alert")).toHaveText("The list had just changed, so this click was not taken. Press again.");
+  // And a second click of a pair on the button itself, wherever the style sheets put it, later than any rule of time holds it.
+  await page.waitForTimeout(600);
   await page.mouse.move(...await centreOf(cancel));
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
@@ -540,6 +547,7 @@ test("a double click on “Remove from the list” cancels no other planned star
   expect(cancelled).toEqual(["first"]);
   await cancel.click();
   await expect.poll(() => cancelled).toEqual(["first", "second"]);
+  await expect(list.getByRole("alert")).toHaveCount(0);
 });
 
 test("a double click on “Start another” whose start fails at once forgets nothing", async ({ page }) => {

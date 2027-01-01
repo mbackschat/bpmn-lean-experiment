@@ -155,7 +155,8 @@ test("claims and completes a Boolean task through the global Human Work panel", 
   await expect(row).toContainText("Unclaimed");
   await expect(row.getByRole("button", { name: `Edit task: ${taskName}`, exact: true })).toHaveCount(0);
 
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(row).toContainText("Claimed by demo-user");
   await expect(row.getByRole("button", { name: `Edit task: ${taskName}`, exact: true })).toBeVisible();
   await page.reload();

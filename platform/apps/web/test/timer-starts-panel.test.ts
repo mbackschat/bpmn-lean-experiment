@@ -149,7 +149,7 @@ type Row = Readonly<{ entry: Readonly<{ reason: string }> }>;
 type Table = Readonly<{
   children?: ReactNode;
   rows?: readonly Row[];
-  columns?: readonly Readonly<{ id: string; cell: (row: Row) => ReactElement<Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>> }>[];
+  columns?: readonly Readonly<{ id: string; cell: (row: Row) => ReactNode }>[];
 }>;
 const elementsOf = (node: ReactNode): readonly Table[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Table>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
@@ -165,7 +165,9 @@ test("a quick second click marks no other date as done, where the entry that wen
   await page.settle();
   const click = (detail: number, timeStamp: number): void => {
     const table = elementsOf(page.result).find(({ columns }) => columns?.some(({ id }) => id === "action"))!;
-    const { onClick, onPress } = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!).props;
+    const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
+    const { onClick, onPress } = elementsOf(cell as ReactNode)
+      .find((props) => (props as { children?: unknown }).children === "Mark as done") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
     (onClick ?? onPress)!({ detail, timeStamp });
   };
   click(1, performance.now() + 600);
@@ -175,6 +177,8 @@ test("a quick second click marks no other date as done, where the entry that wen
   click(2, performance.now() + 600);
   click(1, 0);
   assert.deepEqual(done, ["skipped"]);
+  await page.settle();
+  assert.ok(renderToStaticMarkup(page.result).includes("The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
   click(1, performance.now() + 600);
   page.leave();
   assert.deepEqual(done, ["skipped", "refused"]);
@@ -202,6 +206,8 @@ test("a quick second click asks the engine nothing again, where a date that went
   click(2, performance.now() + 600);
   click(1, 0);
   assert.deepEqual(asked, []);
+  await page.settle();
+  assert.ok(renderToStaticMarkup(page.result).includes("The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
   click(1, performance.now() + 600);
   page.leave();
   assert.deepEqual(asked, ["held"]);

@@ -121,7 +121,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1600, height: 900
         await tasks.getByRole("button", { name: "Refresh", exact: true }).click();
       }
 
-      await structuredRow.getByRole("button", { name: "Claim", exact: true }).click();
+      // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+      await structuredRow.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
       await expect(structuredRow).toContainText("Claimed by demo-user");
       await structuredRow.getByRole("button", { name: "Edit task: Review exception", exact: true }).click();
       await expect(tasks.getByRole("heading", { name: "Review exception", exact: true })).toBeFocused();

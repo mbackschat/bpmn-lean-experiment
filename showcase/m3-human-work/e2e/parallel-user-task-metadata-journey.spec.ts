@@ -49,9 +49,10 @@ test("parallel content and risk review completes its production user journey", a
   await expect(tasks.getByRole("button", { name: "Complete task", exact: true }))
     .toHaveCount(0);
 
-  await contentRow.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await contentRow.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(contentRow).toContainText("Claimed by demo-user");
-  await riskRow.getByRole("button", { name: "Claim", exact: true }).click();
+  await riskRow.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(riskRow).toContainText("Claimed by demo-user");
 
   await inspectClaimedTask(tasks, contentRow, {

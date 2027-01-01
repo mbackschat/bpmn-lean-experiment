@@ -1069,3 +1069,74 @@ test("a search stands in the field and shows its matches, and an opened task and
   assert.match(none, /No matches found in the open tasks that you can see\..*Why a match might be missing/su);
   assert.doesNotMatch(none, /No current tasks/u);
 });
+
+test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
+  visibleBrowser(t);
+  const named = (elementId: string, claimedBy: string | null): PublicWorkTask => ({
+    ...task, task: { ...task.task, id: { ...task.task.id, elementId } }, claim: claimedBy === null ? null : { actorId: claimedBy, generation: 1 },
+  });
+  let list = [named("A", null), named("B", null)];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(),
+    listTasks: async () => ({ tasks: list }),
+    // The server lists the person's own tasks first, which moves another into the row that the click was made in.
+    claim: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`claim ${id.elementId}`);
+      list = [named(id.elementId, "demo-user"), ...list.filter((row) => row.task.id.elementId !== id.elementId)];
+      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
+    },
+    release: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`release ${id.elementId}`);
+      list = [...list.filter((row) => row.task.id.elementId !== id.elementId), named(id.elementId, null)];
+      return { taskId: id, claimGeneration: 2, released: true as const };
+    },
+  };
+  const client = createQueryClient();
+  const page = pageOf(
+    () => (WorkInboxPanel as unknown as (props: object) => ReactElement)({ api, createActionId: () => "action" }),
+    (children) => createElement(QueryClientProvider, { client, children }),
+  );
+  type Drawn = Readonly<{
+    children?: ReactNode; "aria-label"?: string; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
+    rows?: readonly PublicWorkTask[]; columns?: readonly Readonly<{ id: string; cell: (row: PublicWorkTask) => ReactNode }>[];
+  }>;
+  const drawn = (node: ReactNode): readonly Drawn[] => Array.isArray(node) ? node.flatMap(drawn)
+    : isValidElement<Drawn>(node) ? [node.props, ...drawn(node.props.children)] : [];
+  const cellOf = (row: number): readonly Drawn[] => {
+    const table = drawn(page.result).find((props) => props["aria-label"] === "Current tasks")!;
+    return drawn(table.columns!.find(({ id }) => id === "action")!.cell(table.rows![row]!));
+  };
+  // The query client tells its readers on a timer of no delay, which only a later timer is sure to follow.
+  const round = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await page.settle();
+  };
+  const settle = async (): Promise<void> => {
+    do await round(); while (client.isFetching() + client.isMutating() > 0);
+    await round();
+  };
+  const click = async (label: string, row: number, detail: number, timeStamp: number): Promise<void> => {
+    const { onClick, onPress } = cellOf(row).find(({ children }) => children === label)!;
+    if (onClick !== undefined) onClick({ detail, timeStamp });
+    else onPress!();
+    await settle();
+  };
+  const told = (row: number): boolean => cellOf(row).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again.");
+  await settle();
+  await click("Claim", 1, 1, performance.now() + 600);
+  await click("Claim", 1, 2, performance.now() + 600);
+  assert.equal(told(1), false);
+  await click("Claim", 1, 1, 0);
+  assert.deepEqual([sent, told(1)], [["claim B"], true]);
+  await click("Claim", 1, 1, performance.now() + 600);
+  assert.deepEqual(sent, ["claim B", "claim A"]);
+  await click("Release", 0, 1, performance.now() + 600);
+  await click("Release", 0, 2, performance.now() + 600);
+  await click("Release", 0, 1, 0);
+  assert.deepEqual([sent, told(0)], [["claim B", "claim A", "release A"], true]);
+  await click("Release", 0, 1, performance.now() + 600);
+  page.leave();
+  client.clear();
+  assert.deepEqual(sent, ["claim B", "claim A", "release A", "release B"]);
+});

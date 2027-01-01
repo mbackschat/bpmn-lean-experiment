@@ -70,13 +70,14 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
     await expect(row).toContainText("Unclaimed");
     await expect(row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true })).toHaveCount(0);
     await expect(tasks.getByRole("button", { name: "Complete task", exact: true })).toHaveCount(0);
-    await row.getByRole("button", { name: "Claim", exact: true }).click();
+    // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+    await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
     await expect(row).toContainText("Claimed by demo-user");
     if (completed.length === 0) {
-      await row.getByRole("button", { name: "Release", exact: true }).click();
+      await row.getByRole("button", { name: "Release", exact: true }).click({ delay: 600 });
       await expect(row).toContainText("Unclaimed");
       await expect(row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true })).toHaveCount(0);
-      await row.getByRole("button", { name: "Claim", exact: true }).click();
+      await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
       await expect(row).toContainText("Claimed by demo-user");
     }
     await row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true }).click();
@@ -103,7 +104,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       await tasks.getByRole("button", { name: "Back to tasks", exact: false }).click();
       await tasks.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(row).toContainText("Unclaimed");
-      await row.getByRole("button", { name: "Claim", exact: true }).click();
+      await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
       await row.getByRole("button", { name: `Edit task: ${expected.name}`, exact: true }).click();
       await tasks.getByLabel("request", { exact: true }).fill(expected.submitted);
     }

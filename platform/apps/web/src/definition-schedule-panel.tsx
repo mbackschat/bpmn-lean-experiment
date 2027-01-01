@@ -8,7 +8,7 @@ import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
-import { isMeantClick, useMovedAt } from "./use-spent-press.ts";
+import { useListClicks } from "./use-spent-press.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -25,7 +25,7 @@ export function DefinitionSchedulePanel({
     schedules, unnamed, isListed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
   /* The entries, and what stands above them: “Cancel” and “Remove from the list” act at once. */
-  const movedAt = useMovedAt(isListed
+  const clicks = useListClicks(isListed
     ? JSON.stringify([listError, error, removed, isPlanned, page?.occurrences, schedules.map(({ scheduleId, status }) => [scheduleId, status])])
     : undefined);
 
@@ -111,7 +111,8 @@ export function DefinitionSchedulePanel({
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}
-              onCancel={(click) => { if (isMeantClick(click, movedAt.current)) void cancel(schedule); }}
+              dropped={clicks.told(schedule.scheduleId)}
+              onCancel={(click) => { if (clicks.takes(click, schedule.scheduleId)) void cancel(schedule); }}
             />
           ))}
         </ul>

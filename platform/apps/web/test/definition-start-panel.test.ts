@@ -311,6 +311,7 @@ test("a quick second click removes no other input, where the row that went has m
   await remove(2, performance.now() + 600);
   await remove(1, 0);
   assert.equal(rows(), 1);
+  assert.ok(elementsOf(page.result).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
   await remove(1, performance.now() + 600);
   assert.equal(rows(), 0);
   page.leave();

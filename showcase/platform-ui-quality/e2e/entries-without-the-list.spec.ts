@@ -37,7 +37,8 @@ test("a claim shows on its row and opens its form also when the list cannot be r
   await page.route("**/api/v1/work-tasks", async (route) => {
     await route.fulfill({ status: 503, json: { error: { code: "workSnapshotUnavailable", message: "The current Work snapshot is unavailable." } } });
   });
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(row).toContainText("Claimed by demo-user");
   await row.getByRole("button", { name: `Edit task: ${unclaimed.name}`, exact: true }).click();
   await expect(page.getByRole("button", { name: "Complete task", exact: true })).toBeVisible();
@@ -57,7 +58,7 @@ test("a list that cannot be read again says since when and stays, and why a clai
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.locator('[data-ui="not-read-again"]')).toContainText("This list could not be read again since");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(page.getByRole("alert")).toHaveText("Somebody else has claimed it.");
 });
 

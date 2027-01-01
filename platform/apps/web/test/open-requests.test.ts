@@ -540,7 +540,35 @@ test("a “Forget it” that has only just come or moved takes a pointer press h
   // A time before the change, so that no slow run of the test can make it late enough.
   await notice.press(forget, 1, 0);
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
+  assert.ok(notice.drawn().some(({ children }) => children === "The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
   await notice.press(forget, 1, performance.now() + 600);
   notice.leave();
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
+});
+
+test("a start refused twice is not told as one that may exist", async () => {
+  const rejected: ProcessInstanceStartResult = { status: "rejected", definition, failure: { code: "definition-not-deployed", evidence: "not registered" } };
+  for (const answer of [new DefinitionApiError(422, "invalidRequest", "The business key is not accepted."), rejected]) {
+    const storage = tab();
+    const api = { start: async () => { if (answer instanceof Error) throw answer; return answer; } };
+    const attempts = new DefinitionStartAttempts(draw, undefined, new OpenRequests(storage));
+    let earlierOpen = false;
+    for (const press of [1, 2]) {
+      const sent = attempts.start(api, definition, valued, undefined, () => { earlierOpen = true; });
+      if (answer instanceof Error) await assert.rejects(sent, (cause: unknown) => cause === answer, `press ${press}`);
+      else await sent;
+      assert.deepEqual([storage.read(), earlierOpen], ["[]", false], `press ${press}`);
+    }
+  }
+});
+
+test("an answer that nobody saw keeps the request, also where an earlier sending is then told that nothing was done", async () => {
+  const requests = new OpenRequests(tab());
+  requests.show(OpenRequestKind.Start, {});
+  const earlier = await requests.send(start("one"), () => "first");
+  const later = await requests.send(start("one"), () => "second");
+  requests.show(OpenRequestKind.Start, {});
+  later.decided();
+  earlier.unused();
+  assert.deepEqual(open(requests), ["first"]);
 });

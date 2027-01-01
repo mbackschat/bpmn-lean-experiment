@@ -115,7 +115,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     setBusy(schedule.scheduleId);
     setError(null);
     setRemoved(null);
-    // Its date may be planned anew.
+    // The button is free again. Only an entry that leaves the list frees its date: a cancelled one keeps it.
     planned.again();
     try {
       const answer = await api.cancel(definition, schedule.scheduleId);

@@ -28,7 +28,8 @@ test("a person claims and completes a task that has no form", async ({ page }) =
   await navigate(page, "Work");
   const tasks = page.getByRole("region", { name: "Tasks" });
   const row = tasks.getByRole("table", { name: "Current tasks" }).getByRole("row").filter({ hasText: "Check the delivery" });
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(row).toContainText("Claimed by demo-user");
   await row.getByRole("button", { name: "Edit task: Check the delivery", exact: true }).click();
   await expect(tasks.getByText("This task asks for no entries.", { exact: true })).toBeVisible();

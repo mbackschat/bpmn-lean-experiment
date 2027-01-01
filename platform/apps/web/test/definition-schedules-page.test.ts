@@ -160,7 +160,7 @@ async function loadPanel(): Promise<(props: object) => ReactElement> {
   return (await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{ DefinitionSchedulePanel: (props: object) => ReactElement }>).DefinitionSchedulePanel;
 }
 
-type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; onCancel?: (click: Readonly<{ detail: number; timeStamp: number }>) => void }>;
+type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; dropped?: ReactElement<Readonly<{ role?: string; children?: ReactNode }>> | null; onCancel?: (click: Readonly<{ detail: number; timeStamp: number }>) => void }>;
 const elementsOf = (node: ReactNode): readonly Entry[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Entry>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
 
@@ -192,4 +192,52 @@ test("a quick second click cancels no planned start, where the entry that went h
   await click(1, performance.now() + 600);
   page.leave();
   assert.deepEqual(cancelled, ["a", "b"]);
+});
+
+test("a click that the rule drops is told at its button until the next press", async (t) => {
+  const presses = new Set<(event: Readonly<{ detail: number }>) => void>();
+  Object.assign(globalThis, { document: {
+    addEventListener: (type: string, listener: (event: Readonly<{ detail: number }>) => void) => { if (type === "click") presses.add(listener); },
+    removeEventListener: (_type: string, listener: (event: Readonly<{ detail: number }>) => void) => { presses.delete(listener); },
+  } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  const DefinitionSchedulePanel = await loadPanel();
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, { timerStart: { startEventId: "S" } });
+  const api = {
+    list: async () => ({ definition, schedules: [gone, entry("b", DefinitionScheduleStatus.Scheduled, { timerStart: { startEventId: "S" } })] }),
+    occurrences: async () => ({ occurrences: [] }),
+    // Removing the first entry is what moves the other, whose own cancellation gets no answer here.
+    cancel: async (_definition: unknown, scheduleId: string) => scheduleId === "a" ? gone : await new Promise(() => undefined),
+  };
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+  await page.settle();
+  const item = (scheduleId: string): Entry => elementsOf(page.result).find((element) => element.schedule?.scheduleId === scheduleId)!;
+  const told = () => item("b").dropped?.props.children ?? null;
+  const click = async (detail: number, timeStamp: number): Promise<void> => {
+    item("b").onCancel!({ detail, timeStamp });
+    await page.settle();
+  };
+  const elsewhere = async (detail: number): Promise<void> => {
+    for (const press of [...presses]) press({ detail });
+    await page.settle();
+  };
+  const dropped = "The list had just changed, so this click was not taken. Press again.";
+  item("a").onCancel!({ detail: 1, timeStamp: performance.now() + 600 });
+  await page.settle();
+  await click(2, 0);
+  assert.equal(told(), null, "the second click of a pair says nothing");
+  await click(1, 0);
+  assert.equal(told(), dropped);
+  assert.equal(item("b").dropped!.props.role, "alert");
+  await elsewhere(2);
+  await click(2, 0);
+  assert.equal(told(), dropped, "the second click of the pair takes nothing away");
+  await elsewhere(1);
+  assert.equal(told(), null);
+  await click(1, 0);
+  assert.equal(told(), dropped);
+  await click(1, performance.now() + 600);
+  assert.equal(told(), null, "a click that is taken");
+  page.leave();
 });

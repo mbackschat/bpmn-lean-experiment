@@ -47,7 +47,8 @@ test("corpus request-review-with-form completes its production user journey", as
   await expect(tasks.getByRole("button", { name: "Complete task", exact: true }))
     .toHaveCount(0);
 
-  await taskRow.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await taskRow.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(taskRow).toContainText("Claimed by demo-user");
   await taskRow.getByRole("button", { name: "Edit task: Approve", exact: true }).click();
   await expect(tasks.getByRole("heading", { name: "Approve", exact: true })).toBeFocused();

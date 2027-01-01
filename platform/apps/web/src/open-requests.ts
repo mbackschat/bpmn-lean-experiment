@@ -38,7 +38,7 @@ export type RequestStorage = Readonly<{
 /** One sending of a request; exactly one of its four ends is called with what the answer told. */
 export type Sending = Readonly<{
   id: string;
-  /** Whether this identity was sent before, so that what an answer says of this sending says nothing of the earlier one. */
+  /** Whether an earlier sending of this identity may have done something, which no answer to this one tells anything of. */
   sentBefore: boolean;
   /** No answer decided it: it stays open. */
   unanswered: () => void;
@@ -149,11 +149,19 @@ export class OpenRequests {
     const speaksForAll = (entry: Held): boolean => entry.sending === 0 && !entry.unheard;
     return {
       id,
-      sentBefore: same !== undefined,
+      sentBefore: same !== undefined && !same.answered,
       unanswered: () => { end((entry) => { entry.sending -= 1; entry.unheard = true; }); },
       answered: () => { end((entry) => { entry.sending -= 1; entry.answered = speaksForAll(entry); }); },
       // What no panel shows stays open, so that the panel mounted next does not offer it as never sent.
-      decided: () => { end((entry) => { if (isStillShown()) this.#held.delete(key); else entry.sending -= 1; }); },
+      decided: () => {
+        end((entry) => {
+          if (isStillShown()) this.#held.delete(key);
+          else {
+            entry.sending -= 1;
+            entry.unheard = true;
+          }
+        });
+      },
       unused: () => { end((entry) => { entry.sending -= 1; if (speaksForAll(entry)) this.#held.delete(key); }); },
     };
   }

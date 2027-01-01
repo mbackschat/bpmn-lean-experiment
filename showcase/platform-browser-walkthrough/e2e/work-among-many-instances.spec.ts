@@ -47,7 +47,8 @@ test("one person works from both lists, by link and after a reload at 101 and at
 async function workOnOne(page: Page, tasks: Locator, rows: Locator, token: string): Promise<void> {
   const edit = tasks.getByRole("button", { name: `Edit task: Review request ${token}`, exact: true });
   const complete = tasks.getByRole("button", { name: "Complete task", exact: true });
-  await rows.getByRole("button", { name: "Claim", exact: true }).first().click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await rows.getByRole("button", { name: "Claim", exact: true }).first().click({ delay: 600 });
   await edit.click();
   await expect(complete).toBeVisible();
   const { tasks: before } = await (await page.request.get("/api/v1/work-tasks")).json() as WorkTaskSnapshot;

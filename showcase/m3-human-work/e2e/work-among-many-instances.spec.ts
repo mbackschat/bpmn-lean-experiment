@@ -23,7 +23,8 @@ test("one of 101 open instances is worked on from the list, by its link and afte
   await expect(rows).toHaveCount(instances, { timeout: 20_000 });
   await expect(page.getByRole("alert")).toHaveCount(0);
 
-  await rows.first().getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await rows.first().getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   const edit = tasks.getByRole("button", { name: `Edit task: Review request ${token}`, exact: true });
   await expect(edit).toHaveCount(1);
   await edit.click();

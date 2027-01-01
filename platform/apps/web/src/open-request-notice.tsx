@@ -7,7 +7,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
-import { isMeantClick, useMovedAt, useSpentPress } from "./use-spent-press.ts";
+import { useListClicks, useSpentPress } from "./use-spent-press.ts";
 
 const told = {
   [OpenRequestKind.Start]: {
@@ -50,7 +50,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
   const entries = useId();
   const notice = useRef<HTMLDivElement>(null);
   const hasForgotten = useRef(false);
-  const movedAt = useMovedAt(JSON.stringify(open.map(({ digest, id }) => [digest, id])));
+  const clicks = useListClicks(JSON.stringify(open.map(({ digest, id }) => [digest, id])));
   useEffect(() => {
     // A notice that comes back later answers its first press.
     if (open.length === 0) forgetting.again();
@@ -66,12 +66,13 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
         <div key={`${digest}:${id}`}>
           <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
           <Button variant={ButtonVariant.Secondary} aria-describedby={forgetting.isSpentOn(kind) ? `${entries}${index} ${waits}` : `${entries}${index}`} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true } : {})} onClick={(event) => {
-            if (!isMeantClick(event, movedAt.current) || forgetting.refuses(kind)) return;
+            if (forgetting.refuses(kind) || !clicks.takes(event, JSON.stringify([digest, id]))) return;
             forgetting.spend(kind);
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);
             onForgotten?.(id);
           }}>{forget}</Button>
+          {clicks.told(JSON.stringify([digest, id]))}
         </div>
       ))}
       <p>{requests.isKept()

@@ -58,7 +58,8 @@ async function completeTask(page: Page, name: string, field: string, value: Read
     await tasks.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(row).toHaveCount(1, { timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  // The task list takes a pointer half a second after it last changed, so each such click ends that much later.
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await row.getByRole("button", { name: `Edit task: ${name}`, exact: true }).click();
   const input = tasks.getByLabel(field, { exact: true });
   await expect(input).toHaveValue(value.shown);
