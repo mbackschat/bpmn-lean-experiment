@@ -5,6 +5,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { AppShell, AppWorkspace } from "./app-shell";
 import { LaterPart, partFile } from "./later-part.ts";
 import { useSignedInPerson } from "./signed-in-person.ts";
+import { mayLoseSomething } from "./typed-entries.ts";
 import { WorkWorkspace } from "./work-workspace";
 import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./navigation/route-search.ts";
 import type { DefinitionSearch, OperationsSearch, WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -51,7 +52,7 @@ export function App({ origin, productVersion }: AppProps) {
     setRetained(next);
   }, []);
   useBlocker({
-    enableBeforeUnload: Object.keys(retained).length > 0,
+    enableBeforeUnload: () => mayLoseSomething(retainedRef.current),
     shouldBlockFn: ({ next }) => {
       const retained = retainedRef.current;
       let blocked = false;

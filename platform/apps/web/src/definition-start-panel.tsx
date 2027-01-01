@@ -21,6 +21,7 @@ import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
+import { typedEntries } from "./typed-entries.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
@@ -69,9 +70,11 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     setRepeat(false);
+    const sent = typedEntries.sending(businessKeyField.current);
     try {
       const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); }, () => { setRepeat(true); });
       setResult(started);
+      if (started.status === ProcessInstanceStartStatus.Started) sent();
       // An instance whose start data could not be verified is not opened by itself: its warning stands here.
       if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {

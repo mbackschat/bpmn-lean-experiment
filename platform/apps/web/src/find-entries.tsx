@@ -38,7 +38,7 @@ export function FindEntries({ label, help, find, onFind }: Readonly<{
     }
   };
   return (
-    <form className={styles.find} role="search" onSubmit={submit}>
+    <form data-only-shows className={styles.find} role="search" onSubmit={submit}>
       <label>
         {label}
         <input ref={field} type="text" value={typed} aria-describedby={helpId} onChange={(event) => { setTyped(event.currentTarget.value); }} />

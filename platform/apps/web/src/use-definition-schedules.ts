@@ -101,28 +101,30 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     return true;
   }
 
-  async function create(): Promise<void> {
+  /** Plans the chosen date, and tells whether it is planned. */
+  async function create(): Promise<boolean> {
     const dueAt = page?.selected ?? null;
-    if (dueAt === null || holder !== null || idHolder !== null || planned.refuses(dueAt)) return;
+    if (dueAt === null || holder !== null || idHolder !== null || planned.refuses(dueAt)) return false;
     setBusy("create");
     setError(null);
     try {
       const answer = await api.create(definition, scheduleId, { dueAt });
       replace(answer);
       // The ID belonged to a start that was cancelled, so nothing was planned: the form keeps it, and the page says whose it is.
-      if (!holdsItsDate(answer)) return;
+      if (!holdsItsDate(answer)) return false;
       planned.spend(dueAt);
       setPlannedId(scheduleId);
       setStoredOnly(false);
       setScheduleId(globalThis.crypto.randomUUID());
+      return true;
     } catch (cause: unknown) {
-      if (await tellFailure(cause, scheduleId)) {
-        // It is stored, so the date is planned: a further press would only replace what was just told.
-        planned.spend(dueAt);
-        setPlannedId(scheduleId);
-        setStoredOnly(true);
-        setScheduleId(globalThis.crypto.randomUUID());
-      }
+      if (!await tellFailure(cause, scheduleId)) return false;
+      // It is stored, so the date is planned: a further press would only replace what was just told.
+      planned.spend(dueAt);
+      setPlannedId(scheduleId);
+      setStoredOnly(true);
+      setScheduleId(globalThis.crypto.randomUUID());
+      return true;
     } finally {
       setBusy(null);
     }

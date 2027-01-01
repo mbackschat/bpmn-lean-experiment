@@ -103,6 +103,31 @@ test("once somebody else signs in in a second tab, the first one does nothing in
   expect(done[0]).toContain("by Anna");
 });
 
+test("the browser asks before Sign out and a reload take an entry away that was not sent, and only then", async ({ context }) => {
+  const page = await openTab(context, { person: "Anna" }, []);
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeVisible();
+  // What is typed into a search is not sent anywhere.
+  await page.getByRole("search").getByRole("textbox").fill(fixtureLabels.task);
+  await page.reload();
+  expect(asked).toEqual([]);
+
+  await editTask(page);
+  await page.getByRole("link", { name: "Sign out", exact: true }).click();
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  await expect(page.getByRole("radio", { name: "False", exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Sign out", exact: true }).click();
+  await page.waitForURL("**/signed-out.html");
+  expect(asked).toEqual(["beforeunload"]);
+});
+
 test("where nobody signs in, the page says so openly, also in a narrow window", async ({ page }) => {
   await installPublicApiFixtures(page);
   await page.goto("/");

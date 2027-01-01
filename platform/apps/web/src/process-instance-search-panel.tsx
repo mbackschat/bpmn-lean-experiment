@@ -359,6 +359,7 @@ export function ProcessInstanceSearchPanel({
       </div>
 
       <form
+        data-only-shows
         className={styles.form}
         onSubmit={(event) => { void search(event); }}
       >

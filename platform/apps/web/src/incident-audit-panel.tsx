@@ -170,7 +170,7 @@ function AuditFilters({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }>) {
   return (
-    <form className={styles.filters} onSubmit={onSubmit}>
+    <form data-only-shows className={styles.filters} onSubmit={onSubmit}>
       <label>Actor ID<input disabled={disabled} name="actorId" /></label>
       <label>Hosting Process instance<input disabled={disabled} name="hostingProcessInstanceId" /></label>
       <label>Incident Process instance<input disabled={disabled} name="incidentProcessInstanceId" /></label>

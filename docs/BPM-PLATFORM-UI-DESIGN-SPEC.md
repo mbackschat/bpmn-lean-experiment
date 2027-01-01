@@ -249,6 +249,14 @@ A page belongs to the one person whom its first answer names. With every change 
 
 Of a change that the platform did not take for one of these reasons the page says that it did nothing, and the same entries stay ready. Only where an earlier sending of it had no answer does it stay open what became of that one. A change that was answered in any other way is never told as one that did nothing.
 
+## Entries that were not sent
+
+Whatever was typed or chosen in a field and not sent is lost when the page goes. So before **Sign out**, a reload or the end of the tab the browser asks, in its own words, as it does while the outcome of an action is open. It asks as long as a field holds something else than it held when the person came to it. It does not ask where nothing was entered, or where the entry was taken back or sent. **Sign out** stays in the same tab, since a new one would leave the person's page open.
+
+One owner, `typed-entries.ts`, hears the entries of the whole page from the fields of the browser themselves, so a new form is covered without doing anything. Two things are said by hand. Fields that only choose what the page shows, as searches, filters and the choice of a version, are marked `data-only-shows`; a [test](../platform/apps/web/test/typed-entries.test.ts) names every one and fails at a new one, and at a control of the library that no field of the browser stands behind. A form that stays on the page after it was sent says so, or the browser would ask for nothing.
+
+Going from one part of the page to another asks nothing, since the page keeps what was entered there. Choosing another version or **Back to tasks** still takes the entries of a form away without a question.
+
 ## Requests without an answer and second presses
 
 A start by hand, a start by Message and a Message to waiting instances go under an identity that the caller owns, so that the same one sent again does nothing twice. The web page keeps the identity of each that it has no final answer for, the last 50 of each kind, in the tab's `sessionStorage`, apart for each person who signs in there, with its time, its process and version and a SHA-256 digest of its values. The same values sent again, also after a reload or after another version was shown, go under that identity. An ID that the person wrote or asked for goes as it stands, and leaves an open request of the same values where it is. What the page itself refuses to send is not remembered. An answer that says what became of a request, or that nothing was done under its first sending while no other sending of it is on its way or went unanswered, takes it away, unless the panel that sent it is gone by then, as after another version or process was chosen: then nobody saw the answer, and the request stays. `localStorage` is not used: somebody else at the same computer who starts the same values means an instance of their own and must not be answered with an old one.

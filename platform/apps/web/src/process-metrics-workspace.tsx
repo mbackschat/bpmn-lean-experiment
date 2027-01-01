@@ -54,7 +54,7 @@ export function ProcessMetricsWorkspace({ definitionApi, metricsApi, navigation 
   </div>;
 
   return <div className={styles.workspace}>
-    <section className={styles.selection} aria-label="Process metrics selection">
+    <section data-only-shows className={styles.selection} aria-label="Process metrics selection">
       <label>Process
         <select value={knownProcess ? process : ""} onChange={(event) => {
           const { version: _version, ...search } = selection;
