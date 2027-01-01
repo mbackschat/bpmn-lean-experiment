@@ -226,10 +226,10 @@ export function WorkInboxPanel({
       }
     },
   });
-  /* “Claim” and “Release” act at once. A claimed task has other buttons, and so is also of another height than an unclaimed one. */
+  /* “Claim” and “Release” act at once. A claimed task has other buttons, and a mark makes a row higher, as claiming it can. */
   const clicks = useListClicks(
     tasks.data === undefined ? undefined : JSON.stringify([claim.error?.message ?? release.error?.message]),
-    (tasks.data?.tasks ?? []).map((row): ListEntry => [workTaskRowId(row), row.claim === null ? "unclaimed" : "claimed"]),
+    (tasks.data?.tasks ?? []).map((row): ListEntry => [workTaskRowId(row), JSON.stringify([row.claim === null, row.mayBeOver])]),
   );
   const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
     cardWidth: DataTableCardWidth.Full,

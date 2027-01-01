@@ -17,6 +17,7 @@ import type {
   PublicWorkTask,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -1171,6 +1172,19 @@ test("a click is taken where only what stands below its row changed, and not whe
   assert.deepEqual([sent, told(1)], [[], true]);
   await click("Claim", 0, 1, 0);
   assert.deepEqual([sent, told(0)], [["claim A"], false]);
+  page.leave();
+  client.clear();
+});
+
+test("a mark that comes on a row above, which makes that row higher, holds the click below it back", async (t) => {
+  visibleBrowser(t);
+  let list: WorkTaskSnapshot["tasks"] = [named("A", null), named("B", null)];
+  const { client, page, settle, click, told, refetch } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
+  await settle();
+  list = [{ ...named("A", null), mayBeOver: true }, named("B", null)];
+  await refetch();
+  await click("Claim", 1, 1, 0);
+  assert.equal(told(1), true);
   page.leave();
   client.clear();
 });
