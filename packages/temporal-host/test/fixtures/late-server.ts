@@ -1,6 +1,6 @@
 /**
- * An instance `I` on the stand-in for Temporal whose server fires a Timer no sooner than a second after the last one, as the real one
- * does with a Timer that is due already (`due-steps.ts`). At the end each Run is replayed on its own history.
+ * An instance `I` on the stand-in for Temporal whose server fires each Timer late, as the real one does (`leastMs`, `latestMs`). At the end
+ * each Run is replayed on its own history.
  */
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -17,6 +17,10 @@ export const { kernelPort } = await load("kernel-port") as
 
 const chain = "W";
 const chainTask = `task ${chain}`;
+/** What the server takes for a Timer that is due as it is set (`history.timerProcessorMaxTimeShift`; Server 1.31.2, measured 2026-12-31). */
+const leastMs = 1_000;
+/** By how much a Timer comes late at most. Where each came on its date, two that wait for each other would always find the same order, which a real server does not keep. */
+const latestMs = 250;
 
 /**
  * `services`, `registers`, `offers` and `settles` say how long a service takes for its answer, and the ingress for a registration, to accept
@@ -41,9 +45,13 @@ export async function onLateServer(context: TestContext, program: JsonValue,
     },
   } });
   const after = temporal.after.bind(temporal);
-  let firedMs = Number.NEGATIVE_INFINITY;
-  temporal.after = (ms, actor, label, make) => actor !== `timer of ${chain}` ? after(ms, actor, label, make)
-    : after(Math.max(ms, firedMs + 1_001 - temporal.now), actor, label, () => { firedMs = temporal.now; make(); });
+  /** A fixed row of numbers, so that each run of a test is the same. */
+  let row = 7;
+  temporal.after = (ms, actor, label, make) => {
+    if (actor !== `timer of ${chain}`) return after(ms, actor, label, make);
+    row = (row * 1_103_515_245 + 12_345) % 2 ** 31;
+    return after(Math.max(ms, leastMs) + (row >> 8) % (latestMs + 1), actor, label, make);
+  };
   /** Every firing the kernel judged: of what element, for what date and when. */
   const judged: (readonly [elementId: string, dateMs: number, atMs: number])[] = [];
   const { timerInput } = kernelPort;

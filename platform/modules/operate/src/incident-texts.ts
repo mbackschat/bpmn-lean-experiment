@@ -93,7 +93,6 @@ export class IncidentTexts {
         const other = <Named extends Waited>(step: Named) => namedStep(step, entry.hostingInstance);
         switch (told.cause) {
           case WaitingCause.Calls: return { ...told, awaitedSteps: toldEach(told.awaitedSteps, other) };
-          case WaitingCause.FreePlace:
           case WaitingCause.EarlierDates: return { ...told, follows: other(told.follows) };
           case WaitingCause.EarlierSignals: return told;
         }
@@ -108,7 +107,6 @@ type Waited = Readonly<{ occurrence: Step }>;
 function otherSteps(entry: PublicWaitingInstance): readonly PublicAwaitedStep[] {
   switch (entry.cause) {
     case WaitingCause.Calls: return entry.awaitedSteps;
-    case WaitingCause.FreePlace:
     case WaitingCause.EarlierDates: return [entry.follows];
     case WaitingCause.EarlierSignals: return [];
   }

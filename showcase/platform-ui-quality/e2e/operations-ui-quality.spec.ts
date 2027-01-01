@@ -99,7 +99,6 @@ test("an instance with waiting steps is told with what a person can do, and the 
   await expect(waiting).toContainText(`while ${operationsFixtureLabels.secondElement} and 41 other runs of steps have not finished. It goes on once they have finished.`);
   await expect(waiting).toContainText("It goes on by itself once the Signals that this instance sent earlier are delivered.");
   await expect(waiting).toContainText("It waits for earlier dates: it follows “Remind onboarding owner”.");
-  await expect(waiting).toContainText("It waits for a free place, since this instance has nearly as many Timers and automatic steps open as it may have (64).");
   await expect(waiting).toContainText("Which steps of this instance wait is not known.");
   await expect(waiting).toContainText("And 3 more instances have waiting steps and are not listed here.");
   await expect(waiting.getByRole("button", { name: `Open Process instance ${operationsFixtureLabels.process}` })).toBeVisible();

@@ -26,8 +26,6 @@ type StepOccurrence = PublicHeldStepId["occurrence"];
 export const WaitingCause = {
   /** The instance has done nearly as much as the engine lets it do while a step of it has not finished. */
   Calls: "calls",
-  /** The instance has nearly as many Timers and automatic steps open as the engine lets it have, and another is to end first. */
-  FreePlace: "freePlace",
   /** A Timer waits behind another that is due before it. */
   EarlierDates: "earlierDates",
   /** The Signals that the instance sent earlier are delivered first. */
@@ -35,12 +33,11 @@ export const WaitingCause = {
 } as const;
 export type WaitingCause = typeof WaitingCause[keyof typeof WaitingCause];
 
-/** A step that is due and has not run yet; `dueAt` is when it was due, and `follows` the Timer step it waits behind, due at `followsDueAt`. */
+/** A step that is due and has not run yet; `dueAt` is when it was due, and `follows` the Timer step it waits behind. */
 export type WaitingStep = DeepReadonly<
   & { occurrence: StepOccurrence; dueAt: string }
   & (
     | { cause: typeof WaitingCause.Calls }
-    | { cause: typeof WaitingCause.FreePlace; follows: StepOccurrence; followsDueAt: string }
     | { cause: typeof WaitingCause.EarlierDates; follows: StepOccurrence }
     | { cause: typeof WaitingCause.EarlierSignals }
   )
@@ -69,11 +66,10 @@ export type PublicAwaitedStep = DeepReadonly<{ occurrence: StepOccurrence; stepN
 
 /**
  * Why one step waits, as a page tells it: for `calls` the first of the steps that have not finished, each once, where
- * `moreAwaitedCalls` counts the runs beyond one of each step named; for `freePlace` and `earlierDates` the step that it follows.
+ * `moreAwaitedCalls` counts the runs beyond one of each step named; for `earlierDates` the step that it follows.
  */
 export type PublicWaitingCause = DeepReadonly<
   | { cause: typeof WaitingCause.Calls; awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]]; moreAwaitedCalls: number }
-  | { cause: typeof WaitingCause.FreePlace; follows: PublicAwaitedStep; followsDueAt: string }
   | { cause: typeof WaitingCause.EarlierDates; follows: PublicAwaitedStep }
   | { cause: typeof WaitingCause.EarlierSignals }
 >;
@@ -203,8 +199,6 @@ export function publicWaitingCause(step: WaitingStep, { awaitedCalls, moreAwaite
       const named = others.slice(0, awaitedStepsNamed - 1).map((occurrence) => ({ occurrence }));
       return { cause: step.cause, awaitedSteps: [{ occurrence: awaited }, ...named], moreAwaitedCalls: awaitedCalls.length + moreAwaitedCalls - 1 - named.length };
     }
-    case WaitingCause.FreePlace:
-      return { cause: step.cause, follows: { occurrence: step.follows }, followsDueAt: step.followsDueAt };
     case WaitingCause.EarlierDates:
       return { cause: step.cause, follows: { occurrence: step.follows } };
     case WaitingCause.EarlierSignals:
@@ -271,9 +265,6 @@ function decodeWaitingStep(value: unknown, label: string): WaitingStep {
     return { occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`), dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`) };
   };
   switch (cause) {
-    case WaitingCause.FreePlace:
-      return { ...told(["follows", "followsDueAt"]), cause, follows: decodeStepOccurrence(readOwn(value, "follows"), `${label}.follows`),
-        followsDueAt: decodeCanonicalUtcInstant(readOwn(value, "followsDueAt"), `${label}.followsDueAt`) };
     case WaitingCause.EarlierDates:
       return { ...told(["follows"]), cause, follows: decodeStepOccurrence(readOwn(value, "follows"), `${label}.follows`) };
     case WaitingCause.Calls:
@@ -302,9 +293,6 @@ function decodePublicWaitingInstance(value: unknown, label: string): PublicWaiti
       if (awaitedSteps.length > awaitedStepsNamed) throw new UndecodableValueError(`${label}.awaitedSteps must have at most ${awaitedStepsNamed} entries`);
       return { cause, ...common, awaitedSteps, moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`) };
     }
-    case WaitingCause.FreePlace:
-      return { cause, ...told(["follows", "followsDueAt"]), follows: decodeAwaitedStep(readOwn(value, "follows"), `${label}.follows`),
-        followsDueAt: decodeCanonicalUtcInstant(readOwn(value, "followsDueAt"), `${label}.followsDueAt`) };
     case WaitingCause.EarlierDates:
       return { cause, ...told(["follows"]), follows: decodeAwaitedStep(readOwn(value, "follows"), `${label}.follows`) };
     case WaitingCause.EarlierSignals:

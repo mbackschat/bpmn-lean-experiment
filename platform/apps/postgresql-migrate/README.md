@@ -400,9 +400,7 @@ The `engineResult` of a refused completion with the kind `notTaken` can have the
 
 Migration 0053 adds a column for the due steps of an instance that wait, each with why. It changes no row, and a row from before the update says that no step of its instance waits. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
 
-- After an outage a deadline comes once the reminders due before it are made up for. With four reminders of each minute and a Timer of 20 seconds behind each that is about five minutes after an outage of three hours, and about 40 after one of a day. Before, the steps of those reminders were held after some seconds, which let the deadline pass and left them to be released by hand.
 - `GET /api/v1/incidents` has the new optional field `waitingSteps`, present while it names an instance with such steps, or one of which this cannot be told. A strict reader of the former answer refuses such an answer, and so does a page that was opened before the update until it is reloaded.
-- One of the causes is `freePlace`, with `follows` and `followsDueAt`. A strict reader that does not know it refuses the whole answer of `GET /api/v1/incidents` and of `GET /api/v1/process-instances/{processInstanceId}/waiting-steps`, as does a page that is still open. Servers and recovery Workers that do not know it say of an instance with such a step that its waiting steps are not known. So replace them before the engine Workers, or together with them.
 
 ### A look at the action history that cannot be answered
 
@@ -412,7 +410,7 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), and says what to do. No migration belongs to it.
 
-- Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
+- Replace the engine Workers and the servers together. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
 - `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
 
 ## Tests

@@ -29,7 +29,7 @@
  * many Runs as it needs; each continues as new only once it took something (`chainRolloverDue`), and everything it must
  * carry was judged beforehand.
  *
- * A Timer or job that is due as it opens gets no Timer of Temporal: the main loop takes it from a list, a bounded number each second (`due-steps.ts`).
+ * An automatic step that an input leads to gets no Timer of Temporal: the main loop takes it from a list (`due-steps.ts`).
  *
  * At most `pendingActivities` effects have an Activity at a time, each in a slot that comes back if no Worker takes it, and the
  * others wait in a line (`effect-slots.ts`). An Activity that ends may free a slot without a commit, so the work is planned
@@ -384,8 +384,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The service steps that this Run leaves to the next one. */
   let leftBack: HeldBack = new Map();
   /** The Timers that wait. */
-  const madeUp = waitingTimers(() => dueList.aside());
-  const dueList = dueSteps((key) => instance !== null && madeUp.ends(instance.view, holds, key));
+  const madeUp = waitingTimers();
+  const dueList = dueSteps();
   const moment = (): Moment => ({ nowMs: Date.now(), task: workflowInfo().historyLength, weightBytes: stepsWeigh });
   const atWork = (key: string): boolean => effects.has(key) || holds.open.some(({ work }) => work.key === key);
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
@@ -486,7 +486,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const isScript = (wait: WaitView): boolean => scriptOf(wait) !== null;
   /** What the snapshot tells of the steps of an instance that goes on: the held ones, those that wait, and those without a slot. */
   const toldSteps = (view: HostView): Pick<HostSnapshot, "holds" | "waitingSteps" | "lookAgainAtMs" | "slots"> => {
-    const { told, heldBack: waits } = toldWaiting({ view, holds, owes: held.emits.length > 0, timers: madeUp, restsBehind: dueList.restsBehind, isOut: (key) => effects.has(key), back: leftBack });
+    const { told, heldBack: waits } = toldWaiting({ view, holds, owes: held.emits.length > 0, timers: madeUp, isOut: (key) => effects.has(key), back: leftBack });
     // A step that waits for the next Run needs no free slot.
     return { holds: heldSteps(holds, view, isScript), ...told, slots: slotsOf(line, view, (key) => atWork(key) || waits(key), Date.now()) };
   };
@@ -944,8 +944,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       });
   };
 
-  /** `first` is the first plan of a Run that goes on with an instance: what it finds due is in the order of the waits, not of the dates. */
-  const reconcile = (draining: boolean, first: boolean): void => {
+  const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
     // The work of a held step counts as live, so the plan neither sleeps for it nor starts it.
     const live = (owned: ReadonlyMap<string, unknown>, kind: WorkKind): ReadonlySet<string> =>
@@ -957,12 +956,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     madeUp.keep(timers);
     dueList.keep({ has: (key) => timers.has(key) || effects.has(key) || line.has(key) });
     dueList.plans([...plan.startEffects, ...plan.evaluateScripts].flatMap(({ key }) => line.has(key) ? [] : [key]));
-    for (const arm of first ? [...plan.armTimers].sort((one, other) => one.deadlineMs - other.deadlineMs) : plan.armTimers) {
+    for (const arm of plan.armTimers) {
       const { key, timer, deadlineMs } = arm;
       madeUp.set(arm, Date.now(), runRoom[WayIn.LateTimer](used()).room !== Room.Take);
-      if (deadlineMs <= Date.now()) {
+      if (dueList.takes(arm, moment())) {
         timers.set(key, new CancellationScope());
-        dueList.set(arm, moment());
         continue;
       }
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
@@ -1124,10 +1122,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   for (;;) {
     if (ended() || halt !== null) break;
     const draining = planned && rolloverDue();
-    const first = !planned;
     planned = true;
     if (reconciled !== commits || draining) {
-      reconcile(draining, first);
+      reconcile(draining);
       reconciled = commits;
     }
     await reportPopulation();
@@ -1144,21 +1141,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
-    const madeReady = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
-    const ready = (): TimerArrival | null => {
-      const first = madeReady();
-      return first !== null && dueList.hasRoom(first.key, stepsWeigh) ? first : null;
-    };
-    // A Run that only waits to end leaves its list to the next one. While it waits for a service, the deadline may stand on it.
+    const ready = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
+    // A Run that only waits to end leaves its list to the next one. While it waits for a service, a step on it may end that wait.
     const isOpen = (): boolean => !draining || effects.size > 0;
-    // Whatever comes to wait while the loop sleeps wakes it, so that nothing waits without the Timer.
-    const lacksRing = (): boolean => arrivals.length === 0 && isOpen() && ring.size === 0 && dueList.waits(stepsWeigh, madeReady() !== null && ready() === null);
-    if (lacksRing()) {
-      const inMs = dueList.ringInMs(moment());
-      own(ring, "ring", () => sleep(inMs), () => { ring.delete("ring"); reconciled = -1; });
-    }
+    const ringInMs = arrivals.length === 0 && ring.size === 0 && isOpen() ? dueList.ringInMs(moment()) : null;
+    if (ringInMs !== null) own(ring, "ring", () => sleep(ringInMs), () => { ring.delete("ring"); reconciled = -1; });
     mustEnd = rolloverDue();
-    await condition(() => arrivals.length > 0 || ready() !== null || isOpen() && dueList.mayGo(stepsWeigh) || lacksRing() || commits !== reconciled || halt !== null || offerDue() ||
+    await condition(() => arrivals.length > 0 || ready() !== null || isOpen() && dueList.mayGo(stepsWeigh) || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : mustEnd));
     const waited = arrivals.length === 0 ? ready() : null;
     if (waited !== null) {
@@ -1173,7 +1162,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       if (!mayApply()) break;
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
       if (arrival === undefined || instance === null) break;
-      if (arrival.kind === ArrivalKind.Timer && !dueList.takes(arrival, stepsWeigh)) continue;
       const wait = awaited(instance.view, arrival);
       let judged: Judged<S> | null = null;
       if (wait !== null && arrival.kind === ArrivalKind.Timer) {
@@ -1200,8 +1188,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
           madeUp.waits(arrival, { room: false, settlement: false, behind: [], takenBy });
           continue;
         }
-        judged ??= judgeArrival(arrival, wait);
-        if (!spent && dueList.rests(arrival, instance.view, judged, Date.now())) continue;
       }
       taken += 1;
       ownerOf(arrival).delete(arrival.key);

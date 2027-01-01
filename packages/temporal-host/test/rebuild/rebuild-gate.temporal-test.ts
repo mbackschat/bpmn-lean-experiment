@@ -288,19 +288,17 @@ test("ten long Runs get home, of which none would in the time of a Workflow Task
 });
 
 /**
- * How many dates 10 ms from each other each of the 40 Timers of an instance misses. An instance makes up for 12 of them in a second at the
- * most (`due-steps.ts`), so for these in 20 s.
+ * How many dates 10 ms from each other each of the 40 Timers of an instance misses. The missed dates of one Timer go one after the other,
+ * about one a second whatever else goes on, since the server fires a Timer that is due already only after 0.99 s, and the step of a
+ * date takes 7 to 8 ms (hosted run 53035204726, 2026-12-31). So only Timers side by side keep the thread busy, those of the four
+ * for about a third of each second (calculated from 0.6 ms a step in process, of which the server's machines take three times as long).
  */
-const dates = 6;
+const dates = 36;
 const reminders = 4;
 /**
- * By when all is made up for, from the test's start. An instance takes 12 Timers a second, which make about 22 Events (hosted run
- * 53050287023, 2026-12-31), so the long ones have grown after about 50 s, the Worker is gone after 53 and the next one comes after 65; it
- * takes about 30 s for the rebuilds, the dates and the Signals beside each other. That makes about 95 s (calculated from that run, in which
- * 1,800 Events and 9 dates took 139). The 25 s behind the bound are for the reading of a failure and the Worker's end.
- *
- * What this guards is the order of dates and deadlines, that each Signal comes once, and that all of it is over in time beside rebuilds.
- * It would not notice that the gate is missing: side by side the four long Runs took 6 to 11 s (calculated), and a Task has 30.
+ * By when all is made up for, from the test's start. By the same runs the long ones have grown after 40 s, the Worker is gone after 43
+ * and the next one comes after 55; the four long rebuilds take 13 to 20 s, the dates 36 to 40 s, and the Signals 1 to 2 s each beside them.
+ * That makes 112 to 131 s if none goes on beside another. The 25 s behind it are for the reading of a failure and the Worker's end.
  */
 const madeUpMs = 150_000;
 
@@ -326,7 +324,7 @@ test("after an outage ten instances make up for what they missed beside each oth
     };
     await begin("long", 4, await looping(true));
     // At 7 MiB, near 3,400 Events, a Run goes on in the next one (`capacity.ts`).
-    await grown(client, chains.long, 1_100, ({ id }) => id);
+    await grown(client, chains.long, 2_800, ({ id }) => id);
     // From here on all dates lie ahead, and the Worker stops before the first deadline.
     const pausedAt = Date.now();
     for (const chain of chains.long) await completed(client, chain, "Rest", [], chain.id);

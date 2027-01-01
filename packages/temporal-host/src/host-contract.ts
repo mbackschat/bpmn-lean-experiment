@@ -143,8 +143,6 @@ export enum WaitingCause {
    * which `HostSnapshot.slots` tells of.
    */
   Calls = "calls",
-  /** Nearly all places for Timers are taken, and the step of a date waits until another has ended (`due-steps.ts`). */
-  FreePlace = "freePlace",
   /** A Timer waits behind another that is due before it. */
   EarlierDates = "earlierDates",
   /** The Signals that the instance threw earlier are delivered first. */
@@ -169,8 +167,6 @@ export interface WaitingSteps {
 
 export type WaitingStep = Readonly<{ occurrence: OccurrenceId; dueMs: number }> & (
   | Readonly<{ cause: WaitingCause.Calls }>
-  /** `follows` is the open Timer step after whose end the host looks again, and `followsDueMs` its date. */
-  | Readonly<{ cause: WaitingCause.FreePlace; follows: OccurrenceId; followsDueMs: number }>
   /** `follows` is the open Timer step due first among those it waits behind, which `steps` need not list. */
   | Readonly<{ cause: WaitingCause.EarlierDates; follows: OccurrenceId }>
   | Readonly<{ cause: WaitingCause.EarlierSignals }>

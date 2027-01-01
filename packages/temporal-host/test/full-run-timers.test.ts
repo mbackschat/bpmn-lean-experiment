@@ -136,7 +136,7 @@ test("a repeating Timer beside a silent service stops at the weight's first mark
   await until(400);
   assert.deepEqual([due("Tick"), run().ordinal, waits("U")], [stoodAt, 1, true]);
   await goesOn(back);
-  await until(405);
+  await until(401);
   assert.equal(run().ordinal, 2);
   assert.deepEqual([due("Tick"), tasks("Reminded")], [410, 40], "each date came once");
 });

@@ -70,9 +70,6 @@ test("what the shown state no longer bears out is not said", () => {
   // The step that was followed has run, and so has one of two calls.
   const gone = render(state(timer("Close"), timer("Remind")), read([step("Remind", calls), step("Close", follows("Earlier"))], ["Book"]));
   assert.doesNotMatch(words(gone), /Due and waiting|has done very much|follows/u);
-  const place = (elementId: string) => render(state(timer("Close"), timer("Remind")), read([step("Close", { ...follows(elementId), cause: "freePlace", followsDueAt: at(40) })]));
-  assert.ok(row(place("Remind"), "Close").includes("It waits for a free place"), row(place("Remind"), "Close"));
-  assert.doesNotMatch(words(place("Earlier")), /Due and waiting|free place/u);
   const one = render(state(timer("Remind"), effect("Pay")), read([step("Remind", calls)], ["Book", "Pay"]));
   assert.ok(row(one, "Remind").includes("while Pay has not finished."), row(one, "Remind"));
   // A step that the reading names and the state does not list as open is on no row, and is counted as of then.

@@ -457,13 +457,11 @@ test("an instance with waiting steps is listed once with the names of both, what
       assert.deepEqual(snapshot.waitingSteps?.instances.map((entry) => [entry.stepName, entry.dueAt, entry.moreSteps, entry.cause === "calls" ? entry.awaitedSteps.map((awaited) => awaited.stepName) : null]),
         [["Remind warehouse", "2026-12-31T09:12:00.000Z", 2, ["Book carrier"]]]);
     }
-    for (const why of [{ cause: "earlierDates", follows: step("Book") }, { cause: "freePlace", follows: step("Book"), followsDueAt: "2026-12-31T09:40:00.000Z" }]) {
-      waitingSteps = { steps: [{ ...due, ...why }], moreSteps: 0, awaitedCalls: [], moreAwaitedCalls: 0 };
-      const { search, addTo } = texts.forAnswer(undefined);
-      const snapshot = await addTo(await list.currentSnapshot(search));
-      assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-      assert.deepEqual(snapshot.waitingSteps?.instances.map((entry) => [entry.stepName, entry.cause, "follows" in entry ? entry.follows.stepName : null]), [["Remind warehouse", why.cause, "Book carrier"]]);
-    }
+    waitingSteps = { steps: [{ ...due, cause: "earlierDates", follows: step("Book") }], moreSteps: 0, awaitedCalls: [], moreAwaitedCalls: 0 };
+    const { search, addTo } = texts.forAnswer(undefined);
+    const snapshot = await addTo(await list.currentSnapshot(search));
+    assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+    assert.deepEqual(snapshot.waitingSteps?.instances.map((entry) => [entry.stepName, entry.cause === "earlierDates" ? entry.follows.stepName : null]), [["Remind warehouse", "Book carrier"]]);
   });
 });
 

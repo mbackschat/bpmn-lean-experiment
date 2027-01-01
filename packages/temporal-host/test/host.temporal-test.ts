@@ -246,7 +246,7 @@ const firstStart: JsonValue = { kind: "start", commandId: "start", instanceId, v
 const isOpenTask = (name: string) => (snapshot: HostSnapshot): boolean =>
   snapshot.view?.openWaits.some(({ id, userTask }) => id.elementId === name && userTask !== undefined) ?? false;
 
-// What is due already needs no Timer, but one brings the step behind a start or a person's input into a later Workflow Task (`due-steps.ts`).
+// An automatic step that an input leads to has no Timer of its own, but one brings it into a later Workflow Task than the input's answer (`due-steps.ts`).
 for (const [where, marked] of [["before", asyncBefore], ["after", asyncAfter]] as const) {
   test(`job: the host runs the asynchronous continuation ${where} a User Task, and the instance goes on without a caller`, async () => {
     const id = workflowId(`job-${where}`);

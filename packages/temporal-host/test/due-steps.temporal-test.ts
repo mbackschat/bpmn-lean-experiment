@@ -1,6 +1,6 @@
 /**
- * Steps that are due and go without a Timer of Temporal (`due-steps.ts`) on the pinned server: what an outage left, what a person's input
- * opened, and loops. `due-steps.test.ts` decides the orders and the pace; here each history is replayed by the SDK. The instances of a
+ * Steps that an input leads to and that go without a Timer of Temporal (`due-steps.ts`) on the pinned server, beside what an outage left,
+ * and loops. `due-steps.test.ts` decides the orders and the pace; here each history is replayed by the SDK. The instances of a
  * test stand beside each other, so that it takes the seconds of the longest.
  */
 import assert from "node:assert/strict";
@@ -85,28 +85,25 @@ async function started(queue: string, program: JsonValue, { historyEventBudget =
 const fired = (events: readonly RunHistoryEvent[]): number => events.filter((event) => event.timerFiredEventAttributes != null).length;
 
 /** `Asked`, which nobody serves, and the reminders of `U` in `Sub`, which `Deadline` ends. */
-const silentBesideReminders = () => model(`<bpmn:subProcess id="Sub"><bpmn:startEvent id="SubStart"/><bpmn:parallelGateway id="Fork"/>${service("Asked")}${user("U")}${boundary("Tick", "U", cycle("R/PT0.2S"))}${end("End2")}${end("End3")}`,
+const silentBesideReminders = () => model(`<bpmn:subProcess id="Sub"><bpmn:startEvent id="SubStart"/><bpmn:parallelGateway id="Fork"/>${service("Asked")}${user("U")}${boundary("Tick", "U", cycle("R/PT0.5S"))}${end("End2")}${end("End3")}`,
   `${along(["SubStart", "Fork", "Asked", "End3"], ["Fork", "U", "End3"], ["Tick", "End2"]).replaceAll('id="F', 'id="I')}</bpmn:subProcess>`,
   boundary("Deadline", "Sub", duration("PT4.5S"), true), user("Late"), along(["Start", "Sub", "End"], ["Deadline", "Late", "End"]));
 
-test("what twelve seconds without a Worker left is made up for in a few turns, a person's step beside it, and every history replays", { timeout: 150_000 }, async (context) => {
+test("a person's next step goes beside what twelve seconds without a Worker left, all of that is made up for, and every history replays", { timeout: 150_000 }, async (context) => {
   const queue = `due-steps-${randomUUID()}`;
-  const eight = range(8);
   const open: Awaited<ReturnType<typeof started>>[] = [];
   await servedBy(environment.nativeConnection, queue, [], async () => {
     open.push(...await Promise.all([
       started(queue, await model(split, user("U"), boundary("Tick", "U", cycle("R/PT0.1S")), end("End2"), user("Q"), asyncBefore(plain("A")), user("V"), end("End3"),
         along(["Start", "Split", "U", "End"], ["Tick", "End2"], ["Split", "Q", "A", "V", "End3"]))),
-      started(queue, await model(user("U"), ...eight.map((n) => boundary(`T${n}`, "U", duration("PT5S")) + xor(`G${n}`) + plain(`A${n}`) + plain(`B${n}`)),
-        along(["Start", "U", "End"], ...eight.map((n) => [`T${n}`, `G${n}`, `A${n}`, `B${n}`, `G${n}`])))),
       started(queue, await model(user("U"), boundary("Tick", "U", cycle("R12/PT0.5S")), user("Reminded"), end("End2"), along(["Start", "U", "End"], ["Tick", "Reminded", "End2"])), { historyEventBudget: 5 }),
       started(queue, await silentBesideReminders(), { historyEventBudget: 5 }),
       started(queue, await model(split, user("P1"), asyncBefore(plain("A")), user("V"), end("End2"), user("Q"), asyncBefore(plain("B")), user("W1"),
         along(["Start", "Split", "P1", "A", "V", "End2"], ["Split", "Q", "B", "W1", "End"]))),
     ]));
-    await open[4]!.complete("P1");
+    await open[3]!.complete("P1");
   });
-  const [reminded, limits, carried, full, joined] = open as [typeof open[0], typeof open[0], typeof open[0], typeof open[0], typeof open[0]];
+  const [reminded, carried, full, joined] = open as [typeof open[0], typeof open[0], typeof open[0], typeof open[0]];
   await pause(11_000);
   // The Timer that P1's completion set has fired by now, so one Workflow Task brings both.
   const beside = joined.complete("Q");
@@ -117,7 +114,6 @@ test("what twelve seconds without a Worker left is made up for in a few turns, a
     const refused = reminded.client.command(reminded.id, completeTask("complete-V", "V", 1)).then(({ outcome }) => outcome, () => "refused");
     await Promise.all([
       told("the person's next step", reminded.complete("Q").then(() => reminded.opens("V", 10_000))),
-      told("eight steps at the kernel's limit", until("eight held steps", limits.view, ({ holds }) => holds.length === 8, 25_000)),
       told("twelve dates in Runs of their own", until("twelve reminders", () => carried.waits("Reminded"), ({ length }) => length >= 12, 25_000)),
       told("the deadline beside a silent service", full.opens("Late", 25_000)),
       told("both steps", beside.then(() => Promise.all([joined.opens("V", 10_000), joined.opens("W1", 10_000)]))),
@@ -130,17 +126,13 @@ test("what twelve seconds without a Worker left is made up for in a few turns, a
     assert.deepEqual([(await carried.waits("Reminded")).length, await carried.waits("Tick")], [12, []], "each date once");
     await reminded.complete("U");
     assert.equal((await reminded.client.command(reminded.id, completeTask("complete-V-again", "V", 1))).outcome, "committed");
-    await limits.cancel();
     await carried.cancel();
     await full.complete("Late");
     await joined.complete("V");
     await joined.complete("W1");
     for (const instance of open) await instance.replays();
   });
-  const [ofReminded, ofLimits, ofJoined] = [await reminded.events(), await limits.events(), await joined.events()];
-  context.diagnostic(`${String(fired(ofReminded))} Timers for more than 120 dates`);
-  assert.ok(fired(ofReminded) < 40, String(fired(ofReminded)));
-  assert.equal(ofLimits.filter((event) => event.workflowTaskTimedOutEventAttributes?.timeoutType === 1).length, 0, "no Workflow Task takes too long");
+  const ofJoined = await joined.events();
   const rang = ofJoined.findIndex((event) => event.timerFiredEventAttributes != null);
   const taken = ofJoined.findLastIndex(({ workflowExecutionUpdateAcceptedEventAttributes: accepted }) => accepted?.protocolInstanceId === inputUpdateId("command", completeTask("complete-Q", "Q", 1)));
   assert.ok(rang >= 0 && taken > rang, `the Timer at ${String(rang)}, the input at ${String(taken)}`);

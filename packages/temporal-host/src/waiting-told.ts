@@ -36,8 +36,6 @@ export interface Waiting {
   /** Whether the instance owes a Signal. */
   readonly owes: boolean;
   readonly timers: WaitingTimers;
-  /** The key of the step that the one of a key waits for, so that there is a place for what it opens (`due-steps.ts`), `null` for none. */
-  readonly restsBehind: (key: string) => string | null;
   /** Whether the Activity of a step's work is out, by the key of that work. */
   readonly isOut: (key: string) => boolean;
   readonly back: HeldBack;
@@ -47,7 +45,7 @@ export interface Waiting {
  * The members of the snapshot that tell of waiting steps, and in `heldBack` whether the work of a key is among the steps told.
  * Where no Activity is out nothing waits for one: such a Run is about to continue as new.
  */
-export function toldWaiting({ view, holds, owes, timers, restsBehind, isOut, back }: Waiting): {
+export function toldWaiting({ view, holds, owes, timers, isOut, back }: Waiting): {
   readonly told: Pick<HostSnapshot, "waitingSteps" | "lookAgainAtMs">; readonly heldBack: (key: string) => boolean;
 } {
   const works = view.openWaits.flatMap((wait) => {
@@ -58,10 +56,6 @@ export function toldWaiting({ view, holds, owes, timers, restsBehind, isOut, bac
   const isHeldBack = (key: string): boolean => calls.length > 0 && back.has(key);
   const steps: readonly WaitingStep[] = works.flatMap(({ occurrence, work: { key, dueMs } }): readonly WaitingStep[] => {
     if (isHeldBack(key)) return [{ occurrence, dueMs: back.get(key)!, cause: WaitingCause.Calls }];
-    const ending = restsBehind(key);
-    const ends = ending === null ? null : awaited(view, { key: ending });
-    const followsDueMs = ends === null ? null : hostWork(ends)?.dueMs ?? null;
-    if (ends !== null && followsDueMs !== null && dueMs !== null) return [{ occurrence, dueMs, cause: WaitingCause.FreePlace, follows: ends.id, followsDueMs }];
     const waitsFor = timers.waitsFor(view, holds, key);
     if (waitsFor === null || dueMs === null) return [];
     const taker = waitsFor.takenBy === null ? null : awaited(view, { key: waitsFor.takenBy });
