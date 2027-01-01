@@ -19,6 +19,7 @@ import type {
 import {
   ProcessExecutionApiClient,
   ProcessExecutionApiError,
+  ProcessExecutionForeignAnswerError,
   ProcessExecutionIncompleteDownloadError,
   ProcessExecutionProtocolError,
   ProcessExecutionSupersededError,
@@ -525,6 +526,17 @@ test("an answer that is refused from the start too is told, and one that says un
     await assert.rejects(api.getComplete(instance, first), failure);
     assert.deepEqual(asked, cursors, code);
   }
+});
+
+test("the error page of a proxy is not asked about again from the start, since it says nothing of the cursor", async () => {
+  const first = await historyClient(() => historyOf(250), []).getComplete(instance);
+  const asked: number[] = [];
+  const api = new ProcessExecutionApiClient("https://platform.test", async (input) => {
+    asked.push(Number(new URL(String(input)).searchParams.get("afterRevision")));
+    return new Response("<html>502</html>", { status: 502, headers: { "content-type": "text/html" } });
+  });
+  await assert.rejects(api.getComplete(instance, first), ProcessExecutionForeignAnswerError);
+  assert.deepEqual(asked, [250]);
 });
 
 test("the page's reading again asks from the head it shows, also after a reading that got no answer", async () => {

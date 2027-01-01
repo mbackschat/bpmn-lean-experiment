@@ -284,9 +284,9 @@ export function downloadExecutionPublication(
   }
 }
 
-/** Whether the server refused the cursor or answered what does not go on from what is held. */
+/** Whether the server refused the cursor or answered what does not go on from what is held. Of an error page that is not the server's neither is known. */
 function doesNotGoOn(error: unknown): boolean {
-  return error instanceof ProcessExecutionProtocolError || (error instanceof ProcessExecutionApiError && error.status === 400);
+  return (error instanceof ProcessExecutionProtocolError && !(error instanceof ProcessExecutionForeignAnswerError)) || (error instanceof ProcessExecutionApiError && error.status === 400);
 }
 
 async function readStrictJson(response: Response): Promise<unknown> {
