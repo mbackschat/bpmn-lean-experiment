@@ -111,6 +111,18 @@ export function nextOrder(timer: StoredTimerStart, isSuperseded: boolean): Defin
   return { state: timer.engine === null && timer.beginsHeld ? TimerStartWish.Held : timer.wanted, revision };
 }
 
+/**
+ * The first date still to come of a timer that the engine is yet to be told of: by then it has to know a hold, or the date starts what
+ * nobody wants, and an activation or a registration, or the date starts nothing. Of a schedule that the engine never answered for, only
+ * that of one date tells it. No later date is worked out, so a timer names each date that the engine told of once.
+ */
+export function neededBy({ running, timers }: ProcessTimerStarts, nowEpochMs: number): number | null {
+  const dates = timers.filter((timer) => nextOrder(timer, running !== null && timer.reference.version < running) !== null)
+    .map(({ engine, schedule }) => engine?.nextDueAt ?? (schedule?.kind === "date" ? schedule.at : null))
+    .flatMap((at) => at !== null && Date.parse(at) > nowEpochMs ? [Date.parse(at)] : []);
+  return dates.length === 0 ? null : Math.min(...dates);
+}
+
 /** After a loss the engine's timer tells the state it had before. */
 function isForEngineToSay({ setBy, readAtEpochMs }: StoredTimerStart): boolean {
   return setBy === TimerStartSetter.Recovered && readAtEpochMs === null;

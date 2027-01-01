@@ -435,6 +435,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       engineRegistration.prepare.bind(engineRegistration),
       config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsConfirmedRegistration,
@@ -456,6 +457,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       schedules.prepare.bind(schedules),
       config.candidateLimit,
+      schedules.neededBy.bind(schedules),
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsMessageStart,
@@ -470,6 +472,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       timerStarts.prepare.bind(timerStarts),
       config.candidateLimit,
+      timerStarts.neededBy.bind(timerStarts),
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
@@ -562,9 +565,11 @@ function definitionsBinding(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
+  neededBy?: NonNullable<RecoveryFamilyBinding["neededBy"]>,
 ): RecoveryFamilyBinding {
   return {
     family,
+    ...(neededBy === undefined ? {} : { neededBy }),
     listCandidateKeys: async () => await source.listCandidateKeys(sourceFamily, limit),
     handle: async (lease, context) => await handleDefinitionsRecoveryStep(
       prepare,

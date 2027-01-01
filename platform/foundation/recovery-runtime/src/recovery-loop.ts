@@ -90,8 +90,6 @@ export class RecoveryLoop {
   #askedAgain: readonly string[] = [];
   /** How often in a row a look for the items of these lists failed, and until when there is no other. */
   readonly #failedLooks = { listWished: { inARow: 0, againAtEpochMs: 0 }, listAtRest: { inARow: 0, againAtEpochMs: 0 } };
-  /** What the handler told of a leased item with `askAgainBy`. */
-  readonly #askAgainBy = new WeakMap<RecoveryLease, number>();
   /** What stops `runUntilAborted`, once that was called. */
   #stop: AbortSignal | null = null;
 
@@ -301,7 +299,6 @@ export class RecoveryLoop {
           await this.#options.handle(handlerLease, {
             signal,
             deadlineEpochMs,
-            askAgainBy: (epochMs) => { this.#askAgainBy.set(fencedLease, epochMs); },
             applyWhileOwned: async (apply) => {
               if (signal.aborted) return LeaseMutationResult.LeaseLost;
               writesUnderWay += 1;
@@ -321,7 +318,7 @@ export class RecoveryLoop {
         batch.run.retried += 1;
         return;
       }
-      await this.#applyRetry(fencedLease, { retryDelayMs: this.#pauseAfter(error, fencedLease) }, batch);
+      await this.#applyRetry(fencedLease, { retryDelayMs: await this.#pauseAfter(error, fencedLease) }, batch);
       return;
     }
 
@@ -337,7 +334,7 @@ export class RecoveryLoop {
           return;
         }
         case RecoveryHandlerOutcomeKind.Undecided: {
-          const retryDelayMs = this.#growingPauseMs(fencedLease);
+          const retryDelayMs = await this.#growingPauseMs(fencedLease);
           const own = new OwnFailure();
           const { apply } = outcome;
           await this.#applyRetry(
@@ -356,31 +353,39 @@ export class RecoveryLoop {
       }
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      await this.#applyRetry(fencedLease, { retryDelayMs: this.#growingPauseMs(fencedLease) }, batch);
+      await this.#applyRetry(fencedLease, { retryDelayMs: await this.#growingPauseMs(fencedLease) }, batch);
     }
   }
 
   /**
    * Gives an item that was left behind its pause before the attempt and not after it, since a Worker that ends in the attempt pauses for
    * nobody. Otherwise the next Worker would take the item at once and end as well, and with it the work of every family. The attempt
-   * after the pause is made. The pause is no shorter than a lease, in a family with short pauses too, so that the others get time as well.
+   * after the pause is made. The pause is no shorter than a lease, in a family with short pauses too, so that the others get time as well;
+   * only a moment by which the item is needed ends it before (`neededBy`).
    * How many attempts in a row were left behind is not stored, so an item that failed in other ways before waits as after one more failure.
    */
   async #putOff(lease: RecoveryLease, batch: Batch): Promise<void> {
     this.#options.reportFailure(new RecoveryItemLeftBehindError(lease.itemKey, lease.attempt - 1));
-    await this.#applyRetry(lease, { retryDelayMs: Math.max(this.#options.leaseDurationMs, this.#growingPauseMs(lease)) }, batch);
+    await this.#applyRetry(lease, { retryDelayMs: await this.#growingPauseMs(lease, this.#options.leaseDurationMs) }, batch);
   }
 
   /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */
-  #pauseAfter(error: unknown, lease: RecoveryLease): number {
-    return isLostToAnother(error) ? this.#options.retryDelayMs : this.#growingPauseMs(lease);
+  async #pauseAfter(error: unknown, lease: RecoveryLease): Promise<number> {
+    return isLostToAnother(error) ? this.#options.retryDelayMs : await this.#growingPauseMs(lease);
   }
 
-  #growingPauseMs(lease: RecoveryLease): number {
-    const { longestItemPauseMs, retryDelayMs } = this.#options;
-    const pauseMs = recoveryBackoffMs(retryDelayMs, lease.attempt, longestItemPauseMs);
-    const askAgainBy = this.#askAgainBy.get(lease);
-    return askAgainBy === undefined ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, askAgainBy - Date.now()));
+  async #growingPauseMs(lease: RecoveryLease, atLeastMs = 0): Promise<number> {
+    const { itemDeadlineMs, longestItemPauseMs, neededBy, reportFailure, retryDelayMs } = this.#options;
+    const pauseMs = Math.max(atLeastMs, recoveryBackoffMs(retryDelayMs, lease.attempt, longestItemPauseMs));
+    if (neededBy === undefined || pauseMs <= retryDelayMs) return pauseMs;
+    try {
+      const neededByEpochMs = await withDeadline(Date.now() + itemDeadlineMs, async () => await neededBy(lease.itemKey.slice()));
+      const leftMs = neededByEpochMs === null ? 0 : neededByEpochMs - Date.now();
+      return leftMs <= 0 ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, leftMs - itemDeadlineMs));
+    } catch (error: unknown) {
+      reportFailure(error);
+      return pauseMs;
+    }
   }
 
   /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
@@ -432,7 +437,7 @@ export class RecoveryLoop {
     }
     if (!isLostToAnother(failed) && !await this.#confirmStore(batch)) return false;
     try {
-      const retryDelayMs = this.#pauseAfter(failed, lease);
+      const retryDelayMs = await this.#pauseAfter(failed, lease);
       const ifFailed = onFailure?.ifFailed;
       const input = failure === null || ifFailed === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session: PostgresqlSession) => { await ifFailed(session, failure); } };
       recordMutation(await this.#store.retry(lease, input), batch.run, "retried");

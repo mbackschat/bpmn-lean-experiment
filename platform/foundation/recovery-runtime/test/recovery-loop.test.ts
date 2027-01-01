@@ -152,6 +152,30 @@ test("an item that ended one attempt after another waits before the next one, an
   assert.deepEqual(tried, [1], "a family that counts these attempts itself is asked");
 });
 
+test("a pause ends before the moment by which its item is needed, and keeps its length where nobody can tell that moment", async () => {
+  const told: unknown[] = [];
+  const pauses = async (neededBy: () => Promise<number | null>, leftBehind: boolean): Promise<readonly number[]> => {
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: 9, leftBehind }]);
+    await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 50, leaseDurationMs: 1_000, itemDeadlineMs: 30, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); }, neededBy,
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }),
+    })).runOnce();
+    return store.retryDelaysMs;
+  };
+  for (const leftBehind of [false, true]) {
+    const [pauseMs] = await pauses(async () => Date.now() + 5_030, leftBehind);
+    assert.ok(pauseMs! > 4_000 && pauseMs! <= 5_000, `one attempt's time before the moment: ${pauseMs}`);
+    assert.deepEqual(await pauses(async () => Date.now() + 40, leftBehind), [50], "never shorter than the family's own delay");
+    assert.deepEqual(await pauses(async () => Date.now() - 1, leftBehind), [12_800], "nothing hurries after the moment");
+    assert.deepEqual(await pauses(async () => null, leftBehind), [12_800]);
+    told.length = 0;
+    const failure = new Error("the database is away");
+    assert.deepEqual(await pauses(async () => { throw failure; }, leftBehind), [12_800]);
+    assert.ok(told.includes(failure));
+    assert.deepEqual(await pauses(async () => await new Promise<never>(() => undefined), leftBehind), [12_800], "a question without an answer holds nothing up");
+  }
+});
+
 test("bounds independent work concurrency", async () => {
   const leases = [lease(1), lease(2), lease(3)];
   const store = new FakeLeaseStore(leases);

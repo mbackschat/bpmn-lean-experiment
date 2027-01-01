@@ -152,8 +152,6 @@ export type RecoveryHandlerContext = Readonly<{
   signal: AbortSignal;
   /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
-  /** Told when the item is of no more use to anybody, whatever becomes of this attempt: a growing pause ends then at the latest, and after it each has the family's first length. */
-  askAgainBy?: (epochMs: number) => void;
 }>;
 
 declare const pagedByRecoveryRuntime: unique symbol;
@@ -199,6 +197,14 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
+  /**
+   * The moment by which an item has to be done, after which its work is lost or means something else, as a start planned for a date, and
+   * `null` where there is none. It is asked before each pause longer than the family's first one. A pause then ends one attempt's time
+   * before that moment at the latest. An item that ends its Workers so gets one attempt earlier and no more, as its lease then lasts longer
+   * than what is left. That holds for each moment, so name no new one each time one has passed, or the item hardly ever waits. Where it
+   * fails, its error is told and the pause keeps its length.
+   */
+  neededBy?: (itemKey: Uint8Array) => Promise<number | null>;
   /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
   confirmStore?: () => Promise<void>;
   /**
