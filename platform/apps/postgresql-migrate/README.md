@@ -497,7 +497,7 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 
 ### Tasks for one person
 
-A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. No migration of its own belongs to it. Stop all servers and recovery Workers, as always.
+A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. Migration 0063 of [the next section](#processes-that-ask-who-started-them) belongs to it too: after a new epoch the recovery Workers read every open instance anew, which is how these tasks appear. Stop all servers and recovery Workers, as always.
 
 - Look at **Claimed tasks** once after the update. Tasks for people who have left, or for a name that nobody has, stand there and wait until an operator frees them.
 - Until the recovery Workers have read an instance anew, which takes as long as for the tasks without a group, its task still stands among those that cannot be shown, with the note that it was not read since the update. Change no model for it.
@@ -505,7 +505,10 @@ A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-
 
 ### Processes that ask who started them
 
-A model whose start Event has `camunda:initiator="starter"` now finds [the name of whoever started the instance](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user) in that variable, for a start by hand and for a published Message start. It was empty before. No migration belongs to it, and models without the attribute work as before. Stop all servers and recovery Workers, as always: a recovery Worker of the version before ends a stored start that has the name as damaged and never sends it.
+A model whose start Event has `camunda:initiator="starter"` now finds [the name of whoever started the instance](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user) in that variable, for a start by hand and for a published Message start. It was empty before, and models without the attribute work as before. Migration 0063 belongs to it. It changes no stored row, and only raises the epoch.
+
+- **Stop every recovery Worker of the version before, and start servers only after that.** One that goes on running takes a stored start that holds the name for damaged, ends it for good as `integrityFailure` and never sends it, and a repeat with the same `startId` or `publicationId` starts nothing either. The new epoch keeps such a Worker from starting, also after a crash or from an old container, but one that runs compares the epoch only after something of its work failed. In the prescribed order nothing is lost, since such starts exist only once a server of this version runs.
+- **Do not go back to the version before.** It refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. Changing the epoch by hand would let it end such starts.
 
 - **A start that itself gives a value to that variable is refused** with `startStarterGiven` and the advice to leave the value out. Change programs that do so before the update.
 - **A task for the starter, `camunda:assignee="${starter}"`, belongs to that person** from its beginning. So far the name was empty and the whole group of the task saw it; now its colleagues see it only after the person or an operator has freed it. Instances from before the update keep the empty name.
