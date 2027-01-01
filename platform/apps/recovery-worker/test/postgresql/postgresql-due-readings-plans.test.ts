@@ -43,8 +43,9 @@ if (baseUrl === undefined) {
 
   const analyze = async () => { for (const table of [...tablesOfOne, "work_audit_outbox"]) await change(`VACUUM (ANALYZE) bpmn_platform.${table}`); };
   const copyBoth = async (first: number, last: number) => {
-    await copyInstance(runtime, "open-0", first, last);
-    await copyInstance(runtime, "ended-0", first, last, many);
+    // The first places are taken by the two that are copied.
+    await copyInstance(runtime, "open-0", first, last, 1);
+    await copyInstance(runtime, "ended-0", first, last, many + 1);
   };
   const asText = (keys: readonly Uint8Array[]) => keys.map((key) => Buffer.from(key).toString()).toSorted();
 
