@@ -36,7 +36,7 @@ async function until(seconds: number, reached: () => Promise<boolean>): Promise<
 async function looks(piece: string): Promise<void> {
   const world = await World.open("first", "plain", 2, share, { ...patient, isCured: true });
   try {
-    const crowd = await world.deploy("waits", await waiter(paid, "Waits"));
+    const crowd = await world.deploy("waits", await waiter(paid, "Crowd"));
     for (const id of ["a", "b", "c"]) await world.start(crowd, id);
     const part = world.client.workflow.getHandle(partId(world.name, paid));
     await until(15, async () => (await part.query(standingQuery)).entries === 3);

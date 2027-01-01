@@ -101,7 +101,7 @@ Afterwards:
 - Back means that for a whole minute 95 % of Messages are done within 5 s and at most 1.5 times as many instances are under way as before. Limit: twice the time that the work left over takes at full speed, 2 · 3 min · (2H − C) / (C − H/2) with C = U times the Workers: 3.7 min if H was 0.7, 8.7 min if it was 0.9 [C]. The time measured is told.
 - The oldest open command is never older than the overload plus that limit. No Message that was answered is lost, and everything begun finishes.
 
-**REFUTED** if one of these fails. Over 85 % machine during the overload it SAYS NOTHING about the steps.
+**REFUTED** if one of these fails. Over 85 % machine during the overload it SAYS NOTHING about the steps. It SAYS NOTHING either if H was only 0.5: twice H is then no overload, and the limit above would be 0 s. Section 4 has refuted the intake by then, since 4 Workers did not hold 0.6. (Added after the first job of run 53193307294, before any long part ran.)
 
 ## 6. One silent instance
 
