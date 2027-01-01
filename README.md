@@ -27,15 +27,19 @@ If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few mi
 
 ### Open the page to other computers
 
-**Only the computer that runs the stack reaches the page.** Product 2 has no sign-in yet: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that, and choose the way on purpose:
+**Only the computer that runs the stack reaches the page.** Product 2 has no sign-in yet: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that.
+
+**With a Docker Engine older than 28.0.0, computers in the same network segment may still reach the port,** although it is open at `127.0.0.1` alone ([Docker](https://docs.docker.com/engine/network/port-publishing/)). `docker version` tells yours under **Server**. Update it, or block the port in a firewall.
+
+To open the page to others, choose the way on purpose:
 
 - **One person, through SSH.** Nothing changes on the computer of the stack. The person runs `ssh -N -L 3000:127.0.0.1:3000 <user>@<computer>` on their own computer and opens `http://localhost:3000/` there.
-- **Several people, through a web server with HTTPS on the same computer.** It asks who they are and hands their requests on to `http://127.0.0.1:3000`. Tell the stack its public address: `BPMN_EVALUATION_ORIGIN=https://<name> docker compose up --no-build --wait`.
-- **Several people, and that web server runs on another computer.** Then the port itself has to be open to it. Besides the public address, set `BPMN_EVALUATION_ADDRESS` to the address of this computer at which the port shall be reached, or to `0.0.0.0` for all of them. Whoever reaches the port passes by the sign-in of the web server, so let a firewall in front of this computer admit that web server alone.
+- **Several people, through a web server with HTTPS on the same computer.** It asks who they are and hands their requests on to `http://127.0.0.1:3000`. Tell the stack its public address: `BPMN_EVALUATION_ORIGIN=https://<name> docker compose up --no-build --wait`. If the web server itself runs in a container, `127.0.0.1` is that container and on Linux it does not reach the port. Let it join the network of the stack, which `docker network ls` lists as the name of the project with `_default`, and hand the requests on to `http://platform-api:3000`.
+- **Several people, and that web server runs on another computer.** Then the port itself has to be open to it. Besides the public address, set `BPMN_EVALUATION_ADDRESS` to the address of this computer at which the port shall be reached, or to `0.0.0.0` for all of them. With one address alone, `http://localhost:3000/` no longer opens on this computer either. Whoever reaches the port passes by the sign-in of the web server, so let a firewall in front of this computer admit that web server alone.
 
 Set the variables at every `docker compose up`: one without them closes the port again. `docker compose port platform-api 3000` shows where it is open, `127.0.0.1:3000` if only here.
 
-**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process or complete a task, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
+**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process, complete a task or download a decision table, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
 
 ## Try the release candidate with Docker or Rancher Desktop
 
