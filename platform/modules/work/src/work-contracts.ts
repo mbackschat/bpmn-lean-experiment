@@ -78,6 +78,8 @@ export type StoredWorkClaimReleaseAction =
         task: WorkTaskReference;
         kind: "release";
         generation: number;
+        /** Whose claim an operator freed the task from; without it the actor gave back their own. */
+        heldBy?: string;
       };
       result: WorkReleaseResult;
     }>;
@@ -87,6 +89,8 @@ export type WorkReleaseTransitionInput = DeepReadonly<{
   actorId: string;
   task: WorkTaskReference;
   generation: number;
+  /** Who holds the claim that an operator takes away; without it the actor gives back their own. */
+  heldBy?: string;
   audit: {
     released: WorkAuditEvent;
     idempotent: WorkAuditEvent;
@@ -98,6 +102,8 @@ export type WorkReleaseTransitionResult =
   | DeepReadonly<{ kind: "released"; result: WorkReleaseResult }>
   | DeepReadonly<{ kind: "idempotent"; result: WorkReleaseResult }>
   | DeepReadonly<{ kind: "conflict" }>
+  /** The engine may still act on a completion of this claim, whose values would then meet the next holder's task. */
+  | DeepReadonly<{ kind: "completionUnderway" }>
   | DeepReadonly<{ kind: "notFound" }>;
 
 /** What a person decides about a stored value that the one field of a generated form cannot show: it goes or it stays. */

@@ -57,7 +57,7 @@ if (baseUrl === undefined) {
     const listedBy = async (groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
       shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
       withoutRecord: async () => assert.fail("every instance here has a record"),
-      actors: new FakeActorResolver({ id: "demo-user", groups }), authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+      actors: new FakeActorResolver({ id: "demo-user", groups }), authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     }).listTasks()).value;
     const reviewer = await listedBy(["reviewers"]);
     assert.deepEqual([reviewer.tasks.length, reviewer.tasks[0]?.catalogPresentation?.worklistPriority, "unsupportedTasks" in reviewer], [2, 90, false]);

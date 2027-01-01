@@ -16,7 +16,7 @@ import { TimerStartsApiClient } from "./timer-starts-api.ts";
 export type DeferredOperationsWorkspaceProps = Readonly<
   Omit<
     OperationsWorkspaceProps,
-    "definitionApi" | "metricsApi" | "workAuditApi" | "incidentApi" | "operatorAuditApi" | "processExecutionApi" | "processInstanceSearchApi" | "timerStartsApi"
+    "definitionApi" | "metricsApi" | "workApi" | "incidentApi" | "operatorAuditApi" | "processExecutionApi" | "processInstanceSearchApi" | "timerStartsApi"
   > & { origin: string }
 >;
 
@@ -24,7 +24,7 @@ export function DeferredOperationsWorkspace({
   origin,
   ...props
 }: DeferredOperationsWorkspaceProps) {
-  const workAuditApi = useMemo(() => new WorkApiClient(origin), [origin]);
+  const workApi = useMemo(() => new WorkApiClient(origin), [origin]);
   const metricsApi = useMemo(() => new FlowNodeMetricsApiClient(origin), [origin]);
   const definitionApi = useMemo(() => new DefinitionApiClient(origin), [origin]);
   const incidentApi = useMemo(() => new IncidentOperationsApiClient(origin), [origin]);
@@ -41,7 +41,7 @@ export function DeferredOperationsWorkspace({
       definitionApi={definitionApi}
       metricsApi={metricsApi}
       incidentApi={incidentApi}
-      workAuditApi={workAuditApi}
+      workApi={workApi}
       operatorAuditApi={operatorAuditApi}
       processExecutionApi={processExecutionApi}
       processInstanceSearchApi={processInstanceSearchApi}

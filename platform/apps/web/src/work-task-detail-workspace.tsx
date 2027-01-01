@@ -19,6 +19,7 @@ import type {
 import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
+import { candidateGroupText, workTaskRowId } from "./work-task-row.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
@@ -42,6 +43,7 @@ const StructuredWorkForm = laterPart(async () => (await import("./structured-wor
 const DefinitionDiagram = laterPart(async () => (await import("./definition-diagram")).DefinitionDiagram);
 
 export type WorkTaskDetailWorkspaceProps = Readonly<{
+  claimAgain?: ClaimAgain | undefined;
   completionView: WorkCompletionView;
   currentness: TaskDetailCurrentness;
   definitionApi?: Pick<DefinitionApiClient, "getPresentation">;
@@ -53,6 +55,7 @@ export type WorkTaskDetailWorkspaceProps = Readonly<{
 }>;
 
 export function WorkTaskDetailWorkspace({
+  claimAgain,
   completionView,
   currentness,
   definitionApi,
@@ -76,6 +79,7 @@ export function WorkTaskDetailWorkspace({
         currentness={currentness}
         onComplete={onComplete}
         onReadAgain={onReadAgain}
+        claimAgain={claimAgain}
       />
     ),
   }, {
@@ -86,9 +90,9 @@ export function WorkTaskDetailWorkspace({
     id: "details",
     label: "Details",
     content: <WorkTaskFacts task={task} />,
-  }], [completionView, currentness, definitionApi, detail, onComplete, onReadAgain, task]);
+  }], [claimAgain, completionView, currentness, definitionApi, detail, onComplete, onReadAgain, task]);
   return (
-    <div className={styles.detail}>
+    <div data-form-of-task={workTaskRowId(task)} className={styles.detail}>
       <div className={styles.detailHeading}>
         <div>
           <p className={styles.eyebrow}>Active User Task</p>
@@ -157,13 +161,16 @@ export function WorkTaskFacts({ task }: Readonly<{ task: PublicWorkTask }>) {
     <dl className={styles.facts}>
       <div><dt>Task element</dt><dd>{task.task.id.elementId}</dd></div>
       <div><dt>Activation</dt><dd>{task.task.id.activation}</dd></div>
-      <div><dt>Candidate group</dt><dd>{task.task.metadata?.assignment.candidates[0].id ?? "Unavailable"}</dd></div>
+      <div><dt>Candidate group</dt><dd>{candidateGroupText(task)}</dd></div>
       <div><dt>Worklist priority</dt><dd>{task.catalogPresentation?.worklistPriority ?? "Default"}</dd></div>
       <div><dt>Task Process instance</dt><dd>{task.task.id.processInstanceId}</dd></div>
       <div><dt>Hosting root Process instance</dt><dd>{task.hostingInstance.processInstanceId}</dd></div>
     </dl>
   );
 }
+
+/** Claims a task that the person held when they opened it, `error` being why the last attempt failed. */
+export type ClaimAgain = Readonly<{ isPending: boolean; error: Error | null; onPress: () => void }>;
 
 export type WorkTaskFormProps = Readonly<{
   detail: PublicTaskDetail;
@@ -172,29 +179,30 @@ export type WorkTaskFormProps = Readonly<{
   currentness: TaskDetailCurrentness;
   onComplete: (submission: WorkCompletionSubmission) => void;
   onReadAgain: () => void;
+  claimAgain?: ClaimAgain | undefined;
 }>;
 
+/** The form stays drawn, and with it what the person entered, also where they no longer hold the task, but then nothing can be sent. */
 export function WorkTaskForm({
   detail,
   completionView,
   currentness,
   onComplete,
   onReadAgain,
+  claimAgain,
 }: WorkTaskFormProps) {
   const isClaimed = detail.workTask.claim !== null;
   if (detail.emptyCompletion?.kind === "refused") return <MissingForm isClaimed={isClaimed} />;
   if (detail.emptyCompletion?.kind === "missing") return <MissingValues names={detail.emptyCompletion.names} isClaimed={isClaimed} />;
-  if (detail.workTask.claim === null) {
-    return <p role="alert">Claim this task before completing it.</p>;
-  }
   const outdated = currentness !== TaskDetailCurrentness.Current;
   const refused = refusedForGood(completionView);
-  const blocked = isCompletionUnresolved(completionView) || refused || outdated;
-  const outdatedNotice = refused ? null : <OutdatedNotice currentness={currentness} onReadAgain={onReadAgain} />;
+  const blocked = isCompletionUnresolved(completionView) || refused || outdated || !isClaimed;
+  const notice = !isClaimed ? <ClaimLostNotice claimAgain={claimAgain} />
+    : refused ? null : <OutdatedNotice currentness={currentness} onReadAgain={onReadAgain} />;
   if (detail.form !== null && "schemaVersion" in detail.form) {
     return (
       <>
-        {outdatedNotice}
+        {notice}
         <LaterPart loading={<p role="status">Loading structured form…</p>}>
           <StructuredWorkForm
             key={structuredFormStateKey(detail.form)}
@@ -212,7 +220,7 @@ export function WorkTaskForm({
   if (detail.form === null) {
     return (
       <>
-        {outdatedNotice}
+        {notice}
         <TaskWithoutEntries
           meaning={detail.emptyCompletion}
           called={detail.workTask.task.calledProcess}
@@ -226,7 +234,7 @@ export function WorkTaskForm({
   const field = detail.form.fields[0];
   return (
     <>
-      {outdatedNotice}
+      {notice}
       <GeneratedForm
         form={detail.form}
         field={field}
@@ -332,6 +340,20 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
         <Button type="submit" isPending={isPending}>Complete task</Button>
       )}
     </form>
+  );
+}
+
+function ClaimLostNotice({ claimAgain }: Pick<WorkTaskFormProps, "claimAgain">) {
+  return (
+    <div className={styles.completionState} role="status">
+      <p>Nobody holds this task now: it was given back, or an operator freed it. What you entered is still on this page, but only whoever claims the task can complete it.</p>
+      {claimAgain === undefined ? null : (
+        <>
+          {claimAgain.error === null ? null : <p>{claimAgain.error.message}</p>}
+          <Button isPending={claimAgain.isPending} onPress={claimAgain.onPress}>Claim again</Button>
+        </>
+      )}
+    </div>
   );
 }
 

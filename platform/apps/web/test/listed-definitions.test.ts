@@ -145,6 +145,28 @@ test("another version of the list that is shown can be chosen while nothing can 
   page.leave();
 });
 
+test("a person who asks for another process and then stays for the sake of a half-filled form still has that form", async (t) => {
+  const { address, page, pass, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1), definition("Invoice", 2)]);
+  const [before, form, stayed] = [shown(), page.result.selected, address.search];
+  server.held = new Promise(() => undefined);
+  const unanswered = page.result.refresh();
+  await settle();
+  assert.equal(page.result.loading, true);
+  await page.result.openDefinition(definition("Invoice", 2));
+  // The page asks before the address changes, and here the answer was to stay.
+  address.search = stayed;
+  page.draw();
+  await settle();
+  assert.deepEqual(shown(), before);
+  assert.equal(page.result.selected, form);
+  assert.equal(page.result.loading, false, "the reading that was given up is waited for no more");
+  void unanswered;
+  server.held = null;
+  await pass(5_000);
+  assert.deepEqual(shown(), before);
+  page.leave();
+});
+
 test("a list that was read and does not have the asked process takes the selection away, which is an answer and no failure", async (t) => {
   const { page, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1)]);
   server.stored = [definition("Invoice", 1)];

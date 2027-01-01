@@ -24,7 +24,7 @@ function service(value: SystemWorkSnapshot, group: string) {
     callersOf: () => [],
     withoutRecord: async () => assert.fail("every instance here has a record"),
     actors: new FakeActorResolver({ id: "demo-user", groups: [group] }),
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
 }

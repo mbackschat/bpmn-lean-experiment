@@ -3,6 +3,7 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import type { ActorContext } from "./actor-context.js";
 
 export type TaskAuthorizationFacts = DeepReadonly<{
+  /** `null` where the model names no group. */
   candidateGroupId: string | null;
   claimActorId: string | null;
 }>;
@@ -18,16 +19,22 @@ export enum AuditActorSelectionDecision {
   Forbidden = "forbidden",
 }
 
-/** Applies the selected exact-group, self-claim, and self-audit policy. */
+/**
+ * Applies the selected exact-group, self-claim, and self-audit policy. The operations group stands in where the model names no
+ * group, since such a task would else wait until a program completes it or an operator cancels its instance.
+ */
 export class TaskAuthorizationPolicy {
+  readonly #operationsGroupId: string;
+
+  constructor(operationsGroupId: string) {
+    this.#operationsGroupId = operationsGroupId;
+  }
+
   decideTask(
     actor: ActorContext,
     facts: TaskAuthorizationFacts,
   ): TaskAuthorizationDecision {
-    if (
-      facts.candidateGroupId === null
-      || !actor.groups.includes(facts.candidateGroupId)
-    ) {
+    if (!actor.groups.includes(facts.candidateGroupId ?? this.#operationsGroupId)) {
       return TaskAuthorizationDecision.Hidden;
     }
     if (facts.claimActorId === null) {

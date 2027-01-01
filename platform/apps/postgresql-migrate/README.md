@@ -458,7 +458,7 @@ With migration 0056 the recovery Workers find the open instances that have to be
 
 Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds nine small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, which took 1 second with 50,000 open instances, 4.4 with 450,000 and 4.7 with 900,000 on a small machine (measured on 2027-01-01). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
 
-If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
+If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, and they do not count as old for it: only the last line below a list, "Every Process instance behind this list was checked by itself at … or later", tells. Once it names a time after the update, all have been read anew.
 
 ### Processes that begin with a Message
 
@@ -478,6 +478,22 @@ With migration 0058 the platform stores who started an instance, and its page te
 - A start, or a Message start, that another person repeats under the same `startId` or `publicationId` is now answered with 409, also with the same details. A program whose starts are repeated by a second one has to send both under the same user. Starts from before the migration can still be repeated by anybody.
 
 Stop all servers and recovery Workers, as always. An earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. An earlier recovery Worker that still runs stores the instances it confirms without their starter, so their pages say that it is not known. After a [restored database](#after-a-restore) it can also leave a wrong name: it does not notice that the engine held a start already, and leaves the name of whoever repeated it.
+
+### Tasks that an operator frees
+
+An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it). No migration belongs to it.
+
+- **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
+- The action `release` in the audit can have the new member `heldBy`, and a release that is refused while a completion is on its way has the code `completionUnderway`, with the status 409 as before, where it was `conflict`. A strict reader of the former answers refuses them.
+
+### Tasks for which the model names no group
+
+The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. Migration 0059 belongs to it. Stop all servers and recovery Workers, as always.
+
+- Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
+- A task that has a form field and no group was only a notice so far. The migration takes these notices out of the stored readings, as a server of this version would take the whole instance for unreadable. The task itself appears once the recovery Workers have read its instance anew, as they do with every open instance after an update. Until then an instance that had no other task and no other notice counts among those that the list says were not read yet. Of one that had others, these stay in the list, which neither names the missing task nor counts as old. The operators' new tasks are all there once the last line below the work list, "Every Process instance behind this list was checked by itself at … or later", names a time after the update. The list of claimed tasks has no such line. Nothing is lost and nothing has to be done.
+- That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
+- In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
 ## Tests
 

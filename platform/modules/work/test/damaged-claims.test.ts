@@ -36,7 +36,7 @@ test("a claim that cannot be read leaves out its own instance alone, which the l
     ends: { hasKnownEnd: async () => false },
     hasUnrecordedInstances: async () => false,
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("reviewers"),
     catalogs: noForms,
     limits: { maxProcesses: 10, maxTasks: 20 },

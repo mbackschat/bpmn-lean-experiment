@@ -18,16 +18,27 @@ const model = (processId: string, assignment: string) => ({
 test("a person claims and completes a task that has no form", async ({ page }) => {
   await page.goto("/", { timeout: 10_000 });
   await navigate(page, "Definitions");
-  await deploy(page, "Process_WithoutGroup", "");
-  await expect(page.getByRole("list", { name: "1 notice about this model" })).toContainText("no group is named for it, so nobody can claim it");
   await deploy(page, "Process_WithoutForm", 'camunda:candidateGroups="reviewers"');
-  await expect(page.getByText("no group is named for it")).toHaveCount(0);
+  await expect(page.getByText("the model names no group")).toHaveCount(0);
+  await startAndComplete(page, "reviewers");
+});
+
+test("an operator claims and completes a task for which the model names no group, and the deployment says so beforehand", async ({ page }) => {
+  await page.goto("/", { timeout: 10_000 });
+  await navigate(page, "Definitions");
+  await deploy(page, "Process_WithoutGroup", "");
+  await expect(page.getByRole("list", { name: "1 notice about this model" })).toContainText("the model names no group for it, so only members of the operations group see it in Tasks");
+  await startAndComplete(page, "The model names no group");
+});
+
+async function startAndComplete(page: Page, group: string): Promise<void> {
   await page.getByRole("button", { name: "Start version 1", exact: true }).click();
   await expect(page.getByText("Process instance started", { exact: true })).toBeVisible();
 
   await navigate(page, "Work");
   const tasks = page.getByRole("region", { name: "Tasks" });
   const row = tasks.getByRole("table", { name: "Current tasks" }).getByRole("row").filter({ hasText: "Check the delivery" });
+  await expect(row).toContainText(group);
   await row.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(row).toContainText("Claimed by demo-user");
   await row.getByRole("button", { name: "Edit task: Check the delivery", exact: true }).click();
@@ -35,7 +46,7 @@ test("a person claims and completes a task that has no form", async ({ page }) =
   await tasks.getByRole("button", { name: "Complete task", exact: true }).click();
   await expect(tasks.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
   await expect(row).toHaveCount(0);
-});
+}
 
 async function deploy(page: Page, processId: string, assignment: string): Promise<void> {
   await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();

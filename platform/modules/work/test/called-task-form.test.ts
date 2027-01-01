@@ -70,7 +70,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
     },
   };
   const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
-  const authorization = new TaskAuthorizationPolicy();
+  const authorization = new TaskAuthorizationPolicy("operators");
   const gateway = {
     observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredClone(open)], unsupportedTasks: [] }),
     readWorkDetail: async ({ inputVariableNames }: Readonly<{ inputVariableNames: readonly string[] }>) => ({
@@ -100,7 +100,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
       work, gateway, emptyCompletion: emptyCompletion({ gateway, catalogs, userTask: async (of) => { state.asked = of; return { expectedEntries: null }; } }),
     });
     return { details, service: new WorkMutationService({
-      work, details, actors, repository, gateway, outbox, reportFailure: () => undefined,
+      work, details, actors, operationsAuthorization: new OperationsAuthorizationPolicy("operators"), repository, gateway, outbox, reportFailure: () => undefined,
       auditEvents: { create: (input: Omit<WorkAuditEvent, "eventId" | "recordedAt">): WorkAuditEvent => ({ eventId: `event-${++events}`, recordedAt: "2026-08-16T10:00:00.000Z", ...structuredClone(input) }) },
     }) };
   };

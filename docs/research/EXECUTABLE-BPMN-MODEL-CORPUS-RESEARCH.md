@@ -92,7 +92,7 @@ This boundary prevents the previous failure class where a model appeared selecta
 
 The second honest catalog model required a profile composition rather than another renamed XML file:
 
-- Product 2 deliberately hides every open User Task whose publication lacks a candidate group. The parallel, Boolean-routing, called-Process, Message Start, Timer Start, and other metadata-free profiles therefore cannot support a Work claim-and-complete journey.
+- At the time of this outcome Product 2 hid every open User Task whose publication lacks a candidate group, so the parallel, Boolean-routing, called-Process, Message Start, Timer Start, and other metadata-free profiles could not support a Work claim-and-complete journey. Since 2027-01-01 the operations group [sees, claims and completes such a task](../BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group), and nobody else does, so such a journey needs a member of that group.
 - The ordinary M1 and M3 production hosts configure no effect handler. An effect-bearing model without a declared exact protocol/operation handler fails closed rather than receiving fabricated success.
 - The M4 incident showcase supplies a specialized test effect implementation for retry and cancellation evidence. Treating that harness configuration as a general catalog integration would confuse one bounded incident demonstration with a reusable product integration.
 - Authoring several renamed `Start -> User Task -> End` files under the one metadata profile would create cosmetic clone families and inflate the appearance of breadth without adding a reusable mechanism.

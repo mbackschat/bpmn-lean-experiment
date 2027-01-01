@@ -19,14 +19,18 @@ import {
   sameJson,
 } from "./work-repository-values.js";
 
-export function sameAuditLogicalEvent(
-  left: WorkAuditEvent,
-  right: WorkAuditEvent,
-): boolean {
-  return left.actorId === right.actorId &&
-    left.hostingProcessInstanceId === right.hostingProcessInstanceId &&
-    sameJson(left.taskId, right.taskId) &&
-    sameJson(left.action, right.action);
+/**
+ * Whether the history already tells the event by the one it holds for the same action and outcome.
+ *
+ * A refusal changes nothing and binds its action ID to nothing, so the ID can be refused again for another task, person or claim. The
+ * history holds one event for each outcome of an ID, and the first refusal stays.
+ */
+export function isToldBy(held: WorkAuditEvent, event: WorkAuditEvent): boolean {
+  return event.action.outcome === "conflict" ||
+    held.actorId === event.actorId &&
+    held.hostingProcessInstanceId === event.hostingProcessInstanceId &&
+    sameJson(held.taskId, event.taskId) &&
+    sameJson(held.action, event.action);
 }
 
 export function isStoredClaimAction(
@@ -68,9 +72,27 @@ export function validateReleaseInput(
   requireString(input.actionId, "actionId");
   requireString(input.actorId, "actorId");
   requirePositiveSafeInteger(input.generation, "generation");
-  requireAuditMatches(input.audit.released, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "released" });
-  requireAuditMatches(input.audit.idempotent, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "idempotent" });
-  requireAuditMatches(input.audit.conflict, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "conflict" });
+  const { actionId, actorId, heldBy } = input;
+  if (heldBy !== undefined) requireString(heldBy, "heldBy");
+  for (const outcome of ["released", "idempotent", "conflict"] as const) {
+    requireAuditMatches(input.audit[outcome], { actorId, task, actionId, kind: "release", outcome, ...(heldBy === undefined ? {} : { heldBy }) });
+  }
+}
+
+/** What a release action is bound to, as the stored one tells it again. */
+export function releaseBinding({ actionId, actorId, generation, heldBy }: WorkReleaseTransitionInput, task: WorkTaskReference) {
+  return { actionId, actorId, task, kind: "release" as const, generation, ...(heldBy === undefined ? {} : { heldBy }) };
+}
+
+/** Why a release does not change the claim as it is `current`ly, or `null` where it does. */
+export function releaseHindrance({ claim }: WorkClaimSnapshot, { actorId, generation, heldBy = actorId }: WorkReleaseTransitionInput): "conflict" | "notFound" | null {
+  if (claim === null) return "notFound";
+  return claim.actorId === heldBy && claim.generation === generation ? null : "conflict";
+}
+
+/** What a release that is carried out stores and answers. */
+export function releaseResult({ generation, heldBy }: WorkReleaseTransitionInput, task: WorkTaskReference) {
+  return { taskId: task.taskId, claimGeneration: generation + 1, released: true as const, ...(heldBy === undefined ? {} : { heldBy }) };
 }
 
 export function requireCompletionAudit(

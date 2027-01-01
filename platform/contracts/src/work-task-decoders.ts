@@ -14,6 +14,7 @@ import type {
   WorkAuditPage,
   WorkClaimRequest,
   WorkClaimResult,
+  WorkFreeRequest,
   WorkReleaseResult,
 } from "./work-tasks.js";
 import { decodeMarkedHistory } from "./history-marks.js";
@@ -77,10 +78,21 @@ export function decodeWorkClaimResult(value: unknown): WorkClaimResult {
   };
 }
 
+export function decodeWorkFreeRequest(value: unknown): WorkFreeRequest {
+  requireObject(value, "Work free request");
+  requireExactKeys(value, "Work free request", ["generation", "heldBy", "taskId"]);
+  return {
+    taskId: decodePublicWorkTaskId(readOwn(value, "taskId"), "Work free request.taskId"),
+    heldBy: requireNonemptyString(readOwn(value, "heldBy"), "Work free request.heldBy"),
+    generation: requirePositiveSafeInteger(readOwn(value, "generation"), "Work free request.generation"),
+  };
+}
+
 export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
   requireObject(value, "Work release result");
   requireExactKeys(value, "Work release result", [
     "claimGeneration",
+    ...(Object.hasOwn(value, "heldBy") ? ["heldBy"] : []),
     "released",
     "taskId",
   ]);
@@ -94,6 +106,7 @@ export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
       "Work release result.claimGeneration",
     ),
     released: true,
+    ...decodeHeldBy(value, "Work release result"),
   };
 }
 
@@ -175,11 +188,15 @@ export function decodeCanonicalWorkAuditTimestamp(
   return value;
 }
 
+function decodeHeldBy(value: object, label: string): Readonly<{ heldBy?: string }> {
+  return Object.hasOwn(value, "heldBy") ? { heldBy: requireNonemptyString(readOwn(value, "heldBy"), `${label}.heldBy`) } : {};
+}
+
 function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
   requireObject(value, label);
-  requireExactKeys(value, label, ["actionId", "kind", "outcome"]);
-  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
   const kind = readOwn(value, "kind");
+  requireExactKeys(value, label, ["actionId", ...(kind === "release" && Object.hasOwn(value, "heldBy") ? ["heldBy"] : []), "kind", "outcome"]);
+  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
   const outcome = readOwn(value, "outcome");
   switch (kind) {
     case "claim":
@@ -196,7 +213,7 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "released":
         case "idempotent":
         case "conflict":
-          return { kind, actionId, outcome };
+          return { kind, actionId, outcome, ...decodeHeldBy(value, label) };
         default:
           throw new UndecodableValueError(`${label}.outcome is not a release outcome`);
       }

@@ -38,7 +38,7 @@ test("forbids another actor before repository search", async () => {
 function createService(calls: string[]): WorkAuditService {
   return new WorkAuditService({
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     outbox: { reconcileAll: async () => { calls.push("reconcile"); } },
     audit: {
       search: async (request) => {

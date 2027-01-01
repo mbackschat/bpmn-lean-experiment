@@ -139,6 +139,18 @@ CIB Seven's web applications, inspected in pristine CIB Seven `5a45b47`, show th
 
 [Who is signed in](#who-is-signed-in) owns the contract; the [tests of the page's person](../platform/apps/web/test/signed-in-person.test.ts) and of [the shell](../platform/apps/web/test/app-shell.test.ts) lock it.
 
+### Claimed tasks preflight
+
+In CIB Seven the holder of a task is no more than a name on it, inspected in pristine CIB Seven `5a45b47`. The engine's own [release](../../oss/cibseven/cibseven/engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/ClaimTaskCmd.java) removes whoever holds the task without comparing, and by default everybody in the task's group may do so. The Tasklist and the Cockpit let a person with the right remove the holder or type another user's ID. Delegation exists in the engine, but the pages have no button for it. The engine knows no absence, no deputy and no claim that ends by itself.
+
+- Adopted: who holds a task is shown to those who can help, and they take the claim away, by which the task is open to its group again.
+- Different by contract: the list is one over all processes under Operations and is searched by the name of the holder, since an operator begins with a person who is away. What is freed is the claim that was shown, a completion on its way comes first, and the history names the operator and the former holder.
+- Excluded: handing a task to a named person, because the platform has no directory and a mistyped name would lock the task again; delegation; deputies; and claims that end by themselves.
+
+A task for which the model names no group stands in the inbox of the operations group, and in this list once claimed, with "The model names no group" in the group's place.
+
+The [work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it) owns the contract; [the page's tests](../platform/apps/web/test/claimed-tasks-panel.test.ts) lock its words.
+
 ## Technology and ownership
 
 React Aria Components owns accessible interaction behavior for controls. TanStack Query owns bounded HTTP state, and TanStack Table may own collection row modeling. `platform/ui-kit/` owns shared interaction components, one root-token and document-reset sheet, and co-located CSS Modules for every styled component. `platform/apps/web/` owns workspace composition and feature CSS Modules. A feature may place a shared component through its public `className`, but it may not restyle the component's internal structure or interaction state.
@@ -261,7 +273,9 @@ Whatever was typed or chosen in a field and not sent is lost when the page goes.
 
 One owner, `typed-entries.ts`, hears the entries of the whole page from the fields of the browser themselves, so a new form is covered without doing anything. Two things are said by hand. Fields that only choose what the page shows, as searches, filters and the choice of a version, are marked `data-only-shows`; a [test](../platform/apps/web/test/typed-entries.test.ts) names every one and fails at a new one, and at a control of the library that no field of the browser stands behind. A form that stays on the page after it was sent says so, or the browser would ask for nothing.
 
-Going from one part of the page to another asks nothing, since the page keeps what was entered there. Inside a part four things still take the entries of a form away without a question: choosing another version, **Back to tasks**, the link **BPMN Lean** at the top of the side, and the browser's "Back" from a task to the list.
+Going from one part of the page to another asks nothing, since the page keeps what was entered there. What takes a half-filled form away inside the page asks first, in the same browser dialog and once: **Back to tasks**, another task, another process or version, the link **BPMN Lean** at the top of the side, the browser's "Back" and "Forward", and an address typed in the same tab. Whoever stays finds everything as it was, the address too. One place decides, [`leaving.ts`](../platform/apps/web/src/leaving.ts), by comparing the address that comes with the task or the version that the form names as its own.
+
+The page's own moves, which replace the address, ask nothing. Neither does a part of the page that moves on while the person is at another one, as when a task is completed only then, and the way back to it does not ask about its entries either. After a completed task nothing is lost. Two things still take entries without a question: a definition that was just deployed or prepared from a showcase shows its version in place of the one before, with an empty start form; and **Cancel** in a dialog drops what was entered in the dialog. A task that its person no longer holds [keeps its form](BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it) and what was entered there.
 
 ## Requests without an answer and second presses
 

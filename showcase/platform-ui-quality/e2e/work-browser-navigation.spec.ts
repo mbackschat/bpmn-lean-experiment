@@ -35,6 +35,57 @@ test("Work task and view links survive reload, Back and Forward", async ({ page 
   await expect(page.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute("aria-selected", "true");
 });
 
+test("every way from a half-filled form that would drop it asks once, and the page's own way back after the completion does not", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const asked: string[] = [];
+  let goesOn = false;
+  page.on("dialog", (question) => {
+    asked.push(question.type());
+    void (goesOn ? question.accept() : question.dismiss());
+  });
+  const home = page.getByRole("link", { name: "BPMN Lean home", exact: true });
+  const back = page.getByRole("button", { name: "Back to tasks" });
+  const edit = page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true });
+  const no = page.getByRole("radio", { name: "False", exact: true });
+  await page.goto("/#/work");
+  await edit.click();
+  await expect(no).toBeVisible();
+  await back.click();
+  await edit.click();
+  await no.press("Space");
+  await page.getByRole("tab", { name: "Details", exact: true }).click();
+  await page.goBack();
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  await navigation.getByRole("link", { name: "Definitions", exact: true }).click();
+  await navigation.getByRole("link", { name: "Work", exact: true }).click();
+  await expect(no).toBeChecked();
+  expect(asked, "nothing was lost so far").toEqual([]);
+
+  const ways = [() => back.click(), () => home.click(), () => page.evaluate(() => { window.location.hash = "#/work"; })];
+  for (const [count, way] of ways.entries()) {
+    await way();
+    await expect.poll(() => asked.length).toBe(count + 1);
+    await expect.poll(() => taskKey(page)).toBe(selectedKey);
+    await expect(no).toBeChecked();
+  }
+  await page.goBack();
+  await expect(page, "no Back is spent on the address that was held").toHaveURL(/#\/definitions/u);
+  await page.goForward();
+  await expect.poll(() => taskKey(page)).toBe(selectedKey);
+  await expect(no).toBeChecked();
+  goesOn = true;
+  await back.click();
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
+  expect(asked).toEqual(["confirm", "confirm", "confirm", "confirm"]);
+
+  await edit.click();
+  await expect(no).not.toBeChecked();
+  await no.press("Space");
+  await page.getByRole("button", { name: "Complete task", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
+  expect(asked).toHaveLength(4);
+});
+
 for (const [name, key, said] of [
   ["missing", JSON.stringify(["missing", "missing", "UserTask_Review", 1]), /task.*unavailable/i],
   ["malformed", "missing-task-key", /task.*unavailable/i],

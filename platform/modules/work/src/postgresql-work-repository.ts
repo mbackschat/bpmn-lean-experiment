@@ -66,6 +66,8 @@ import {
 import {
   holdsClaim,
   outcomeDisposition,
+  releaseHindrance,
+  releaseResult,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
@@ -287,16 +289,13 @@ export class PostgresqlWorkRepository {
         if (concurrent !== null) {
           return await applyRetainedRelease(session, input, task, concurrent);
         }
-        if (current.claim === null) return { kind: "notFound" };
-        if (current.claim.actorId !== input.actorId ||
-            current.claim.generation !== input.generation ||
-            await mayHaveBeenSent(session, task, input.generation)) {
-          await writeOutbox(session, input.audit.conflict);
-          return { kind: "conflict" };
+        const hindrance = releaseHindrance(current, input) ?? (await mayHaveBeenSent(session, task, input.generation) ? "completionUnderway" : null);
+        if (hindrance !== null) {
+          if (hindrance !== "notFound") await writeOutbox(session, input.audit.conflict);
+          return { kind: hindrance };
         }
-        const generation = current.claimGeneration + 1;
-        const result = { taskId: task.taskId, claimGeneration: generation, released: true as const };
-        await writeClaim(session, task, generation, null);
+        const result = releaseResult(input, task);
+        await writeClaim(session, task, result.claimGeneration, null);
         await insertAction(
           session,
           input.actionId,

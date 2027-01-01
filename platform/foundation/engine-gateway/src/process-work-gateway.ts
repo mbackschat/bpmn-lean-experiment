@@ -116,17 +116,11 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
   const id = occurrenceId(wait.id);
-  const called = calledProcessOf(wait);
-  if (group === undefined) return { id, name: detail.name, state: "active", ...called };
-  const assignment = { candidates: [{ kind: "group", id: group }] } as const;
-  if (field === undefined) return { id, name: detail.name, state: "active", metadata: { assignment }, ...called };
-  return {
-    id,
-    name: detail.name,
-    state: "active",
-    ...called,
-    metadata: { assignment, form: { fields: [{ key: field.key, type: field.type as "string" | "boolean" }] } },
-  };
+  const task = { id, name: detail.name, state: "active", ...calledProcessOf(wait) } as const;
+  const assignment = group === undefined ? null : { assignment: { candidates: [{ kind: "group", id: group }] } } as const;
+  const form = field === undefined ? null : { form: { fields: [{ key: field.key, type: field.type as "string" | "boolean" }] } } as const;
+  if (form === null) return assignment === null ? task : { ...task, metadata: assignment };
+  return { ...task, metadata: { ...assignment, ...form } };
 }
 
 export function processOpenWork(result: EngineOpenWorkResult): ProcessWorkObservationResult {
