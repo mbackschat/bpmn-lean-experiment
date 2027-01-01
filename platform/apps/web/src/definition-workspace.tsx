@@ -104,7 +104,7 @@ export function DefinitionWorkspace({
   }
   return (
     <div className={styles.workspace}>
-      <section className={styles.toolbar} aria-label="Definition selection">
+      <section data-only-shows className={styles.toolbar} aria-label="Definition selection">
         <label>
           Definition
           <select

@@ -275,6 +275,9 @@ test("preserves legacy public API error order and appends route-specific codes",
     "scheduleIdTaken",
     "scheduleNotInForce",
     "noDiagram",
+    "notSignedIn",
+    "personChanged",
+    "personNotNamed",
   ]);
 });
 

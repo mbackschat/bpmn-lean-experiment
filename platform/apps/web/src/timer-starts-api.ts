@@ -7,6 +7,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { browserFetch } from "./browser-fetch.ts";
+import { NotAdmittedError } from "./page-person.ts";
 
 export type TimerStartsApi = Readonly<{
   list(): Promise<TimerStartListResponse>;
@@ -29,7 +30,7 @@ export class TimerStartsApiError extends Error {
 
 /** What is told of a change that failed. After an answer without a reason of the platform's own the change may stand, so nothing is promised of it. */
 export function failedChangeText(cause: unknown): string {
-  return cause instanceof TimerStartsApiError && cause.status < 500
+  return cause instanceof NotAdmittedError || (cause instanceof TimerStartsApiError && cause.status < 500)
     ? cause.message
     : `It is not known whether this was done: ${failureSentence(cause)} Look at the timer below before you try again.`;
 }

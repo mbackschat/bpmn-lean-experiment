@@ -7,8 +7,8 @@ export const severalMarks = "several";
 /** One instance as the engine's list showed it: its mark, `null` where the list shows none, and when that page was asked for. */
 export type ListedInstance = Readonly<{ processInstanceId: string; mark: string | null; listedAtEpochMs: number }>;
 
-/** The whole list of the running instances. An instance is in it once, and no other look is due before `restsUntilEpochMs`. */
-export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; restsUntilEpochMs: number; listed: readonly ListedInstance[] }>;
+/** The whole list of the running instances by their identities. No other look is due before `restsUntilEpochMs`. */
+export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; restsUntilEpochMs: number; listed: ReadonlyMap<string, ListedInstance> }>;
 
 /** One page of a look that began at `beganAtEpochMs`, as it was there at `endedAtEpochMs`. */
 export type ListedPage = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; listed: readonly ListedInstance[] }>;
@@ -77,9 +77,8 @@ const maximumPageFailures = 5;
 type LookUnderWay = {
   /** The last whole look when this one began. Once there is another, this one is of no use. */
   readonly after: number | null;
-  /** When the first page that came was asked for, so that a list which Temporal refuses for long does not make a look old. */
-  beganAtEpochMs: number;
-  beganAtMonotonicMs: number;
+  /** When the first page that counts was asked for, so that a list which Temporal refuses for long does not make a look old; until then, when the look was made. */
+  began: Readonly<{ atEpochMs: number; atMonotonicMs: number }>;
   readonly listed: Map<string, ListedInstance>;
   /** The page to be asked for next, as an object of its own: an answer counts only for the place it was asked for. */
   place: Readonly<{ page: string | null }>;
@@ -116,9 +115,10 @@ export class InstanceLookService {
   async step(deadlineEpochMs: number): Promise<RecoveryCause> {
     const { repository, listRunning, turn = async () => true, isRefusal = () => false, monotonicMs = () => performance.now(), delay = pause } = this.options;
     const { beganAtEpochMs: after, nowEpochMs } = await repository.read();
-    if (this.#underWay === null || this.#underWay.after !== after) {
+    // Once the look counts it is itself the last whole one, and what is left to do for it goes on.
+    if (this.#underWay === null || (this.#underWay.after !== after && this.#underWay.whole?.stored.isStored !== true)) {
       this.#underWay = {
-        after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0, whole: null,
+        after, began: { atEpochMs: nowEpochMs, atMonotonicMs: monotonicMs() }, listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0, whole: null,
       };
     }
     const look = this.#underWay;
@@ -128,6 +128,7 @@ export class InstanceLookService {
     while (Date.now() < sendBeforeEpochMs) {
       if (look.whole !== null) {
         const { stored, cameAtMs, tookMs, restMs } = look.whole;
+        const counted = stored.isStored;
         let isOver;
         try {
           isOver = await stored.next();
@@ -137,22 +138,20 @@ export class InstanceLookService {
         }
         if (this.#underWay !== look) return null;
         look.failures = 0;
+        // Until the next one counts an instance at rest is as fresh as its page of this look, whatever is left to do for it.
+        if (!counted && (stored.isStored || isOver) && tookMs + Math.max(restMs, monotonicMs() - cameAtMs) + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
         if (!isOver) continue;
         this.#underWay = null;
-        // Until then an instance at rest is as fresh as its page of this look.
-        if (tookMs + Math.max(restMs, monotonicMs() - cameAtMs) + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
         return null;
       }
       const { place } = look;
       // An attempt that ran out may have gone on beside this one and been faster with the page.
-      const isPassed = (): boolean => this.#underWay !== look || look.place !== place;
+      const isPassed = (): boolean => this.#underWay !== look || look.place !== place || look.whole !== null;
       if (!await turn(sendBeforeEpochMs) || isPassed()) return null;
       const askedAtMs = monotonicMs();
-      if (place.page === null) {
-        look.beganAtEpochMs += Math.floor(askedAtMs - look.beganAtMonotonicMs);
-        look.beganAtMonotonicMs = askedAtMs;
-      }
-      const listedAtEpochMs = look.beganAtEpochMs + Math.floor(askedAtMs - look.beganAtMonotonicMs);
+      // The look itself changes only once the page is stored: an attempt that ran out, or one whose page cannot be stored, leaves nothing in it.
+      const askedAt = { atEpochMs: look.began.atEpochMs + Math.floor(askedAtMs - look.began.atMonotonicMs), atMonotonicMs: askedAtMs };
+      const began = place.page === null ? askedAt : look.began;
       let page;
       try {
         page = await listRunning(place.page, endsEpochMs);
@@ -170,23 +169,23 @@ export class InstanceLookService {
       if (isPassed()) return null;
       const cameAtMs = monotonicMs();
       // An instance may come twice, as when it shifts to a later page, or goes into another Run and the list still has the one before.
+      const shown = new Map<string, ListedInstance>();
       for (const { processInstanceId, mark } of page.instances) {
-        const other = look.listed.get(processInstanceId);
-        look.listed.set(processInstanceId, { processInstanceId, mark: other === undefined || other.mark === mark ? mark : severalMarks, listedAtEpochMs });
+        const other = shown.get(processInstanceId) ?? look.listed.get(processInstanceId);
+        shown.set(processInstanceId, { processInstanceId, mark: other === undefined || other.mark === mark ? mark : severalMarks, listedAtEpochMs: askedAt.atEpochMs });
       }
-      const told: ListedPage = {
-        beganAtEpochMs: look.beganAtEpochMs, endedAtEpochMs: look.beganAtEpochMs + Math.ceil(cameAtMs - look.beganAtMonotonicMs),
-        listed: [...new Set(page.instances.map(({ processInstanceId }) => processInstanceId))].map((id) => look.listed.get(id)!),
-      };
+      const told: ListedPage = { beganAtEpochMs: began.atEpochMs, endedAtEpochMs: began.atEpochMs + Math.ceil(cameAtMs - began.atMonotonicMs), listed: [...shown.values()] };
       await repository.writePage(after, told);
       if (isPassed()) return null;
+      look.began = began;
+      for (const [id, instance] of shown) look.listed.set(id, instance);
       look.pagesTookMs += cameAtMs - askedAtMs;
       look.slowestPageMs = Math.max(look.slowestPageMs, cameAtMs - askedAtMs);
       [look.failures, look.refusals] = [0, 0];
       if (page.next === null) {
-        const tookMs = told.endedAtEpochMs - look.beganAtEpochMs;
+        const tookMs = told.endedAtEpochMs - told.beganAtEpochMs;
         const restMs = this.#restMs(look, tookMs);
-        const whole = { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: [...look.listed.values()] };
+        const whole = { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: look.listed };
         look.whole = { stored: repository.store(after, whole, () => Math.ceil(monotonicMs() - cameAtMs)), cameAtMs, tookMs, restMs };
         continue;
       }

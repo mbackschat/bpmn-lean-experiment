@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+import { PostgresqlInstanceLookRepository, endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
 
 import { recordLook } from "./record-look.ts";
 
@@ -232,6 +232,41 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
       assert.equal(await look(from + 20, { a: later, b: later }, { after: at }), true);
       assert.equal(await lateSince(), null);
     }
+  },
+
+  "a lacking step that was noted for a look which nobody stored to its end counts for no more than ten minutes": async (store) => {
+    const { register, look, page, read, lateSince } = driver(store);
+    await register("a", "b");
+    for (const id of ["a", "b"]) await read(id, 0, "run:1");
+    /** Stores the first `parts` of a look that begins at `at` after the one of `after`. */
+    const begin = async (at: number, after: number, a: string, parts: number) => {
+      const listed = new Map([["a", a], ["b", "run:1"]].map(([id, mark]) => [id!, { processInstanceId: id!, mark: mark!, listedAtEpochMs: at * second }]));
+      const stored = new PostgresqlInstanceLookRepository(store.session)
+        .store(after * second, { beganAtEpochMs: at * second, endedAtEpochMs: at * second, restsUntilEpochMs: at * second, listed }, () => 0);
+      for (let part = 0; part < parts; part += 1) assert.equal(await stored.next(), false);
+      return stored;
+    };
+    /** At `from` the list lacks `later`, and pages have noted that when the Worker ends whose look asked for it. */
+    const noteAndEnd = async (from: number, earlier: string, later: string) => {
+      await look(from - 1, { a: earlier, b: "run:1" });
+      await read("a", from, later);
+      await begin(from + 1, from - 1, earlier, 2);
+      await page(from + 2, { a: earlier });
+      assert.equal(await lateSince(), from);
+    };
+    await noteAndEnd(10, "run:1", "run:2");
+    await look(609, { a: "run:2", b: "run:1" });
+    assert.equal(await lateSince(), 10);
+    await noteAndEnd(1_010, "run:2", "run:3");
+    await look(1_610, { a: "run:3", b: "run:1" });
+    assert.equal(await lateSince(), null);
+
+    await noteAndEnd(2_010, "run:3", "run:4");
+    const stored = await begin(3_000, 2_009, "run:4", 3);
+    await read("b", 3_001, "run:2");
+    await page(3_002, { b: "run:1" });
+    while (!await stored.next());
+    assert.deepEqual([stored.isStored, await lateSince()], [true, 3_001], "what is noted beside an old one counts");
   },
 
   "an instance that starts and is read while a look is being stored is none that the list lost": async (store) => {

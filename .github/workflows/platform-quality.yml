@@ -58,9 +58,14 @@ concurrency:
 
 jobs:
   platform-quality:
-    name: platform quality
+    name: platform quality (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # By owned contract: what the platform takes from the engine with its definitions, and the product on top of that.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [engine, product]
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -98,6 +103,7 @@ jobs:
       - name: Verify Product 2 platform
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          PLATFORM_PART: ${{ matrix.part }}
         run: ./scripts/pnpm.sh run test:pre-push:platform
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.

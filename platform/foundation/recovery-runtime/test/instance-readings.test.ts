@@ -111,7 +111,7 @@ test("a part of a look that fails is stored by the next call, and none before it
     begun.push(Buffer.from(values[0] as Uint8Array).toString());
     if (begun.length === 2 && fails) { fails = false; throw new Error("connection lost"); }
   });
-  const look = new PostgresqlInstanceLookRepository(over).store(null, lookAt(10_000), () => 0);
+  const look = new PostgresqlInstanceLookRepository(over).store(null, { ...lookAt(10_000), listed: new Map() }, () => 0);
   assert.equal(await look.next(), false);
   await assert.rejects(look.next(), /connection lost/u);
   while (!await look.next());
@@ -123,7 +123,7 @@ test("a part of a look that fails is stored by the next call, and none before it
 test("a look ends without a word where another one is stored between two of its slices", async () => {
   const { session: store } = sqliteStore();
   await storeEnded(store, 7_000);
-  const look = new PostgresqlInstanceLookRepository(store).store(null, lookAt(10_000), () => 0);
+  const look = new PostgresqlInstanceLookRepository(store).store(null, { ...lookAt(10_000), listed: new Map() }, () => 0);
   assert.equal(await look.next(), false);
   assert.equal(await recordLook(store, null, lookAt(11_000)), true);
   const before = await lookRow(store);

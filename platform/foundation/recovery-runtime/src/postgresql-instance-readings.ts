@@ -269,13 +269,10 @@ const firstKey = Buffer.alloc(0);
  */
 class PostgresqlLookBeingStored implements LookBeingStored {
   #place: Place = { part: "news", last: firstKey, gone: [], missedSinceEpochMs: null, isStored: false };
-  readonly #shown: ReadonlyMap<string, ListedInstance>;
 
   constructor(
     private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">, private readonly after: number | null, private readonly look: WholeLook, private readonly sinceMs: () => number,
-  ) {
-    this.#shown = new Map(look.listed.map((instance) => [instance.processInstanceId, instance]));
-  }
+  ) {}
 
   get isStored(): boolean {
     return this.#place.isStored;
@@ -292,7 +289,12 @@ class PostgresqlLookBeingStored implements LookBeingStored {
   async #store(place: Place): Promise<Place> {
     switch (place.part) {
       case "news": return await this.#storeNews(place);
-      case "notes": return await this.#inTime("noted_since_epoch_ms", latest, `COALESCE(stored.noted_since_epoch_ms, ${latest})`, async () => undefined) ? { ...place, part: "missed", last: firstKey } : { ...place, part: "over" };
+      case "notes": {
+        // What another look noted that was never stored to its end still counts, but as `missedSinceSql` has it only for so long.
+        const noted = `CASE WHEN stored.noted_since_epoch_ms > CAST($2 AS bigint) - ${String(missedForAtMostMs)} THEN stored.noted_since_epoch_ms ELSE ${latest} END`;
+        const isInTime = await this.#inTime("noted_since_epoch_ms", latest, noted, async () => undefined, [this.look.beganAtEpochMs]);
+        return isInTime ? { ...place, part: "missed", last: firstKey } : { ...place, part: "over" };
+      }
       case "missed": return await this.#askMissed(place);
       case "look": {
         const isStored = await this.#storeLook(place);
@@ -311,14 +313,14 @@ class PostgresqlLookBeingStored implements LookBeingStored {
   }
 
   /** Writes `column` of the row of the look and whatever `run` does, as long as no other look was stored since the one that this one came after. */
-  async #inTime(column: string, first: string, later: string, run: (session: PostgresqlSession) => Promise<void>): Promise<boolean> {
+  async #inTime(column: string, first: string, later: string, run: (session: PostgresqlSession) => Promise<void>, more: readonly unknown[] = []): Promise<boolean> {
     return await this.runtime.transaction(async (session) => {
       const { rowCount } = await session.query({
         text: `
           INSERT INTO ${lookTable} AS stored (${column}) VALUES (${first}) ON CONFLICT (singleton) DO UPDATE SET ${column} = ${later}
           WHERE stored.began_at_epoch_ms IS NOT DISTINCT FROM CAST($1 AS bigint)
         `,
-        values: [this.after],
+        values: [this.after, ...more],
       });
       if (rowCount !== 1) return false;
       await run(session);
@@ -328,7 +330,7 @@ class PostgresqlLookBeingStored implements LookBeingStored {
 
   #toldOf(key: Uint8Array): ListedInstance {
     const processInstanceId = Buffer.from(key).toString("utf8");
-    return this.#shown.get(processInstanceId) ?? { processInstanceId, mark: Listed.Missing, listedAtEpochMs: this.look.beganAtEpochMs };
+    return this.look.listed.get(processInstanceId) ?? { processInstanceId, mark: Listed.Missing, listedAtEpochMs: this.look.beganAtEpochMs };
   }
 
   /**
