@@ -160,6 +160,27 @@ test("an operator sees every claimed task of every group with its holder, in the
   assert.deepEqual(rest, {});
 });
 
+test("one person's tasks stand by their priority and age, and names beyond the first plane come last", async () => {
+  const names = ["\u{1f600}", "\uffee", "anna", "ann", "Anna"];
+  const { claimed } = listOf(names.flatMap((claimedBy, index) => [1, 2].map((part) => task({ elementId: `Of_${String(index)}`, host: `host-${String(part)}-${String(index)}`, claimedBy }))), { groups: ["operators"] });
+  assert.deepEqual((await claimed()).tasks.map(({ claim, hostingInstance }) => `${claim!.actorId} ${hostingInstance.processInstanceId}`),
+    ["Anna host-1-4", "Anna host-2-4", "ann host-1-3", "ann host-2-3", "anna host-1-2", "anna host-2-2", "\uffee host-1-1", "\uffee host-2-1", "\u{1f600} host-1-0", "\u{1f600} host-2-0"]);
+});
+
+test("the list of claimed tasks is cut like the other one, and looks at each holder's name only a few times", async () => {
+  const names = { read: 0 };
+  const count = 4_000;
+  const { claimed } = listOf(Array.from({ length: count }, (_, index) => {
+    const made = task({ elementId: "Check", host: `host-${String(index)}` });
+    const actorId = `person-${String((index * 7) % 40).padStart(2, "0")}`;
+    return { ...made, claim: { claimGeneration: 1, claim: { get actorId() { names.read += 1; return actorId; }, generation: 1 } } };
+  }), { groups: ["operators"] });
+  const { tasks, omittedTasks } = await claimed();
+  assert.deepEqual([tasks.length, omittedTasks], [500, count - 500]);
+  assert.deepEqual([...new Set(tasks.map(({ claim }) => claim!.actorId))], ["person-00", "person-01", "person-02", "person-03", "person-04"]);
+  assert.ok(names.read < 3 * count, `${String(names.read)} looks for ${String(count)} tasks`);
+});
+
 test("the list of claimed tasks is searched by the holder too, and no other list is", async () => {
   const { claimed, answer } = listOf(held, { groups: ["operators", "accountants"], keys: { "b/b": "4711" } });
   const names = async (find: string) => (await claimed(find)).tasks.map(({ task: { id } }) => id.elementId);

@@ -108,10 +108,9 @@ function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies):
   const { actors, authorization } = policies;
   const { id: actorId } = actors.resolveActor();
   const isOwn = ({ claim }: SystemWorkTask) => claim.claim?.actorId === actorId;
-  const byUrgency = compareUrgency(system);
-  const tasks = system.tasks
-    .filter((item) => isTaskVisible(decideTask(item, actors, authorization)))
-    .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
+  const visible = system.tasks.filter((item) => isTaskVisible(decideTask(item, actors, authorization)));
+  const byUrgency = compareUrgency(visible);
+  const tasks = visible.toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
   return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
 }
 
@@ -121,18 +120,24 @@ function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies):
  */
 function claimedEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
   requireClaimOverseer(policies);
-  const holderOf = ({ claim }: SystemWorkTask) => claim.claim?.actorId ?? "";
-  const byUrgency = compareUrgency(system);
-  const tasks = system.tasks
-    .filter(({ claim }) => claim.claim !== null)
-    .toSorted((left, right) => compareUnicodeScalarStrings(holderOf(left), holderOf(right)) || byUrgency(left, right));
+  // Each name is compared with other names, not each task with other tasks: a few people can hold very many, and the server has one thread.
+  const claimed = system.tasks.filter(({ claim }) => claim.claim !== null);
+  const heldBy = new Map<string, SystemWorkTask[]>();
+  for (const item of claimed) {
+    const holder = item.claim.claim?.actorId ?? "";
+    const held = heldBy.get(holder);
+    if (held === undefined) heldBy.set(holder, [item]);
+    else held.push(item);
+  }
+  const byUrgency = compareUrgency(claimed);
+  const tasks = [...heldBy].toSorted(([left], [right]) => compareUnicodeScalarStrings(left, right)).flatMap(([, held]) => held.toSorted(byUrgency));
   return { tasks, unsupportedTasks: [] };
 }
 
-/** By priority, then by the place of the instance in `system`, then within one instance. */
-function compareUrgency(system: SystemWorkSnapshot): (left: SystemWorkTask, right: SystemWorkTask) => number {
+/** By priority, then by the place of the instance among `tasks`, which stand as their instances were registered, then within one instance. */
+function compareUrgency(tasks: readonly SystemWorkTask[]): (left: SystemWorkTask, right: SystemWorkTask) => number {
   const places = new Map<string, number>();
-  for (const { registration: { instance } } of system.tasks) {
+  for (const { registration: { instance } } of tasks) {
     if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
   }
   const placeOf = ({ registration: { instance } }: SystemWorkTask) => places.get(instance.processInstanceId) ?? places.size;
@@ -189,17 +194,19 @@ function decideTask({ task, claim }: SystemWorkTask, actors: ActorResolver, auth
   });
 }
 
+/** In the order of the characters' code points. It copies neither text, since a sort asks it very often. */
 function compareUnicodeScalarStrings(left: string, right: string): number {
-  const leftScalars = [...left];
-  const rightScalars = [...right];
-  const length = Math.min(leftScalars.length, rightScalars.length);
+  const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index += 1) {
-    const difference = Number(leftScalars[index]?.codePointAt(0)) -
-      Number(rightScalars[index]?.codePointAt(0));
-    if (difference !== 0) return difference;
+    const [leftUnit, rightUnit] = [left.charCodeAt(index), right.charCodeAt(index)];
+    if (leftUnit === rightUnit) continue;
+    // Half of a pair stands for a character above every one that takes a single unit.
+    return Number(isHalfOfPair(leftUnit)) - Number(isHalfOfPair(rightUnit)) || leftUnit - rightUnit;
   }
-  return leftScalars.length - rightScalars.length;
+  return left.length - right.length;
 }
+
+const isHalfOfPair = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdfff;
 
 /** The Product 1 open-task fields the Work contract owns and republishes. */
 const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess"] as const;
