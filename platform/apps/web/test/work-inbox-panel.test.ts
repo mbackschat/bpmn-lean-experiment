@@ -17,7 +17,6 @@ import type {
   PublicWorkTask,
   WorkCompletionRequest,
   WorkCompletionResult,
-  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -1084,7 +1083,7 @@ function taskListPage(api: object) {
     (children) => createElement(QueryClientProvider, { client, children }),
   );
   type Drawn = Readonly<{
-    children?: ReactNode; "aria-label"?: string; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
+    children?: ReactNode; "aria-label"?: string; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>) => void;
     rows?: readonly PublicWorkTask[]; columns?: readonly Readonly<{ id: string; cell: (row: PublicWorkTask) => ReactNode }>[];
   }>;
   const drawn = (node: ReactNode): readonly Drawn[] => Array.isArray(node) ? node.flatMap(drawn)
@@ -1102,22 +1101,22 @@ function taskListPage(api: object) {
     do await round(); while (client.isFetching() + client.isMutating() > 0);
     await round();
   };
-  const click = async (label: string, row: number, detail: number, timeStamp: number): Promise<void> => {
+  /** A mouse click at this moment, as the browser counts it; `detail` 2 is the second of a pair. */
+  const click = async (label: string, row: number, detail = 1): Promise<void> => {
     const { onClick, onPress } = cellOf(row).find(({ children }) => children === label)!;
-    if (onClick !== undefined) onClick({ detail, timeStamp });
+    if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     else onPress!();
     await settle();
   };
-  const told = (row: number): boolean => cellOf(row).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again.");
   /** Leaves the task's own page for the list. */
   const back = async (): Promise<void> => {
     (drawn(page.result).find((props) => "onBack" in props) as unknown as Readonly<{ onBack: () => void }>).onBack();
     await settle();
   };
-  return { back, client, page, settle, click, told, refetch: async () => { await client.invalidateQueries({ queryKey: ["work", "tasks"] }); await settle(); } };
+  return { back, client, page, settle, click };
 }
 
-test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
+test("a click directly after the list changed is taken, and the second click of a pair claims and releases no other task", async (t) => {
   visibleBrowser(t);
   let list = [named("A", null), named("B", null)];
   const sent: string[] = [];
@@ -1136,73 +1135,39 @@ test("a quick second click claims and releases no other task, where the list has
       return { taskId: id, claimGeneration: 2, released: true as const };
     },
   };
-  const { client, page, settle, click, told } = taskListPage(api);
+  const { client, page, settle, click } = taskListPage(api);
   await settle();
-  await click("Claim", 1, 1, performance.now() + 600);
-  await click("Claim", 1, 2, performance.now() + 600);
-  assert.equal(told(1), false);
-  await click("Claim", 1, 1, 0);
-  assert.deepEqual([sent, told(1)], [["claim B"], true]);
-  await click("Claim", 1, 1, performance.now() + 600);
+  await click("Claim", 1);
+  await click("Claim", 1, 2);
+  assert.deepEqual(sent, ["claim B"]);
+  await click("Claim", 1);
   assert.deepEqual(sent, ["claim B", "claim A"]);
-  await click("Release", 0, 1, performance.now() + 600);
-  await click("Release", 0, 2, performance.now() + 600);
-  await click("Release", 0, 1, 0);
-  assert.deepEqual([sent, told(0)], [["claim B", "claim A", "release A"], true]);
-  await click("Release", 0, 1, performance.now() + 600);
+  await click("Release", 0);
+  await click("Release", 0, 2);
+  assert.deepEqual(sent, ["claim B", "claim A", "release A"]);
+  await click("Release", 0);
   page.leave();
   client.clear();
   assert.deepEqual(sent, ["claim B", "claim A", "release A", "release B"]);
 });
 
-test("a click is taken where only what stands below its row changed, and not where a row above it went", async (t) => {
+test("the list that comes back in place of a task's page takes the first click at once", async (t) => {
   visibleBrowser(t);
-  let list = [named("A", null), named("B", null), named("C", null)];
+  const list = [named("A", "demo-user"), named("B", null)];
   const sent: string[] = [];
-  const api = {
+  const { back, client, page, settle, click } = taskListPage({
     ...inertApi(),
     listTasks: async () => ({ tasks: list }),
     claim: async (id: PublicWorkTask["task"]["id"]) => {
       sent.push(`claim ${id.elementId}`);
       return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
     },
-  };
-  const { client, page, settle, click, told, refetch } = taskListPage(api);
+  });
   await settle();
-  // B and D go, and A is renamed: nothing changed above A, and the row of B stood above C.
-  list = [{ ...named("A", null), task: { ...named("A", null).task, name: "Renamed" } }, named("C", null)];
-  await refetch();
-  // A time long past: such a click is taken only where its row has never moved.
-  await click("Claim", 1, 1, 0);
-  assert.deepEqual([sent, told(1)], [[], true]);
-  await click("Claim", 0, 1, 0);
-  assert.deepEqual([sent, told(0)], [["claim A"], false]);
-  page.leave();
-  client.clear();
-});
-
-test("a mark that comes on a row above, which makes that row higher, holds the click below it back", async (t) => {
-  visibleBrowser(t);
-  let list: WorkTaskSnapshot["tasks"] = [named("A", null), named("B", null)];
-  const { client, page, settle, click, told, refetch } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
-  await settle();
-  list = [{ ...named("A", null), mayBeOver: true }, named("B", null)];
-  await refetch();
-  await click("Claim", 1, 1, 0);
-  assert.equal(told(1), true);
-  page.leave();
-  client.clear();
-});
-
-test("the list that comes back in place of a task's page holds its clicks back for a moment", async (t) => {
-  visibleBrowser(t);
-  const list = [named("A", "demo-user"), named("B", null)];
-  const { back, client, page, settle, click, told } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
-  await settle();
-  await click("Edit task", 0, 1, 0);
+  await click("Edit task", 0);
   await back();
-  await click("Claim", 1, 1, 0);
-  assert.equal(told(1), true);
+  await click("Claim", 1);
   page.leave();
   client.clear();
+  assert.deepEqual(sent, ["claim B"]);
 });

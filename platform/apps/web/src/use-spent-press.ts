@@ -1,11 +1,10 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 /**
- * Takes a button out of use once what it sent has been done, until the person changes what it would send or asks for another.
+ * Takes a button out of use once what it sent has been done, until the person changes what it would send.
  *
- * An ordinary command is answered within some milliseconds, so the second click of a double click arrives after the answer, where
- * "pending" no longer holds it back. No time tells that click from one that is meant, since how far apart the two clicks of a pair
- * may lie is each person's own setting; so the button waits for the person to say or change something instead.
+ * For a command that the server takes only once for the same values, as a planned start for a date, so that a further press could
+ * only be refused. Where a further press would do something, {@link takesClick} decides.
  */
 export function useSpentPress() {
   const [spent, setSpent] = useState<string | null>(null);
@@ -27,83 +26,50 @@ export function useSpentPress() {
   };
 }
 
-/** Two taps of a finger can reach the page as two single clicks, which only the time between them sets apart. */
+/** Two presses that the browser does not count as a pair still are one where the second follows this closely. */
 const pairMs = 500;
 
-/**
- * Whether a click on a button that acts at once is meant by itself. The second click of a pair is not, which the browser counts by
- * the person's own setting. Since a tap may come without that count, a pointer also has to leave half a second after `since`, when
- * the button last took a click or came to where it is. A key has no count and does not repeat while it is held.
- */
-export const isMeantClick = ({ detail, timeStamp }: Readonly<{ detail: number; timeStamp: number }>, since: number): boolean =>
-  detail === 0 || (detail === 1 && !(timeStamp - since < pairMs));
+/** The smallest width of a target (WCAG 2.2, success criterion 2.5.8): a tap this near the last one was not aimed elsewhere. */
+const pairPx = 24;
 
-/**
- * An entry of a list that is shown: its name, and its shape, which names what of it sets how high it is and where its own buttons
- * stand.
- */
-export type ListEntry = readonly [name: string, shape?: string];
+type Click = Readonly<{
+  detail: number;
+  timeStamp: number;
+  clientX?: number;
+  clientY?: number;
+  currentTarget?: unknown;
+  /** The browser's event, which says what pointed. */
+  nativeEvent?: object;
+}>;
 
-type Place = Readonly<{ at: number; shape: string | undefined; movedAt: number }>;
+let previous: Readonly<{ at: number; x: number; y: number; button: unknown }> | undefined;
+let isKeyRepeating = false;
 
-/** Where each entry stands and when it last came to another place, as {@link useListClicks} defines that. */
-function usePlaces(above: string | undefined, entries: readonly ListEntry[]) {
-  const seen = useRef<Readonly<{ above: string; places: ReadonlyMap<string, Place> }>>(undefined);
-  useEffect(() => {
-    if (above === undefined) {
-      seen.current = undefined;
-      return;
-    }
-    const before = seen.current;
-    const now = performance.now();
-    const places = new Map<string, Place>();
-    // The lowest place that one of the entries above had before; an entry that came, or changed its shape, had none.
-    let lowest = -1;
-    entries.forEach(([name, shape], at) => {
-      const was = before?.places.get(name);
-      const isOther = was === undefined || was.shape !== shape;
-      const hasMoved = before !== undefined && (isOther || before.above !== above || was.at !== at || lowest >= was.at);
-      places.set(name, { at, shape, movedAt: hasMoved ? now : was?.movedAt ?? -Infinity });
-      lowest = Math.max(lowest, isOther ? Infinity : was.at);
-    });
-    seen.current = { above, places };
-  }, [JSON.stringify([above ?? null, above === undefined ? null : entries])]);
-  return seen;
+/** Notes whether the key that is down is one that the browser repeats by itself while it is held. */
+export function watchKeys(keys: EventTarget): void {
+  keys.addEventListener("keydown", (event) => { isKeyRepeating = (event as Event & Readonly<{ repeat?: boolean }>).repeat === true; }, true);
+  keys.addEventListener("keyup", () => { isKeyRepeating = false; }, true);
 }
 
-/** What is told at a button whose click was dropped only because of when it came. */
-const droppedText = "The list had just changed, so this click was not taken. Press again.";
+// On the window, which hears a key before the document, where the button library makes its click of a released key.
+if (typeof globalThis.window?.addEventListener === "function") watchKeys(globalThis.window);
 
 /**
- * The rule for the buttons of a list that act at once, with `entries` in the order shown. `above` stands for what else stands over
- * them, and is `undefined` while there is no list to show.
+ * Whether a press on a button that acts at once is taken. Every one is, whatever moved before it, but the second or a later one of
+ * a quick pair, on whichever button it lands, since the first can have moved another button under it.
  *
- * Only an entry that came to another place holds its click back, so that a list that changes every few seconds takes a click on an
- * entry that stayed where it was. It has come to another place when it came into a list that was shown, when its shape changed,
- * when `above` changed, or when not the same entries in the same shapes stand above it as before. The first showing of a list is
- * no such change. Neither is another order of the entries above, nor a change below, though a browser that shows the end of a page
- * pulls it down when the page gets shorter.
- *
- * A click that was meant as one and is not taken is told at its button until the next press, also to a screen reader.
+ * A mouse goes by the browser's count alone, which follows the person's own double-click setting. A key has no count, and two taps
+ * of a finger or a pen can be counted singly: for these a press within half a second of the last one is its second where it is on
+ * the same button, or, for a tap, beside it. A press that a held key repeats is not taken either.
  */
-export function useListClicks(above: string | undefined, entries: readonly ListEntry[]) {
-  const seen = usePlaces(above, entries);
-  const [dropped, setDropped] = useState<string | null>(null);
-  useEffect(() => {
-    if (dropped === null) return;
-    // Not the second click of a pair, which follows the dropped one before anybody has read of it.
-    const press = ({ detail }: Readonly<{ detail: number }>): void => { if (detail <= 1) setDropped(null); };
-    globalThis.document?.addEventListener("click", press, true);
-    return () => { globalThis.document?.removeEventListener("click", press, true); };
-  }, [dropped]);
-  return {
-    /** Whether the click on the button of the entry called `name` is taken. */
-    takes(click: Readonly<{ detail: number; timeStamp: number }>, name: string): boolean {
-      const isTaken = isMeantClick(click, seen.current?.places.get(name)?.movedAt ?? -Infinity);
-      if (click.detail <= 1) setDropped(isTaken ? null : name);
-      return isTaken;
-    },
-    /** What stands after that button: nothing, unless its last click was dropped. */
-    told: (name: string) => dropped === name ? createElement("p", { role: "alert" }, droppedText) : null,
-  };
+export function takesClick(click: Click): boolean {
+  const last = previous;
+  // Also a press that is not taken is the one that the next follows.
+  const press = { at: click.timeStamp, x: click.clientX ?? 0, y: click.clientY ?? 0, button: click.currentTarget };
+  previous = press;
+  if (click.detail > 1 || (click.detail === 0 && isKeyRepeating)) return false;
+  if ((click.nativeEvent as Readonly<{ pointerType?: string }> | undefined)?.pointerType === "mouse") return true;
+  if (last === undefined || !(press.at - last.at < pairMs)) return true;
+  if (press.button !== undefined && press.button === last.button) return false;
+  return click.detail === 0 || Math.hypot(press.x - last.x, press.y - last.y) > pairPx;
 }

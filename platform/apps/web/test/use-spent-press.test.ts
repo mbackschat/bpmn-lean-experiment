@@ -1,36 +1,55 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { useListClicks } from "../src/use-spent-press.ts";
-import type { ListEntry } from "../src/use-spent-press.ts";
-import { pageOf } from "./hook-page.ts";
+import { takesClick, watchKeys } from "../src/use-spent-press.ts";
 
-type Shown = Readonly<{ above?: string; entries: readonly ListEntry[] }>;
+const mouse = { pointerType: "mouse" };
+const finger = { pointerType: "touch" };
+const button = {};
+const neighbour = {};
 
-const list = (...entries: readonly (string | ListEntry)[]): Shown => ({ above: "", entries: entries.map((entry) => typeof entry === "string" ? [entry] : entry) });
+// The rule remembers the last press, so the times go on from one test to the next, as the clock of the events does.
 
-/** The entries whose button takes no pointer for a moment, once the list that was `before` is `after`. */
-function moved(before: Shown, after: Shown): readonly string[] {
-  let shown = before;
-  const page = pageOf(() => useListClicks(shown.above, shown.entries));
-  shown = after;
-  page.draw();
-  // A time long past, which a click has only on an entry that has never moved.
-  const held = after.entries.map(([name]) => name).filter((name) => !page.result.takes({ detail: 1, timeStamp: 0 }, name));
-  page.leave();
-  return held;
-}
+test("a mouse click that the browser counts as one is taken, however soon it follows and on whatever button", () => {
+  for (const [timeStamp, currentTarget] of [[1_000, button], [1_001, button], [1_002, neighbour]] as const) {
+    assert.equal(takesClick({ detail: 1, timeStamp, clientX: 10, clientY: 10, currentTarget, nativeEvent: mouse }), true);
+  }
+});
 
-test("only an entry that came under another place holds its click back", () => {
-  assert.deepEqual(moved({ entries: [] }, list("a", "b")), [], "the first showing");
-  assert.deepEqual(moved(list(), list("a")), ["a"], "into a list that was shown empty");
-  assert.deepEqual(moved(list("a", "b"), list("a", "b", "c")), ["c"], "one came below");
-  assert.deepEqual(moved(list("a", "b", "c"), list("a", "b")), [], "one went below");
-  assert.deepEqual(moved(list("a", "b", "c"), list("b", "c")), ["b", "c"], "one went above");
-  assert.deepEqual(moved(list("b", "c"), list("a", "b", "c")), ["a", "b", "c"], "one came above");
-  assert.deepEqual(moved(list("a", "b"), list("x", "b")), ["x", "b"], "one above was replaced");
-  assert.deepEqual(moved(list("a", "b", "c"), list("b", "a", "c")), ["b", "a"], "two above changed places among themselves");
-  assert.deepEqual(moved(list(["a", "short"], "b"), list(["a", "tall"], "b")), ["a", "b"], "one above changed its shape");
-  assert.deepEqual(moved(list("a", ["b", "short"]), list("a", ["b", "tall"])), ["b"], "one below changed its shape");
-  assert.deepEqual(moved(list("a"), { above: "a message", entries: [["a"]] }), ["a"], "a message came above the list");
+test("the second click of a pair is not taken, also on another button that has come under the pointer", () => {
+  assert.equal(takesClick({ detail: 1, timeStamp: 5_000, currentTarget: button, nativeEvent: mouse }), true);
+  assert.equal(takesClick({ detail: 2, timeStamp: 5_100, currentTarget: neighbour, nativeEvent: mouse }), false);
+  assert.equal(takesClick({ detail: 3, timeStamp: 5_200, currentTarget: neighbour, nativeEvent: mouse }), false);
+});
+
+test("a key's second press on a button within half a second is not taken, and a press that was not taken counts too", () => {
+  const press = (timeStamp: number, currentTarget: object): boolean => takesClick({ detail: 0, timeStamp, currentTarget });
+  assert.equal(press(10_000, button), true);
+  assert.equal(press(10_400, button), false);
+  assert.equal(press(10_800, button), false, "less than half a second after the press that was not taken");
+  assert.equal(press(11_300, button), true);
+  assert.equal(press(11_400, neighbour), true);
+});
+
+test("a tap within half a second on the same button, or within 24 px of the last, is not taken", () => {
+  const tap = (timeStamp: number, clientX: number, currentTarget: object): boolean =>
+    takesClick({ detail: 1, timeStamp, clientX, clientY: 50, currentTarget, nativeEvent: finger });
+  assert.equal(tap(20_000, 100, button), true);
+  assert.equal(tap(20_100, 200, button), false, "the same button");
+  assert.equal(tap(20_200, 224, neighbour), false, "beside the last tap, on a button that has come there");
+  assert.equal(tap(20_300, 249, {}), true, "farther than a target is wide");
+  assert.equal(tap(20_800, 249, {}), true, "half a second later");
+});
+
+test("a press that a held key repeats is not taken, and the one press at its release is", () => {
+  const keys = new EventTarget();
+  watchKeys(keys);
+  const key = (type: string, repeat = false): void => { keys.dispatchEvent(Object.assign(new Event(type), { repeat })); };
+  const press = (timeStamp: number): boolean => takesClick({ detail: 0, timeStamp, currentTarget: {} });
+  key("keydown");
+  key("keydown", true);
+  assert.equal(press(30_000), false, "the browser repeats the press by itself");
+  assert.equal(press(31_000), false);
+  key("keyup");
+  assert.equal(press(32_000), true);
 });

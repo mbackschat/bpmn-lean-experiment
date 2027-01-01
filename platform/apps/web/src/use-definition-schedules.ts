@@ -134,8 +134,6 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
 
   return {
     schedules: listed ?? [], unnamed,
-    /** Whether a list was read yet. */
-    isListed: listed !== null,
     /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
     isKnownEmpty: listed?.length === 0 && unnamed === undefined && listError === null && error === null && busy !== "list",
     listError, scheduleId, setScheduleId, page, pageFrom,

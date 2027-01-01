@@ -379,13 +379,10 @@ for (const destination of Object.values(GuidedStartDestination)) {
       await page.waitForLoadState("networkidle");
       if (destination === GuidedStartDestination.Current) {
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
-        // Back from the instance, the result stands there and the button waits.
+        // Back from the instance, the result stands there and the button is ready for another.
         await page.goBack();
         await expect(page.getByTestId("started-instance-id")).toHaveText("guided-instance");
-        const start = page.getByRole("button", { name: "Start version 3", exact: true });
-        await expect(start).toBeDisabled();
-        await start.click({ force: true });
-        await expect(page.getByRole("button", { name: "Start another", exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Start version 3", exact: true })).toBeEnabled();
       } else {
         await expect(page).toHaveURL(selectedUrl);
         if (destination === GuidedStartDestination.Workspace) {
@@ -399,8 +396,8 @@ for (const destination of Object.values(GuidedStartDestination)) {
       }
       expect(starts).toBe(1);
       if (destination === GuidedStartDestination.WorkspaceReturn) {
-        // The same values are started again only at the person's word.
-        await page.getByRole("button", { name: "Start another", exact: true }).click();
+        // One more click starts one more instance.
+        await page.getByRole("button", { name: "Start version 3", exact: true }).click();
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
         expect(starts).toBe(2);
       }

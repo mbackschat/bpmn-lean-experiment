@@ -357,10 +357,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
     { name: "request", value: { kind: "string", value: " Invoice 17 · Δ " } },
   ] };
   expect(commands).toEqual([expected, expected]);
-  // What the answer, and then the removal, moved takes no pointer for half a second.
-  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
-  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
   await expect(panel.getByRole("group")).toHaveCount(0);
   await businessKey.fill("");
@@ -388,45 +385,34 @@ test("a double click starts one instance, and a start whose answer was lost is a
   await openDefinitions(page);
   const panel = page.getByRole("region", { name: "Ready to start", exact: true });
   const start = panel.getByRole("button", { name: "Start version 7", exact: true });
-  const box = (await start.boundingBox())!;
-  const middle = [box.x + box.width / 2, box.y + box.height / 2] as const;
-  await page.mouse.dblclick(...middle);
-  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
-  // The second click of a slower pair, after the answer, and a key on the button that keeps the focus.
-  await page.mouse.click(...middle, { clickCount: 2 });
+  const instance = page.getByTestId("started-instance-id");
+  // A held key is one press: the browser repeats it by itself, and the button takes it once, at its release.
   await start.focus();
-  await page.keyboard.press("Enter");
-  await expect(start).toBeDisabled();
-  await expect(start).toBeFocused();
-  expect(startIds).toHaveLength(1);
-
-  // “Start another” starts at once. The second click of its pair starts nothing, before the answer and after it.
-  const another = panel.getByRole("button", { name: "Start another", exact: true });
-  const beside = (await another.boundingBox())!;
-  await page.mouse.dblclick(beside.x + beside.width / 2, beside.y + beside.height / 2);
-  await expect.poll(() => startIds.length).toBe(2);
-  await expect(another).toBeEnabled();
-  await page.mouse.down({ clickCount: 2 });
-  await page.mouse.up({ clickCount: 2 });
-  // A held key is one press.
-  await another.focus();
   for (let repeat = 0; repeat < 3; repeat += 1) await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
+  await expect(instance).toHaveText("one-instance");
+  await expect(start).toBeEnabled();
+  expect(startIds).toHaveLength(1);
+
+  // A double click starts one more instance, and the second click of a slower pair, after the answer, none.
+  await page.mouse.dblclick(...await centreOf(start));
+  await expect.poll(() => startIds.length).toBe(2);
+  await expect(start).toBeEnabled();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // A single click always starts.
+  await start.click();
   await expect.poll(() => startIds.length).toBe(3);
-  await expect(another).toBeEnabled();
+  await expect(start).toBeEnabled();
 
   loseAnswer = true;
-  // A press that is meant comes more than half a second after the last one the button took.
-  await page.waitForTimeout(600);
-  await another.click();
+  await start.click();
   await expect(panel.getByRole("alert")).toContainText("start again here with the same version, business key and values");
-  await expect(another).toHaveCount(0);
-  await expect(start).toBeFocused();
   await page.reload();
   const open = panel.getByText("no final answer for the start sent at", { exact: false });
   await expect(open).toBeVisible();
   await start.click();
-  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+  await expect(instance).toHaveText("one-instance");
   await expect(open).toHaveCount(0);
   expect(startIds).toHaveLength(5);
   expect(startIds[4]).toBe(startIds[3]);
@@ -459,9 +445,6 @@ test("publications without an answer stand there after a reload, and a double cl
   // The press of that second click may move the focus on to the button it landed on.
   const notice = panel.getByRole("status").filter({ hasText: "no final answer" });
   await expect.poll(() => notice.evaluate((node) => node.contains(document.activeElement))).toBe(true);
-  await panel.getByRole("button", { name: "Forget another", exact: true }).click();
-  // The button has moved within the last half second, in which it takes no pointer.
-  await page.waitForTimeout(600);
   await forget.click();
   await expect(forget).toHaveCount(0);
   await expect(panel.getByRole("textbox", { name: /^Publication ID/u })).toBeFocused();
@@ -509,9 +492,8 @@ async function openSchedules(page: Page): Promise<string[]> {
   await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
   await expect(page.getByRole("list", { name: "Definition schedules", exact: true }).getByRole("listitem")).toHaveCount(2);
   // The folded section reads the list and then the dates as soon as the version is shown. The dates move the list, so wait for
-  // what the person sees of them; what they moved takes no pointer for half a second.
+  // what the person sees of them.
   await expect(page.getByText("No later occurrence of this Timer Start remains.", { exact: true })).toBeVisible();
-  await page.waitForTimeout(600);
   return cancelled;
 }
 
@@ -532,14 +514,8 @@ test("a double click on “Remove from the list” cancels no other planned star
   console.log(`under the pointer after the entry went: ${under}`);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  // A single click right after the entry went is not taken either, and is told at its button.
+  // And a second click of a pair on the button itself, wherever the style sheets put it.
   const cancel = list.getByRole("button", { name: "Cancel", exact: true });
-  await expect(list.getByRole("alert")).toHaveCount(0);
-  await expect(cancel).toBeEnabled();
-  await page.mouse.click(...await centreOf(cancel));
-  await expect(list.getByRole("alert")).toHaveText("The list had just changed, so this click was not taken. Press again.");
-  // And a second click of a pair on the button itself, wherever the style sheets put it, later than any rule of time holds it.
-  await page.waitForTimeout(600);
   await page.mouse.move(...await centreOf(cancel));
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
@@ -547,23 +523,18 @@ test("a double click on “Remove from the list” cancels no other planned star
   expect(cancelled).toEqual(["first"]);
   await cancel.click();
   await expect.poll(() => cancelled).toEqual(["first", "second"]);
-  await expect(list.getByRole("alert")).toHaveCount(0);
 });
 
-test("a double click on “Start another” whose start fails at once forgets nothing", async ({ page }) => {
+test("a double click on “Start” whose start fails at once sends once and forgets nothing", async ({ page }) => {
   await installPublicApiFixtures(page);
-  let isAway = false;
+  let starts = 0;
   await page.route("**/versions/7/starts/*", async (route) => {
-    if (isAway) await route.abort();
-    else await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+    starts += 1;
+    await route.abort();
   });
   await openDefinitions(page);
   const panel = page.getByRole("region", { name: "Ready to start", exact: true });
-  await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
-  const another = panel.getByRole("button", { name: "Start another", exact: true });
-  const beside = (await another.boundingBox())!;
-  const middle = [beside.x + beside.width / 2, beside.y + beside.height / 2] as const;
-  isAway = true;
+  const middle = await centreOf(panel.getByRole("button", { name: "Start version 7", exact: true }));
   await page.mouse.click(...middle);
   const forget = panel.getByRole("button", { name: "Forget it: a further start is a new one", exact: true });
   await expect(forget).toBeVisible();
@@ -572,14 +543,13 @@ test("a double click on “Start another” whose start fails at once forgets no
   console.log(`under the pointer after the failed start: ${under}`);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  // And on the button itself, wherever the style sheets put it, later than any rule of time holds it.
-  await page.waitForTimeout(600);
-  const at = (await forget.boundingBox())!;
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  // And on the button of the notice itself, wherever the style sheets put it.
+  await page.mouse.move(...await centreOf(forget));
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
   await expect(forget).toHaveCount(1);
   await expect(panel.getByText("no final answer for the start sent at", { exact: false })).toBeVisible();
+  expect(starts).toBe(1);
 });
 
 test.describe("on a touch screen", () => {
@@ -588,15 +558,19 @@ test.describe("on a touch screen", () => {
   test("a second tap right after “Remove from the list” cancels no other planned start", async ({ page }) => {
     const cancelled = await openSchedules(page);
     const list = page.getByRole("list", { name: "Definition schedules", exact: true });
-    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true })));
+    const remove = await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true }));
+    await page.touchscreen.tap(...remove);
     await expect(list.getByRole("listitem")).toHaveCount(1);
-    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Cancel", exact: true })));
+    // For whoever reads the run: whether the next entry's button has come to where the second tap of the pair goes.
+    const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", remove);
+    console.log(`under the finger after the entry went: ${under}`);
+    await page.touchscreen.tap(...remove);
     // Nothing is to happen, which only time shows.
     await page.waitForTimeout(600);
     expect(cancelled).toEqual(["first"]);
   });
 
-  test("two quick taps on “Start” and on “Start another” start one instance each", async ({ page }) => {
+  test("two quick taps on “Start” start one instance", async ({ page }) => {
     await installPublicApiFixtures(page);
     let starts = 0;
     await page.route("**/versions/7/starts/*", async (route) => {
@@ -629,20 +603,11 @@ test.describe("on a touch screen", () => {
     await page.touchscreen.tap(...start);
     await expect.poll(() => taps.length).toBe(2);
 
-    const another = panel.getByRole("button", { name: "Start another", exact: true });
-    const beside = await middleOf(another);
-    // The answer is there before the second tap, and no wait of the test lies between the two.
-    const answered = page.waitForResponse("**/versions/7/starts/*");
-    await page.touchscreen.tap(...beside);
-    await answered;
-    await expect(another).toBeEnabled();
-    await page.touchscreen.tap(...beside);
-    await expect.poll(() => taps.length).toBe(4);
     // Nothing is to happen, which only time shows.
     await page.waitForTimeout(600);
-    expect(starts).toBe(2);
+    expect(starts).toBe(1);
     // A tap that is meant then starts one more.
-    await page.touchscreen.tap(...beside);
-    await expect.poll(() => starts).toBe(3);
+    await page.touchscreen.tap(...start);
+    await expect.poll(() => starts).toBe(2);
   });
 });
