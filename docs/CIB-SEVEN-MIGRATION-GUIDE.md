@@ -2,7 +2,7 @@
 
 For whoever deploys a model on this engine that ran on CIB Seven 2.2.0. Under the [CIB profile](../profiles/cibseven-2.2.0/README.md) an accepted model is meant to behave as in CIB Seven. Where CIB Seven departs from a clear requirement of BPMN 2.0.2, or its timer arithmetic from ISO 8601, the engine follows the standard, and this guide says what changes and what to check. The [relation register](CIB-BPMN-RELATION-REGISTER.md) owns the evidence for each row, and most rows are still deviation candidates there.
 
-The rows cover the differences found so far by running the same models on both engines; a new one is added with its register entry. Most features this engine lacks are refused at deployment, with a code that names the reason. What the BPM platform cannot send yet is no such refusal: a process that waits for a Message deploys, and [nobody can send it that Message](#messages-and-signals-from-outside). A few deploy and stop only when an instance reaches them, so a test deployment does not find them: they are listed [at the end](#deploys-but-stops-when-run).
+The rows cover the differences found so far by running the same models on both engines; a new one is added with its register entry. Most features this engine lacks are refused at deployment, with a code that names the reason. What the BPM platform cannot send yet is no such refusal: a process that waits for a Signal from a program outside deploys, and [nobody can send it that Signal](#messages-and-signals-from-outside). A few deploy and stop only when an instance reaches them, so a test deployment does not find them: they are listed [at the end](#deploys-but-stops-when-run).
 
 ## Tasks that run code
 
@@ -86,12 +86,34 @@ The rows cover the differences found so far by running the same models on both e
 
 ## Messages and Signals from outside
 
-**The BPM platform cannot yet do here what CIB Seven's `/message` and `/signal` do** (1 January 2027). Under the CIB profile neither its web page nor its public interface sends a Message to an instance that waits for one. Both are planned before the first release, Messages first. The engine inside can do it, but its programming interface is not published, so it is no way for your programs.
+A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT /api/v1/messages/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names), by the same name and to the same processes. The web page has no form for it yet. A Signal from a program outside cannot be sent yet; it comes before the first release (1 January 2027).
 
-| Your model has | In CIB Seven 2.2.0 | On the BPM platform today | Until then |
+**Change each program that sends a Message** in these points:
+
+1. **Give each Message an identifier of its own** and send the same one again when no answer comes, or a `503` with `Retry-After`. The Message is then delivered once. CIB Seven has nothing like it, and a repeat there can arrive twice. The number of the payment or of the document is a good one.
+2. **Send a business key or the identifier of the instance with it,** whenever more than one instance can wait for the same name. Here as there, a Message that fits several instances is refused.
+3. **Say whom it may reach** with `receivers`: `waitingOrStart` is what CIB Seven does.
+4. **Read the [status](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names) of the answer:** `200` alone means delivered or started. Nobody or several is `409`, where CIB answers `400`, and that answer stands for the identifier.
+5. **Sign the program in as a person of the operations group,** unless it only begins processes.
+
+| In CIB Seven's `/message` | Here |
+|---|---|
+| `messageName` | `name` |
+| `businessKey` | `businessKey` |
+| `processInstanceId`, which is ignored where the Message begins a process | `processInstanceId`, with `"receivers": "waiting"` alone, so that no process begins instead |
+| `correlationKeys`, an object | `match`, a list of `{ "name", "value": { "kind", "value" } }` in ascending order of the names |
+| `localCorrelationKeys` | `matchLocal`, such a list |
+| `processVariables` | `variables`, such a list. The kinds are `string`, `integer`, `boolean`, `stringList` and `null`: send a decimal number or a date as a text |
+| `processVariablesLocal`, `processVariablesToTriggeredScope` | Nothing: leave them out and use `variables` |
+| `all` | Nothing: a Message reaches one receiver, so send one for each |
+| `tenantId`, `withoutTenantId`, `resultEnabled` | Nothing: leave them out. Every answer tells the instance |
+
+One of CIB's own names is refused with a sentence that says this.
+
+| Your model has | In CIB Seven 2.2.0 | On the BPM platform today | What to do |
 |---|---|---|---|
-| A wait for a Message: a catch Event, a Receive Task, a boundary Event, an Event Sub-Process or an Event-Based Gateway | Any program sends it with `/message` | The model deploys and the instance waits, but nobody can send the Message. Only a Timer or another step of the model ends the wait. The version's page says that it "publishes no correlated Message capability", and the public address answers `404` | **Do not move** such a process yet, or **put** a User Task with one candidate group in the place of the wait. A person of that group, or a program through the public interface, claims and completes it |
-| A process that begins with a Message | Any program starts it with `/message`, by the name of the Message alone and with variables | The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). The Message starts it from "Triggers" on the version's page, or by a [public request](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#public-contract) that names the version, the Start Event and the `id` of the Message, with a business key if you like, but without variables. `startCapabilities` in the answer about the version hold the Start Event and the `id` ready for the request, and [`messageNames`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#public-engine-capability) among the version's notices tells which name belongs to which `id` | **Change** a program that starts the process to send that request. Where the process needs variables from the beginning, **add** a Start Event without a trigger beside the others, lead it to the same step and have the program [start the process there](BPM-PLATFORM-HUMAN-WORK-SPEC.md#selected-account) with them |
+| A process that begins with a Message | Any program starts it with `/message` | The same request starts it, with variables and a business key. The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). A person can also start it from "Triggers" on the version's page, without variables | **Change** the program as above |
+| A wait with a declared data output | The output is ignored | The Message is refused with `message-payload-required`, since it carries no content besides its variables | **Remove** the data output |
 | A wait for a Signal, or a process that begins with a Signal or a condition, where the Signal or the evaluation comes from a program outside | `/signal` and `/condition` | The model deploys. Only a Signal that another process instance throws arrives; nobody outside can send one or have a condition evaluated | **Do not move** processes yet that need it from outside. Signals between processes work |
 
 ### How many Messages and processes
@@ -105,7 +127,7 @@ The engine takes fewer of these in one model than CIB Seven, which has no such l
 
 ## Signals, messages and conditions
 
-The rows about a Message that is sent, and about a Signal from outside, tell how the engine treats it. The platform offers neither yet ([above](#messages-and-signals-from-outside)), so read them to plan the move.
+The rows about a Signal from outside tell how the engine treats it. The platform cannot send one yet ([above](#messages-and-signals-from-outside)), so read them to plan the move.
 
 | Your model has | In CIB Seven 2.2.0 | Here | Details |
 |---|---|---|---|
@@ -175,7 +197,7 @@ The rows about a Message that is sent, and about a Signal from outside, tell how
 | Your program | In CIB Seven 2.2.0 | Here | Details |
 |---|---|---|---|
 | Starts a process that has no plain start Event, for example with `startProcessInstanceByKey` | Begins at its Timer start, else at its only start Event, whatever its kind | Refused as `no-start-event`. **Change** the start to name the Timer start (`startEventId` in the engine API): it begins there at once, and the timer still fires at its own time, as in CIB Seven. A Message, Signal or Conditional start begins only by its Message, its Signal or an evaluation of its condition, and [the platform does not offer all of these yet](#messages-and-signals-from-outside) | [CIB-EXT-0080](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0080--a-caller-starts-a-process-by-hand-at-a-triggered-start-it-names) |
-| Sends a Message and reads only the status of the answer | `400` where no instance waits for the Message or several do, `204` or `200` where it was delivered | **Under the CIB profile every Message to a waiting instance is answered with `404` today**, since [the platform cannot send one yet](#messages-and-signals-from-outside). What follows holds under the BPMN profile `bpmn-2.0.2`, for a wait with a correlation key in the model: `200` only where it was delivered. `409` where none or several wait, or the only one no longer does; `422` where the engine refuses the values; `503` where it has no room or nobody knows. **Change** a program that expects `400`, and let it send the same request again after a `503` with `Retry-After`. After a `409` only a new `commandId` can end otherwise: the engine keeps its answer for the `commandId`, as long as Temporal retains ended Workflows, and gives it to every repeat, also once an instance waits | [Correlated Messages of a version](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#correlated-messages-of-a-version) |
+| Sends a Message and reads only the status of the answer | `400` where no instance waits for the Message or several do, `204` or `200` where it was delivered | `200` only where it was delivered. `409` where none or several wait, or the only one no longer does; `422` where the engine refuses the values; `503` where it has no room or nobody knows. **Change** a program that expects `400`, and let it send the same request again after a `503` with `Retry-After`. After a `409` only a new `commandId` can end otherwise: the engine keeps its answer for the `commandId`, as long as Temporal retains ended Workflows, and gives it to every repeat, also once an instance waits | [Messages sent by their names](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names) |
 | Deploys all models again with every release | Every deployment makes new versions, unless the program sets `enableDuplicateFiltering`, which leaves out what has not changed | An unchanged file makes a new version too, and one installation takes 4,096 deployments in all, warning from 3,277 on. **Change** the program to deploy only the files that changed | [How many deployments an engine takes](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-many-deployments-an-engine-takes) |
 | Ends a running instance with `deleteProcessInstance` | Any instance, a called one included: its caller stays and goes on with its other work, though a join that needs the deleted call then never fires. The output parameters of the open steps are written unless `skipIoMappings` is set | Only a root instance, which ends everything in it. One called instance, or one round of a parallel loop of Call Activities, cannot be ended alone. Each of the options `skipCustomListeners`, `skipIoMappings` and `skipSubprocesses` is refused, and output parameters are never written. **Check** what your program ends, and with which options | [CIB-EXT-0077](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0077--an-operator-ends-one-running-root-process-instance) |
 | Sets or removes a variable with `setVariablesLocal` or `removeVariablesLocal` at an execution that is not the process instance | The variable of that execution alone is changed or created. A new one hides the outer variable of the same name from every step inside | Refused as `unsupported`, and nothing changes. At a process instance it works, since both forms do the same there. **Change** to `setVariables`, which changes the nearest variable of that name, or give the step an input parameter of the name in the model | [CIB-LIM-0214](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0214--a-caller-cannot-set-or-remove-a-steps-own-variable) |

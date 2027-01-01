@@ -470,6 +470,15 @@ With migration 0057 a model whose Message start names its Message without an Ope
 
 Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation, nor a start by hand or a planned start of a version that begins with such a Message. It gives up the recovery of each for good as `storedCorruption`, and no new Worker takes that up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its own identifier (`publicationId`, `startId` or `scheduleId`). In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
 
+### Messages sent by their names
+
+With migration 0058 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
+
+- A Message that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
+- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages whose sending told no answer.
+- The table grows by one row for each Message and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages and of variables, business keys and who sent them, and no value.
+- The service failures in the log have one more family, `sentMessage`.
+
 ## Tests
 
 The ordinary package loop is database-free:

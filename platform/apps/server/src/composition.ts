@@ -104,6 +104,10 @@ import {
   ProcessInstanceSearchService,
   SqliteEnginePopulationRepository,
   SqliteInstanceReleaseRepository,
+  SqliteSentMessageRepository,
+  EngineRetention,
+  openAskedAfterMs,
+  SentMessageRecovery,
   SqliteInstanceSearchRepository,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
@@ -147,7 +151,7 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
-import { startBusinessKeyRounds } from "./local-business-keys.js";
+import { startRounds } from "./local-rounds.js";
 import { startInstanceSearch } from "./local-instance-search.js";
 import { engineRoundEveryMs, startRegistrationRounds } from "./local-registrations.js";
 import { startTimerRounds } from "./local-timer-starts.js";
@@ -155,6 +159,7 @@ import { localStore } from "./local-store-damage.js";
 import { requireSoundLocalStores } from "./local-store-epochs.js";
 import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
+import { createSentMessageRoutes } from "./sent-messages.js";
 import { createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
@@ -173,6 +178,8 @@ import {
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
+/** How long one step for the Messages without an answer may take; it begins no question in the second half. */
+const messageStepMs = 20_000;
 /**
  * The shares of a request's time in which local mode reads on in a history, 20 of 30 seconds, and in which the engine may
  * read one earlier part of it back, 5, which takes 3 to 4. So a history that is merely long is answered as not available
@@ -569,6 +576,10 @@ async function createLocalPlatformServer(
       reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
       reportInternalFailure,
     });
+    const sentMessageRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteSentMessageRepository(file, now));
+    const sentMessageRoutes = createSentMessageRoutes({
+      repository: sentMessageRepository, engine: engineRuntime, actors, authorization: operationsAuthorization, answerLimitMs, reportServiceFailure, reportInternalFailure,
+    });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -757,6 +768,7 @@ async function createLocalPlatformServer(
         (request) => processInstanceRoutes.handle(request),
         (request) => publicationRoutes.handle(request),
         (request) => correlatedMessageRoutes.handle(request),
+        (request) => sentMessageRoutes.handle(request),
         (request) => scheduleRoutes.handle(request),
         (request) => timerStartRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
@@ -767,12 +779,23 @@ async function createLocalPlatformServer(
       service, direct: { unsent: unsentDirect, service: startService }, message: { unsent: unsentMessage, service: publicationService },
       reportFailure: reportRegistration, pauseMs: engineRoundPauseMs,
     }));
-    resources.push(startBusinessKeyRounds(new BusinessKeyCollector({
+    const businessKeys = new BusinessKeyCollector({
       repository: processInstanceRepository,
       gateway: engineRuntime.processFlowNodeOccurrences,
       source: async (sha256) => await artifacts.get(sha256),
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
-    }), keyRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
+    });
+    resources.push(startRounds(async (closing) => { await businessKeys.round(closing); }, keyRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
+    const openMessages = new SentMessageRecovery({
+      repository: sentMessageRepository, sender: engineRuntime.messages, retention: new EngineRetention(engineRuntime.processOperations),
+    });
+    resources.push(startRounds(async (closing) => {
+      for (let again = true; again && !closing();) {
+        const step = await openMessages.step(Date.now() + messageStepMs);
+        if (step.failure !== null) reportServiceFailure(ServiceFailureFamily.SentMessage, step.failure.error);
+        again = step.again;
+      }
+    }, openAskedAfterMs, (error) => reportServiceFailure(ServiceFailureFamily.SentMessage, error)));
     resources.push(startTimerRounds({
       timers: timerStarts,
       due: timerStartRepository,

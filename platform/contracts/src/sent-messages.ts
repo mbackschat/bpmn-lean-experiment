@@ -139,7 +139,7 @@ export function decodeSendMessageRequest(value: unknown): SendMessageRequest {
   for (const key of Object.keys(value)) {
     if (members.includes(key)) continue;
     const { [key]: instead } = Object.hasOwn(cibMembers, key) ? cibMembers : {};
-    throw refusedRequest(`The member "${key.slice(0, 100)}" is not known. ${instead ?? `A Message takes ${members.map((member) => `"${member}"`).join(" ")}.`}`);
+    throw refusedRequest(`The member "${key.slice(0, 100)}" is not known. ${instead ?? `A Message takes the members ${JSON.stringify(members)}.`}`);
   }
   const request = value as Readonly<Record<string, unknown>>;
   const given = (member: string): boolean => Object.hasOwn(request, member);

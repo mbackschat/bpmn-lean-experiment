@@ -1,0 +1,41 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
+import { test } from "node:test";
+
+import { SqliteSentMessageRepository } from "@bpmn-lean/platform-operate";
+
+import { exerciseDamage, exerciseOneAnswerEach, exerciseTurns } from "./support/sent-message-repository-contract.ts";
+import type { SentMessageStore } from "./support/sent-message-repository-contract.ts";
+
+for (const [name, exercise] of [
+  ["one identifier has one Message and one answer, the first", exerciseOneAnswerEach],
+  ["the recovery gets what has no answer when its turn has come", exerciseTurns],
+  ["a damaged row fails whoever asks for it alone", exerciseDamage],
+] as const) {
+  test(name, async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-lean-sent-messages-"));
+    const databaseFile = join(directory, "operate.sqlite");
+    const now = 1_000 * 86_400_000;
+    const repository = new SqliteSentMessageRepository(databaseFile, () => now);
+    const ask = (sql: string, ...values: SQLInputValue[]) => {
+      const database = new DatabaseSync(databaseFile);
+      try { return database.prepare(sql).all(...values); } finally { database.close(); }
+    };
+    const store: SentMessageStore = {
+      repository,
+      age: async (id, ms) => { ask("UPDATE sent_commands SET sent_at_epoch_ms = sent_at_epoch_ms - ?, asks_at_epoch_ms = asks_at_epoch_ms - ? WHERE command_id = ?", ms, ms, id); },
+      turnIn: async (id) => Number(ask("SELECT asks_at_epoch_ms AS at FROM sent_commands WHERE command_id = ?", id)[0]?.at) - now,
+      texts: async () => JSON.stringify(ask("SELECT * FROM sent_commands")),
+      damage: async (id) => { ask("UPDATE sent_commands SET result_json = '{\"kind\":\"undecided\"}' WHERE command_id = ?", id); },
+    };
+    try {
+      await exercise(store);
+    } finally {
+      repository.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}

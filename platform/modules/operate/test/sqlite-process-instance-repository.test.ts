@@ -134,6 +134,7 @@ test("persists private classification across independent connections without a c
           "noticed_stops",
           "process_instances",
           "released_instances",
+          "sent_commands",
           "short_instance_search",
           "step_contributions",
           "step_population_totals",

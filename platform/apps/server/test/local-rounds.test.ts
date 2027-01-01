@@ -1,8 +1,8 @@
-/** When local mode asks for business keys by itself, and how that ends. */
+/** When the rounds of local mode come, and how they end. */
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { startBusinessKeyRounds } from "../src/local-business-keys.ts";
+import { startRounds } from "../src/local-rounds.ts";
 
 const settle = async (): Promise<void> => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
 
@@ -14,12 +14,12 @@ test("a round comes after every pause and not at the start, one that fails is to
     let rounds = 0;
     const running = Promise.withResolvers<void>();
     let isClosing = () => false;
-    const resource = startBusinessKeyRounds({ round: async (closing) => {
+    const resource = startRounds(async (closing) => {
       rounds += 1;
       isClosing = closing;
       if (rounds === 1) throw broken;
       if (rounds === 2) await running.promise;
-    } }, 1_000, (error) => { failures.push(error); });
+    }, 1_000, (error) => { failures.push(error); });
     await settle();
     assert.equal(rounds, 0);
     const pass = async (ms: number) => { mock.timers.tick(ms); await settle(); };

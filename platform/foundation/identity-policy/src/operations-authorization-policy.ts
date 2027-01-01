@@ -15,6 +15,8 @@ export enum OperationsAuthorizationSurface {
   UnknownInstanceList = "unknownInstanceList",
   UnknownInstanceRelease = "unknownInstanceRelease",
   BusinessKeys = "businessKeys",
+  /** Sending a Message to an instance that waits, and seeing what became of one that another person sent. */
+  Messages = "messages",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -60,6 +62,7 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.UnknownInstanceList:
       case OperationsAuthorizationSurface.UnknownInstanceRelease:
       case OperationsAuthorizationSurface.BusinessKeys:
+      case OperationsAuthorizationSurface.Messages:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

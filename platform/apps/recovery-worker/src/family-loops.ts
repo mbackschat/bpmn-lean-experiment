@@ -6,6 +6,7 @@ import type { ActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type {
   EnginePopulationService,
   InstanceSearchService,
+  SentMessageRecovery,
   IncidentActionReconciliationService,
 } from "@bpmn-lean/platform-operate";
 import {
@@ -47,6 +48,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateStepStatistics: "operate.step-statistics",
   OperateEnginePopulation: "operate.engine-population",
   OperateInstanceSearch: "operate.instance-search",
+  OperateSentMessages: "operate.sent-messages",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
   InstancesLook: "instances.look",
@@ -70,6 +72,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateStepStatistics,
   RecoveryWorkerFamily.OperateEnginePopulation,
   RecoveryWorkerFamily.OperateInstanceSearch,
+  RecoveryWorkerFamily.OperateSentMessages,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.InstancesLook,
@@ -108,6 +111,7 @@ const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
   [RecoveryWorkerFamily.WorkAudit]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.OperateEnginePopulation]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.OperateSentMessages]: longestFamilyPauseMs,
   [RecoveryWorkerFamily.InstancesLook]: longestFamilyPauseMs,
 };
 
@@ -273,11 +277,11 @@ export async function handleEnginePopulation(population: Pick<EnginePopulationSe
 }
 
 /**
- * Takes the search for instances without a record one step further. The family's next poll goes on while more of it is due, also after a
- * failure, which else would hold up what has nothing to do with it.
+ * Takes the search for instances without a record, or the questions for Messages without an answer, one step further. The family's next poll
+ * goes on while more of it is due, also after a failure that the step tells does not hold up the rest.
  */
-export async function handleInstanceSearch(search: Pick<InstanceSearchService, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
-  const { again, failure: cause } = await search.step(context.deadlineEpochMs);
+export async function handleStepOfMany(work: Pick<InstanceSearchService | SentMessageRecovery, "step">, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
+  const { again, failure: cause } = await work.step(context.deadlineEpochMs);
   return cause === null || again ? { ...completeWithoutChange(), cause } : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
 }
 

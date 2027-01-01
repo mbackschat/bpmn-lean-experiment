@@ -80,6 +80,7 @@ export async function resetOperateDatabase(
         bpmn_platform.operate_execution_publications,
         bpmn_platform.operate_incident_action_audit_outbox,
         bpmn_platform.operate_incident_actions,
+        bpmn_platform.operate_sent_commands,
         bpmn_platform.operate_business_keys,
         bpmn_platform.operate_reading_wishes,
         bpmn_platform.operate_history_faults,

@@ -134,6 +134,66 @@ There is no `DELETE`, collection route, replacement, retry-reset, or operator ov
 
 A start that the engine tells nothing of, after it may have been sent, or that gets no answer [within 30 seconds](../platform/apps/server/README.md), is answered with `503/startUndecided` and `Retry-After`, by `PUT` and `GET`, as a [direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) in that state is. The same request again cannot start a second instance. `503/operatorNeeded`, without `Retry-After`, tells by `PUT` and `GET` that the engine cannot take the start before whoever runs the platform acts, as of a direct start. The message says what is known after the failure, as there: that the publication is stored and unsent, so that it is sent once the engine takes it and another `publicationId` would start a second instance; that neither the platform nor the engine knows a start with this ID; or only that this request stored and started nothing. The limit for an engine that stands for another reason holds here too.
 
+## Messages sent by their names
+
+This is the way for a program that sent its Messages to CIB Seven's `/message`: it names the Message as the model does, and no version, Event or `id`. It reaches every wait and every Message start of a model under a CIB profile. A model under `bpmn-2.0.2` addresses its Messages by the channel, which the two other routes of this document serve.
+
+| Method | Route | Meaning |
+|---|---|---|
+| `PUT` | `/api/v1/messages/{commandId}` | Sends the Message, or answers what became of it where it was sent before |
+| `GET` | `/api/v1/messages/{commandId}` | Tells what became of it, and sends nothing |
+
+`commandId` is an identifier of 1 to 255 characters that the sender chooses, one for each Message, such as the payment's own number. The body is one JSON object of at most 64 KiB:
+
+```ts
+type SendMessageRequest = Readonly<{
+  name: string;
+  receivers: "waitingOrStart" | "waiting" | "start";
+  businessKey?: string;
+  processInstanceId?: string;
+  match?: readonly VariableBinding[];
+  matchLocal?: readonly VariableBinding[];
+  variables?: readonly VariableBinding[];
+}>;
+```
+
+- `receivers` says whom the Message may reach: an instance that waits (`waiting`), a process that begins with it (`start`), or first the one and, where none waits, the other (`waitingOrStart`), which is what CIB Seven does. There is no default, since one would begin a process for a sender who meant an instance, or begin none.
+- An instance receives the Message only where everything given agrees: its business key, its identifier, the values of its variables (`match`) and those of the waiting step itself (`matchLocal`). `processInstanceId` goes with `waiting` alone, so that no process begins in place of an instance that no longer waits. A list of texts cannot be matched.
+- `variables` go to the receiver. A process that begins has the `businessKey` as its own.
+- The names in each list ascend strictly, as in a start. A member that the platform does not know is refused with a sentence that says what to write instead, for each of CIB's names too. One ignored in silence could bring a payment to the wrong order.
+
+The answer to both requests is the whole Message, `{ commandId, sentAt, name, receivers, result }`, under the status of its `result.kind`:
+
+| Status | `result.kind` | What it means | What a sender does |
+|---|---|---|---|
+| `200` | `delivered`, `started` | Done. `instance` tells which one. With `signalsUnderWay` the Signals that this step threw are still on their way; the engine brings them to their end by itself | Nothing |
+| `409` | `noReceiver`, `severalReceivers` | Nobody waits for it, or several do and nobody received it | Look for the cause. Only a new identifier can end otherwise |
+| `409` | `noLongerWaiting` | The one that matched went on before the Message reached it | The same |
+| `409` | `instanceFull`, `instanceSilent` | The instance had done as much as it may at one stretch, or does not answer | Look at the instance, which can [very rarely have received it all the same](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#a-refused-sending-that-arrives-late), before a payment is sent under a new identifier |
+| `422` | `refused` | The engine does not take this content; `refusal` says why | Change it, and take a new identifier |
+| `503` with `Retry-After` | `undecided`, `notTaken` | Nobody knows yet, or the engine had no room | Send the same request again, which cannot deliver it twice |
+| `503` | `operatorNeeded` | The engine cannot decide before whoever runs it acts | Tell them, and send the same request again after that |
+| `503` | `mayHaveBeenDelivered` | Nobody will find out any more, and it is never sent again | Look at the instance, then decide about a new identifier |
+
+Only a Message that did something is answered with a status of success, so that a program that reads the status alone takes no other for it. An error without a Message has the usual body: `400` for a request that cannot be read, `403`, `404`, `413`, `415`, `500`, and `409/conflict` for an identifier that belongs to another Message. Under each of them nothing was sent by that request.
+
+**An answer stands.** The first answer of the first three statuses is kept with the identifier and is given to every repeat, also once somebody waits: yesterday's Message that is repeated late never reaches today's order. Two requests are the same where the members they give are equal; the order and the spaces of the JSON do not count, and a member left out differs from an empty one. Another content, or another person, under a known identifier is `409/conflict`, also while the first sending is open.
+
+**Who may.** Everybody who is signed in may begin a process (`start`). Reaching an instance that waits takes the operations group, and so does asking for a Message that another person sent; anybody else is told `404`. The person is stored with the Message and is not told to the engine.
+
+### How a sent Message is kept
+
+Before the engine is asked, one row is written with the identifier, the person, the name, `receivers`, the business key, the names of the variables and a digest of the whole request, never a value. The first answer completes it. `undecided`, `notTaken` and `operatorNeeded` are no answers and leave it open.
+
+- **A request waits at most 24 of its 30 seconds** for the engine, and is answered with `undecided` then. Its sending goes on and stores what comes of it. Where a receiver's step throws a Signal, the answer comes after ten seconds at the latest, with `signalsUnderWay`.
+- **A server that ends** before or during the sending loses nothing that is sent again: the next one sends the same under the same identifier, and the engine acts on that once. Where nobody sends again, the recovery Workers, or the local server itself, ask the engine for every open row when it is 30 seconds old, and again each time it has become twice as old, at least every hour. They cannot send it, since no value is kept.
+- **An open row that is as old as Temporal keeps ended Workflows, less one hour,** becomes `mayHaveBeenDelivered` after one last question. The engine could act a second time from then on. This also ends a Message that never reached the engine, since nobody can tell the two apart.
+- **After Product 2's database was put back** from a backup, a Message sent since has no row. The same request gets the engine's own answer, for as long as Temporal keeps it, and is delivered a second time after that.
+
+**What it costs.** A Message that is answered within 30 seconds takes two statements on one row, and no question of the recovery; an open one takes one more for each question. The recovery takes at most 50 open rows at once through an index of the open ones alone, and asks five at a time. The rows are not deleted yet, so 300 Messages a minute are about 430,000 rows a day.
+
+CIB Seven answers `204`, or `200` with the result where it is asked for, and `400` for none and for several, and keeps no identifier: a program that is cut off there does not know whether its Message arrived. It looks for a start also where `processInstanceId` is given, which it ignores then.
+
 ## Correlated Messages of a version
 
 **This works only for a wait with a modeled correlation key, and so never under a CIB profile.** An Intermediate Catch Message Event or an arm of an Event-Based Gateway may have one under `bpmn-2.0.2`, with an Operation. A CIB profile refuses a modeled key at deployment (`message.correlation.modeled`, [CIB-LIM-0002](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0002-modeled-bpmn-key-and-context-correlation-is-not-executed)). Every wait without a key deploys and is left out of `GET …/correlated-messages`: `messages` is empty, the page shows no form, and a `PUT` is answered with `404`. The same is true of a Receive Task, a boundary Event and an Event Sub-Process under every profile. So Product 2 cannot yet send a Message to a waiting instance of a model made for CIB Seven, though the engine can (`publishEngineMessage`). The [migration guide](CIB-SEVEN-MIGRATION-GUIDE.md#messages-and-signals-from-outside) tells customers, and the owner wants it [before the first release](OWNER-INTENTS-REGISTER.md).
