@@ -56,6 +56,8 @@
  *   Event only once it closed. An operator may fail it whatever they say, and once its Run closed it is not tried again.
  *   One with a time in all fails when that is over, whatever its attempt is at (`scheduleToCloseTimeout`).
  *
+ * A replay runs no validator and no Query, so each of them here fails its test if it writes anything (`fixtures/written-by.ts`).
+ *
  * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
  * The hosted tests (`*.temporal-test.ts`) meet the server's own behavior.
  */
@@ -76,6 +78,7 @@ import type { ProgramVerdict } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { infoAsRead, lasting } from "./fixtures/lasting-info.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
+import { writesNothing } from "./fixtures/written-by.ts";
 
 export * from "@temporalio/workflow";
 
@@ -411,7 +414,7 @@ export class TemporalStandIn {
   peek(workflowId: string, query: string, ...args: readonly unknown[]): unknown {
     const run = this.run(workflowId);
     return run === undefined ? undefined
-      : copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => run.handlers.get(query)?.run(...args)));
+      : copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => this.answered(run, query, args)));
   }
 
   /** Whether the move `label` can be made and was not yet. */
@@ -611,8 +614,13 @@ export class TemporalStandIn {
       if (broken !== undefined) throw serviceError(broken.message, grpc.invalidArgument);
       const handler = run.handlers.get(name);
       if (handler === undefined) throw new Error(`${run.type} has no ${name} handler`);
-      return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) } };
+      return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => this.answered(run, name, copy(args)))) } };
     });
+  }
+
+  private answered(run: Run, query: string, args: readonly unknown[]): unknown {
+    const handler = run.handlers.get(query)?.run;
+    return handler === undefined ? undefined : writesNothing(`the Query ${query}`, handler, () => handler(...args));
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
@@ -904,7 +912,8 @@ export class TemporalStandIn {
     };
     const within = <T>(call: () => T): T => acting.run({ ...inWorkflow(), update: { id: update.id, name: update.name } }, call);
     try {
-      within(() => handler.validator?.(...copy(update.args)));
+      const { validator } = handler;
+      if (validator !== undefined) within(() => writesNothing(`the validator of ${update.name}`, validator, () => validator(...copy(update.args))));
     } catch (error) {
       const failure = error instanceof TemporalFailure ? error : ApplicationFailure.create({ message: String(error), cause: error as Error });
       run.finished.push(() => {
