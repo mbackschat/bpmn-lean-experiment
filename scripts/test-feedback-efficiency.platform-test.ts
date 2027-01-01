@@ -144,7 +144,8 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(root["test:platform-web:built"], "pnpm --filter @bpmn-lean/platform-ui-kit test:built && pnpm --filter @bpmn-lean/platform-web test:built");
   assert.equal(root["test:ui-quality:built"], "env PLAYWRIGHT_PREBUILT_WEB=true pnpm --filter @bpmn-lean/showcase-platform-ui-quality test:e2e:functional");
   assert.equal(root["test:platform-operations-checkpoint"], "pnpm build:platform-checkpoint && pnpm test:platform-operations-checkpoint:built");
-  assert.equal(root["test:platform-operations-checkpoint:built"], 'pnpm "test:platform-part:${PLATFORM_PART:-both}:built"');
+  // Each name stands in full, since test-selection-coverage.test.ts follows the names to the tests that a gate runs.
+  assert.equal(root["test:platform-operations-checkpoint:built"], 'case "${PLATFORM_PART:-both}" in engine) pnpm test:platform-part:engine:built ;; product) pnpm test:platform-part:product:built ;; both) pnpm test:platform-part:both:built ;; *) echo "PLATFORM_PART must be engine or product" >&2; exit 64 ;; esac');
   assert.equal(root["test:platform-part:both:built"], 'node scripts/run-every.ts "pnpm test:platform-part:engine:built" "pnpm test:platform-part:product:built"');
   const platformSuites = ["engine", "product"].flatMap((part) => {
     const [runner, ...commands] = (root[`test:platform-part:${part}:built`] ?? "").split(/"\s*"?/u).filter((command) => command !== "");
