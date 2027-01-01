@@ -466,7 +466,7 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "platform.messageStartNeedsContent":
       return <>Start Event <code>{element}</code>: {detail}</>;
     case "engine.starterNotGiven":
-      return <>Start Event <code>{element}</code>: an instance begun here does not know who started it, and <code>{detail}</code> stays empty. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice. Name the one variable the condition is about with <code>camunda:variableName</code>, or mark the start Event <code>camunda:asyncBefore="true"</code>; then the name is kept.</>;
+      return <>Start Event <code>{element}</code>: an instance begun here does not know who started it, and <code>{detail}</code> stays empty. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice. Name the one variable the condition is about with <code>camunda:variableName</code>; this helps unless that is <code>{detail}</code> itself. Or mark the start Event <code>camunda:asyncBefore="true"</code>. That keeps the name too, but no start value begins such an Event Sub-Process once more then, and the start is answered before the first step has run.</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     case "reader.outputCollectionIgnored":

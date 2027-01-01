@@ -284,7 +284,7 @@ test("a retry cycle that counts for a Sub-Process's own job alone is told with w
 
 test("a start at which the model's variable for the starter stays empty is told with why and with two ways to keep the name", () => {
   assert.match(deployedWorkspace([{ code: "engine.starterNotGiven", element: "Begin", detail: "starter" }]),
-    /<li>Start Event <code>Begin<\/code>: an instance begun here does not know who started it, and <code>starter<\/code> stays empty\. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice\. Name the one variable the condition is about with <code>camunda:variableName<\/code>, or mark the start Event <code>camunda:asyncBefore=&quot;true&quot;<\/code>; then the name is kept\.<\/li>/u);
+    /<li>Start Event <code>Begin<\/code>: an instance begun here does not know who started it, and <code>starter<\/code> stays empty\. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice\. Name the one variable the condition is about with <code>camunda:variableName<\/code>; this helps unless that is <code>starter<\/code> itself\. Or mark the start Event <code>camunda:asyncBefore=&quot;true&quot;<\/code>\. That keeps the name too, but no start value begins such an Event Sub-Process once more then, and the start is answered before the first step has run\.<\/li>/u);
 });
 
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
