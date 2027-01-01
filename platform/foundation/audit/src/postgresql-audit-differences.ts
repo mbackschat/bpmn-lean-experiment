@@ -10,7 +10,7 @@ import { numberedParameters, requireAuditOrdinal } from "./postgresql-audit-valu
 const blockBits = 10;
 const blockLength = 2 ** blockBits;
 /** What one statement reads, about 0.3 s of a disk, so that none comes near the five seconds after which it would be ended. */
-const portionLength = 64 * blockLength;
+const portionBlocks = 64;
 const namedBlocks = 8;
 
 /**
@@ -30,8 +30,9 @@ export async function differingOrdinals(
     const { rows } = await database.query<PostgresqlRow & Readonly<{ found: unknown }>>({ text, values });
     return rows.map((row) => requireAuditOrdinal(row.found, `place of the ${stream.name}`));
   };
-  for (let from = first; from <= last; from = (Math.floor(from / portionLength) + 1) * portionLength) {
-    const to = Math.min(last, (Math.floor(from / portionLength) + 1) * portionLength - 1);
+  for (let [from, to] = [first, 0]; from <= last; from = to + 1) {
+    // Counted from where the search begins, so that a look at the newest entries needs one statement wherever they stand.
+    to = Math.min(last, (Math.floor(from / blockLength) + portionBlocks) * blockLength - 1);
     const blocks = await named(differingBlocksSql(stream, filters, from, to));
     for (let index = 0; index < blocks.length; index += namedBlocks) {
       const asked = blocks.slice(index, index + namedBlocks);

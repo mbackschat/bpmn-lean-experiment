@@ -135,7 +135,8 @@ test("a look reads the same number of entries however long the history is", asyn
     return seen.sent();
   };
   const expected = ["heads", "search", "known", "shown", "entries", "entries"];
-  assert.deepEqual([await read(10_500), await read(30_000)], [expected, expected]);
+  // Of the newest ten thousand of 70,000, one is number 65,536.
+  assert.deepEqual([await read(10_500), await read(70_000)], [expected, expected]);
 });
 
 test("an old entry of an instance that one record lost is shown from the other and marked at once, whichever it is", async () => {
