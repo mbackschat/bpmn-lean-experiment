@@ -16,14 +16,17 @@ const answerShare = 0.75;
  */
 export async function answerWithinAttempt<Answer>(
   ask: (waitsUntilEpochMs: number) => Promise<Answer>,
-  { deadlineEpochMs }: Pick<RecoveryHandlerContext, "deadlineEpochMs">,
+  { deadlineEpochMs, endQuestion }: Pick<RecoveryHandlerContext, "deadlineEpochMs" | "endQuestion">,
 ): Promise<Answer> {
   const now = Date.now();
   if (now >= deadlineEpochMs) throw new Error("the attempt has no time left to ask the engine");
   const waitMs = Math.ceil((deadlineEpochMs - now) * answerShare);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const silent = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("the engine did not answer in time")), waitMs);
+    const end = () => { reject(new Error("the engine did not answer in time")); };
+    timer = setTimeout(end, waitMs);
+    if (endQuestion?.aborted === true) end();
+    endQuestion?.addEventListener("abort", end, { once: true });
   });
   try {
     return await Promise.race([ask(now + waitMs), silent]);

@@ -630,20 +630,23 @@ export function historyConfirmedAtSql(instance: string): string {
  * Without the OFFSET, PostgreSQL may walk all instances in the order of the page that is made of this, to spare the sorting: that reads
  * everything just when nothing is due. Each index has a range, and both ends of each range are given and told late, for a similar reason (`anyKeySql`).
  */
-export function dueReadingsSql(now: string = nowSql): string {
+export function dueReadingsSql(now: string = nowSql, which: "all" | "news" | "again" = "all"): string {
   const ofReading = (column: string, from: string, to: string): string =>
     `SELECT reading.process_instance_id AS candidate_key FROM ${readingsTable} AS reading WHERE ${between(`reading.${column}`, from, to)}`;
   const before = (since: string): string => ofReading("read_at_epoch_ms", "0", `(SELECT ${since} - 1 WHERE ${since} <= ${latestTimeSql(now)})`);
-  const reasons = [
+  const news = [
     ofReading("due_at_epoch_ms", "0", now),
     ...registrationTables.map((table) => `SELECT process_instance_id AS candidate_key FROM ${table} WHERE NOT has_part AND observation IN ('active', 'indeterminate') AND ${anyKeySql("process_instance_id")}`),
     ...owedReadingsSql,
+  ];
+  const again = [
     ofReading("read_at_epoch_ms", `${latestTimeSql(now)} + 1`, latest),
     before("(SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)"),
     before(`(SELECT put_back_at_epoch_ms FROM ${lookTable})`),
     ofReading("schema_epoch", "1", String(platformSchemaEpoch - 1)),
     ofReading("schema_epoch", String(platformSchemaEpoch + 1), "2147483647"),
   ];
+  const reasons = { all: [...news, ...again], news, again }[which];
   const [first, ...others] = reasons.map((reason) => `SELECT candidate_key FROM (${reason} OFFSET 0) AS reason`);
   return `SELECT candidate_key FROM (${others.reduce((all, reason) => `${all} UNION ${reason}`, first!)}) AS due WHERE ${isOpenSql("due.candidate_key")}`;
 }

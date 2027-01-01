@@ -25,6 +25,8 @@ import type {
   RecoveryLoopOptions,
   RecoveryLoopObserver,
   RecoveryLoopRun,
+  RecoveryShare,
+  RecoveryShares,
   RetryLeaseInput,
 } from "./recovery-contracts.js";
 import {
@@ -66,6 +68,39 @@ const leftBehindWaitsFromAttempt = 3;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
+
+/** An attempt under way where the loop shares its places. */
+type Running = { readonly share: RecoveryShare | null; readonly beganAtMs: number; readonly question: AbortController; readonly isLatest: boolean; isBeside: boolean };
+
+/** The items of one share: a page of its list, which is asked for again once it is used up or old. */
+class SharedList {
+  #queue: RecoveryQueue | null = null;
+  #listedAtMs = -Infinity;
+  /** Whether the page is not the whole list, and whether any item of it was taken. */
+  #isFull = false;
+  #gave = false;
+
+  constructor(
+    private readonly list: RecoveryShare["list"],
+    private readonly open: (page: Awaited<ReturnType<RecoveryShare["list"]>>) => Promise<RecoveryQueue>,
+    private readonly terms: Readonly<{ pageSize: number; refreshMs: number; pollingDelayMs: number }>,
+  ) {}
+
+  async claim(latest: boolean): Promise<ClaimedCandidate | null> {
+    const ageMs = performance.now() - this.#listedAtMs;
+    const isDue = this.#queue === null ? (this.#isFull && this.#gave) || ageMs >= this.terms.pollingDelayMs : !this.#isFull && ageMs >= this.terms.refreshMs;
+    if (isDue) {
+      this.#listedAtMs = performance.now();
+      const page = await this.list();
+      this.#queue = await this.open(page);
+      [this.#isFull, this.#gave] = [page.length >= this.terms.pageSize, false];
+    }
+    const claimed = this.#queue === null ? null : latest ? await this.#queue.claimLatest() : await this.#queue.claimOther();
+    if (claimed === null) this.#queue = null;
+    else this.#gave = true;
+    return claimed;
+  }
+}
 
 /**
  * Runs one recovery family with bounded claims, handler concurrency, deadlines, and polling.
@@ -128,7 +163,115 @@ export class RecoveryLoop {
     return batch;
   }
 
+  /**
+   * Gives each place that is free to the next item of a share until the loop is stopped, and never waits for a batch. One claim follows
+   * the other, as in a batch. Every fourth is for what somebody asks for and every fourth for the other shares in turns, as news alone could
+   * fill all places for good.
+   */
+  async #settleShares(batch: Batch, shares: RecoveryShares): Promise<void> {
+    const { concurrency, leaseDurationMs, pollingDelayMs } = this.#options;
+    const open = async (keys: readonly Uint8Array[]) => await RecoveryQueue.open(this.#store, this.#options, { keys });
+    const terms = { pageSize: shares.pageSize, refreshMs: shares.refreshMs, pollingDelayMs };
+    const news = new SharedList(shares.news, open, terms);
+    const others = shares.others.map((share) => ({ share, list: new SharedList(share.list, open, terms) }));
+    const running = new Set<Running>();
+    const attempts = new Set<Promise<void>>();
+    const failed: { cause: RecoveryCause } = { cause: null };
+    let [claims, turnOfOthers, lastTaken, hasEnded] = [0, 0, "", false];
+    let wake = (): void => undefined;
+    let takesLatest = false;
+
+    const isWaiting = (one: Running) => !one.question.signal.aborted;
+    const inPlaces = () => [...running].filter((one) => !one.isBeside).length;
+    const of = (share: RecoveryShare) => [...running].filter((one) => one.share === share).length;
+    /** Ends or moves the questions that are old, the oldest first, as `running` has them in the order in which they began. */
+    const judgeOld = () => {
+      const old = [...running].filter((one) => isWaiting(one) && performance.now() - one.beganAtMs >= shares.oldAfterMs);
+      if (shares.oldQuestions === "beside") for (const one of old) one.isBeside = true;
+      const held = shares.oldQuestions === "half" ? old : old.filter((one) => one.share?.isBeside !== true);
+      const allowed = shares.oldQuestions === "half" ? Math.floor(concurrency / 2) : concurrency;
+      for (const one of held.slice(0, Math.max(0, held.length - allowed))) one.question.abort();
+    };
+    const untilNextIsOldMs = () => {
+      const [first] = [...running].filter((one) => isWaiting(one) && performance.now() - one.beganAtMs < shares.oldAfterMs);
+      return first === undefined ? pollingDelayMs : Math.max(1, Math.ceil(first.beganAtMs + shares.oldAfterMs - performance.now()));
+    };
+    const ofOthers = async (isIn: (share: RecoveryShare) => boolean): Promise<readonly [ClaimedCandidate, RecoveryShare] | null> => {
+      for (let index = 0; index < others.length; index += 1) {
+        const { share, list } = others[(turnOfOthers + index) % others.length]!;
+        if (!isIn(share)) continue;
+        const claimed = await list.claim(false);
+        if (claimed === null) continue;
+        turnOfOthers = (turnOfOthers + index + 1) % others.length;
+        return [claimed, share];
+      }
+      return null;
+    };
+    const next = async (hasPlace: boolean): Promise<readonly [ClaimedCandidate, RecoveryShare | null] | null> => {
+      takesLatest = false;
+      const beside = await ofOthers((share) => share.isBeside && of(share) < share.atMost);
+      if (beside !== null || !hasPlace) return beside;
+      const turn = claims % 4;
+      const asked = async () => await this.#claimAsked((key) => key !== lastTaken);
+      const within = async () => await ofOthers((share) => !share.isBeside && of(share) < share.atMost);
+      const ofNews = async () => {
+        takesLatest = shares.latestToo && [...running].filter((one) => one.isLatest && !one.isBeside).length < Math.ceil(concurrency / 2);
+        const claimed = await news.claim(takesLatest);
+        takesLatest &&= claimed !== null;
+        return claimed;
+      };
+      const ofLoop = (claimed: ClaimedCandidate | null) => claimed === null ? null : [claimed, null] as const;
+      return (turn === 0 ? ofLoop(await asked()) : null)
+        ?? (turn === 2 ? await within() : null)
+        ?? ofLoop(await ofNews())
+        ?? (turn === 0 ? null : ofLoop(await asked()))
+        ?? (turn === 2 ? null : await within())
+        ?? await ofOthers((share) => !share.isBeside && !share.isHard)
+        ?? ofLoop(await this.#claimAtRest());
+    };
+
+    try {
+      while (this.#stop?.aborted !== true && failed.cause === null) {
+        judgeOld();
+        hasEnded = false;
+        const hasPlace = inPlaces() < concurrency;
+        // Read before the lease is asked for, which begins later by the database's clock.
+        const endsEpochMs = Date.now() + leaseDurationMs;
+        const claimed = await next(hasPlace);
+        if (claimed !== null) {
+          const [{ lease }, share] = claimed;
+          [claims, lastTaken] = [claims + 1, keyText(lease.itemKey)];
+          batch.run.claimed += 1;
+          const one: Running = { share, beganAtMs: performance.now(), question: new AbortController(), isLatest: takesLatest, isBeside: share?.isBeside === true };
+          running.add(one);
+          const attempt = this.#handleLease({ lease, endsEpochMs }, batch, one.question.signal)
+            .catch((error: unknown) => { failed.cause ??= { error }; })
+            .finally(() => { running.delete(one); attempts.delete(attempt); hasEnded = true; wake(); });
+          attempts.add(attempt);
+          continue;
+        }
+        // While a place is free nothing was due, so the lists rest. Otherwise the next attempt that ends gives its place to the next item.
+        const waitMs = Math.min(pollingDelayMs, untilNextIsOldMs());
+        if (hasPlace) await wait(waitMs);
+        else if (!hasEnded) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, waitMs);
+            wake = () => { clearTimeout(timer); resolve(); };
+          });
+        }
+      }
+    } finally {
+      await Promise.all(attempts);
+    }
+    if (failed.cause !== null) throw failed.cause.error;
+  }
+
   async #settleItems(batch: Batch): Promise<void> {
+    const { shares } = this.#options;
+    if (shares !== undefined) {
+      await this.#settleShares(batch, shares);
+      return;
+    }
     const next = this.#claims(await RecoveryQueue.open(this.#store, this.#options, await this.#candidates()), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
@@ -274,7 +417,7 @@ export class RecoveryLoop {
     }
   }
 
-  async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
+  async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch, endQuestion?: AbortSignal): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
       await this.#fail({ lease, endsEpochMs }, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
       return;
@@ -299,6 +442,7 @@ export class RecoveryLoop {
         async (signal, deadlineEpochMs) =>
           await this.#options.handle(handlerLease, {
             signal,
+            ...(endQuestion === undefined ? {} : { endQuestion }),
             deadlineEpochMs,
             applyWhileOwned: async (apply) => {
               if (signal.aborted) return LeaseMutationResult.LeaseLost;

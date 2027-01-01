@@ -150,6 +150,8 @@ export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
 export type RecoveryHandlerContext = Readonly<{
   deadlineEpochMs: number;
   signal: AbortSignal;
+  /** Ends the wait for the engine's answer early, which then counts as none. */
+  endQuestion?: AbortSignal;
   /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
 }>;
@@ -162,8 +164,36 @@ declare const pagedByRecoveryRuntime: unique symbol;
  */
 export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByRecoveryRuntime]: true }>;
 
+/** A list of due items with places of its own. */
+export type RecoveryShare = Readonly<{
+  list: () => Promise<RecoveryCandidatePage>;
+  /** How many places its items have while others are due, and with `isHard` at any time. */
+  atMost: number;
+  isHard: boolean;
+  /** Whether its items are asked beside the places, `atMost` at once. */
+  isBeside: boolean;
+}>;
+
+/** How a loop shares its places, instead of taking one batch after the other. */
+export type RecoveryShares = Readonly<{
+  /** The items that come first, and all places may be theirs. */
+  news: () => Promise<RecoveryCandidatePage>;
+  others: readonly RecoveryShare[];
+  /** A page of so many items is not the whole list, so it is worked off before the next one is asked for. */
+  pageSize: number;
+  /** How old a page that was the whole list may get before it is asked for again, though some of it is left. */
+  refreshMs: number;
+  /** From when on a question is old. */
+  oldAfterMs: number;
+  /** `half`: old questions hold at most half of the places. `beside`: an old one gives its place back, and as many as there are places go on. In both, the oldest beyond that is ended. */
+  oldQuestions: "half" | "beside";
+  /** Whether half of the places take the news that became due last. */
+  latestToo: boolean;
+}>;
+
 export type RecoveryLoopOptions = Readonly<{
   family: string;
+  shares?: RecoveryShares;
   workerId: Uint8Array;
   batchSize: number;
   leaseDurationMs: number;

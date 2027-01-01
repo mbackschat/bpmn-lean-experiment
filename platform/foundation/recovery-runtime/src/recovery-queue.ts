@@ -81,6 +81,22 @@ export class RecoveryQueue {
     return lease === null ? null : { lease, firstReading: false };
   }
 
+  /** Leases the one of all others that became due last. */
+  async claimLatest(): Promise<ClaimedCandidate | null> {
+    for (;;) {
+      const sinceReadMs = performance.now() - this.#readAtMs;
+      const end = this.#others.findLastIndex(({ dueInMs }) => dueInMs <= sinceReadMs) + 1;
+      if (end === 0) return null;
+      const from = Math.max(0, end - offeredPerClaim);
+      const offered = this.#others.slice(from, end).map(({ itemKey }) => itemKey).toReversed();
+      const { family, workerId, leaseDurationMs, createLeaseToken } = this.#options;
+      const lease = await this.#store.claimFirst({ family, itemKeys: offered, firstAttempt: false, workerId, leaseDurationMs, leaseToken: createLeaseToken() });
+      const tried = lease === null ? offered.length : offered.findIndex((key) => keyText(key) === keyText(lease.itemKey)) + 1;
+      this.#others.splice(end - tried, tried);
+      if (lease !== null) return { lease, firstReading: false };
+    }
+  }
+
   async #claimFrom(waiting: WaitingCandidate[], firstAttempt: boolean): Promise<RecoveryLease | null> {
     for (;;) {
       const sinceReadMs = performance.now() - this.#readAtMs;
