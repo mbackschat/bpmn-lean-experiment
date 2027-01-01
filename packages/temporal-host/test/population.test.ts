@@ -132,6 +132,23 @@ test("a command is refused for a number no value can hold wherever it carries on
   }
 });
 
+test("the readings an ingress carries refuse a name's criterion only where names address, and a channel's under any", () => {
+  const code = "profile-message-correlation-api-criteria";
+  const refusals = (readings: readonly string[], address: JsonValue) => ["processInstance", "businessKey", "localVariable"].map((kind) => {
+    const target = kind === "localVariable" ? { kind, name: "x" } : { kind };
+    const sent = { commandId: "c", address, criteria: [{ target, expected: { kind: "string", value: "I" } }], variables: [], mode: "any" };
+    const registry = { counts: [], current: [], readings } as unknown as Wire;
+    const refusal = binding.populationPort.publicationRefusal(registry, binding.populationPort.decodeCommand("publish", sent).command);
+    return refusal === null ? null : (refusal as { readonly code: string }).code;
+  });
+  const channel = { channel: { kind: "directMessage", messageId: "M" } };
+  const none = [null, null, null], all = [code, code, code];
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], channel), all);
+  assert.deepEqual(refusals(["apiCriteria"], channel), none);
+});
+
 // A queue holds a command as it came and decodes it on use, and a Run that continues rebuilds the broadcast it was in.
 test("a queued command with a number no value can hold stops the ingress instead of being skipped", () => {
   const command = { commandId: "c", address: { name: "S" }, variables: [{ name: "x", value: outside }] };

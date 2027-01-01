@@ -459,8 +459,8 @@ export interface PopulationPort<P, S, M> {
   /** The ordinal of the deployment current for `key`, `null` when none registered it. */
   readonly currentOf: (registry: Wire, key: string) => number | null;
   /**
-   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `criteriaRefusal` its criteria under
-   * the reading of any registered deployment, decided once for the command before any receiver or start is sought
+   * A publication's refusal when `publicationFormRefusal` refuses its form, or else `publicationCriteriaRefusal` its
+   * criteria under the readings of the registered deployments, decided once for the command before any receiver or start is sought
    * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
    */
   readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;

@@ -57,19 +57,29 @@ def criteriaRefusal (readings : List MessageCorrelation) (startOnly : Bool) (cri
         some (.unsupported "profile-message-correlation-api-criteria")
       else none
 
+/-- Whether a publication's criteria are read under a registered deployment's `reading`. One by channel reaches waits and
+starts under every reading. One by name reaches a deployment under `modeledKey` only where names address and keys are
+modeled, which no shipped profile selects together (CIB-LIM-0022, CIB-EXT-0025); there the reached wait or start refuses
+the criteria itself (`Correlation.correlationMatches`, `startCriteriaRefusal`). So a deployment no name reaches refuses
+no criterion of a publication by name. -/
+def readingAsked (byName : Bool) : MessageCorrelation → Bool
+  | .apiCriteria => true
+  | .modeledKey => !byName
+
 /-- Why a publication whose `criteria` reach a root Message start of a deployment under `reading` is refused, or `none`.
 Under `apiCriteria` a business-key or process-instance criterion is `unsupported`: CIB starts the instance under a
 business-key criterion's key (`AbstractCorrelateMessageCmd.java:85`) and ignores a process-instance criterion when it
 seeks a start (`DefaultCorrelationHandler.java:148-165`), neither of which the kernel reproduces. A variable criterion
 reaches the start as in CIB, which uses it only to seek a waiting execution (`DefaultCorrelationHandler.java:46-72`) and
 starts with the delivered variables alone (`AbstractCorrelateMessageCmd.java:81-95`). Under `modeledKey` a criterion names
-a modeled key, which a start does not read. -/
+a modeled key, which a start does not read; any other is `unsupported`, as `criteriaRefusal` answers for a publication
+that reads its criteria under that reading. -/
 def startCriteriaRefusal (reading : MessageCorrelation) (criteria : List CorrelationMatch) : Option Failure :=
   match reading with
   | .apiCriteria =>
     if criteria.all namesVariable then none
     -- dynamic-only(extension CIB-EXT-0025): a publication's criteria are its caller's.
     else some (.unsupported "start-criterion-not-variable")
-  | .modeledKey => none
+  | .modeledKey => criteriaRefusal [.modeledKey] false criteria
 
 end Kernel

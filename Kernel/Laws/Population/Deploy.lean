@@ -190,6 +190,20 @@ theorem of_readings {α : Type} (refusal : MessageCorrelation → Option α) (su
     rw [readings_add, List.findSome?_append, ih, List.map_append, List.findSome?_append]
     rfl
 
+theorem findSome?_filter {α β : Type} (list : List α) (kept : α → Bool) (refusal : α → Option β) :
+    (list.filter kept).findSome? refusal = list.findSome? fun a => if kept a then refusal a else none := by
+  induction list with
+  | nil => rfl
+  | cons head rest ih => cases asked : kept head <;> simp [List.filter_cons, List.findSome?_cons, asked, ih]
+
+/-- The same over the readings `kept` leaves, as a publication leaves those its address does not ask
+(`Kernel.Population.publicationCriteriaRefusal`). -/
+theorem of_readings_kept {α : Type} (kept : MessageCorrelation → Bool) (refusal : MessageCorrelation → Option α)
+    (summaries : List DeploymentSummary) :
+    ((CompactRegistry.of summaries).readings.filter kept).findSome? refusal =
+      ((summaries.map (·.messageCorrelation)).filter kept).findSome? refusal := by
+  rw [findSome?_filter, findSome?_filter, of_readings]
+
 /-- `part` answers as `registry` does for `keys` and the Message start `names`. -/
 structure Agrees (registry part : CompactRegistry) (keys names : List String) : Prop where
   count : ∀ key ∈ keys, part.count key = registry.count key
