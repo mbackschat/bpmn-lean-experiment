@@ -59,11 +59,14 @@ export type MessageInstance = Readonly<{ processInstanceId: string; hostingProce
  */
 export type MessageResult =
   | Readonly<{ kind: "delivered" | "started"; instance: MessageInstance; signalsUnderWay?: true }>
-  | Readonly<{ kind: "noReceiver" | "severalReceivers" | "undecided" }>
+  | Readonly<{ kind: "noReceiver" | "severalReceivers" }>
   | Readonly<{ kind: "noLongerWaiting" | "instanceFull"; instance: MessageInstance }>
   | Readonly<{ kind: "instanceSilent" | "mayHaveBeenDelivered"; instance: MessageInstance | null }>
   | Readonly<{ kind: "refused"; instance: MessageInstance | null; refusal: EngineRefusal }>
-  | Readonly<{ kind: "engineUnable" | "notTaken" | "operatorNeeded"; code: string }>;
+  | Readonly<{ kind: "engineUnable"; code: string }>
+  // Those after which the same request is sent again stand apart, so that the type of the final ones can leave them out.
+  | Readonly<{ kind: "undecided" }>
+  | Readonly<{ kind: "notTaken" | "operatorNeeded"; code: string }>;
 
 /** A result after which the same request is never sent again: it is answered with this for as long as the platform keeps it. */
 export type FinalMessageResult = Exclude<MessageResult, { kind: "undecided" | "notTaken" | "operatorNeeded" }>;
