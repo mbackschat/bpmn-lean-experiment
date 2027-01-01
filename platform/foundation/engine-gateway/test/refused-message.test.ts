@@ -72,9 +72,9 @@ test("a Message after which the instance would wait for too many Timers is refus
 });
 
 test("a Message that leads to more steps at once than the engine publishes is refused with the reason", async () => {
-  const names = [review, ...Array.from({ length: 100 }, (_, index) => `Step${String(index)}_`.padEnd(250, "a"))];
-  const { publish } = await waiting(withStepAfter(`${names.map((name) => `<bpmn:manualTask id="${name}"/>`).join("")}<bpmn:endEvent id="End"/>
-    ${names.map((name, index) => `<bpmn:sequenceFlow id="Next${String(index)}" sourceRef="${name}" targetRef="${names[index + 1] ?? "End"}"/>`).join("")}`));
+  // A loop without an end is too long whatever the engine takes of one input.
+  const { publish } = await waiting(withStepAfter(`<bpmn:parallelGateway id="${review}"/><bpmn:exclusiveGateway id="Join"/><bpmn:manualTask id="Step"/>
+    <bpmn:endEvent id="End"/>${flow(review, "End")}${flow(review, "Join")}${flow("Join", "Step")}${flow("Step", "Join")}`));
   assert.deepEqual(await publish("first"), refused("first", 1, { outcome: "unsupported", code: "host.capacity.publicationBatch", reason: "tooManySteps" }));
 });
 
