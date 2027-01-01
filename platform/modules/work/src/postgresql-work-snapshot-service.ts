@@ -9,7 +9,7 @@ import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js"
 import type { EntrySearch } from "./instance-business-keys.js";
 import type { WorkTaskCandidate } from "./work-service.js";
 import { WorkTaskNotFoundError, WorkTaskNotRecordedYetError } from "./work-service.js";
-import { findWorkTasks } from "./work-task-projection.js";
+import { findWorkTasks, requireClaimOverseer, WorkTaskList } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
@@ -32,11 +32,13 @@ export class PostgresqlWorkSnapshotService {
     this.#options = options;
   }
 
-  /** With `search` the tasks that it finds among all that the actor may see. */
-  async listTasks(search?: EntrySearch): Promise<ProjectionRead<WorkTaskSnapshot>> {
+  /** With `search` the tasks that it finds among all of the `list` that the actor may see. */
+  async listTasks(search?: EntrySearch, list?: WorkTaskList): Promise<ProjectionRead<WorkTaskSnapshot>> {
+    // Before anything is read for somebody who may not have it.
+    if (list === WorkTaskList.Claimed) requireClaimOverseer(this.#options);
     const read = await this.#options.reader.read();
     return {
-      value: await findWorkTasks(read.value, this.#options, this.#options.shownTasks, search),
+      value: await findWorkTasks(read.value, this.#options, this.#options.shownTasks, search, list),
       freshness: read.freshness === null ? null : { ...read.freshness },
     };
   }

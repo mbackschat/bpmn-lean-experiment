@@ -68,9 +68,27 @@ export function validateReleaseInput(
   requireString(input.actionId, "actionId");
   requireString(input.actorId, "actorId");
   requirePositiveSafeInteger(input.generation, "generation");
-  requireAuditMatches(input.audit.released, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "released" });
-  requireAuditMatches(input.audit.idempotent, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "idempotent" });
-  requireAuditMatches(input.audit.conflict, { actorId: input.actorId, task, actionId: input.actionId, kind: "release", outcome: "conflict" });
+  const { actionId, actorId, heldBy } = input;
+  if (heldBy !== undefined) requireString(heldBy, "heldBy");
+  for (const outcome of ["released", "idempotent", "conflict"] as const) {
+    requireAuditMatches(input.audit[outcome], { actorId, task, actionId, kind: "release", outcome, ...(heldBy === undefined ? {} : { heldBy }) });
+  }
+}
+
+/** What a release action is bound to, as the stored one tells it again. */
+export function releaseBinding({ actionId, actorId, generation, heldBy }: WorkReleaseTransitionInput, task: WorkTaskReference) {
+  return { actionId, actorId, task, kind: "release" as const, generation, ...(heldBy === undefined ? {} : { heldBy }) };
+}
+
+/** Why a release does not change the claim as it is `current`ly, or `null` where it does. */
+export function releaseHindrance({ claim }: WorkClaimSnapshot, { actorId, generation, heldBy = actorId }: WorkReleaseTransitionInput): "conflict" | "notFound" | null {
+  if (claim === null) return "notFound";
+  return claim.actorId === heldBy && claim.generation === generation ? null : "conflict";
+}
+
+/** What a release that is carried out stores and answers. */
+export function releaseResult({ generation, heldBy }: WorkReleaseTransitionInput, task: WorkTaskReference) {
+  return { taskId: task.taskId, claimGeneration: generation + 1, released: true as const, ...(heldBy === undefined ? {} : { heldBy }) };
 }
 
 export function requireCompletionAudit(

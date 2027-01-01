@@ -30,6 +30,7 @@ import {
 import {
   isStoredClaimAction,
   isStoredReleaseAction,
+  releaseBinding,
   sameAuditLogicalEvent,
 } from "./work-transition-values.js";
 
@@ -220,14 +221,7 @@ export async function applyRetainedRelease(
   task: WorkTaskReference,
   retained: StoredWorkClaimReleaseAction,
 ): Promise<WorkReleaseTransitionResult> {
-  const expected = {
-    actionId: input.actionId,
-    actorId: input.actorId,
-    task,
-    kind: "release" as const,
-    generation: input.generation,
-  };
-  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, expected)) {
+  if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, releaseBinding(input, task))) {
     await writeOutbox(session, input.audit.conflict);
     return { kind: "conflict" };
   }

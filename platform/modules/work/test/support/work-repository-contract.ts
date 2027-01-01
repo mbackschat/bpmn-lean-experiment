@@ -365,7 +365,7 @@ export function registerWorkRepositoryContract(
     const harness = await create();
     const binding = completionBinding("completion-open");
     const release = releaseInput("release", "actor\u0000a", 1, "release");
-    const refused = async () => assert.deepEqual(await harness.second.releaseTask(release), { kind: "conflict" });
+    const refused = async () => assert.deepEqual(await harness.second.releaseTask(release), { kind: "completionUnderway" });
     try {
       await harness.first.recordConfirmedProcessInstance(publication);
       await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
@@ -387,6 +387,58 @@ export function registerWorkRepositoryContract(
         (await harness.first.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
         ["claimed", "reserved", "conflict", "indeterminate", "conflict", "rejected", "released"],
       );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  test(`${label}: an operator frees a task from the one who holds it, once, and the history names both`, async () => {
+    const harness = await create();
+    const free = (actionId: string, heldBy: string, generation: number) => releaseInput(actionId, "olga", generation, actionId, heldBy);
+    const freed = free("free", "actor\u0000a", 1);
+    const result = { taskId: task.taskId, claimGeneration: 2, released: true, heldBy: "actor\u0000a" };
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      assert.deepEqual(await harness.first.releaseTask(free("free-early", "actor\u0000a", 1)), { kind: "notFound" });
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      assert.deepEqual(await harness.first.releaseTask(releaseInput("release-by-olga", "olga", 1, "release-by-olga")), { kind: "conflict" }, "only who names the holder takes a claim away");
+      assert.deepEqual(await harness.first.releaseTask(free("free-other", "actor-b", 1)), { kind: "conflict" });
+      assert.deepEqual(await harness.first.releaseTask(free("free-later", "actor\u0000a", 2)), { kind: "conflict" });
+      assert.deepEqual((await harness.second.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+
+      assert.deepEqual(await harness.first.releaseTask(freed), { kind: "released", result });
+      assert.deepEqual(await harness.second.getClaim(task), { claimGeneration: 2, claim: null });
+      assert.deepEqual(await harness.second.releaseTask(freed), { kind: "idempotent", result });
+      assert.deepEqual(await harness.second.releaseTask(free("free", "actor-b", 1)), { kind: "conflict" }, "the action is bound to its holder");
+      assert.deepEqual((await harness.second.getClaimReleaseAction("free"))?.binding, { actionId: "free", actorId: "olga", task, kind: "release", generation: 1, heldBy: "actor\u0000a" });
+
+      assert.equal((await harness.second.claimTask(claimInput("claim-b", "actor-b", 2, "claim-b"))).kind, "claimed");
+      assert.deepEqual(await harness.second.releaseTask(freed), { kind: "idempotent", result });
+      assert.deepEqual((await harness.first.getClaim(task)).claim, { actorId: "actor-b", generation: 3 }, "the repeated action takes nothing from the next holder");
+      assert.deepEqual(
+        (await harness.first.listUndeliveredAuditEvents()).flatMap(({ event: { actorId, action } }) => action.kind === "release" ? [[actorId, action.outcome, action.heldBy]] : []).slice(0, 4),
+        [["olga", "conflict", undefined], ["olga", "conflict", "actor-b"], ["olga", "conflict", "actor\u0000a"], ["olga", "released", "actor\u0000a"]],
+      );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  test(`${label}: an operator does not free a task whose completion may have been sent, and may once it was refused`, async () => {
+    const harness = await create();
+    const binding = completionBinding("completion-open");
+    const freed = releaseInput("free", "olga", 1, "free", "actor\u0000a");
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await harness.first.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      await harness.first.beginCompletionSubmission(binding.actionId, binding);
+      assert.deepEqual(await harness.second.releaseTask(freed), { kind: "completionUnderway" });
+      assert.deepEqual((await harness.first.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+      await harness.first.recordCompletionOutcome({
+        binding, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(binding, "rejected"),
+      });
+      assert.equal((await harness.second.releaseTask(freed)).kind, "released");
     } finally {
       await harness.dispose();
     }
@@ -503,17 +555,20 @@ export function releaseInput(
   actorId: string,
   generation: number,
   prefix: string,
+  heldBy?: string,
 ): WorkReleaseTransitionInput {
+  const holder = heldBy === undefined ? {} : { heldBy };
+  const event = (outcome: "released" | "idempotent" | "conflict"): WorkAuditEvent => {
+    const made = audit(`${prefix}-${outcome}`, actorId, "release", actionId, outcome);
+    return { ...made, action: { kind: "release", actionId, outcome, ...holder } };
+  };
   return {
     actionId,
     actorId,
     task,
     generation,
-    audit: {
-      released: audit(`${prefix}-released`, actorId, "release", actionId, "released"),
-      idempotent: audit(`${prefix}-idempotent`, actorId, "release", actionId, "idempotent"),
-      conflict: audit(`${prefix}-conflict`, actorId, "release", actionId, "conflict"),
-    },
+    ...holder,
+    audit: { released: event("released"), idempotent: event("idempotent"), conflict: event("conflict") },
   };
 }
 

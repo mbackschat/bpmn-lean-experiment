@@ -127,6 +127,7 @@ import {
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
+  WorkTaskList,
   WorkTaskDetailService,
   emptyCompletion,
 } from "@bpmn-lean/platform-work";
@@ -462,6 +463,7 @@ function composeSharedPlatformServer(
     work: exactWork,
     details: workDetails,
     actors,
+    operationsAuthorization,
     repository: workRepository,
     isReleased,
     gateway: engine.processWork,
@@ -736,11 +738,17 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
         const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find));
         return { value: await taskKeys.addTo(value, find), freshness };
       },
+      listClaimedTasks: async (find) => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks(find === undefined ? undefined : taskKeys.searchFor(find), WorkTaskList.Claimed);
+        return { value: await taskKeys.addTo(value, find, true), freshness };
+      },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>
         dependencies.workMutations.claimTask(taskId, request),
       releaseTask: (taskId, request) =>
         dependencies.workMutations.releaseTask(taskId, request),
+      freeTask: (actionId, request) =>
+        dependencies.workMutations.freeTask(actionId, request),
       completeTask: (actionId, request) =>
         dependencies.workMutations.completeTask(actionId, request),
     },

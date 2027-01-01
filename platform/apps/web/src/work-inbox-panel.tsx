@@ -25,7 +25,7 @@ import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.
 import { laterFile, LaterPart, laterPart } from "./later-part.ts";
 import { WorkTaskFrame } from "./work-task-frame.tsx";
 import { isClaimedAs, workTaskRowId } from "./work-task-row.ts";
-import { BusinessKeyLines } from "./listed-step.tsx";
+import { TaskInstance } from "./listed-step.tsx";
 import styles from "./work-inbox.module.css";
 import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
@@ -162,11 +162,7 @@ export function WorkInboxPanel({
     id: "instance",
     header: "Process instance",
     responsiveLabel: "Process instance",
-    cell: ({ hostingInstance: { processInstanceId }, task, businessKeys }) => <span>
-      <code>{processInstanceId}</code>
-      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code>{task.calledProcess === undefined ? null : <> of process <code>{task.calledProcess.processId}</code></>}</>}
-      <BusinessKeyLines keys={businessKeys} />
-    </span>,
+    cell: (row) => <TaskInstance entry={row} />,
   }, {
     id: "priority",
     header: "Priority",

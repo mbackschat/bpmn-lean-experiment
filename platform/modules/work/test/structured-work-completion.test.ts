@@ -575,6 +575,7 @@ async function createHarness(options: Readonly<{
     work,
     details,
     actors,
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     repository,
     gateway,
     outbox,

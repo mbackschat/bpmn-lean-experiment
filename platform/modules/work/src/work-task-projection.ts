@@ -44,18 +44,44 @@ export type WorkTaskPolicies = Readonly<{
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
 }>;
 
+/** Which tasks a list is of. */
+export const WorkTaskList = {
+  /** Those that the actor may see, to work on. */
+  Inbox: "inbox",
+  /** All that anybody has claimed, for whoever may free them. */
+  Claimed: "claimed",
+} as const;
+export type WorkTaskList = typeof WorkTaskList[keyof typeof WorkTaskList];
+
+/** The actor may not see who has claimed what, nor free a task from somebody else. */
+export class ClaimsForbiddenError extends Error {
+  constructor() {
+    super("the claims of others are for the operations group alone");
+    this.name = "ClaimsForbiddenError";
+  }
+}
+
+/** The one place that decides who sees the tasks that others have claimed, and frees them. */
+export function requireClaimOverseer({ actors, operationsAuthorization }: Pick<WorkTaskPolicies, "actors" | "operationsAuthorization">): void {
+  if (operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.ClaimedTasks) !== OperationsAuthorizationDecision.Permitted) {
+    throw new ClaimsForbiddenError();
+  }
+}
+
 /** What a search looks at of the list, `tasks` in its order and before the cut. */
 type ListedEntries = Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
 
 /**
- * The list of those entries that `search` finds, or of all without one. It gets the entries that the actor may see and no other, so
+ * The `list` of those entries that `search` finds, or of all without one. It gets the entries that the actor may see and no other, so
  * that nothing in the answer comes from a hidden one, and all of these, however many the list shows.
  */
-export async function findWorkTasks(system: SystemWorkSnapshot, policies: WorkTaskPolicies, shownTasks: number, search?: EntrySearch): Promise<WorkTaskSnapshot> {
-  const visible = visibleEntries(system, policies);
+export async function findWorkTasks(
+  system: SystemWorkSnapshot, policies: WorkTaskPolicies, shownTasks: number, search?: EntrySearch, list: WorkTaskList = WorkTaskList.Inbox,
+): Promise<WorkTaskSnapshot> {
+  const visible = list === WorkTaskList.Claimed ? claimedEntries(system, policies) : visibleEntries(system, policies);
   if (search === undefined) return listOf(system, visible, policies, shownTasks);
   const { matches, hasAllKeys } = await search([
-    ...visible.tasks.map(({ registration: { instance }, task }) => searchedTask(task, instance)),
+    ...visible.tasks.map(({ registration: { instance }, task, claim }) => searchedTask(task, instance, list === WorkTaskList.Claimed ? claim.claim?.actorId : undefined)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
       texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
@@ -82,16 +108,35 @@ function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies):
   const { actors, authorization } = policies;
   const { id: actorId } = actors.resolveActor();
   const isOwn = ({ claim }: SystemWorkTask) => claim.claim?.actorId === actorId;
+  const byUrgency = compareUrgency(system);
+  const tasks = system.tasks
+    .filter((item) => isTaskVisible(decideTask(item, actors, authorization)))
+    .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
+  return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
+}
+
+/**
+ * Every claimed task, by who holds it. The actor's own are among them: whoever left a group no longer finds in Work what they claimed
+ * as its member, and can free it here.
+ */
+function claimedEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
+  requireClaimOverseer(policies);
+  const holderOf = ({ claim }: SystemWorkTask) => claim.claim?.actorId ?? "";
+  const byUrgency = compareUrgency(system);
+  const tasks = system.tasks
+    .filter(({ claim }) => claim.claim !== null)
+    .toSorted((left, right) => compareUnicodeScalarStrings(holderOf(left), holderOf(right)) || byUrgency(left, right));
+  return { tasks, unsupportedTasks: [] };
+}
+
+/** By priority, then by the place of the instance in `system`, then within one instance. */
+function compareUrgency(system: SystemWorkSnapshot): (left: SystemWorkTask, right: SystemWorkTask) => number {
   const places = new Map<string, number>();
   for (const { registration: { instance } } of system.tasks) {
     if (!places.has(instance.processInstanceId)) places.set(instance.processInstanceId, places.size);
   }
   const placeOf = ({ registration: { instance } }: SystemWorkTask) => places.get(instance.processInstanceId) ?? places.size;
-  const tasks = system.tasks
-    .filter((item) => isTaskVisible(decideTask(item, actors, authorization)))
-    .toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) ||
-      priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right));
-  return { tasks, unsupportedTasks: isOperator(policies) ? system.unsupportedTasks : [] };
+  return (left, right) => priorityOf(right) - priorityOf(left) || placeOf(left) - placeOf(right) || compareWithinInstance(left, right);
 }
 
 function isOperator({ actors, operationsAuthorization }: WorkTaskPolicies): boolean {

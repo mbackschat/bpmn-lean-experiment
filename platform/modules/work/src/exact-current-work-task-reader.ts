@@ -24,6 +24,7 @@ import type {
   WorkTaskAccess,
   WorkTaskCandidate,
   WorkTaskCandidateReader,
+  WorkTaskReader,
   WorkExactTaskDetailReader,
 } from "./work-service.js";
 import { formOrFailure, unreadableTasks, WorkSnapshotUnavailableError, WorkTaskNotKnownError } from "./work-service.js";
@@ -58,20 +59,24 @@ export type ExactCurrentWorkTaskReaderOptions = Readonly<{
 
 /** Rechecks one projected occurrence against Product 1 before actor policy or mutation. */
 export class ExactCurrentWorkTaskReader
-  implements WorkTaskAccess, WorkExactTaskDetailReader {
+  implements WorkTaskAccess, WorkTaskReader, WorkExactTaskDetailReader {
   constructor(private readonly options: ExactCurrentWorkTaskReaderOptions) {}
 
   async findVisibleTask(
     taskId: PublicWorkTaskId,
   ): Promise<ActorVisibleSystemWorkTask | null> {
-    const exact = await this.#read(taskId, false);
+    const exact = await this.#visible(taskId, false);
     return exact === null ? null : withoutInputVariables(exact);
+  }
+
+  async findTask(taskId: PublicWorkTaskId): Promise<SystemWorkTask | null> {
+    return (await this.#read(taskId, false))?.item ?? null;
   }
 
   async findVisibleTaskDetail(
     taskId: PublicWorkTaskId,
   ): Promise<ExactCurrentActorVisibleWorkTask | null> {
-    return this.#read(taskId, true);
+    return await this.#visible(taskId, true);
   }
 
   async readStructuredTask(
@@ -85,10 +90,16 @@ export class ExactCurrentWorkTaskReader
     return await formOrFailure(readHumanTaskDefinition(this.options.catalogs, registration.instance, task));
   }
 
+  async #visible(taskId: PublicWorkTaskId, includeInputVariables: boolean): Promise<ExactCurrentActorVisibleWorkTask | null> {
+    const read = await this.#read(taskId, includeInputVariables);
+    const visible = read === null ? null : projectVisibleSystemWorkTask(read.item, this.options.actors, this.options.authorization);
+    return read === null || visible === null ? null : { ...visible, inputVariables: read.inputVariables };
+  }
+
   async #read(
     taskId: PublicWorkTaskId,
     includeInputVariables: boolean,
-  ): Promise<ExactCurrentActorVisibleWorkTask | null> {
+  ): Promise<Readonly<{ item: SystemWorkTask; inputVariables: readonly unknown[] }> | null> {
     const candidate = await this.options.candidates.findTaskCandidate(structuredClone(taskId));
     if (candidate === null) return null;
     const namesFor = (item: SystemWorkTask) => includeInputVariables ? inputVariableNamesFor(item) : [];
@@ -110,8 +121,7 @@ export class ExactCurrentWorkTaskReader
       }
     }
     if (!includeInputVariables && detail.inputVariables.length !== 0) throw new WorkSnapshotUnavailableError();
-    const visible = projectVisibleSystemWorkTask(item, this.options.actors, this.options.authorization);
-    return visible === null ? null : { ...visible, inputVariables: structuredClone(detail.inputVariables) };
+    return { item, inputVariables: structuredClone(detail.inputVariables) };
   }
 
   /** The task as the engine has it now, `null` where it has none. */

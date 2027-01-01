@@ -174,6 +174,7 @@ if (baseUrl === undefined) {
       work: exact,
       details,
       actors,
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       repository,
       gateway,
       outbox,

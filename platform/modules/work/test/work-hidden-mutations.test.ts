@@ -158,6 +158,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     work,
     details: new WorkTaskDetailService({ work, gateway }),
     actors,
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     repository,
     gateway,
     outbox,

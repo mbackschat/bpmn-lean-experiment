@@ -11,6 +11,7 @@ import {
   decodeWorkCompletionRequest,
   decodeWorkCompletionResult,
   decodeWorkApiErrorResponse,
+  decodeWorkFreeRequest,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
   PublicApiErrorCode,
@@ -321,6 +322,25 @@ test("decodes exact claim, release, and completion requests and results", () => 
   );
 });
 
+test("a freed task names whose claim was taken, and a task that was given back names nobody", () => {
+  const taskId = workTask.task.id;
+  const request = { taskId, heldBy: "ada", generation: 1 };
+  assert.deepEqual(decodeWorkFreeRequest(request), request);
+  for (const wrong of [{ taskId, generation: 1 }, { ...request, heldBy: "" }, { ...request, generation: 0 }, { ...request, actorId: "caller-chosen" }]) {
+    assert.throws(() => decodeWorkFreeRequest(wrong), JSON.stringify(wrong));
+  }
+  const result = { taskId, claimGeneration: 2, released: true, heldBy: "ada" };
+  assert.deepEqual(decodeWorkReleaseResult(result), result);
+  assert.throws(() => decodeWorkReleaseResult({ ...result, heldBy: null }));
+
+  const event = (action: object) => ({
+    events: [{ eventId: "event-1", actorId: "olga", recordedAt: "2026-08-12T12:34:56.789Z", hostingProcessInstanceId: "root", taskId, action }], nextCursor: null, ...wholeHistory,
+  });
+  const freed = event({ kind: "release", actionId: "free-1", outcome: "released", heldBy: "ada" });
+  assert.deepEqual(decodeWorkAuditPage(freed), freed);
+  assert.throws(() => decodeWorkAuditPage(event({ kind: "claim", actionId: "claim-1", outcome: "claimed", heldBy: "ada" })), /public fields/u);
+});
+
 test("decodes every closed completion result without inventing engine success", () => {
   const taskId = workTask.task.id;
   const results = [
@@ -439,6 +459,7 @@ test("Work errors accept the exact extended code set and reject private fields",
     "formValueIncompatible",
     "workSnapshotUnavailable",
     "operatorNeeded",
+    "completionUnderway",
   ]);
   for (const code of WorkApiErrorCodes) {
     if (code === "formValidationFailed") continue;

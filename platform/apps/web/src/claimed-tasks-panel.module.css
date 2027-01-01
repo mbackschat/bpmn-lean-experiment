@@ -1,0 +1,34 @@
+.panel {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+.panel h2,
+.panel p {
+  margin: 0;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+}
+
+.success,
+.error {
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-3) var(--ui-space-4);
+}
+
+.success {
+  background: var(--ui-color-success-surface);
+  color: var(--ui-color-success);
+}
+
+.error {
+  background: var(--ui-color-error-surface);
+  color: var(--ui-color-error);
+}

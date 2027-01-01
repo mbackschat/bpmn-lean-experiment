@@ -238,7 +238,7 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
     });
     const details = new WorkTaskDetailService({ work, gateway, emptyCompletion });
     return { details, work, service: new WorkMutationService({
-      work, details, actors, repository, gateway, outbox, reportFailure: () => undefined,
+      work, details, actors, operationsAuthorization: new OperationsAuthorizationPolicy("operators"), repository, gateway, outbox, reportFailure: () => undefined,
       auditEvents: { create: (input: Omit<WorkAuditEvent, "eventId" | "recordedAt">): WorkAuditEvent =>
         ({ eventId: `event-${String(events += 1)}`, recordedAt: "2026-12-29T10:00:00.000Z", ...structuredClone(input) }) },
     }) };

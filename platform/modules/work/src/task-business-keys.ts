@@ -16,10 +16,10 @@ export class TaskBusinessKeys {
     this.#keys = new InstanceBusinessKeys(options);
   }
 
-  /** The list with its keys, `find` being the search that it answers. */
-  async addTo(snapshot: WorkTaskSnapshot, find?: string): Promise<WorkTaskSnapshot> {
+  /** The list with its keys, `find` being the search that it answers, which looks at the names of the holders only where it is `ofClaimed` tasks. */
+  async addTo(snapshot: WorkTaskSnapshot, find?: string, ofClaimed = false): Promise<WorkTaskSnapshot> {
     if (snapshot.tasks.length === 0) return snapshot;
-    const entries = snapshot.tasks.map(({ task, hostingInstance }) => searchedTask(task, hostingInstance));
+    const entries = snapshot.tasks.map(({ task, hostingInstance, claim }) => searchedTask(task, hostingInstance, ofClaimed ? claim?.actorId : undefined));
     const keys = find === undefined ? await this.#keys.ownAndOriginal(entries) : await this.#keys.reasonsFor(find, entries, true);
     return { ...snapshot, tasks: snapshot.tasks.map((task, index) => {
       const businessKeys = keys[index];
@@ -32,12 +32,13 @@ export class TaskBusinessKeys {
   }
 }
 
-/** A task as a search sees it. */
+/** A task as a search sees it, `heldBy` only where the list names whoever holds it. */
 export function searchedTask(
   { id, name, metadata, calledProcess }: Pick<PublicWorkTask["task"], "calledProcess" | "id" | "metadata" | "name">, { processInstanceId, definition }: PublicWorkTask["hostingInstance"],
+  heldBy?: string,
 ): SearchedEntry {
   return {
     hostingProcessInstanceId: processInstanceId, processInstanceId: id.processInstanceId,
-    texts: [name, id.elementId, definition.processId, calledProcess?.processId, processInstanceId, id.processInstanceId, metadata?.assignment.candidates[0].id],
+    texts: [name, id.elementId, definition.processId, calledProcess?.processId, processInstanceId, id.processInstanceId, metadata?.assignment.candidates[0].id, heldBy],
   };
 }

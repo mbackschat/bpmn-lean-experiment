@@ -1,0 +1,140 @@
+import { Button, ButtonVariant, ConfirmationDialog, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
+import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { useOldSince } from "./answer-age.ts";
+import { claimedTasksOf, freedText, freeQuestion, groupOf, notFreedText, taskNameOf } from "./claimed-task-texts.ts";
+import type { ClaimedTask } from "./claimed-task-texts.ts";
+import { EntryMark } from "./entry-mark.tsx";
+import { FindEntries } from "./find-entries.tsx";
+import { claimedSearchResult } from "./list-search.ts";
+import { TaskInstance } from "./listed-step.tsx";
+import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { AgedReadings, LostRecords, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { WhyMissing } from "./why-missing.ts";
+import { workTaskRowId } from "./work-task-row.ts";
+import type { WorkApiClient } from "./work-tasks-api.ts";
+import styles from "./claimed-tasks-panel.module.css";
+
+export type ClaimedTasksPanelProps = Readonly<{
+  api: Pick<WorkApiClient, "listClaimedTasks" | "freeTask">;
+  createActionId?: () => string;
+  find: string | undefined;
+  onFind: (find: string | undefined) => void;
+}>;
+
+/** Who holds which task, for the operators, who free one whose holder is ill or has left. Nobody else gets the list. */
+export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypto.randomUUID(), find, onFind }: ClaimedTasksPanelProps) {
+  const queryClient = useQueryClient();
+  const [asked, setAsked] = useState<ClaimedTask | null>(null);
+  const told = useRef<HTMLParagraphElement>(null);
+  const tasks = useQuery({
+    queryKey: ["work", "claimed-tasks", find ?? null],
+    queryFn: () => api.listClaimedTasks(find),
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
+    isReading: tasks.isFetching, isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
+  });
+  const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
+  const oldSinceEpochMs = useOldSince(tasks.data?.age);
+  const free = useMutation({
+    mutationFn: (task: ClaimedTask) => api.freeTask(createActionId(), { taskId: task.task.id, heldBy: task.claim.actorId, generation: task.claim.generation }),
+    // Whatever became of it, the list and the person's own tasks are read again before it is told, so that both agree.
+    onSettled: async () => { await queryClient.invalidateQueries({ queryKey: ["work"] }); },
+  });
+  // The button that asked goes with its row, so the focus comes to what is told.
+  useEffect(() => { if (free.isSuccess || free.isError) told.current?.focus(); }, [free.isSuccess, free.isError]);
+  const rows = tasks.data === undefined ? [] : claimedTasksOf(tasks.data);
+  const result = find === undefined || tasks.data === undefined ? null : claimedSearchResult(find, tasks.data);
+  const question = asked === null ? null : freeQuestion(asked);
+  const isWhole = tasks.data?.unread === undefined && tasks.data?.unrecordedInstances === undefined && tasks.data?.lostRecords === undefined;
+  return (
+    <section className={styles.panel} data-ui="claimed-tasks" aria-labelledby="claimed-tasks-heading">
+      <div className={styles.heading}>
+        <h2 id="claimed-tasks-heading">Claimed tasks</h2>
+        <Button everyPress variant={ButtonVariant.Secondary} isPending={tasks.isFetching} onPress={readNow}>Refresh claimed tasks</Button>
+      </div>
+      <p>Each of these tasks belongs to the person who claimed it, and nobody else can work on it. Free a task if its holder cannot go on with it.</p>
+      <FindEntries
+        label="Find a claimed task"
+        help="Enter words from the name of the holder, the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
+        find={find}
+        onFind={(next) => {
+          if (next === find) readNow();
+          else onFind(next);
+        }}
+      />
+      {free.isSuccess ? <p ref={told} tabIndex={-1} role="status" className={styles.success}>{freedText(free.variables)}</p> : null}
+      {free.isError ? <p ref={told} tabIndex={-1} role="alert" className={styles.error}>{notFreedText(free.variables, free.error)}</p> : null}
+      {tasks.data === undefined && tasks.error !== null ? <p role="alert" className={styles.error}>{tasks.error.message}</p> : null}
+      {find === undefined
+        ? tasks.isPending ? <p role="status">Loading the claimed tasks…</p> : null
+        : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
+      {result === null ? null : <WhyMissing reasons={result.reasons} />}
+      <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
+      <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
+      <AgedReadings aged={tasks.data?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
+      <OmittedEntries entries={[{ name: find === undefined ? "claimed tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
+        They stand in the order of their holders' names. {find === undefined ? "The search above finds the others too." : "Add a word to see fewer."}
+      </OmittedEntries>
+      {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
+      {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
+      <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">The Incidents page tells what can be done.</LostRecords>
+      {find === undefined && tasks.data !== undefined && rows.length === 0 && isWhole
+        ? <p>{tasks.data.aged === undefined && oldSinceEpochMs === null ? "Nobody has claimed a task." : "No task was claimed then."}</p>
+        : null}
+      {rows.length === 0 ? null : (
+        <DataTable
+          aria-label={find === undefined ? "Claimed tasks" : "Matching claimed tasks"}
+          columns={claimedColumns(free.isPending, setAsked)}
+          rows={rows}
+          rowId={workTaskRowId}
+          responsiveMode={DataTableResponsiveMode.Cards}
+        />
+      )}
+      <ConfirmationDialog
+        cancelLabel="Keep the claim"
+        confirmLabel="Free task"
+        isOpen={asked !== null}
+        title={question?.title ?? ""}
+        onCancel={() => { setAsked(null); }}
+        onConfirm={() => {
+          setAsked(null);
+          if (asked !== null) free.mutate(asked);
+        }}
+      >
+        {question?.consequences.map((consequence) => <p key={consequence}>{consequence}</p>)}
+      </ConfirmationDialog>
+    </section>
+  );
+}
+
+function claimedColumns(isBusy: boolean, ask: (task: ClaimedTask) => void): readonly DataTableColumn<ClaimedTask>[] {
+  return [{
+    id: "task", header: "Task", responsiveLabel: "Task", cardWidth: DataTableCardWidth.Full,
+    cell: (row) => <span>{taskNameOf(row)}<EntryMark mayBeOver={row.mayBeOver}>This task may no longer be open. The platform checks that when you free it.</EntryMark></span>,
+  }, {
+    id: "holder", header: "Held by", responsiveLabel: "Held by",
+    cell: (row) => row.claim.actorId,
+  }, {
+    id: "process", header: "Process", responsiveLabel: "Process", cardWidth: DataTableCardWidth.Full,
+    cell: (row) => row.hostingInstance.definition.processId,
+  }, {
+    id: "instance", header: "Process instance", responsiveLabel: "Process instance", cardWidth: DataTableCardWidth.Full,
+    cell: (row) => <TaskInstance entry={row} />,
+  }, {
+    id: "candidate", header: "Candidate group", responsiveLabel: "Candidate group",
+    cell: (row) => groupOf(row) ?? "Unavailable",
+  }, {
+    id: "action", header: "Action", responsiveLabel: "Action",
+    cell: (row) => (
+      <Button aria-label={`Free task: ${taskNameOf(row)}, held by ${row.claim.actorId}`} variant={ButtonVariant.Secondary} isDisabled={isBusy} onPress={() => { ask(row); }}>
+        Free task…
+      </Button>
+    ),
+  }];
+}

@@ -113,6 +113,9 @@ export type PublicWorkTask = DeepReadonly<{
  * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first. In the answer to
  * a search `tasks` and `unsupportedTasks` are the matches, `omittedTasks` counts further ones, and the rest is as without it.
  * `unsearchedBusinessKeys` is there only, exactly when a business key could not be read, so that a match by it may be missing.
+ *
+ * The list of claimed tasks, which only the operations group gets, has the same form: `tasks` are all that anybody has claimed, the
+ * reader's own among them, by the name of who holds them and then as they are to be worked on, and it never has `unsupportedTasks`.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: (PublicWorkTask & LaterActionMark)[];
@@ -188,10 +191,19 @@ export type WorkReleaseRequest = DeepReadonly<{
   generation: number;
 }>;
 
+/** `heldBy` is there only where an operator freed the task, and names whose claim that took away. */
 export type WorkReleaseResult = DeepReadonly<{
   taskId: PublicWorkTaskId;
   claimGeneration: number;
   released: true;
+  heldBy?: string;
+}>;
+
+/** An operator frees the task from the claim that they were shown: that of `heldBy`, with its `generation`. Nobody holds the task then. */
+export type WorkFreeRequest = DeepReadonly<{
+  taskId: PublicWorkTaskId;
+  heldBy: string;
+  generation: number;
 }>;
 
 export type WorkCompletionRequest =
@@ -272,6 +284,8 @@ export type WorkAuditAction =
       kind: "release";
       actionId: string;
       outcome: "released" | "idempotent" | "conflict";
+      /** Whose claim the operator of this event freed the task from, or tried to. Without it the actor gave back their own. */
+      heldBy?: string;
     }>
   | DeepReadonly<{
       kind: "completion";
@@ -313,7 +327,8 @@ export type WorkApiErrorCode =
   | typeof PublicApiErrorCode.FormValidationFailed
   | typeof PublicApiErrorCode.FormValueIncompatible
   | typeof PublicApiErrorCode.WorkSnapshotUnavailable
-  | typeof PublicApiErrorCode.OperatorNeeded;
+  | typeof PublicApiErrorCode.OperatorNeeded
+  | typeof PublicApiErrorCode.CompletionUnderway;
 
 /** Exact route-owned error set accepted by Work clients. */
 export const WorkApiErrorCodes = [
@@ -329,6 +344,7 @@ export const WorkApiErrorCodes = [
   PublicApiErrorCode.FormValueIncompatible,
   PublicApiErrorCode.WorkSnapshotUnavailable,
   PublicApiErrorCode.OperatorNeeded,
+  PublicApiErrorCode.CompletionUnderway,
 ] as const satisfies readonly WorkApiErrorCode[];
 
 export type WorkApiErrorResponse =

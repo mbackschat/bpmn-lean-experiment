@@ -29,7 +29,7 @@ export type DefinitionSearch = Readonly<{
   all?: boolean;
 }>;
 
-const operationsTabs = ["process-instances", "incidents", "timers", "audit", "metrics"] as const;
+const operationsTabs = ["process-instances", "incidents", "timers", "claimed-tasks", "audit", "metrics"] as const;
 type OperationsTab = typeof operationsTabs[number];
 
 export function isOperationsTab(value: string): value is OperationsTab {
@@ -50,6 +50,8 @@ export type OperationsSearch = Readonly<{
   key?: string;
   /** The search among the incidents and held steps. */
   find?: string;
+  /** The search among the claimed tasks. */
+  findClaimed?: string;
 }>;
 
 /** What the forms of a version are kept under for as long as the address names it. */
@@ -86,7 +88,7 @@ export function validateOperationsSearch(input: Record<string, unknown>): Operat
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),
     ...textField(input, "filterInstance"), ...textField(input, "process"),
-    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"), ...textField(input, "find"),
+    ...versionField(input), ...textField(input, "source"), ...textField(input, "key"), ...textField(input, "find"), ...textField(input, "findClaimed"),
   };
 }
 

@@ -160,6 +160,8 @@ export const PublicApiErrorCode = {
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
   OperatorNeeded: "operatorNeeded",
+  /** A completion of the task is on its way, so its claim stays until that is decided. Nothing was done. */
+  CompletionUnderway: "completionUnderway",
   ScheduleIdTaken: "scheduleIdTaken",
   ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",

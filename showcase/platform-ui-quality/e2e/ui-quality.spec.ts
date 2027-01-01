@@ -464,7 +464,7 @@ test("known completion conflicts are not presented as unknown delivery", async (
   await page.getByRole("button", { name: "Complete task" }).click();
 
   await expect(page.getByRole("alert")).toHaveText(
-    "Completion was not accepted because the task claim is no longer current.",
+    "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it. What you entered is still on this page.",
   );
   await expect(page.getByRole("button", { name: "Retry completion" })).toHaveCount(0);
   await expect(page.getByText(/delivery is unknown/iu)).toHaveCount(0);

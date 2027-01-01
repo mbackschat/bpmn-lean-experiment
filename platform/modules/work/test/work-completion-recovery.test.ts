@@ -117,7 +117,7 @@ for (const [answer, engine] of [["refuses it", refused], ["has closed its instan
         const undecided = await repository.getCompletionAction("complete-1");
         assert.deepEqual([undecided?.state, undecided?.result?.state], ["indeterminate", "indeterminate"]);
         assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
-        assert.equal((await repository.releaseTask(releaseInput("release", "actor\u0000a", 1, "release"))).kind, "conflict");
+        assert.equal((await repository.releaseTask(releaseInput("release", "actor\u0000a", 1, "release"))).kind, "completionUnderway");
         assert.equal((await start(engine)).requests.length, 1, "it is asked for again");
         assert.deepEqual(audited().map(([, outcome]) => outcome), ["claimed", "reserved", "indeterminate", "conflict"]);
       });
@@ -382,9 +382,10 @@ async function withPlatform(
         });
         const nobody = async (): Promise<never> => assert.fail("recovery asks for no actor, task or form");
         const mutations = new WorkMutationService({
-          work: { findVisibleTask: nobody, readStructuredTask: nobody, readFormOf: nobody },
+          work: { findTask: nobody, findVisibleTask: nobody, readStructuredTask: nobody, readFormOf: nobody },
           details: { findVisibleTaskDetail: nobody },
           actors: { resolveActor: () => assert.fail("recovery resolves no actor") },
+          operationsAuthorization: { decide: () => assert.fail("recovery asks for no right") },
           reportFailure: () => undefined,
           isReleased: async (processInstanceId) => released.has(processInstanceId),
           repository,

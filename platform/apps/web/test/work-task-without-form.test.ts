@@ -37,7 +37,7 @@ test("a claimed task without a form says that it asks for no entries and can be 
   const html = render(claimed);
   assert.match(html, /This task asks for no entries\./u);
   assert.match(html, />Complete task</u);
-  assert.match(render(unclaimed), /Claim this task before completing it\./u);
+  assert.match(render(unclaimed), /Nobody holds this task now/u);
   assert.doesNotMatch(render(unclaimed), />Complete task</u);
 });
 
