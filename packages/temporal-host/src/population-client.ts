@@ -78,7 +78,7 @@ import { noUnanswered, type ToldMessage, type UnansweredMessage } from "./unansw
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
-import { requestRefusal, type DeploymentVersions } from "./population-registration.js";
+import { identifierRefusal, requestRefusal, type DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
 import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./population-silent.js";
 import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
@@ -271,8 +271,8 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * The refusal with `code` of a request that is too large to send (`oversized`), or that the population is gone. No earlier
-   * sending of it was ever taken either, so none is looked for.
+   * The refusal with `code` of a command that is too large to send (`oversized`), or that the population is gone. A command's digest
+   * covers its content, so no earlier sending of it was ever taken either, and none is looked for.
    */
   private async unsent(code: string): Promise<{ readonly refused: string }> {
     await this.requireIngress();
@@ -297,14 +297,19 @@ export class PopulationClient implements PopulationHost {
    * Registers a deployment. A request's record is written after every other record of its deployment, so one that is found
    * after a refusal shows a complete registration: its answer stands for a refusal for the moment and beside one for good.
    * None shows nothing: an earlier sending may be registering, its deployment visible before its record, or on its way.
+   *
+   * One that is too large to send is refused without a sending, and may have a record all the same: its digest is that of the
+   * version's own program, and neither of its label nor of the processes it was assembled with (`DeploymentRequest`).
    */
   async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
     const tooLarge = requestRefusal(request);
-    if (tooLarge !== null) return this.unsent(tooLarge);
-    const sending = await this.sent<RegisteredAnswer>(() => this.ingress().executeUpdate(registerDeploymentUpdate, {
-      args: [{ ...request, config: this.config }],
-    }));
+    if (tooLarge !== null) await this.requireIngress();
+    const sending: Sending<RegisteredAnswer> = tooLarge !== null ? { kind: "refused", code: tooLarge }
+      : await this.sent<RegisteredAnswer>(() => this.ingress().executeUpdate(registerDeploymentUpdate, {
+        args: [{ ...request, config: this.config }],
+      }));
     const recorded = async (): Promise<DeploymentAnswer | null> => {
+      if (identifierRefusal(request) !== null) return null;
       const record = await this.recordedRequest(request.deploymentRequestId);
       return record?.digest === request.digest ? record.answer : null;
     };
@@ -318,7 +323,7 @@ export class PopulationClient implements PopulationHost {
       }
       case "refused": {
         const answer = await recorded().catch((cause: unknown): never => {
-          throw new EarlierUnreadError(sending.code, cause);
+          throw cause instanceof PopulationGoneError ? cause : new EarlierUnreadError(sending.code, cause);
         });
         return answer === null ? { refused: sending.code } : { refused: sending.code, earlier: answer };
       }

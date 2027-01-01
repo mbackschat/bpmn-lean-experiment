@@ -32,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import { admittingPort, type AdmittingPort } from "./admitting-port.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { FailingChains } from "./failing-step.js";
-import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity, oversized } from "./capacity.js";
+import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity, oversized, oversizedStart } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
   Scheduling,
@@ -184,6 +184,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async start(request: StartRequest): Promise<CommandResult> {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
+    const tooLarge = oversizedStart(request);
+    if (tooLarge !== null) return { outcome: "rejected", code: tooLarge, revision: null };
     const answer = this.#started(request);
     if (answer.outcome !== "committed") this.#refusedStarts.set(request.workflowId, answer);
     return answer;
@@ -217,8 +219,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       steps: 0,
     };
     this.#chains.set(request.workflowId, chain);
-    const oversized = startBound(this.#frame(chain), request.start);
-    if (oversized !== null) return { outcome: "rejected", code: capacityCode(oversized), revision: null };
+    const bound = startBound(this.#frame(chain), request.start);
+    if (bound !== null) return { outcome: "rejected", code: capacityCode(bound), revision: null };
     chain.steps += 1;
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
     return started.outcome === "committed" ? started : { ...started, revision: null };
@@ -301,10 +303,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           const record = driver.requested(request.deploymentRequestId);
           return record?.digest === request.digest ? record.answer : null;
         };
+        const besideEarlier = (code: string): PopulationRefusal<DeploymentAnswer> => {
+          const known = recorded();
+          return { refused: code, ...(known === null ? {} : { earlier: known }) };
+        };
         const conflict = conflicting(recorded);
         if (conflict !== null) return conflict;
         const tooLarge = requestRefusal(request);
-        if (tooLarge !== null) return { refused: tooLarge };
+        if (tooLarge !== null) return besideEarlier(tooLarge);
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
         if ("refused" in received) return received;
         const program = received.read;
@@ -317,8 +323,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label, runId: randomUUID() }); },
           request.assembledFor ?? null);
         if (!("refused" in answer)) return answer;
-        const known = recorded();
-        return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
+        return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, besideEarlier(answer.refused));
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
         // A copy, as a Query answers one: the caller's record is not the registry's.

@@ -22,7 +22,7 @@ import {
   type WorkflowUpdateHandle,
 } from "@temporalio/client";
 
-import { CapacityBound, Refuser, capacityCode, instanceTaskTimeout, oversized, readPages } from "./capacity.js";
+import { CapacityBound, Refuser, capacityCode, instanceTaskTimeout, oversized, oversizedStart, readPages } from "./capacity.js";
 import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./closed-chain.js";
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
@@ -381,7 +381,7 @@ export class ProcessClient implements ProcessHost {
    * A start too large to be sent gets the verdict its Run would give, and begins none, so its Workflow ID stays free.
    */
   async start(request: StartRequest): Promise<CommandResult> {
-    const tooLarge = oversized(CapacityBound.Program, request.program) ?? oversized(CapacityBound.Start, request.start);
+    const tooLarge = oversizedStart(request);
     if (tooLarge !== null) {
       return { outcome: "rejected", code: await currentRun(this.client, request.workflowId) === null ? tooLarge : startedAlready, revision: null };
     }

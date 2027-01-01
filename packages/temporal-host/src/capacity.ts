@@ -243,6 +243,11 @@ export function oversized<Bound extends SentBound>(bound: Bound, value: unknown)
   return overSent(bound, canonicalBytes(value)) ? capacityCode(bound) : null;
 }
 
+/** `oversized` of a caller's start: its program, then its stimulus. */
+export function oversizedStart({ program, start }: { readonly program: unknown; readonly start: unknown }): string | null {
+  return oversized(CapacityBound.Program, program) ?? oversized(CapacityBound.Start, start);
+}
+
 /**
  * The canonical bytes of an object whose members' values measure `members`, without encoding it again: braces, each
  * quoted key and colon, and the commas between members. A member measured `undefined` is absent, as JSON omits it.

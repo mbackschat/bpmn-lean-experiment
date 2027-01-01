@@ -424,7 +424,7 @@ test("caller stimulus, start stimulus and program: each exactly at its bound is 
   const refusedStart = fresh();
   assert.deepEqual(await refusedStart.start({ workflowId, program, config: external, start: startOver }),
     { outcome: "rejected", code: "host.capacity.start", revision: null });
-  assert.equal(await refusedStart.observation(workflowId), null);
+  assert.equal((await refusedStart.start({ workflowId, program, config: external, start: startFits })).outcome, "committed", "the refused start took no Workflow ID");
 
   const fillOf = (characters: number): JsonValue => fx.completeTask("fill-1", "Fill1", 1, spread(characters));
   const started = async () => {

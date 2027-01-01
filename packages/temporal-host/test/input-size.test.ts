@@ -21,6 +21,8 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { PopulationClient, ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { PopulationGoneError } = await load("population-gone") as typeof import("../src/population-gone.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
+const { registrationRefusedForGood } = await load("not-taken") as typeof import("../src/not-taken.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
@@ -57,11 +59,14 @@ async function hosted({ bare = false } = {}) {
         if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure) return error.cause.message;
         throw error;
       });
-  /** What `call` is answered, and whether anything but a look at a Workflow was sent for it. */
+  /**
+   * What `call` is answered, and whether anything but a look at a Workflow was sent for it: its description, or the Queries whether a
+   * deployment request of that identifier is recorded, which carry nothing else of the request.
+   */
   const watched = async <T>(call: () => Promise<T>) => {
     const before = temporal.history.length;
     const answer = await ask(call);
-    return { answer, sent: temporal.history.slice(before).filter((label) => !/^(?:answer of )?describe/u.test(label)) };
+    return { answer, sent: temporal.history.slice(before).filter((label) => !/^(?:answer of )?(?:describe|keyShardRequest\?|populationShard\?)/u.test(label)) };
   };
   return { temporal, ask, instances, population, refusedThere, watched };
 }
@@ -130,6 +135,7 @@ for (const { name, bytes, code, make, measured, call, update, argument } of oper
       const { answer, sent } = await host.watched(() => call(host, over));
       assert.equal(codeOf(answer), code);
       assert.deepEqual(sent, [], "nothing was sent");
+      if (update?.[1] === "registerDeployment") assert.ok(registrationRefusedForGood(code), "no repeat of the registration is taken");
       if (update !== null) assert.equal(await host.refusedThere(...update, argument(over)), code, "the Workflow says the same");
       const fits = sized(bytes, make, measured as (made: object) => unknown, fill, width) as never;
       const taken = await host.watched(() => call(host, fits));
@@ -148,20 +154,51 @@ test("a deployment whose identifier or digest is over its bound is refused befor
   ] as const) {
     const { answer, sent } = await host.watched(() => host.population.registerDeployment({ ...deployment, ...over }));
     assert.deepEqual([answer, sent], [{ refused: code }, []]);
+    assert.ok(registrationRefusedForGood(code));
     assert.equal(await host.refusedThere(ingressId, "registerDeployment", { ...deployment, ...over, config: external }), code);
   }
 });
 
+// The digest is that of the version's own program, so the same version can come again with a larger label or a called process that grew.
+test("a deployment that is registered is told so beside the refusal of a repeat over its bound, over Temporal as in memory", async () => {
+  const { population, watched, ask, temporal } = await hosted();
+  const memory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 }).createPopulation("P", external);
+  const registered = { ...deployment, program };
+  const first = await ask(() => population.registerDeployment(registered));
+  assert.ok("deploymentId" in first, JSON.stringify(first));
+  const inMemory = await memory.registerDeployment(registered);
+  for (const [over, code] of [
+    [{ label: "x".repeat(chainCapacity.stimulusBytes) }, "host.capacity.stimulus"],
+    [{ program: "x".repeat(chainCapacity.programBytes) }, "host.capacity.program"],
+  ] as const) {
+    const { answer, sent } = await watched(() => population.registerDeployment({ ...registered, ...over }));
+    assert.deepEqual(answer, { refused: code, earlier: first });
+    assert.ok(!sent.some((label) => label.includes("registerDeployment")), sent.join("; "));
+    assert.deepEqual(await memory.registerDeployment({ ...registered, ...over }), { refused: code, earlier: inMemory });
+    for (const other of [{ digest: "another" }, { deploymentRequestId: "new" }]) {
+      assert.deepEqual(await ask(() => population.registerDeployment({ ...registered, ...over, ...other })), { refused: code });
+      assert.deepEqual(await memory.registerDeployment({ ...registered, ...over, ...other }), { refused: code });
+    }
+  }
+  // Its key shard outlives the ingress, and answers for no population that ended.
+  temporal.terminate(ingressId);
+  await assert.rejects(ask(() => population.registerDeployment({ ...registered, label: "x".repeat(chainCapacity.stimulusBytes) })), PopulationGoneError);
+});
+
 test("a start whose stimulus or program is over its bound is refused before it is sent and takes no Workflow ID, and one under a taken ID hears that", async () => {
   const { instances, watched, ask } = await hosted({ bare: true });
+  const memory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
   for (const [over, code] of [
     [{ start: sized(chainCapacity.startBytes + 1, (text) => ({ ...start, text }), whole) }, "host.capacity.start"],
     [{ program: "x".repeat(chainCapacity.programBytes - 1) }, "host.capacity.program"],
   ] as const) {
+    assert.deepEqual(await memory.start({ ...request, ...over }), { outcome: "rejected", code, revision: null });
     const { answer, sent } = await watched(() => instances.start({ ...request, ...over }));
     assert.deepEqual([answer, sent], [{ outcome: "rejected", code, revision: null }, []]);
   }
   assert.equal((await ask(() => instances.start(request))).outcome, "committed", "the ID is free");
+  assert.equal((await memory.start(request)).outcome, "committed", "and so it is in memory");
+  assert.equal((await memory.start({ ...request, program: "x".repeat(chainCapacity.programBytes) })).code, "workflow-already-started");
   const again = await watched(() => instances.start({ ...request, program: "x".repeat(chainCapacity.programBytes) }));
   assert.equal(again.answer.code, "workflow-already-started");
 });

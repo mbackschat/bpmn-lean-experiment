@@ -5,7 +5,7 @@
  * call it beside the driver (`population.ts`), whose state it reads and which imports only types from here, so the driver
  * never registers anything itself.
  */
-import { CapacityBound, oversized, utf8Bytes } from "./capacity.js";
+import { CapacityBound, capacityCode, oversized, utf8Bytes } from "./capacity.js";
 import { admittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequest } from "./population-contract.js";
@@ -28,6 +28,17 @@ export const deploymentMessageStartsBoundCode = "host.population.deploymentMessa
 export const messageStartSubscribersBoundCode = "host.population.messageStartSubscribersBound";
 /** A deployment request identifier registered again with another definition digest. */
 export const deploymentRequestConflictCode = "host.population.deploymentRequestConflict";
+
+/**
+ * The refusals of a deployment request for what it holds and nothing else, which every sending of it meets again. The bounds below
+ * name no other code, so one that is added must stand here, where `registrationRefusedForGood` finds it.
+ */
+const contentCodes = [
+  capacityCode(CapacityBound.Program), capacityCode(CapacityBound.Stimulus), deploymentRequestIdBoundCode, deploymentDigestBoundCode,
+  processKeyBoundCode, messageStartNameBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
+] as const;
+type ContentCode = (typeof contentCodes)[number];
+export const deploymentContentCodes: readonly string[] = contentCodes;
 
 /**
  * A deployment to register: its summary, the bytes of its longest identifier and its identity bound, or the refusal of
@@ -111,8 +122,8 @@ export interface DeploymentRegistration<M> {
  * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
  * the ledger.
  */
-/** The code of the byte bound that a deployment request's identifier or digest passes, `null` for neither. */
-function identifierRefusal({ deploymentRequestId, digest }: Pick<DeploymentRequest, "deploymentRequestId" | "digest">): string | null {
+/** The code of the byte bound that a deployment request's identifier or digest passes, `null` for neither. No record has such a one. */
+export function identifierRefusal({ deploymentRequestId, digest }: Pick<DeploymentRequest, "deploymentRequestId" | "digest">): ContentCode | null {
   if (utf8Bytes(deploymentRequestId) > populationCapacity.deploymentRequestIdBytes) return deploymentRequestIdBoundCode;
   return utf8Bytes(digest) > populationCapacity.deploymentDigestBytes ? deploymentDigestBoundCode : null;
 }
@@ -122,7 +133,7 @@ function identifierRefusal({ deploymentRequestId, digest }: Pick<DeploymentReque
  * client asks before it sends it, and the ingress before it takes it (`oversized`). The label has one bound with what the program
  * was assembled for, which names the processes that stand in the program, each in far fewer bytes than the process takes there.
  */
-export function requestRefusal(request: Omit<DeploymentRequest, "config">): string | null {
+export function requestRefusal(request: Omit<DeploymentRequest, "config">): ContentCode | null {
   const { program, label, assembledFor } = request;
   return oversized(CapacityBound.Program, program) ?? oversized(CapacityBound.Stimulus, assembledFor === undefined ? label : { label, assembledFor }) ??
     identifierRefusal(request);
@@ -130,7 +141,7 @@ export function requestRefusal(request: Omit<DeploymentRequest, "config">): stri
 
 /** The code of the first byte bound a deployment request passes (`populationCapacity`), `null` for none. */
 function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestId: string, digest: string,
-  candidate: DeploymentCandidate): string | null {
+  candidate: DeploymentCandidate): ContentCode | null {
   const refused = identifierRefusal({ deploymentRequestId, digest });
   if (refused !== null || !("summary" in candidate)) return refused;
   const { keys, names } = port.registryReads(candidate.summary);

@@ -7,10 +7,7 @@
  */
 import { CapacityBound, capacityCode, passingRefuser, type Refuser } from "./capacity.js";
 import { drainingCodes } from "./population.js";
-import {
-  deploymentCapacityCode, deploymentDigestBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
-  deploymentRequestConflictCode, deploymentRequestIdBoundCode, messageStartNameBoundCode, processKeyBoundCode,
-} from "./population-registration.js";
+import { deploymentCapacityCode, deploymentContentCodes, deploymentRequestConflictCode } from "./population-registration.js";
 
 /**
  * The refuser did not take the request: it ran nothing of it, changed nothing and recorded no answer, and `code` names
@@ -56,8 +53,7 @@ export function endsByItself(refuser: Refuser, code: string): boolean {
 /** Of these every sending of the request meets the same one, whenever it arrives. */
 const lastingRegistrationCodes: ReadonlySet<string> = new Set([
   // The request's content alone.
-  capacityCode(CapacityBound.Program), capacityCode(CapacityBound.ElementIdentifier), deploymentRequestIdBoundCode,
-  deploymentDigestBoundCode, processKeyBoundCode, messageStartNameBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
+  ...deploymentContentCodes, capacityCode(CapacityBound.ElementIdentifier),
   // The identifier's record, written once, and a count that never falls.
   deploymentRequestConflictCode, deploymentCapacityCode,
 ]);
