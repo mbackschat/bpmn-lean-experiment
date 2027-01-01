@@ -54,7 +54,8 @@ export type MessageInstance = Readonly<{ processInstanceId: string; hostingProce
  * `noLongerWaiting`: the one instance that matched went on or ended before the Message reached it. `instanceFull`: it still waits, but had
  * done as much as it may at one stretch. `instanceSilent`: an instance that may be waiting does not answer. `refused`: the same content will
  * not work. `engineUnable`: nobody received it for a reason that lies in the engine, so the same content can succeed under a new identifier,
- * for some codes only after whoever runs the engine acted. `undecided`: nobody knows yet. `notTaken`: the engine had no room at that moment. `operatorNeeded`: the engine cannot
+ * for some codes only after whoever runs the engine acted. `undecided`: nobody knows yet, and the platform does not send it
+ * again by itself. `notTaken`: the engine had no room at that moment. `operatorNeeded`: the engine cannot
  * decide before whoever runs it acts. `mayHaveBeenDelivered`: nobody will find out any more, and it is not sent again.
  */
 export type MessageResult =
