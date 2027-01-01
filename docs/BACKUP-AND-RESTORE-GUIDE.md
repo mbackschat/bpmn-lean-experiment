@@ -31,27 +31,28 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 
 ### How long the action history takes
 
-Every look at **Action history**, at the operator history of an instance and at its export compares all recorded actions of its kind with a second copy, so that none can be missing or changed unnoticed. It therefore takes longer with every action ever recorded, whoever looks and whatever the filter. **Once it needs more than five seconds, it is refused,** for everybody: nothing is lost and the rest of Product 2 goes on, but the history cannot be read. It cannot be prevented yet, only put off.
+Every look at **Action history**, at the operator history of an instance and at its export compares all recorded actions of its kind with a second record, so that none can be missing or changed unnoticed. It therefore takes longer with every action ever recorded, whoever looks and whatever the filter. **Once one of its questions to the database takes more than five seconds, the look is refused,** for everybody: nothing is lost and the rest of Product 2 goes on, but the history is not shown. It cannot be prevented yet, only put off.
 
-A task that somebody claims and completes is two actions. The last row was measured on 2026-12-29 with a disk that read about 450 MB a second; the other rows and the years are derived from it.
+A task that somebody claims and completes is two actions, and two actions are about three entries. Two disks were measured: 1,050,000 entries took 4.4 seconds from one (2026-12-29) and 5.7 from the other (2027-01-01). The tables are **calculated** from the slower one, so **expect the first refusal at about 900,000 entries,** which are 600,000 actions.
 
 | Actions recorded | First look, read from the disk | Next look, from memory |
 |---|---|---|
-| 7,000 | 0.05 s | 0.01 s |
-| 70,000 | 0.4 s | 0.1 s |
-| 700,000 | 4.4 s | 0.7 s |
+| 6,000 | 0.05 s | 0.01 s |
+| 60,000 | 0.5 s | 0.1 s |
+| 600,000 | 5 s | 0.6 s |
 
 | Actions a day | First look takes 2 seconds after | First look refused after |
 |---|---|---|
-| 200 | 4 years | 10 years |
-| 2,000 | 5 months | 1 year |
-| 20,000 | 2 weeks | 5 weeks |
+| 200 | 3 years | 8 years |
+| 2,000 | 4 months | 10 months |
+| 20,000 | 12 days | 1 month |
 
 - **It depends on the disk above all.** A look reads about 2 GB for 700,000 actions. A disk that reads 125 MB a second needs about 16 seconds for that, and the refusal comes at about 210,000 actions: after 2.9 years, 3.5 months or 11 days.
-- **What puts the day off:** memory that holds what a look reads, about 2 GB for 700,000 actions, or a faster disk. With enough memory a refused first look can succeed when it is repeated, since a part is in memory by then, and looks from memory take five seconds only at about 5 million actions. The limit of five seconds cannot be changed.
-- **Try it early.** Restart the computer the database runs on, since a restart of PostgreSQL alone leaves the files in memory. Then open **Action history** and note the time. `SELECT head FROM bpmn_platform.audit_work_sink_head;` tells how many events are recorded, about three for two actions. The time grows in proportion.
-- **When the day has come,** actions are still recorded, and a query of the database reads them: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;` for tasks, and the same from `bpmn_platform.audit_incident_events` for what operators did.
-- **An action is shown a moment after it was taken,** once the recovery Worker has delivered it. A look waits up to two seconds for it. If looks are refused while the history is short, read the server's log: it names an action that was not delivered in time, and then the recovery Worker does not run or reports why it fails. Without that line, the look took too long or something is damaged.
+- **What puts the day off:** memory that holds what a look reads, about 2 GB for 700,000 actions, or a faster disk. Looks from memory take five seconds only at about 5 million actions. The limit of five seconds cannot be changed.
+- **Try it early.** Restart the computer the database runs on, since a restart of PostgreSQL alone leaves the files in memory. Then open **Action history** and note the time. `SELECT head FROM bpmn_platform.audit_work_sink_head;` tells how many entries are recorded. The time grows in proportion.
+- **When the day has come, ask again first.** What the refused look read is in memory by then, so the next one or the one after it can succeed, if the memory of the database's computer holds both records. If it does not, no repetition helps.
+- **Otherwise ask the database.** Actions are still recorded, and a query reads them: `SELECT event_json FROM bpmn_platform.audit_work_events ORDER BY ordinal DESC LIMIT 100;` for tasks, and the same from `bpmn_platform.audit_incident_events` for what operators did. [Who acted on an instance](#who-acted-on-an-instance) asks for one instance. The [daily check](#the-daily-check) reads in small portions and goes on, so you still hear whether the history is whole.
+- **An action stands in both records a moment after it was taken,** once the recovery Worker has copied it. A look waits up to two seconds for that. Then it shows what is not copied from the first record, marks it and says so on top, and the server's log names the delay once: the recovery Worker does not run, or reports why it fails. In local mode the look copies what is missing itself.
 
 ## What may be put back
 
@@ -161,8 +162,9 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `processInstanceId` or `instanceRelease`, and the line says that the program could not read a record that may be sound | Nothing changes for the instance in the engine, and a release that is named took place. Each list that would name the instance or the release counts it without its name, and an unknown instance cannot be released. An instance that the search found is not taken up. The page of the instance, or a search for exactly this one, may fail. In local mode an instance named at the start of the server stays out of the lists until a later start can read its record. | Repair nothing in the database and put nothing back. Report the line with the class of the error, which stands under `cause`. If Product 2 was updated shortly before, going back to the former release helps too, as step 1 says. |
 | `processInstanceId`, and the line speaks of step counts | Nothing. The instance was released, and the step metrics of its version are right. | Nothing is left to repair. Only step 2 above matters: something damaged the database. |
 | `instanceRelease` | Nothing. The release took place and its instances stay released. The Incidents page counts it among the last releases without telling who released them and when. The export of the operator history of these instances may not be available. | Nothing here repairs it. Report the line. |
-| `workAuditEvent`, `incidentAuditEvent` | Only the action history cannot be shown, with the operator history of each instance and its export. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the action history would then lack it without a word. Go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile. A backup from before the damage brings the history back, but not the actions since. With [Product 2's database](#putting-back-product-2s-database) the engine has carried them out, and Product 2 has no record of them any more. In local mode [the whole data directory](#local-mode) goes back, and the engine with it: a task completed since is open again, and an instance cancelled since runs again. **Keep what you put aside for as long as somebody may have to prove who did what.** Going back to the former release after an update loses the same, and that release holds actions back again when it cannot read an event. |
-| no record, and the line says that the action history does not agree with the stored actions | Only the action history cannot be shown, with the operator history of each instance and its export. That does not pass by itself. Everything else goes on. Each action is stored twice, and one of the two copies is damaged or older. The line does not say which, so neither is sure to be whole. | Repair nothing in the database, go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile, with a shared database of [the second copy](#the-second-copy-of-who-acted) too. A backup from before brings the history back, with the losses that the row above names. |
+| `workAuditEvent`, `incidentAuditEvent` | With a shared database the action history [marks](#when-entries-of-the-action-history-are-damaged) the entry as one that cannot be read, and shows every later one of its kind as not copied yet. In local mode the action history cannot be shown, with the operator history of each instance and its export. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the second record would then lack it without a word. Go on working and report the line. With a shared database put back no backup for this: the engine has carried out the actions since, and Product 2 would have no record of them any more. In local mode [who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile, and [the whole data directory](#local-mode) from before the damage brings the history back, and the engine goes back with it: a task completed since is open again, and an instance cancelled since runs again. **Keep what you put aside for as long as somebody may have to prove who did what.** Going back to the former release after an update loses the same, and that release holds actions back again when it cannot read an event. |
+| no record, and the line says that entries of the action history are damaged or missing | Nothing. The action history is shown, with a mark in the place of each such entry and a sentence on top. | What stands [below](#when-entries-of-the-action-history-are-damaged). |
+| no record, and the line says that the action history does not agree with the stored actions | Where a page or an export says that it cannot be shown, more than 1,000 entries of its two records differ, or neither record can be used, or in local mode the one that it reads. Otherwise the recovery Worker met an entry that says something else than the one it was to copy, or cannot use the second record, so it copies none of that kind any more: the history marks that one, and later ones as not copied yet. Neither passes by itself. Everything else goes on. The line does not say which record is right, so neither is sure to be whole. | Repair nothing in the database, go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile, with a shared database of [the second record](#the-second-copy-of-who-acted) too. A backup from before brings the history back, but not the actions since. With [Product 2's database](#putting-back-product-2s-database) the engine has carried them out, and Product 2 has no record of them any more. In local mode [the whole data directory](#local-mode) goes back, and the engine with it. **Keep what you put aside for as long as somebody may have to prove who did what.** |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
 In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
@@ -337,6 +339,32 @@ FROM bpmn_platform.audit_incident_events WHERE strpos(event_json, '"the ID of th
 ```
 
 Compare them with the third and the first answer [above](#who-acted-on-an-instance), event by event. What both say alike is certain. An event that only one of them has was lost in the other, or it is so new that the history has not taken it over.
+
+### When entries of the action history are damaged
+
+The platform keeps each entry twice and compares both at every look. An entry that is damaged keeps nothing else from being shown. The sentence on top of **Action history** and of the operator history of an instance says how many entries are damaged or missing in the whole history, and each one that concerns what you look at is marked in its place:
+
+| The mark says | What it means |
+|---|---|
+| damaged in one of its two records | The entry is shown from the other record, which is whole. Nothing is lost. |
+| in doubt | Both records can be read and say something else. Both versions are shown, and nobody can tell which is right. In the list of their own actions people see none that could be somebody else's. |
+| cannot be read | Neither record can be read there, or the only one that has the entry. Nobody can tell whose it was, so the mark stands in every selection. |
+| missing | Neither record has the entry any more. It is known by its number alone, so the mark stands in every selection. |
+| not copied yet | No damage: the recovery Worker has not copied the entry. |
+
+- **If only one of the two records can be used,** everything is shown from that one, and the sentence on top says so and that nothing could be compared. Entries that only the other one had are not shown, and their number stands there.
+- **An export that damage concerns has `INCOMPLETE` in its name.** `marks` inside it names the places, `completeness` the numbers and whether the two records could be compared. An entry without a mark agrees in both records where they could.
+- **Check the disk of the database first.** A damaged entry means that something changed stored data, and it need not be the only one.
+- **Repair nothing by hand, and put back no backup for a single entry:** that would lose every action since. **Keep the backups from before the damage** instead. The entry can be read in one of them: restore it as a database of its own beside the one in use, start no server and no recovery Worker on it, and ask it [who acted on an instance](#who-acted-on-an-instance).
+- **In local mode** the history is read from one record alone. It marks what cannot be read or is missing, and does not notice an entry that was changed into another sound one.
+
+#### The daily check
+
+With a shared database a recovery Worker reads both records whole once a day, whether or not somebody looks, so that damage is noticed while there are still backups from before it. If it finds any, the page **Incidents** says so under “Incomplete histories” with the numbers, and the log of the recovery Worker repeats the line every day, since nothing repairs the damage by itself.
+
+- **If the page says that the check is late,** none has ended for two days. Check that a recovery Worker runs and what it reports. Local mode has no such check, and before the first one has ended the page says nothing of it.
+- **The check can count more than the history marks.** It also compares the instance that the first record names beside each entry, by which the lists find what to read again. Where only that is damaged, the entry itself is whole and carries no mark. A list may then show what an action changed in its instance some time later than usual.
+- **To have everything checked again at once,** as after a repair of the disk, run `DELETE FROM bpmn_platform.action_history_checks;`. It holds only what the last checks found, and is the one table of Product 2 of which rows may be deleted at any time.
 
 ### Beginning the search for instances anew
 
