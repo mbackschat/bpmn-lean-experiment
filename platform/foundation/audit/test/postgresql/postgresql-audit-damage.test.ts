@@ -1,38 +1,37 @@
-/** What a look at the action history finds of damage done beneath the product, whether it shows the damaged event or not. */
+/** What a look at the action history shows of damage done beneath the product: each damaged entry marked in its place, and all others. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import {
-  AuditStoredValueError,
-  AuditStreamUnavailableError,
-  IncidentAuditStoredValueError,
-  IncidentAuditStreamUnavailableError,
-} from "@bpmn-lean/platform-audit";
+import { AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import type { HistoryEntry, HistoryReading } from "@bpmn-lean/platform-audit";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
+import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
 import type { AuditRepositoryHarness } from "../support/audit-repository-contract.ts";
 import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
+type Shown = HistoryReading<Readonly<{ eventId: string; actorId: string }>>;
 
-/** `passing` shows the first of three events and not the damaged second, `filtering` selects by the person, `showing` returns all. */
+/** `first` shows the first of three entries and not the damaged second, `all` shows each that names `person`. */
 const streams = [
   {
-    ...storedStreams.work, name: "task actions", unavailable: AuditStreamUnavailableError, contradicted: AuditStoredValueError,
-    actor: "actor",
-    passing: ({ work }: AuditRepositoryHarness) => work.search({ actorId: "actor", limit: 1 }),
-    filtering: ({ work }: AuditRepositoryHarness) => work.search({ actorId: "actor", limit: 1 }),
-    showing: ({ work }: AuditRepositoryHarness) => work.snapshotHostingProcessInstance("host", limits),
+    ...storedStreams.work, name: "task actions", unavailable: AuditStreamUnavailableError, actor: "actor", item: workItem, seesOthers: false,
+    first: ({ work }: AuditRepositoryHarness): Promise<Shown> => work.search({ actorId: "actor", limit: 1 }),
+    all: ({ work }: AuditRepositoryHarness, person = "actor"): Promise<Shown> => work.search({ actorId: person, limit: 10 }),
+    instance: ({ work }: AuditRepositoryHarness) => work.snapshotHostingProcessInstance("host", limits),
   },
   {
-    ...storedStreams.incident, name: "operator actions", unavailable: IncidentAuditStreamUnavailableError, contradicted: IncidentAuditStoredValueError,
-    actor: "operator",
-    passing: ({ incident }: AuditRepositoryHarness) => incident.search({ limit: 1 }),
-    filtering: ({ incident }: AuditRepositoryHarness) => incident.search({ actorId: "operator", limit: 1 }),
-    showing: ({ incident }: AuditRepositoryHarness) => incident.snapshotHostingProcessInstance("host", limits),
+    ...storedStreams.incident, name: "operator actions", unavailable: IncidentAuditStreamUnavailableError, actor: "operator", item: incidentItem, seesOthers: true,
+    first: ({ incident }: AuditRepositoryHarness): Promise<Shown> => incident.search({ limit: 1 }),
+    all: ({ incident }: AuditRepositoryHarness, person = "operator"): Promise<Shown> => incident.search({ actorId: person, limit: 10 }),
+    instance: ({ incident }: AuditRepositoryHarness) => incident.snapshotHostingProcessInstance("host", limits),
   },
 ] as const;
+
+/** The places of a look with what stands there: of a whole entry nothing more. */
+const places = ({ entries }: Shown) => entries.map((entry) => entry.kind === "whole" ? entry.ordinal : [entry.ordinal, entry.kind]);
 
 if (baseUrl === undefined) {
   test("damage to the action history requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
@@ -57,58 +56,128 @@ if (baseUrl === undefined) {
 
   test("undamaged histories are shown", async () => {
     const harness = await damagedBy([]);
-    for (const { passing, filtering, showing } of streams) for (const look of [passing, filtering, showing]) await look(harness);
+    for (const { first, all, instance } of streams) {
+      for (const [look, count] of [[first, 1], [all, 3]] as const) assert.equal((await wholeEvents(look(harness))).length, count);
+      assert.equal((await instance(harness)).events.length, 3);
+    }
   });
 
   for (const stream of streams) {
-    const { name, source, sink, sourceHead, sinkHead, sinkOutcome, unavailable, contradicted, passing, filtering, showing } = stream;
+    const { name, source, sink, sourceHead, sinkHead, sinkOutcome, unavailable, actor, item, seesOthers, first, all, instance } = stream;
+    const second = item(2).event;
+    /** What the damage of the second entry leads to on each look. */
+    const shows = async (statements: readonly string[], entry: HistoryEntry<unknown>, counts: Readonly<{ damaged: number; missing: number }> = { damaged: 1, missing: 0 }) => {
+      const harness = await damagedBy(statements);
+      const why = String(statements);
+      const seen = [await first(harness), await all(harness)] as const;
+      assert.deepEqual(places(seen[0]), [1], why);
+      assert.deepEqual(places(seen[1]), [1, [2, entry.kind], 3], why);
+      assert.deepEqual(seen[1].entries[1], entry, why);
+      for (const { completeness } of seen) assert.deepEqual(completeness, { comparison: "compared", ...counts }, why);
+      await assert.rejects(instance(harness), unavailable, why);
+    };
 
-    test(`${name}: an event changed or deleted in one table is found by a look that does not show it`, async () => {
+    test(`${name}: an entry that one of its records does not hold whole is shown from the other`, async () => {
       for (const statement of [
         ...[source, sink].flatMap((table) => [
           `UPDATE ${table} SET event_json = event_json || ' ' WHERE ordinal = 2`,
+          `UPDATE ${table} SET event_json = '{' WHERE ordinal = 2`,
           `UPDATE ${table} SET event_id = 'another'::bytea WHERE ordinal = 2`,
           `UPDATE ${table} SET ${table === sink ? sinkOutcome : "action_outcome"} = 'rejected' WHERE ordinal = 2`,
           `DELETE FROM ${table} WHERE ordinal = 2`,
         ]),
         `UPDATE ${sink} SET action_id = 'another'::bytea WHERE ordinal = 2`,
-      ]) await assert.rejects(passing(await damagedBy([statement])), unavailable, statement);
+        `UPDATE ${sink} SET actor_id = 'another'::bytea WHERE ordinal = 2`,
+      ]) await shows([statement], { ordinal: 2, kind: "oneRecord", event: second });
     });
 
-    test(`${name}: an event deleted from the middle of both tables is found by a look that does not show it`, async () => {
-      const harness = await damagedBy([source, sink].map((table) => `DELETE FROM ${table} WHERE ordinal = 2`));
-      await assert.rejects(passing(harness), unavailable);
+    test(`${name}: an entry that is in neither record is marked as missing, and one that neither holds whole as unreadable`, async () => {
+      await shows([source, sink].map((table) => `DELETE FROM ${table} WHERE ordinal = 2`), { ordinal: 2, kind: "missing" }, { damaged: 0, missing: 1 });
+      await shows([source, sink].map((table) => `UPDATE ${table} SET event_json = '{' WHERE ordinal = 2`), { ordinal: 2, kind: "unreadable" });
+      await shows([`UPDATE ${source} SET event_json = '{' WHERE ordinal = 2`, `DELETE FROM ${sink} WHERE ordinal = 2`], { ordinal: 2, kind: "unreadable" });
     });
 
-    test(`${name}: an event text changed alike in both tables is found by a look that filters by it and by one that shows it`, async () => {
+    test(`${name}: nobody decides between two whole records that differ`, async () => {
+      const recordedAt = "2001-01-01T00:00:00.000Z";
+      await shows(
+        [`UPDATE ${sink} SET event_json = replace(event_json, '${second.recordedAt}', '${recordedAt}') WHERE ordinal = 2`],
+        { ordinal: 2, kind: "inDoubt", versions: [second, { ...second, recordedAt }] },
+      );
+    });
+
+    test(`${name}: an entry whose text names somebody else than its column is left out of neither's history`, async () => {
       const harness = await damagedBy([source, sink].map((table) =>
-        `UPDATE ${table} SET event_json = replace(event_json, '"actorId":"${stream.actor}"', '"actorId":"another"') WHERE ordinal = 2`));
-      await assert.rejects(filtering(harness), contradicted);
-      await assert.rejects(showing(harness), contradicted);
+        `UPDATE ${table} SET event_json = replace(event_json, '"actorId":"${actor}"', '"actorId":"another"') WHERE ordinal = 2`));
+      const event = { ...second, actorId: "another" };
+      const [ofColumn, ofText] = [await all(harness), await all(harness, "another")];
+      assert.deepEqual(ofColumn.entries[1], { ordinal: 2, kind: "inDoubt", versions: seesOthers ? [event] : [] });
+      assert.deepEqual(places(ofColumn), [1, [2, "inDoubt"], 3]);
+      assert.deepEqual(ofText.entries, [{ ordinal: 2, kind: "oneRecord", event }]);
     });
 
-    test(`${name}: a column changed alone is found by a look that filters by it and by one that shows it`, async () => {
-      const harness = await damagedBy([`UPDATE ${sink} SET actor_id = 'another'::bytea WHERE ordinal = 2`]);
-      await assert.rejects(filtering(harness), contradicted);
-      await assert.rejects(showing(harness), contradicted);
-    });
-
-    test(`${name}: a table put back from an older copy is found with its head and without it`, async () => {
+    test(`${name}: the last entry missing in one table is shown from the other, and a head set back closes the history`, async () => {
       for (const [table, head] of [[source, sourceHead], [sink, sinkHead]] as const) {
         const older = `DELETE FROM ${table} WHERE ordinal = 3`;
-        for (const statements of [[older], [older, `UPDATE ${head} SET head = 2`]]) {
-          await assert.rejects(passing(await damagedBy(statements)), unavailable, String(statements));
-        }
+        assert.deepEqual(places(await all(await damagedBy([older]))), [1, 2, [3, "oneRecord"]], table);
+        const harness = await damagedBy([older, `UPDATE ${head} SET head = 2`]);
+        for (const look of [first, all]) await assert.rejects(look(harness), unavailable, head);
       }
     });
   }
 
+  test("damaged entries are found in every part of a long history, and looked for once", async () => {
+    await damagedBy([]);
+    const { source, sink, sourceHead, sinkHead } = storedStreams.work;
+    const [last, portion] = [140_000, 10_000];
+    const event = JSON.stringify(workItem(1, { eventId: "<ordinal>", action: { ...workItem(1).event.action, actionId: "<ordinal>" } }).event);
+    const text = `replace('${event}', '<ordinal>', 'long-' || ordinal)`;
+    const identity = "convert_to('long-' || ordinal, 'UTF8')";
+    const { taskId, hostingProcessInstanceId, action } = workItem(1).event;
+    const bytes = (value: string) => `'${value}'::bytea`;
+    for (let first = 4; first <= last; first += portion) {
+      const ordinals = `generate_series(${first}, ${Math.min(last, first + portion - 1)}) AS ordinal`;
+      await run(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered)
+      SELECT ordinal, ${identity}, ${identity}, '${action.outcome}', ${text}, true FROM ${ordinals}`);
+      await run(`INSERT INTO ${sink} (ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json)
+      SELECT ordinal, ${identity}, 'actor'::bytea, ${bytes(taskId.processInstanceId)}, ${bytes(hostingProcessInstanceId)}, ${bytes(taskId.elementId)}, ${taskId.activation}, '${action.kind}',
+        ${identity}, '${action.outcome}', ${text} FROM ${ordinals}`);
+    }
+    for (const head of [sourceHead, sinkHead]) await run(`UPDATE ${head} SET head = ${last}`);
+    const sent: string[] = [];
+    const watched = {
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query.text); return await database.runtime.query<Row>(query); },
+    } as unknown as PostgresqlRuntime;
+    const repository = new PostgresqlAuditRepository(watched);
+    const look = async () => {
+      sent.length = 0;
+      return await repository.search({ actorId: "actor", order: "newestFirst", limit: 20 });
+    };
+    assert.equal((await wholeEvents(look())).length, 20);
+    assert.equal(sent.length, 1);
+
+    const damaged = [1_023, 1_024, 65_535, 65_536, 131_071, 131_072, last];
+    await run(`DELETE FROM ${source} WHERE ordinal = ANY ('{${damaged}}')`);
+    const found = await look();
+    assert.deepEqual(found.completeness, { comparison: "compared", damaged: damaged.length, missing: 0 });
+    assert.deepEqual(places(found).slice(0, 2), [[last, "oneRecord"], last - 1]);
+    const searched = sent.length;
+    await run(`DELETE FROM ${sink} WHERE ordinal = ANY ('{${damaged}}')`);
+    assert.deepEqual((await look()).completeness, { comparison: "compared", damaged: 0, missing: damaged.length });
+    assert.ok(searched > 3 && sent.length === 3, `${searched} statements, then ${sent.length}`);
+
+    await run(`DELETE FROM ${source} WHERE ordinal BETWEEN 2000 AND 3000`);
+    await assert.rejects(look(), AuditStreamUnavailableError);
+  });
+
   // The last test, since it leaves tables without their keys, which alone forbid this state.
   test("an event that stands twice hides none that is missing", async () => {
     const harness = await damagedBy([]);
-    for (const { source, sink, unavailable, passing, showing } of streams) {
-      const refused = async (state: string) => {
-        for (const look of [passing, showing]) await assert.rejects(look(harness), unavailable, `${sink}: ${state}`);
+    for (const { source, sink, first, all } of streams) {
+      const isMarked = async (state: string) => {
+        for (const look of [first, all]) {
+          const seen = await look(harness).then(({ completeness: { damaged, missing } }) => damaged + missing, () => "refused");
+          assert.ok(seen === "refused" || seen > 0, `${sink}: ${state}`);
+        }
       };
       const double = async (table: string) => { await run(`INSERT INTO ${table} SELECT * FROM ${table} WHERE ordinal = 1`); };
       for (const table of [source, sink]) {
@@ -119,11 +188,11 @@ if (baseUrl === undefined) {
         await run(`DELETE FROM ${table} WHERE ordinal = 2`);
       }
       await double(sink);
-      await refused("twice where it is delivered to");
+      await isMarked("twice where it is delivered to");
       await double(source);
-      await refused("twice in both");
+      await isMarked("twice in both");
       await run(`DELETE FROM ${sink} WHERE ordinal = 1 AND ctid <> (SELECT min(ctid) FROM ${sink} WHERE ordinal = 1)`);
-      await refused("twice where it comes from");
+      await isMarked("twice where it comes from");
     }
   });
 }

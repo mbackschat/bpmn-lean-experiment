@@ -14,6 +14,8 @@ export const ServiceFailureFamily = Object.freeze({
   Engine: "engine",
   /** A list that goes on without the instances whose record cannot be read. */
   InstanceList: "instanceList",
+  /** A look at the action history that shows damaged entries marked. */
+  ActionHistory: "actionHistory",
 } as const);
 
 export type ServiceFailureFamily = typeof ServiceFailureFamily[keyof typeof ServiceFailureFamily];

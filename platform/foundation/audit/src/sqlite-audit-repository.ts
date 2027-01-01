@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
+import type { SQLOutputValue } from "node:sqlite";
 
 import {
   decodeWorkAuditEvent,
@@ -11,17 +11,11 @@ import {
   AuditSchemaResetRequiredError,
   AuditStoredValueError,
 } from "./audit-contracts.js";
-import {
-  auditPageSql,
-  contradictsFiltersSql,
-  hostingProcessInstanceFilter,
-  selectsByFiltersSql,
-  workAuditFilters,
-} from "./audit-filter.js";
-import type { AuditFilter } from "./audit-filter.js";
-import {
-  readBoundedAuditSnapshot,
-} from "./bounded-audit-snapshot.js";
+import { hostingProcessInstanceFilter, workAuditFilters } from "./audit-filter.js";
+import type { HistoryDamageReport, HistoryReading } from "./history-entry.js";
+import { SqliteHistoryReader } from "./sqlite-history-reader.js";
+import type { SqliteAuditStream } from "./sqlite-history-reader.js";
+import { boundedSnapshot } from "./bounded-audit-snapshot.js";
 import type {
   AuditRepository,
   AuditRepositoryQuery,
@@ -77,8 +71,9 @@ const tableSql = `
 /** Append-only exact audit storage. Authorization remains outside this owner. */
 export class SqliteAuditRepository implements AuditRepository {
   readonly #database: DatabaseSync;
+  readonly #reader: SqliteHistoryReader<WorkAuditEvent>;
 
-  constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs) {
+  constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs, reportDamage: HistoryDamageReport = () => undefined) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
     this.#database = new DatabaseSync(databaseFile);
     this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
@@ -88,6 +83,7 @@ export class SqliteAuditRepository implements AuditRepository {
       this.#database.close();
       throw error;
     }
+    this.#reader = new SqliteHistoryReader(this.#database, workStream, reportDamage);
   }
 
   get isOpen(): boolean {
@@ -158,74 +154,44 @@ export class SqliteAuditRepository implements AuditRepository {
     }
   }
 
-  async search(
-    query: AuditRepositoryQuery,
-  ): Promise<ReadonlyArray<StoredAuditEvent>> {
+  async search(query: AuditRepositoryQuery): Promise<HistoryReading<WorkAuditEvent>> {
     requireQuery(query);
-    this.#database.exec("BEGIN DEFERRED");
-    try {
-      requireCompleteStream(this.#database);
-      const filters = workAuditFilters(query);
-      requireFilterAgreement(this.#database, filters);
-      const parameters: SQLInputValue[] = [];
-      const selects = selectsByFiltersSql(filters, positional(parameters));
-      const page = auditPageSql(query, positional(parameters));
-      parameters.push(query.limit);
-      const rows = this.#database.prepare(`
-      SELECT ordinal, event_id, actor_id, task_process_instance_id,
-        hosting_process_instance_id, action_kind, action_id,
-        action_outcome, event_json
-      FROM work_audit_events
-      WHERE ${selects} AND ${page.begins}
-      ORDER BY ordinal ${page.direction}
-      LIMIT ?
-      `).all(...parameters).map(decodeRow);
-      this.#database.exec("COMMIT");
-      return rows;
-    } catch (error: unknown) {
-      if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
-      throw error;
-    }
+    return this.#reader.read({
+      filters: workAuditFilters(query),
+      ...(query.order === undefined ? {} : { order: query.order }),
+      ...(query.afterOrdinal === undefined ? {} : { afterOrdinal: query.afterOrdinal }),
+      limit: query.limit,
+      isSelfOnly: true,
+    });
   }
 
   async snapshotHostingProcessInstance(
     hostingProcessInstanceId: string,
     limits: AuditSnapshotLimits,
   ): Promise<AuditStreamSnapshot<WorkAuditEvent>> {
-    return readBoundedAuditSnapshot(
-      this.#database,
-      hostingProcessInstanceId,
-      limits,
-      {
-        requireFilterAgreement: () => requireFilterAgreement(this.#database, [hostingProcessInstanceFilter(hostingProcessInstanceId)]),
-        headSql: `
-          SELECT COUNT(*) AS event_count,
-            COALESCE(SUM(length(CAST(event_json AS BLOB))), 0) AS stored_bytes,
-            MAX(ordinal) AS head_ordinal,
-            (SELECT head FROM work_audit_sink_head WHERE singleton = 1) AS stream_head,
-            (SELECT COUNT(*) FROM work_audit_events) AS stream_count,
-            (SELECT MIN(ordinal) FROM work_audit_events) AS stream_first,
-            (SELECT MAX(ordinal) FROM work_audit_events) AS stream_last
-          FROM work_audit_events
-          WHERE hosting_process_instance_id = ?
-        `,
-        rowsSql: `
-          SELECT ordinal, event_id, actor_id, task_process_instance_id,
-            hosting_process_instance_id, action_kind, action_id,
-            action_outcome, event_json
-          FROM work_audit_events
-          WHERE hosting_process_instance_id = ? AND ordinal <= ?
-          ORDER BY ordinal ASC
-        `,
-        decodeRow,
-      },
-    );
+    requireString(hostingProcessInstanceId, "hostingProcessInstanceId");
+    requirePositiveSafeInteger(limits.maxEvents, "maxEvents");
+    requirePositiveSafeInteger(limits.maxStoredBytes, "maxStoredBytes");
+    return boundedSnapshot(this.#reader.read({
+      filters: [hostingProcessInstanceFilter(hostingProcessInstanceId)],
+      // One more than allowed tells that there are too many.
+      limit: limits.maxEvents + 1,
+      isSelfOnly: false,
+    }), limits, () => new AuditStoredValueError(new TypeError("the history is damaged")));
   }
 
   close(): void {
     if (this.#database.isOpen) this.#database.close();
   }
 }
+
+const workStream: SqliteAuditStream<WorkAuditEvent> = {
+  table: "work_audit_events",
+  headTable: "work_audit_sink_head",
+  decodeEvent: (value) => decodeWorkAuditEvent(value),
+  decodeRow,
+  refused: (cause) => new AuditStoredValueError(cause),
+};
 
 function initializeSchema(database: DatabaseSync): void {
   database.exec("BEGIN IMMEDIATE");
@@ -326,43 +292,6 @@ function decodeRow(row: Record<string, SQLOutputValue>): StoredAuditEvent {
   } catch (error: unknown) {
     throw new AuditStoredValueError(error);
   }
-}
-
-function requireCompleteStream(database: DatabaseSync): void {
-  const row = database.prepare(`
-    SELECT h.head, COUNT(e.ordinal) AS event_count,
-      MIN(e.ordinal) AS first_ordinal, MAX(e.ordinal) AS last_ordinal
-    FROM work_audit_sink_head h
-    LEFT JOIN work_audit_events e ON true
-    WHERE h.singleton = 1
-    GROUP BY h.head
-  `).get();
-  if (row === undefined) throw new AuditStoredValueError(new TypeError("audit sink head is absent"));
-  const head = requireDatabaseInteger(row.head, "audit sink head");
-  const count = requireDatabaseInteger(row.event_count, "audit event count");
-  if (
-    count !== head ||
-    (head === 0 ? row.first_ordinal !== null || row.last_ordinal !== null :
-      requirePositiveSafeInteger(row.first_ordinal, "first audit ordinal") !== 1 ||
-      requirePositiveSafeInteger(row.last_ordinal, "last audit ordinal") !== head)
-  ) {
-    throw new AuditStoredValueError(new TypeError("audit sink is not a complete prefix"));
-  }
-}
-
-function requireFilterAgreement(database: DatabaseSync, filters: readonly AuditFilter[]): void {
-  const parameters: SQLInputValue[] = [];
-  const contradicts = contradictsFiltersSql(filters, positional(parameters), "instr");
-  if (database.prepare(`SELECT 1 FROM work_audit_events WHERE ${contradicts} LIMIT 1`).get(...parameters) !== undefined) {
-    throw new AuditStoredValueError(new TypeError("stored audit filters disagree with event JSON"));
-  }
-}
-
-function positional(parameters: SQLInputValue[]): (value: string | number) => string {
-  return (value) => {
-    parameters.push(value);
-    return "?";
-  };
 }
 
 function requireQuery(query: AuditRepositoryQuery): void {

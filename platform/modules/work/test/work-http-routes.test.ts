@@ -26,8 +26,7 @@ import {
 } from "@bpmn-lean/platform-work";
 import {
   recordingInternalFailures,
-  unexpectedInternalFailure,
-} from "@bpmn-lean/platform-contracts/testing";
+  unexpectedInternalFailure, wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const taskId = {
@@ -431,7 +430,7 @@ test("maps release, completion, and self-audit closed results", async () => {
     "http://platform.test/api/v1/work-audit?actionKind=claim",
   ));
   assert.equal(audit?.status, 200);
-  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null });
+  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null, ...wholeHistory });
 });
 
 test("maps structured validation issues to the closed 422 Work error", async () => {
@@ -531,7 +530,7 @@ function createRoutes(
       listTasks: async () => ({ value: { tasks: [] }, freshness: null }),
       ...overrides,
     } as never,
-    audit: { search: async () => { await reconcileAll(); return { events: [], nextCursor: null }; } },
+    audit: { search: async () => { await reconcileAll(); return { events: [], nextCursor: null, ...wholeHistory }; } },
     hasUnrecordedInstances,
     reportInternalFailure,
   }), () => decodeWorkApiErrorResponse);

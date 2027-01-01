@@ -13,6 +13,7 @@ import {
   IncidentAuditStoredValueError,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import { wholeEvents } from "./support/audit-repository-contract.ts";
 
 const incidentId = {
   effectId: {
@@ -83,6 +84,8 @@ test("stores equivalent retries once and survives reopen", async () => {
     assert.deepEqual(await new IncidentAuditSearchService(reopened).search({ limit: 50 }), {
       events: [event()],
       nextCursor: null,
+      marks: [],
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
     });
     reopened.close();
   } finally {
@@ -93,10 +96,10 @@ test("stores equivalent retries once and survives reopen", async () => {
 test("rejects partial incident filters at the repository boundary", async () => {
   await withRepository(async (repository) => {
     await assert.rejects(
-      repository.search({
+      wholeEvents(repository.search({
         incidentId: { effectId: { processInstanceId: "process-1" } },
         limit: 50,
-      } as never),
+      } as never)),
       /public fields/u,
     );
   });
@@ -251,9 +254,9 @@ test("opens a store of each epoch with narrower events, keeps each of them, and 
       narrowEvents(databaseFile, epoch);
       for (let opened = 0; opened < 2; opened += 1) {
         const repository = new SqliteIncidentAuditRepository(databaseFile);
-        if (opened === 0) assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), earlier);
+        if (opened === 0) assert.deepEqual((await wholeEvents(repository.search({ limit: 50 }))).map(({ event: stored }) => stored), earlier);
         for (const [index, item] of all.entries()) await repository.record({ ordinal: index + 1, event: item });
-        assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), all);
+        assert.deepEqual((await wholeEvents(repository.search({ limit: 50 }))).map(({ event: stored }) => stored), all);
         repository.close();
       }
       const { DatabaseSync } = requireSqlite();
@@ -320,7 +323,7 @@ test("rejects a divergent extra schema object", () => {
   }
 });
 
-test("fails searches and snapshots closed for a second gapped incident audit instance", async () => {
+test("refuses a history with an entry behind its head", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
   try {
@@ -336,10 +339,10 @@ test("fails searches and snapshots closed for a second gapped incident audit ins
     database.prepare("UPDATE incident_audit_events SET ordinal = 3 WHERE ordinal = 2").run();
     database.close();
     const reopened = new SqliteIncidentAuditRepository(databaseFile);
-    await assert.rejects(reopened.search({ limit: 50 }), /invalid/u);
+    await assert.rejects(wholeEvents(reopened.search({ limit: 50 })), /invalid/u);
     await assert.rejects(
       reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
-      /complete prefix|invalid/u,
+      /invalid/u,
     );
     reopened.close();
   } finally {
@@ -347,7 +350,7 @@ test("fails searches and snapshots closed for a second gapped incident audit ins
   }
 });
 
-test("reports a filter column that contradicts its event before the filter can hide the row", async () => {
+test("marks an entry whose column contradicts its event, which the filter would hide", async () => {
   const contradictions = [
     ["actor_id", "another", { actorId: "operator-1" }],
     ["hosting_process_instance_id", "another", { hostingProcessInstanceId: "process-1" }],
@@ -371,8 +374,10 @@ test("reports a filter column that contradicts its event before the filter can h
       database.close();
       const reopened = new SqliteIncidentAuditRepository(databaseFile);
       try {
-        await assert.rejects(reopened.search({ ...filter, limit: 50 }), IncidentAuditStoredValueError, column);
-        await assert.rejects(reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), IncidentAuditStoredValueError, `${column}, a later page`);
+        const { entries, completeness } = await reopened.search({ ...filter, limit: 50 });
+        assert.deepEqual(entries.map(({ ordinal, kind }) => [ordinal, kind]), [[1, "inDoubt"], [2, "whole"]], column);
+        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0 });
+        assert.deepEqual(await reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), { entries: entries.slice(1), completeness }, column);
         await assert.rejects(
           reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
           IncidentAuditStoredValueError,
@@ -387,7 +392,7 @@ test("reports a filter column that contradicts its event before the filter can h
   }
 });
 
-test("reports a row without a step whose event names an incident before the filter can hide it", async () => {
+test("marks an entry without a step whose event names an incident, which the filter would hide", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
   try {
@@ -401,7 +406,7 @@ test("reports a row without a step whose event names an incident before the filt
     database.close();
     const reopened = new SqliteIncidentAuditRepository(databaseFile);
     try {
-      await assert.rejects(reopened.search({ incidentId, limit: 50 }), IncidentAuditStoredValueError);
+      assert.deepEqual((await reopened.search({ incidentId, limit: 50 })).entries, [{ ordinal: 1, kind: "inDoubt", versions: [event()] }]);
     } finally {
       reopened.close();
     }

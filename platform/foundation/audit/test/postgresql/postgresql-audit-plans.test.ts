@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
+import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
 import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -53,11 +53,11 @@ const identity = (name: string) => `convert_to('${name}-' || ordinal, 'UTF8')`;
 const looks: readonly Look[] = [
   {
     name: "a person's task actions", stream: streams.work,
-    read: async (database) => (await new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "a filter that nothing of a person matches", stream: streams.work,
-    read: async (database) => (await new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, actionKind: "release", ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: lastPerson, actionKind: "release", ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one instance's task actions", stream: streams.work,
@@ -65,11 +65,11 @@ const looks: readonly Look[] = [
   },
   {
     name: "all operator actions", stream: streams.incident,
-    read: async (database) => (await new PostgresqlIncidentAuditRepository(database, wait).search(page)).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait).search(page))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one operator's actions", stream: streams.incident,
-    read: async (database) => (await new PostgresqlIncidentAuditRepository(database, wait).search({ actorId: lastPerson, ...page })).map(({ ordinal }) => ordinal),
+    read: async (database) => (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait).search({ actorId: lastPerson, ...page }))).map(({ ordinal }) => ordinal),
   },
   {
     name: "one instance's operator actions", stream: streams.incident,

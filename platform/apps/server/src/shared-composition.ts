@@ -13,7 +13,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, DiagnosedFailure, FailureDiagnosis, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -267,8 +267,9 @@ function composeSharedPlatformServer(
   );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
-  const workAuditRepository = new PostgresqlAuditRepository(database);
-  const incidentAuditRepository = new PostgresqlIncidentAuditRepository(database);
+  const reportHistoryDamage = () => { reportServiceFailure(ServiceFailureFamily.ActionHistory, new DiagnosedFailure(FailureDiagnosis.ActionHistoryDamaged)); };
+  const workAuditRepository = new PostgresqlAuditRepository(database, undefined, reportHistoryDamage);
+  const incidentAuditRepository = new PostgresqlIncidentAuditRepository(database, undefined, reportHistoryDamage);
   const readingWishes = new PostgresqlReadingWishes({
     runtime: database,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),

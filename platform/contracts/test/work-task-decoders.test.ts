@@ -16,6 +16,7 @@ import {
   PublicApiErrorCode,
   WorkApiErrorCodes,
 } from "@bpmn-lean/platform-contracts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const definition = {
   processId: "approval-process",
@@ -393,7 +394,7 @@ test("decodes exact audit events, actions, cursors, and canonical timestamps", (
       action: { kind: "completion", actionId: "complete-1", outcome: "indeterminate" },
     },
   ] as const;
-  const page = { events, nextCursor: "v1.b3JkaW5hbC0z" };
+  const page = { events, nextCursor: "v1.b3JkaW5hbC0z", ...wholeHistory };
 
   assert.deepEqual(decodeWorkAuditPage(page), page);
   assert.equal(
@@ -409,16 +410,17 @@ test("decodes exact audit events, actions, cursors, and canonical timestamps", (
       () => decodeWorkAuditPage({
         events: [{ ...events[0], recordedAt: invalid }],
         nextCursor: null,
+        ...wholeHistory,
       }),
       /canonical millisecond UTC instant/u,
     );
   }
   assert.throws(
-    () => decodeWorkAuditPage({ events, nextCursor: "v1.padded=" }),
+    () => decodeWorkAuditPage({ events, nextCursor: "v1.padded=", ...wholeHistory }),
     /unpadded v1 base64url cursor/u,
   );
   assert.throws(
-    () => decodeWorkAuditPage({ events: [events[0], events[0]], nextCursor: null }),
+    () => decodeWorkAuditPage({ events: [events[0], events[0]], nextCursor: null, ...wholeHistory }),
     /must not repeat an event identity/u,
   );
 });
@@ -458,4 +460,23 @@ test("Work errors accept the exact extended code set and reject private fields",
     ),
     /public fields/u,
   );
+});
+
+test("decodes the marks of a history in their order, and refuses an answer that hides them", () => {
+  const [first, second] = ["event-1", "event-2"].map((eventId) => ({
+    eventId, actorId: "demo-user", recordedAt: "2026-08-12T12:34:56.789Z", hostingProcessInstanceId: "process-root", taskId: workTask.task.id,
+    action: { kind: "claim", actionId: `claim-${eventId}`, outcome: "claimed" },
+  }));
+  const marks = [
+    { kind: "missing", position: 0, count: 2 }, { kind: "oneRecord", position: 1 }, { kind: "inDoubt", position: 2, versions: [first, second] },
+    { kind: "inDoubt", position: 2, versions: [] }, { kind: "unreadable", position: 2, count: 1 },
+  ];
+  const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2 } };
+  assert.deepEqual(decodeWorkAuditPage(page), page);
+  for (const wrong of [
+    { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
+    { completeness: { ...page.completeness, damaged: -1 } }, { marks: [marks[1], marks[0]] }, { marks: [{ kind: "oneRecord", position: 2 }] },
+    { marks: [{ kind: "missing", position: 3, count: 1 }] }, { marks: [{ kind: "missing", position: 0, count: 0 }] }, { marks: [{ kind: "lost", position: 0 }] },
+    { marks: [{ kind: "inDoubt", position: 0, versions: [{}] }] }, { marks: [{ kind: "oneRecord", position: 0, count: 1 }] },
+  ]) assert.throws(() => decodeWorkAuditPage({ ...page, ...wrong }), TypeError, JSON.stringify(wrong));
 });

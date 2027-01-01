@@ -11,6 +11,7 @@ import type {
   AuditSnapshotLimits,
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
+import type { HistoryReading } from "./history-entry.js";
 import { historyDisagrees } from "./audit-contracts.js";
 
 export type IncidentAuditRepositoryQuery = Readonly<{
@@ -35,7 +36,7 @@ export interface IncidentAuditRepository {
   search(
     query: IncidentAuditRepositoryQuery,
     signal?: AbortSignal,
-  ): Promise<ReadonlyArray<StoredIncidentAuditEvent>>;
+  ): Promise<HistoryReading<IncidentAuditEvent>>;
   snapshotHostingProcessInstance(
     hostingProcessInstanceId: string,
     limits: AuditSnapshotLimits,

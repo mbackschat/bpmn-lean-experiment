@@ -21,3 +21,8 @@ export function recordingInternalFailures(): Readonly<{
   const reports: InternalFailureReport[] = [];
   return { reporter: (report) => reports.push(report), reports };
 }
+
+/** What an answer of the action history says beside its events where both records of every entry are whole. */
+export const wholeHistory = {
+  marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 },
+} as const;

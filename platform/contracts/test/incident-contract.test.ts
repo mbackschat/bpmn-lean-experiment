@@ -20,6 +20,7 @@ import {
   IncidentSnapshotUnavailableMessage,
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const source = {
   kind: "bpmnSource",
@@ -321,7 +322,7 @@ test("decodes canonical incident audit and rejects partial exact identity filter
     actionKind: "retryIncident",
     outcome: "reserved",
   } as const;
-  const page = { events: [auditEvent], nextCursor: "v1.MQ" } as const;
+  const page = { events: [auditEvent], nextCursor: "v1.MQ", ...wholeHistory } as const;
   assert.deepEqual(decodeIncidentAuditPage(page), page);
   assert.deepEqual(decodeIncidentAuditRequest({
     actorId: "operator-1",
@@ -362,6 +363,7 @@ test("decodes canonical incident audit and rejects partial exact identity filter
     () => decodeIncidentAuditPage({
       events: [{ ...auditEvent, recordedAt: "2026-08-14T09:30:00Z" }],
       nextCursor: null,
+      ...wholeHistory,
     }),
     /canonical millisecond UTC instant/u,
   );

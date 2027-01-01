@@ -29,8 +29,7 @@ import {
 } from "@bpmn-lean/platform-identity-policy";
 import {
   recordingInternalFailures,
-  unexpectedInternalFailure,
-} from "@bpmn-lean/platform-contracts/testing";
+  unexpectedInternalFailure, wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const source = {
   kind: "bpmnSource",
@@ -109,7 +108,7 @@ test("serves strict list and exact detail without a delivery, and normalized aud
     "/api/v1/incident-audit?actorId=operator-1&incidentProcessInstanceId=process-1&incidentElementId=ServiceTask_Fail&incidentActivation=1&incidentGeneration=1&limit=25",
   ));
   assert.equal(audit?.status, 200);
-  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null });
+  assert.deepEqual(await audit?.json(), { events: [], nextCursor: null, ...wholeHistory });
   assert.deepEqual(calls.auditRequests, [{
     actorId: "operator-1",
     incidentProcessInstanceId: "process-1",
@@ -605,7 +604,7 @@ function createRoutes(options: Readonly<{
     audit: {
       search: async (auditRequest): Promise<IncidentAuditPage> => {
         options.calls.auditRequests.push(structuredClone(auditRequest));
-        return { events: [], nextCursor: null };
+        return { events: [], nextCursor: null, ...wholeHistory };
       },
     },
     outbox: {

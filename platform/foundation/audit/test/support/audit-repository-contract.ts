@@ -12,6 +12,7 @@ import type {
 import { AuditSearchService, IncidentAuditSearchService } from "@bpmn-lean/platform-audit";
 import type {
   AuditRepository,
+  HistoryReading,
   IncidentAuditRepository,
   StoredAuditEvent,
   StoredIncidentAuditEvent,
@@ -29,6 +30,16 @@ export type AuditRepositoryHarness = Readonly<{
   dispose: () => Promise<void>;
 }>;
 
+/** What a look shows of a history that says it is whole, with the place of each event. */
+export async function wholeEvents<Event>(look: Promise<HistoryReading<Event>>): Promise<readonly Readonly<{ ordinal: number; event: Event }>[]> {
+  const { entries, completeness } = await look;
+  assert.deepEqual([completeness.damaged, completeness.missing], [0, 0]);
+  return entries.map((entry) => {
+    assert.ok(entry.kind === "whole", entry.kind);
+    return { ordinal: entry.ordinal, event: entry.event };
+  });
+}
+
 export function registerAuditRepositoryContract(
   name: string,
   createHarness: () => Promise<AuditRepositoryHarness>,
@@ -44,7 +55,7 @@ export function registerAuditRepositoryContract(
       for (const head of heads) await ask(`DELETE FROM bpmn_platform.${head}`);
       try {
         for (const step of [
-          () => work.record(workItem(1)), () => incident.record(incidentItem(1)), () => work.search({ actorId: "actor", limit: 1 }), () => incident.search({ limit: 1 }),
+          () => work.record(workItem(1)), () => incident.record(incidentItem(1)), () => wholeEvents(work.search({ actorId: "actor", limit: 1 })), () => wholeEvents(incident.search({ limit: 1 })),
         ]) await assert.rejects(step, ({ cause }: Error) => cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees);
       } finally {
         for (const head of heads) await ask(`INSERT INTO bpmn_platform.${head} (singleton, head) VALUES (true, 0)`);
@@ -125,9 +136,9 @@ export function registerAuditRepositoryContract(
         assert.equal(await incident.record(item), item.ordinal);
         assert.equal(await incident.record(item), item.ordinal);
       }
-      assert.deepEqual(await incident.search({ limit: 10 }), items);
+      assert.deepEqual(await wholeEvents(incident.search({ limit: 10 })), items);
       for (const [index, generation] of generations.entries()) {
-        assert.deepEqual(await incident.search({ incidentId: serviceIncident(generation), limit: 10 }), [items[index]]);
+        assert.deepEqual(await wholeEvents(incident.search({ incidentId: serviceIncident(generation), limit: 10 })), [items[index]]);
       }
     });
   });
@@ -141,9 +152,9 @@ export function registerAuditRepositoryContract(
         assert.equal(await incident.record(item), item.ordinal);
         assert.equal(await incident.record(item), item.ordinal);
       }
-      assert.deepEqual(await incident.search({ limit: 10 }), [retry, ...releases]);
-      assert.deepEqual(await incident.search({ actionKind: "releaseHeldStep", limit: 10 }), releases);
-      assert.deepEqual(await incident.search({ incidentId: { effectId: heldOccurrence, generation: 2 }, limit: 10 }), []);
+      assert.deepEqual(await wholeEvents(incident.search({ limit: 10 })), [retry, ...releases]);
+      assert.deepEqual(await wholeEvents(incident.search({ actionKind: "releaseHeldStep", limit: 10 })), releases);
+      assert.deepEqual(await wholeEvents(incident.search({ incidentId: { effectId: heldOccurrence, generation: 2 }, limit: 10 })), []);
       const snapshot = await incident.snapshotHostingProcessInstance("host", { maxEvents: 10, maxStoredBytes: 100_000 });
       assert.deepEqual(snapshot.events, [retry, ...releases].map(({ event }) => event));
       await assert.rejects(incident.record(releaseItem(3, 4)), /conflict/u);
@@ -159,10 +170,10 @@ export function registerAuditRepositoryContract(
         assert.equal(await incident.record(item), item.ordinal);
         assert.equal(await incident.record(item), item.ordinal);
       }
-      assert.deepEqual(await incident.search({ limit: 10 }), [retry, cancellation]);
-      assert.deepEqual(await incident.search({ actionKind: "cancelInstance", limit: 10 }), [cancellation]);
-      assert.deepEqual(await incident.search({ hostingProcessInstanceId: "host", limit: 10 }), [retry, cancellation]);
-      assert.deepEqual(await incident.search({ incidentId: retry.event.incidentId, limit: 10 }), [retry]);
+      assert.deepEqual(await wholeEvents(incident.search({ limit: 10 })), [retry, cancellation]);
+      assert.deepEqual(await wholeEvents(incident.search({ actionKind: "cancelInstance", limit: 10 })), [cancellation]);
+      assert.deepEqual(await wholeEvents(incident.search({ hostingProcessInstanceId: "host", limit: 10 })), [retry, cancellation]);
+      assert.deepEqual(await wholeEvents(incident.search({ incidentId: retry.event.incidentId, limit: 10 })), [retry]);
       const snapshot = await incident.snapshotHostingProcessInstance("host", { maxEvents: 10, maxStoredBytes: 100_000 });
       assert.deepEqual(snapshot.events, [retry.event, cancellation.event]);
     });
@@ -184,22 +195,22 @@ export function registerAuditRepositoryContract(
         await work.record(item);
       }
       assert.deepEqual(
-        (await work.search({ actorId: "actor", limit: 20 })).map(({ ordinal }) => ordinal),
+        (await wholeEvents(work.search({ actorId: "actor", limit: 20 }))).map(({ ordinal }) => ordinal),
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12],
       );
       assert.deepEqual(
-        (await work.search({ actorId: "actor", afterOrdinal: 9, limit: 2 }))
+        (await wholeEvents(work.search({ actorId: "actor", afterOrdinal: 9, limit: 2 })))
           .map(({ ordinal }) => ordinal),
         [10, 12],
       );
       assert.deepEqual(
-        (await work.search({
+        (await wholeEvents(work.search({
           actorId: "actor\0eleven",
           taskProcessInstanceId: "task\0eleven",
           hostingProcessInstanceId: "host\0eleven",
           actionKind: "claim",
           limit: 2,
-        })).map(({ ordinal }) => ordinal),
+        }))).map(({ ordinal }) => ordinal),
         [11],
       );
       const snapshot = await work.snapshotHostingProcessInstance("host", {
@@ -233,11 +244,11 @@ export function registerAuditRepositoryContract(
         await incident.record(item);
       }
       assert.deepEqual(
-        (await incident.search({ afterOrdinal: 8, limit: 4 })).map(({ ordinal }) => ordinal),
+        (await wholeEvents(incident.search({ afterOrdinal: 8, limit: 4 }))).map(({ ordinal }) => ordinal),
         [9, 10, 11, 12],
       );
       assert.deepEqual(
-        (await incident.search({
+        (await wholeEvents(incident.search({
           actorId: "operator\0eleven",
           hostingProcessInstanceId: "host\0eleven",
           incidentId: {
@@ -250,7 +261,7 @@ export function registerAuditRepositoryContract(
           },
           actionKind: "retryIncident",
           limit: 2,
-        })).map(({ ordinal }) => ordinal),
+        }))).map(({ ordinal }) => ordinal),
         [11],
       );
       const snapshot = await incident.snapshotHostingProcessInstance("host", {
@@ -282,8 +293,8 @@ function registerDeceptiveNames(name: string, createHarness: () => Promise<Audit
         await incident.record(incidentEvent);
       }
       for (const [index, actorId] of deceptiveNames.entries()) {
-        assert.deepEqual((await work.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
-        assert.deepEqual((await incident.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
+        assert.deepEqual((await wholeEvents(work.search({ actorId, limit: 10 }))).map(({ ordinal }) => ordinal), [index + 1], actorId);
+        assert.deepEqual((await wholeEvents(incident.search({ actorId, limit: 10 }))).map(({ ordinal }) => ordinal), [index + 1], actorId);
       }
     });
   });

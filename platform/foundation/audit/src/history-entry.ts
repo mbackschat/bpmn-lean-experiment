@@ -1,0 +1,120 @@
+import { HistoryMarkKind } from "@bpmn-lean/platform-contracts";
+import type { AuditOrder, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
+
+import type { AuditFilter } from "./audit-filter.js";
+
+/** One place of a history in its order, with what can be shown there. */
+export type HistoryEntry<Event> = Readonly<{ ordinal: number }> & Readonly<
+  | { kind: "whole"; event: Event }
+  | { kind: typeof HistoryMarkKind.OneRecord; event: Event }
+  | { kind: typeof HistoryMarkKind.InDoubt; versions: readonly Event[] }
+  | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing }
+>;
+
+export type HistoryReading<Event> = Readonly<{
+  entries: readonly HistoryEntry<Event>[];
+  completeness: HistoryCompleteness;
+}>;
+
+/** Above it, a record is not damaged here and there but lost as a whole. */
+export const maximumDifferingEntries = 1_000;
+
+/** Tells what a look found that none before it had found; `completeness` is that of the whole history. */
+export type HistoryDamageReport = (completeness: HistoryCompleteness) => void;
+
+/** What one record holds of an entry: the event if it is whole, null if it is damaged, undefined if it is gone. */
+export type HistoryCopy<Event> = Event | null | undefined;
+
+export function readableCopy<Event>(read: () => Event): Event | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
+/** What the two records of one entry say together. Nobody decides between two whole ones that differ. */
+export function judgedEntry<Event>(ordinal: number, first: HistoryCopy<Event>, second: HistoryCopy<Event>): HistoryEntry<Event> {
+  if (first && second) {
+    return JSON.stringify(first) === JSON.stringify(second)
+      ? { ordinal, kind: "whole", event: first }
+      : { ordinal, kind: HistoryMarkKind.InDoubt, versions: [first, second] };
+  }
+  const event = first ?? second;
+  if (event) return { ordinal, kind: HistoryMarkKind.OneRecord, event };
+  return { ordinal, kind: first === undefined && second === undefined ? HistoryMarkKind.Missing : HistoryMarkKind.Unreadable };
+}
+
+/** Which entries an answer is about, and who reads it. */
+export type HistorySelection = Readonly<{
+  filters: readonly AuditFilter[];
+  order?: AuditOrder;
+  afterOrdinal?: number;
+  limit: number;
+  /** Whether the reader may see only what the filters select, and so no version of an entry that is somebody else's. */
+  isSelfOnly: boolean;
+}>;
+
+/**
+ * `entry` as a reader of `selection` sees it, or null if it does not belong there. It is left out only where everything that can be read of
+ * it says so: `isSelectedByColumns` is what the columns of the second record say, which can differ from the event. Where nobody can say
+ * whose it is, it stands in every selection.
+ */
+export function selectedEntry<Event>(entry: HistoryEntry<Event>, selection: HistorySelection, isSelectedByColumns: boolean): HistoryEntry<Event> | null {
+  const { ordinal } = entry;
+  const { afterOrdinal, order } = selection;
+  if (afterOrdinal !== undefined && (order === "newestFirst" ? ordinal >= afterOrdinal : ordinal <= afterOrdinal)) return null;
+  if (entry.kind === HistoryMarkKind.Unreadable || entry.kind === HistoryMarkKind.Missing) return entry;
+  const selects = (event: Event) => {
+    const text = JSON.stringify(event);
+    return selection.filters.every(({ eventText }) => text.includes(eventText));
+  };
+  const versions = entry.kind === HistoryMarkKind.InDoubt ? entry.versions : [entry.event];
+  const selected = versions.filter(selects);
+  if (selected.length === versions.length) return entry;
+  if (selected.length === 0 && !isSelectedByColumns) return null;
+  return { ordinal, kind: HistoryMarkKind.InDoubt, versions: selection.isSelfOnly ? [] : versions };
+}
+
+/** Both lists in the order of `selection`, as one of its length. */
+export function mergedEntries<Event>(
+  left: readonly HistoryEntry<Event>[], right: readonly HistoryEntry<Event>[], { order, limit }: HistorySelection,
+): readonly HistoryEntry<Event>[] {
+  const direction = order === "newestFirst" ? -1 : 1;
+  return [...left, ...right].toSorted((one, other) => direction * (one.ordinal - other.ordinal)).slice(0, limit);
+}
+
+/** How many of `entries` are damaged and how many missing. */
+export function damageOf(entries: readonly HistoryEntry<unknown>[]): Readonly<{ damaged: number; missing: number }> {
+  const missing = entries.filter(({ kind }) => kind === HistoryMarkKind.Missing).length;
+  return { damaged: entries.filter(({ kind }) => kind !== "whole").length - missing, missing };
+}
+
+/** `entries` in the form of an answer: the events, and the marks beside them, of which neighbours that say the same are one. */
+export function markedEvents<Event>(entries: readonly HistoryEntry<Event>[]): Readonly<{ events: readonly Event[]; marks: readonly HistoryMark<Event>[] }> {
+  const events: Event[] = [];
+  const marks: HistoryMark<Event>[] = [];
+  for (const entry of entries) {
+    const position = events.length;
+    switch (entry.kind) {
+      case "whole":
+        events.push(entry.event);
+        break;
+      case HistoryMarkKind.OneRecord:
+        marks.push({ kind: entry.kind, position });
+        events.push(entry.event);
+        break;
+      case HistoryMarkKind.InDoubt:
+        marks.push({ kind: entry.kind, position, versions: entry.versions } as HistoryMark<Event>);
+        break;
+      case HistoryMarkKind.Unreadable:
+      case HistoryMarkKind.Missing: {
+        const last = marks.at(-1);
+        if (last?.kind === entry.kind && last.position === position) marks[marks.length - 1] = { ...last, count: last.count + 1 } as HistoryMark<Event>;
+        else marks.push({ kind: entry.kind, position, count: 1 });
+        break;
+      }
+    }
+  }
+  return { events, marks };
+}

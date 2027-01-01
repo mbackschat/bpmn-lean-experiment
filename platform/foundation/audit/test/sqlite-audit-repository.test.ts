@@ -12,6 +12,7 @@ import {
   AuditStoredValueError,
   SqliteAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import { wholeEvents } from "./support/audit-repository-contract.ts";
 
 const event = (overrides: Partial<WorkAuditEvent> = {}): WorkAuditEvent => ({
   eventId: "event-1",
@@ -49,7 +50,7 @@ test("stores equivalent retries once and survives reopen", async () => {
     assert.deepEqual(await new AuditSearchService(reopened).search({
       actorId: "demo-user",
       limit: 50,
-    }), { events: [event()], nextCursor: null });
+    }), { events: [event()], nextCursor: null, marks: [], completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 } });
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -173,36 +174,8 @@ test("rejects malformed cursors before repository search", async () => {
   });
 });
 
-test("fails closed when redundant filter columns disagree with stored JSON", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "bpmn-audit-"));
-  const databaseFile = join(directory, "audit.sqlite");
-  try {
-    const repository = new SqliteAuditRepository(databaseFile);
-    await repository.record({ ordinal: 1, event: event() });
-    repository.close();
-    const { DatabaseSync } = requireSqlite();
-    const database = new DatabaseSync(databaseFile);
-    database.prepare("UPDATE work_audit_events SET action_kind = 'release'").run();
-    database.close();
-    const reopened = new SqliteAuditRepository(databaseFile);
-    await assert.rejects(
-      new AuditSearchService(reopened).search({ actorId: "demo-user", limit: 50 }),
-      /stored audit event is invalid/,
-    );
-    await assert.rejects(
-      reopened.snapshotHostingProcessInstance("host-1", {
-        maxEvents: 10,
-        maxStoredBytes: 10_000,
-      }),
-      /stored audit event is invalid/u,
-    );
-    reopened.close();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("reports a filter column that contradicts its event before the filter can hide the row", async () => {
+test("marks an entry whose column contradicts its event, which the filter would hide", async () => {
+  const second = event({ eventId: "event-2", action: { kind: "claim", actionId: "action-2", outcome: "claimed" } });
   const contradictions = [
     ["actor_id", "another", {}],
     ["hosting_process_instance_id", "another", { hostingProcessInstanceId: "host-1" }],
@@ -215,17 +188,21 @@ test("reports a filter column that contradicts its event before the filter can h
     try {
       const repository = new SqliteAuditRepository(databaseFile);
       await repository.record({ ordinal: 1, event: event() });
-      await repository.record({ ordinal: 2, event: event({ eventId: "event-2", action: { kind: "claim", actionId: "action-2", outcome: "claimed" } }) });
+      await repository.record({ ordinal: 2, event: second });
       repository.close();
       const { DatabaseSync } = requireSqlite();
       const database = new DatabaseSync(databaseFile);
       database.prepare(`UPDATE work_audit_events SET ${column} = ? WHERE ordinal = 1`).run(value);
       database.close();
-      const reopened = new SqliteAuditRepository(databaseFile);
+      const told: unknown[] = [];
+      const reopened = new SqliteAuditRepository(databaseFile, 5_000, (completeness) => { told.push(completeness); });
       try {
-        for (const page of [{}, { afterOrdinal: 1 }]) {
-          await assert.rejects(reopened.search({ actorId: "demo-user", ...filter, ...page, limit: 50 }), AuditStoredValueError, column);
-        }
+        const look = { actorId: "demo-user", ...filter, limit: 50 };
+        const { entries, completeness } = await reopened.search(look);
+        assert.deepEqual(entries, [{ ordinal: 1, kind: "inDoubt", versions: [event()] }, { ordinal: 2, kind: "whole", event: second }], column);
+        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0 });
+        assert.deepEqual(await reopened.search({ ...look, afterOrdinal: 1 }), { entries: entries.slice(1), completeness }, column);
+        assert.deepEqual(told, [completeness], "the same damage is told once");
         await assert.rejects(
           reopened.snapshotHostingProcessInstance("host-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
           AuditStoredValueError,
@@ -240,7 +217,7 @@ test("reports a filter column that contradicts its event before the filter can h
   }
 });
 
-test("fails searches and snapshots closed for a second gapped Work audit instance", async () => {
+test("refuses a history with an entry behind its head", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-audit-"));
   const databaseFile = join(directory, "audit.sqlite");
   try {
@@ -256,12 +233,54 @@ test("fails searches and snapshots closed for a second gapped Work audit instanc
     database.prepare("UPDATE work_audit_events SET ordinal = 3 WHERE ordinal = 2").run();
     database.close();
     const reopened = new SqliteAuditRepository(databaseFile);
-    await assert.rejects(reopened.search({ actorId: "demo-user", limit: 50 }), /invalid/u);
+    await assert.rejects(wholeEvents(reopened.search({ actorId: "demo-user", limit: 50 })), /invalid/u);
     await assert.rejects(
       reopened.snapshotHostingProcessInstance("host-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
-      /complete prefix|invalid/u,
+      /invalid/u,
     );
     reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("marks missing and unreadable entries in their places, on every page and under every filter", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-audit-"));
+  const databaseFile = join(directory, "audit.sqlite");
+  try {
+    const repository = new SqliteAuditRepository(databaseFile);
+    const events = Array.from({ length: 7 }, (_, index) => event({
+      eventId: `event-${index + 1}`, action: { kind: "claim", actionId: `action-${index + 1}`, outcome: "claimed" }, ...(index === 6 ? { actorId: "other-user" } : {}),
+    }));
+    for (const [index, recorded] of events.entries()) await repository.record({ ordinal: index + 1, event: recorded });
+    repository.close();
+    const { DatabaseSync } = requireSqlite();
+    const database = new DatabaseSync(databaseFile);
+    database.exec("DELETE FROM work_audit_events WHERE ordinal IN (2, 3); UPDATE work_audit_events SET event_json = '{\"eventId\":' WHERE ordinal = 5");
+    database.exec(`UPDATE work_audit_events SET event_json = replace(event_json, '"actorId":"demo-user"', '"actorId":"third-user"') WHERE ordinal = 6`);
+    database.close();
+    const reopened = new SqliteAuditRepository(databaseFile);
+    try {
+      const service = new AuditSearchService(reopened);
+      const completeness = { comparison: "oneRecordRead", damaged: 2, missing: 2 } as const;
+      assert.deepEqual(await service.search({ actorId: "demo-user", limit: 50 }), {
+        events: [events[0], events[3]], nextCursor: null, completeness,
+        marks: [{ kind: "missing", position: 1, count: 2 }, { kind: "unreadable", position: 2, count: 1 }, { kind: "inDoubt", position: 2, versions: [] }],
+      }, "an entry whose text names somebody else is in doubt, and nobody else is named");
+      const pages = [];
+      for (let cursor: string | null | undefined; cursor !== null;) {
+        const page = await service.search({ actorId: "other-user", order: "newestFirst", limit: 2, ...(cursor === undefined ? {} : { cursor }) });
+        pages.push([page.events, page.marks]);
+        assert.deepEqual(page.completeness, completeness);
+        cursor = page.nextCursor;
+      }
+      assert.deepEqual(pages, [
+        [[events[6]], [{ kind: "unreadable", position: 1, count: 1 }]],
+        [[], [{ kind: "missing", position: 0, count: 2 }]],
+      ]);
+    } finally {
+      reopened.close();
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

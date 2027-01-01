@@ -5,6 +5,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodeMarkedHistory } from "./history-marks.js";
 import { decodeAuditOrder } from "./audit-cursor.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodePublicHeldStepId } from "./held-steps.js";
@@ -97,7 +98,7 @@ export function incidentAuditSubjectKeys(actionKind: IncidentAuditActionKind): r
 /** Decodes one public audit page while keeping insertion ordinals private. */
 export function decodeIncidentAuditPage(value: unknown): IncidentAuditPage {
   requireObject(value, "incident audit page");
-  requireExactKeys(value, "incident audit page", ["events", "nextCursor"]);
+  requireExactKeys(value, "incident audit page", ["completeness", "events", "marks", "nextCursor"]);
   const eventsValue = readOwn(value, "events");
   if (!Array.isArray(eventsValue)) {
     throw new TypeError("incident audit page.events must be an array");
@@ -117,6 +118,7 @@ export function decodeIncidentAuditPage(value: unknown): IncidentAuditPage {
           nextCursor,
           "incident audit page.nextCursor",
         ),
+    ...decodeMarkedHistory(value, "incident audit page", events.length, decodeIncidentAuditEvent),
   };
 }
 
