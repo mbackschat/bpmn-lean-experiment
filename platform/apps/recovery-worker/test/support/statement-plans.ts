@@ -93,8 +93,13 @@ export async function copyStored(from: PostgresqlRuntime, to: PostgresqlRuntime,
       const { rows } = await from.query({ text: `SELECT to_jsonb(stored)::text AS row FROM bpmn_platform.${table} AS stored` });
       assert.ok(rows.length > 0, table);
       await session.query({ text: `DELETE FROM bpmn_platform.${table}` });
+      const { rows: written } = await session.query({
+        text: `SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) AS names FROM information_schema.columns
+          WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_generated = 'NEVER'`, values: [table],
+      });
+      const names = String(written[0]?.names);
       for (const { row } of rows) {
-        await session.query({ text: `INSERT INTO bpmn_platform.${table} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::bpmn_platform.${table}, $1::jsonb)`, values: [row] });
+        await session.query({ text: `INSERT INTO bpmn_platform.${table} (${names}) OVERRIDING SYSTEM VALUE SELECT ${names} FROM jsonb_populate_record(NULL::bpmn_platform.${table}, $1::jsonb)`, values: [row] });
       }
       const { rows: numbered } = await session.query({
         text: "SELECT column_name::text AS name FROM information_schema.columns WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_identity = 'YES'", values: [table],
