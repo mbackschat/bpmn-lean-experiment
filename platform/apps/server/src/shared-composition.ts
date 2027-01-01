@@ -525,6 +525,7 @@ function composeSharedPlatformServer(
     ],
     personal: { signIn, actors, routes: [createMeRoute({ actors, authorization: operationsAuthorization, signIn: signIn.told }), ...routes] },
     reportInternalFailure,
+    reportUnreadable: (error) => reportServiceFailure(ServiceFailureFamily.UnreadableRequest, error),
     answerLimitMs,
     unanswered: unansweredDefinitionRequest,
     webBuild: web?.webBuild ?? null,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -213,6 +213,10 @@ test("behind a gateway the shared server answers each person as themselves, and 
     assert.deepEqual([...new Set(faults.map((fault) => JSON.stringify(fault)))], [JSON.stringify(["signIn", FailureDiagnosis.SignInSecret])]);
     assert.deepEqual(statements, [], "nothing was read for nobody");
     assert.deepEqual([(await ask("/")).status, (await ask("/readyz")).status], [200, 200]);
+    faults.length = 0;
+    assert.equal((await ask(`/${"a".repeat(300)}`)).status, 200);
+    assert.equal(await unreadableStatus(port), 400);
+    assert.deepEqual(faults, [["unreadableRequest", FailureDiagnosis.RequestAddressUnreadable]]);
   } finally {
     await runtime.close();
     await rm(webAssetDirectory, { recursive: true, force: true });
@@ -382,6 +386,13 @@ function sharedConfig() {
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
   } as const;
+}
+
+/** What a request for `*` gets, which `fetch` cannot send. */
+async function unreadableStatus(port: number): Promise<number | undefined> {
+  return await new Promise((resolve, reject) => {
+    request({ host: "127.0.0.1", port, method: "OPTIONS", path: "*", headers: { connection: "close" } }, (response) => { response.resume(); resolve(response.statusCode); }).on("error", reject).end();
+  });
 }
 
 async function allocatePort(): Promise<number> {

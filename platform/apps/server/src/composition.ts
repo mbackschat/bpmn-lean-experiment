@@ -732,6 +732,7 @@ async function createLocalPlatformServer(
     const server = createPlatformHttpServerFromValidatedOrigin({
       publicOrigin: snapshot.publicOrigin,
       reportInternalFailure,
+      reportUnreadable: (error) => reportServiceFailure(ServiceFailureFamily.UnreadableRequest, error),
       answerLimitMs,
       unanswered: unansweredDefinitionRequest,
       webBuild: web?.webBuild ?? null,

@@ -36,10 +36,14 @@ export const defaultAnswerLimitMs = 30_000;
 /** What a request is told that got no answer in time, `null` for one of an entry that has no words of its own for that. */
 export type UnansweredReply = (request: Request) => Response | null;
 
+/** Told of each request that was refused before any route saw it, by the kind of fault alone, since its address is the sender's choice. */
+export type UnreadableRequestReporter = (error: DiagnosedFailure) => void;
+
 export type PlatformHttpServerOptions = Readonly<{
   publicOrigin: string;
   routes: ReadonlyArray<PlatformHttpRoute>;
   reportInternalFailure: InternalFailureReporter;
+  reportUnreadable?: UnreadableRequestReporter;
   answerLimitMs?: number;
   unanswered?: UnansweredReply;
   /** What names the web build the server serves, which every answer under `/api` then carries. */
@@ -67,6 +71,7 @@ export function createPlatformHttpServer(
     openRoutes: options.routes,
     personal: null,
     reportInternalFailure: options.reportInternalFailure,
+    reportUnreadable: options.reportUnreadable ?? (() => undefined),
     answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
     ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
     webBuild: options.webBuild ?? null,
@@ -80,6 +85,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
     openRoutes: ReadonlyArray<PlatformHttpRoute>;
     personal: PersonalRoutes | null;
     reportInternalFailure: InternalFailureReporter;
+    reportUnreadable: UnreadableRequestReporter;
     answerLimitMs: number;
     unanswered?: UnansweredReply;
     webBuild: string | null;
@@ -89,7 +95,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
   const openRoutes = snapshotRoutes(options.openRoutes);
   const personal = options.personal === null ? null : { ...options.personal, routes: snapshotRoutes(options.personal.routes) };
   const reportInternalFailure = options.reportInternalFailure;
-  const { answerLimitMs, unanswered = () => null, webBuild } = options;
+  const { answerLimitMs, unanswered = () => null, webBuild, reportUnreadable } = options;
   const server = new PlatformHttpServer();
   server.on("request", (incoming, outgoing) => {
     // Set before anything is answered, so that every answer has it, a failure's too.
@@ -99,6 +105,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
       openRoutes,
       personal,
       reportInternalFailure,
+      reportUnreadable,
       answerLimitMs,
       unanswered,
       incoming,
@@ -144,6 +151,7 @@ async function serveIncomingRequest(
   openRoutes: ReadonlyArray<PlatformHttpRoute>,
   personal: PersonalRoutes | null,
   reportInternalFailure: InternalFailureReporter,
+  reportUnreadable: UnreadableRequestReporter,
   answerLimitMs: number,
   unansweredReply: UnansweredReply,
   incoming: IncomingMessage,
@@ -162,7 +170,13 @@ async function serveIncomingRequest(
   };
   let request: Request | undefined;
   try {
-    request = createFetchRequest(publicOrigin, incoming, signal, personal?.signIn.ownHeaders ?? noHeaders);
+    const url = requestUrl(publicOrigin, incoming.url ?? "/");
+    if (url === null || incoming.method === "TRACE") {
+      reportUnreadable(new DiagnosedFailure(url === null ? FailureDiagnosis.RequestAddressUnreadable : FailureDiagnosis.RequestMethodUnsupported));
+      await writeFetchResponse(incoming.method ?? "GET", unreadableResponse(url === null), outgoing);
+      return;
+    }
+    request = createFetchRequest(url, incoming, signal, personal?.signIn.ownHeaders ?? noHeaders);
     const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     await writeFetchResponse(request.method, response, outgoing);
@@ -259,13 +273,12 @@ const noHeaders: ReadonlySet<string> = new Set();
 
 /** `signal` is absent for a change, whose work goes on whether its client waits or not. No route sees a header whose name, in lower case, is in `withheld`. */
 function createFetchRequest(
-  publicOrigin: string,
+  url: URL,
   incoming: IncomingMessage,
   signal: AbortSignal | null,
   withheld: ReadonlySet<string>,
 ): Request {
   const method = incoming.method ?? "GET";
-  const url = requestUrl(publicOrigin, incoming.url ?? "/");
   const headers = requestHeaders(incoming.rawHeaders, incoming.headers);
   for (const name of withheld) headers.delete(name);
   if (isRead(method)) {
@@ -293,11 +306,19 @@ function requestBody(incoming: IncomingMessage): ReadableStream<Uint8Array> {
   }, { highWaterMark: 0 });
 }
 
-function requestUrl(publicOrigin: string, target: string): URL {
-  if (!target.startsWith("/") || target.startsWith("//")) {
-    throw new TypeError("incoming request target must use origin form");
-  }
-  return new URL(target, publicOrigin);
+/** The URL of `target` at this server, `null` where it is no path of it. The URL rules read `\` as `/`, so one can still lead to another host. */
+function requestUrl(publicOrigin: string, target: string): URL | null {
+  if (!target.startsWith("/") || target.startsWith("//")) return null;
+  const url = URL.parse(target, publicOrigin);
+  return url?.origin === publicOrigin ? url : null;
+}
+
+/** The answer to a request that no route can be given: the Fetch standard knows no `TRACE`, and no route an address that is no path. */
+function unreadableResponse(isAddress: boolean): Response {
+  if (isAddress) return errorResponse(400, PublicApiErrorCode.InvalidRequest, "The address of the request is no path of this server.");
+  const response = errorResponse(405, PublicApiErrorCode.MethodNotAllowed, "Method not allowed.");
+  response.headers.set("allow", "GET, HEAD, POST, PUT, DELETE");
+  return response;
 }
 
 function requestHeaders(

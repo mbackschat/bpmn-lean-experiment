@@ -129,6 +129,19 @@ test("names the build by index.html as built, in the served page and on every an
   }
 });
 
+test("an address longer than any file's name is answered as every other one without a file", async () => {
+  const root = await createAssetTree("<head></head>page");
+  try {
+    const { route } = await createStaticAssets(root);
+    for (const long of ["a".repeat(300), "deep/".repeat(1_000)]) {
+      assert.equal((await route(new Request(`http://platform.test/${long}`)))?.status, 200, "the page, whose own addresses have no file either");
+      assert.equal(await route(new Request(`http://platform.test/assets/${long}`)), null);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reads index.html once, at the start, so that the page and the answers name one build", async () => {
   const root = await createAssetTree("<head></head>first");
   try {

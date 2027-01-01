@@ -12,7 +12,7 @@ import {
 import {
   OperationsAuthorizationDecision,
 } from "@bpmn-lean/platform-identity-policy";
-import { reportInternalFailure } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, reportInternalFailure } from "@bpmn-lean/platform-contracts";
 import {
   recordingInternalFailures,
   unexpectedInternalFailure,
@@ -213,27 +213,27 @@ test("nobody may keep an answer whose route says nothing about it, a failure and
   });
 });
 
-test("reports a request target that cannot become a Fetch request, without its query", async () => {
-  const recorded = recordingInternalFailures();
+test("a request that cannot be read is refused as the sender's fault, and its address and method reach no log", async () => {
+  const unreadable: unknown[] = [];
   const server = createPlatformHttpServer({
     publicOrigin: "http://public.example",
-    routes: [async () => new Response("unreachable")],
-    reportInternalFailure: recorded.reporter,
+    routes: [async () => assert.fail("no route may see it")],
+    reportInternalFailure: unexpectedInternalFailure,
+    reportUnreadable: (error) => { unreadable.push(error.message); },
   });
-
+  const marker = "PRIVATE204";
   await withListeningServer(server, async (port) => {
-    const response = await nodeRequest(port, {
-      method: "PUT",
-      path: "//not-origin-form/target?secret=1",
-    });
-    assert.equal(response.status, 500);
+    for (const [method, path, status, code] of [
+      ["PUT", `//${marker}/target?secret=1`, 400, "invalidRequest"], ["GET", `http://${marker}.example/`, 400, "invalidRequest"], ["OPTIONS", "*", 400, "invalidRequest"],
+      ["GET", `/\\${marker}.example/`, 400, "invalidRequest"], ["GET", "/\\[", 400, "invalidRequest"], ["TRACE", `/${marker}`, 405, "methodNotAllowed"],
+    ] as const) {
+      const response = await nodeRequest(port, { method, path });
+      assert.deepEqual([response.status, (JSON.parse(response.body) as { error: { code: string } }).error.code, response.headers["cache-control"]], [status, code, "no-store"], `${method} ${path}`);
+      assert.equal(response.headers["allow"], status === 405 ? "GET, HEAD, POST, PUT, DELETE" : undefined);
+    }
   });
-
-  assert.equal(recorded.reports.length, 1);
-  assert.equal(recorded.reports[0]!.route, "PlatformHttpServer");
-  assert.equal(recorded.reports[0]!.method, "PUT");
-  assert.equal(recorded.reports[0]!.path, "//not-origin-form/target");
-  assert.ok(recorded.reports[0]!.error instanceof TypeError);
+  const { RequestAddressUnreadable, RequestMethodUnsupported } = FailureDiagnosis;
+  assert.deepEqual(unreadable, [...Array.from({ length: 5 }, () => RequestAddressUnreadable), RequestMethodUnsupported]);
 });
 
 test("copies response status and headers while streaming its body", async () => {

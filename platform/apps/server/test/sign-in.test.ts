@@ -43,7 +43,7 @@ async function serving(
 ): Promise<void> {
   const actors = new RequestActors();
   const server = createPlatformHttpServerFromValidatedOrigin({
-    publicOrigin: validatePublicOrigin(origin), reportInternalFailure: unexpectedInternalFailure, answerLimitMs: 5_000, webBuild: null, openRoutes,
+    publicOrigin: validatePublicOrigin(origin), reportInternalFailure: unexpectedInternalFailure, reportUnreadable: () => undefined, answerLimitMs: 5_000, webBuild: null, openRoutes,
     personal: { signIn, actors, routes: [async (request) => await route(actors, request)] },
   });
   await listening(server, async (port) => { await use(async (path, options = {}) => await ask(port, path, options)); });
