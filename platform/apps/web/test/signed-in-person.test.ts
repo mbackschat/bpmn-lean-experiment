@@ -12,8 +12,8 @@ import { IncidentActionOperation, refusedIncidentActionMessage } from "../src/in
 import type { IncidentActionRefusal } from "../src/incident-action-operation.ts";
 import { submitCancellation } from "../src/instance-cancellation.ts";
 import { OpenRequestKind, OpenRequests, tabStorage } from "../src/open-requests.ts";
-import { NotAdmittedError, PagePerson } from "../src/page-person.ts";
-import { useSignedInPerson } from "../src/signed-in-person.ts";
+import { NotAdmittedError, PagePerson, pagePerson } from "../src/page-person.ts";
+import { loadAnewWhenShownAgain, useSignedInPerson } from "../src/signed-in-person.ts";
 import { failedChangeText } from "../src/timer-starts-api.ts";
 import { releaseOf, submitInstanceRelease } from "../src/unknown-instance-release.ts";
 import { outdatesTaskDetail, resolveCompletionError } from "../src/work-completion-operation.ts";
@@ -66,7 +66,7 @@ test("the page says with each change for whom it was opened, which is whom the f
   await read();
   await change();
   assert.deepEqual(sent, [["GET", null, "manual"], ["PUT", "Anna", "manual"]]);
-  assert.deepEqual(person.state(), { person: "Anna", hindrance: null });
+  assert.deepEqual(person.state(), { person: "Anna", signIn: null, hindrance: null, isBack: false });
 });
 
 test("a sign-in that ended is told of readings and changes alike, by a 401 and by a redirect, until an answer comes for the same person again", async (t) => {
@@ -97,7 +97,7 @@ test("once another person signs in in a second tab, the first shows nothing of t
   await second.change();
 
   await assert.rejects(first.change(), refusedWith(`This did nothing, because this ${notForThisPage}`));
-  assert.deepEqual(first.person.state(), { person: "Anna", hindrance: { kind: "otherPerson", person: "Bob" } });
+  assert.deepEqual(first.person.state(), { person: "Anna", signIn: null, hindrance: { kind: "otherPerson", person: "Bob" }, isBack: false });
   const before = sent.length;
   await assert.rejects(first.read(), refusedWith(`This ${notForThisPage}`));
   await assert.rejects(first.change(), refusedWith(/^This did nothing/u));
@@ -223,23 +223,57 @@ test("what a tab keeps of open requests is there for the person who sent them al
   let changes = 0;
   annas.requests.watch(() => { changes += 1; });
   annas.person.named("Anna");
+  assert.deepEqual([changes, kept.size], [0, 0], "nobody said yet whether others sign in here as well");
+  annas.person.signsIn("gateway");
   assert.deepEqual([changes, annas.requests.isKept()], [1, true]);
   await send(annas.requests, "after it");
 
   const bobs = page();
   bobs.person.named("Bob");
+  bobs.person.signsIn("gateway");
   assert.deepEqual(open(bobs.requests), []);
   await send(bobs.requests, "Bob's");
 
-  page().person.named("Carla");
+  const carlas = page();
+  carlas.person.named("Carla");
+  carlas.person.signsIn("gateway");
   assert.deepEqual([...kept.keys()], ["bpmnLean.openRequests.Anna", "bpmnLean.openRequests.Bob"], "a page without a request writes nothing");
 
   const again = page();
   assert.deepEqual(open(again.requests), []);
   again.person.named("Anna");
+  again.person.signsIn("gateway");
   assert.deepEqual(open(again.requests), ["before the first answer", "after it"]);
   again.person.named("Bob");
   assert.deepEqual(open(again.requests), ["before the first answer", "after it"], "the page stays the first person's");
+});
+
+test("where everybody is the one person, a tab keeps open requests under the key that it has always had, so that an update loses none", async (t) => {
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "sessionStorage"); });
+  // As the page before the update wrote it.
+  kept.set("bpmnLean.openRequests", JSON.stringify([{ kind: "start", processId: "Order", version: 1, id: "sent before the update", sentAt: "2027-01-01T00:00:00.000Z", digest: "a".repeat(64) }]));
+  const openFor = (signIn: "singleUser" | "gateway") => {
+    const person = new PagePerson();
+    const requests = new OpenRequests(tabStorage(person));
+    person.named("demo-user");
+    person.signsIn(signIn);
+    return requests.open(OpenRequestKind.Start, definition).map(({ id }) => id);
+  };
+  assert.deepEqual([openFor("singleUser"), openFor("gateway")], [["sent before the update"], []]);
+});
+
+test("a page that the browser shows again from its memory is hidden and loaded anew, unless everybody is the one person", () => {
+  const shownAgain = (signIn: "singleUser" | "gateway" | null, persisted = true) => {
+    const person = new PagePerson();
+    if (signIn !== null) person.signsIn(signIn);
+    const page = Object.assign(new EventTarget(), { document: { body: { hidden: false } }, location: { loads: 0, reload() { this.loads += 1; } } });
+    loadAnewWhenShownAgain(page as never, person);
+    page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+    return [page.document.body.hidden, page.location.loads];
+  };
+  assert.deepEqual([shownAgain("gateway"), shownAgain(null), shownAgain("singleUser"), shownAgain("gateway", false)], [[true, 1], [true, 1], [false, 0], [false, 0]]);
 });
 
 test("who is signed in is asked when the page opens and whenever the person comes back to it, and again by itself only until it is known", async (t) => {
@@ -260,7 +294,7 @@ test("who is signed in is asked when the page opens and whenever the person come
   isAway = false;
   t.mock.timers.tick(30_000);
   await settled();
-  assert.deepEqual([page.result, asked.length], [me, 2]);
+  assert.deepEqual([page.result, asked.length, pagePerson.state().signIn], [me, 2, "gateway"]);
   t.mock.timers.tick(600_000);
   await settled();
   assert.equal(asked.length, 2);

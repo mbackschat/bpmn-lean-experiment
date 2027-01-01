@@ -54,13 +54,16 @@ export function createGatewaySignIn({ settings, publicOrigin, reportRefused }: G
   };
 }
 
-/** A request with the one right secret came through the gateway, so somebody is signed in there, and doing so again would change nothing. */
+/**
+ * A request with the one right secret came through the gateway. Mostly its settings are then wrong, which no sign-in mends, but one that
+ * lets visitors through names nobody where nobody is signed in.
+ */
 function refusedPerson(fault: SignInFault, hasOneSecret: boolean): Response {
   if (fault === SignInFault.Secret || !hasOneSecret) return errorResponse(401, PublicApiErrorCode.NotSignedIn, "Nobody is signed in.");
   const missing = fault === SignInFault.Person ? "does not say who you are in a form that can be read"
     : fault === SignInFault.Groups ? "does not say in a form that can be read which groups you belong to"
     : "says twice who you are or which groups you belong to";
-  return errorResponse(403, PublicApiErrorCode.PersonNotNamed, `The web server in front of this platform ${missing}. Signing in again does not help; tell whoever runs the platform.`);
+  return errorResponse(403, PublicApiErrorCode.PersonNotNamed, `The web server in front of this platform ${missing}. If signing in does not help, tell whoever runs the platform.`);
 }
 
 /**

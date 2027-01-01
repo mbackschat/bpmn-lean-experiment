@@ -8,6 +8,7 @@
  * values only a SHA-256 digest is kept, which for a short value can be found by trying, and an ID that the person typed is kept as
  * typed. Where the browser gives no storage, they last as long as the page.
  */
+import { SignInKind } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "./definitions-api.ts";
@@ -67,7 +68,7 @@ export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
 
 /**
  * What the tab keeps for the one `person` of the page; nothing where the browser refuses it, which some do with an exception. Before
- * the first answer names the person it holds nothing and takes nothing, since it may hold somebody else's.
+ * the platform has named the person and how people sign in, it holds nothing and takes nothing, since it may hold somebody else's.
  */
 export function tabStorage(person: PagePerson = pagePerson): RequestStorage | null {
   let storage: RequestStorage | undefined;
@@ -79,7 +80,10 @@ export function tabStorage(person: PagePerson = pagePerson): RequestStorage | nu
   }
   if (storage === undefined) return null;
   const kept = storage;
-  const own = (key: string): string | null => person.state().person === null ? null : `${key}.${person.state().person!}`;
+  const own = (key: string): string | null => {
+    const { person: name, signIn } = person.state();
+    return name === null || signIn === null ? null : signIn === SignInKind.SingleUser ? key : `${key}.${name}`;
+  };
   return {
     getItem: (key) => own(key) === null ? null : kept.getItem(own(key)!),
     setItem: (key, value) => {

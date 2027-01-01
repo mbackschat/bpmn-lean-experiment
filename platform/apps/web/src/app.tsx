@@ -52,7 +52,8 @@ export function App({ origin, productVersion }: AppProps) {
     setRetained(next);
   }, []);
   useBlocker({
-    enableBeforeUnload: () => mayLoseSomething(retainedRef.current),
+    // A page that hid itself is being replaced, and its person has answered the question already.
+    enableBeforeUnload: () => !document.body.hidden && mayLoseSomething(retainedRef.current),
     shouldBlockFn: ({ next }) => {
       const retained = retainedRef.current;
       let blocked = false;

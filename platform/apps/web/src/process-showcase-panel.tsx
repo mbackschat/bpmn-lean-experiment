@@ -6,6 +6,7 @@ import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-
 
 import { CibCapabilityEvidenceKind, mvpBpmnCapabilities } from "../../../../model-corpus/mvp-capabilities.ts";
 import type { ProcessShowcaseEntry } from "../../../../model-corpus/rc-showcases.ts";
+import { browserFetch } from "./browser-fetch.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -54,7 +55,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
   }, [selected]);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/rc-showcase-runtime.json", { signal: controller.signal, cache: "no-store" })
+    void browserFetch("/rc-showcase-runtime.json", { signal: controller.signal, cache: "no-store" })
       .then(async (response) => response.ok ? await response.json() as unknown : null)
       .then((value) => {
         if (controller.signal.aborted) return;

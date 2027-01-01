@@ -224,5 +224,5 @@ test("every entry on the page is heard of, but for the fields that are named her
   assert.deepEqual([exempt, unheard], [onlyShowing, []]);
   assert.deepEqual(unheardEntries('import { Select } from "react-aria-components/Select";\n<div contentEditable />'), ['from "react-aria-components/Select"', "contentEditable"]);
   assert.match(await readFile(fileURLToPath(new URL("../src/main.tsx", import.meta.url)), "utf8"), /^typedEntries\.listen\(document\);$/mu);
-  assert.match(await readFile(fileURLToPath(new URL("../src/app.tsx", import.meta.url)), "utf8"), /enableBeforeUnload: \(\) => mayLoseSomething\(retainedRef\.current\)/u);
+  assert.match(await readFile(fileURLToPath(new URL("../src/app.tsx", import.meta.url)), "utf8"), /enableBeforeUnload: \(\) => !document\.body\.hidden && mayLoseSomething\(retainedRef\.current\)/u);
 });

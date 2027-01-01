@@ -120,6 +120,8 @@ export function AppShell({
         <div className={styles.updated} aria-live="polite"><SignInNotice state={person} signInHref={homeHref} />{updated
           ? <p>The platform was updated. Reloading this page loses what you entered and what it knows of actions whose outcome is open. If a start or a Message got no answer, send the same values again after the reload to learn what became of it, unless your browser lets the page store nothing. Copy what you need, then reload the page.</p>
           : null}</div>
+        {/* A line that goes is not told by itself. */}
+        <p className={styles.again} aria-live="polite">{person.isBack ? "You are signed in again. What you entered is still here." : null}</p>
         <header className={styles.header}>
           <h1 ref={pageHeading} tabIndex={-1}>{active.heading}</h1>
           <p>{active.summary}</p>
@@ -154,19 +156,19 @@ function Identity({ me: { person, signIn } }: Readonly<{ me: PublicMe }>) {
  * tab is how somebody signs in beside it: the gateway stands in front of that page too, and both tabs share its sign-in.
  */
 function SignInNotice({ state: { person, hindrance }, signInHref }: Readonly<{ state: PagePersonState; signInHref: string }>) {
-  const newTab = <a href={signInHref} target="_blank" rel="noopener">Sign in in a new tab</a>;
+  const goOn = <><a href={signInHref} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one and go on.</>;
   switch (hindrance?.kind) {
     case undefined:
       return null;
     case SignInHindranceKind.Ended:
-      return <p>Your sign-in has ended. What you entered is still here. {newTab}, then come back to this one and go on.</p>;
+      return <p>Your sign-in has ended. What you entered is still here. {goOn}</p>;
     case SignInHindranceKind.OtherPerson:
       return <p>
         <strong>{nameOf(hindrance.person)}</strong> is signed in now, but this page was opened for <strong>{nameOf(person ?? "")}</strong>. It sends nothing any more, so that nothing is done under the wrong name.
         {" "}What was entered is still here. Copy what you need, then reload the page. Or sign in as {nameOf(person ?? "")} again in another tab, then come back to this one.
       </p>;
     case SignInHindranceKind.NotNamed:
-      return <p>{hindrance.message} What you entered is still here.</p>;
+      return <p>{hindrance.message} What you entered is still here. {goOn}</p>;
   }
 }
 

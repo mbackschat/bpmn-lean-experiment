@@ -71,9 +71,9 @@ test("without a believable person nothing is read or done, whatever the address 
   let reached = 0;
   await serving(async () => { reached += 1; return new Response("done"); }, async (ask) => {
     const unnamed = (message: string) => [403, { error: { code: "personNotNamed", message } }];
-    const who = unnamed("The web server in front of this platform does not say who you are in a form that can be read. Signing in again does not help; tell whoever runs the platform.");
-    const which = unnamed("The web server in front of this platform does not say in a form that can be read which groups you belong to. Signing in again does not help; tell whoever runs the platform.");
-    const twice = unnamed("The web server in front of this platform says twice who you are or which groups you belong to. Signing in again does not help; tell whoever runs the platform.");
+    const who = unnamed("The web server in front of this platform does not say who you are in a form that can be read. If signing in does not help, tell whoever runs the platform.");
+    const which = unnamed("The web server in front of this platform does not say in a form that can be read which groups you belong to. If signing in does not help, tell whoever runs the platform.");
+    const twice = unnamed("The web server in front of this platform says twice who you are or which groups you belong to. If signing in does not help, tell whoever runs the platform.");
     const withoutGroups = Object.fromEntries(Object.entries(from("Anna")).filter(([name]) => name !== "Bpmn-Gateway-Groups"));
     const wrong: readonly (readonly [Sent, readonly unknown[]])[] = [
       [{}, nobody], [{ ...from("Anna"), "Bpmn-Gateway-Secret": "x".repeat(40) }, nobody], [{ ...from("Anna"), "Bpmn-Gateway-Secret": [secret, secret] }, nobody],

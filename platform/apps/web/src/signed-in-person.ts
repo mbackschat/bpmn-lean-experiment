@@ -1,14 +1,18 @@
-import { decodePublicMe, mePath } from "@bpmn-lean/platform-contracts";
+import { decodePublicMe, mePath, SignInKind } from "@bpmn-lean/platform-contracts";
 import type { PublicMe } from "@bpmn-lean/platform-contracts";
 import { useEffect, useState } from "react";
 
 import { readWhoeverIsSignedIn } from "./browser-fetch.ts";
+import { pagePerson } from "./page-person.ts";
+import type { PagePerson } from "./page-person.ts";
 import { readAgainAfterMs, readAgainWhileSeen } from "./read-again.ts";
 
 async function readSignedInPerson(origin: string): Promise<PublicMe> {
   const answer = await readWhoeverIsSignedIn(new URL(mePath(), origin), { headers: { accept: "application/json" } });
   if (answer.status !== 200) throw new Error(`The platform did not say who is signed in (${String(answer.status)}).`);
-  return decodePublicMe(await answer.json());
+  const me = decodePublicMe(await answer.json());
+  pagePerson.signsIn(me.signIn.kind);
+  return me;
 }
 
 /**
@@ -35,4 +39,19 @@ export function useSignedInPerson(origin: string): PublicMe | null {
     };
   }, [isKnown, origin]);
   return me;
+}
+
+/** The page as the browser shows it, as far as it is asked here. */
+type ShownPage = Pick<EventTarget, "addEventListener"> & Readonly<{ document: Readonly<{ body: { hidden: boolean | string } }>; location: Readonly<{ reload: () => void }> }>;
+
+/**
+ * "Back" after signing out can show the page from the browser's memory, with all that its person saw. Unless everybody is the one person,
+ * it then hides itself and is loaded anew, which leads to the sign-in or to the page of whoever is signed in by now.
+ */
+export function loadAnewWhenShownAgain(page: ShownPage, person: PagePerson = pagePerson): void {
+  page.addEventListener("pageshow", (event) => {
+    if ((event as Event & Readonly<{ persisted?: boolean }>).persisted !== true || person.state().signIn === SignInKind.SingleUser) return;
+    page.document.body.hidden = true;
+    page.location.reload();
+  });
 }

@@ -1,3 +1,5 @@
+import type { SignInKind } from "@bpmn-lean/platform-contracts";
+
 /** Why the platform takes nothing from this page, as the last answer told it. */
 export const SignInHindranceKind = {
   /** Nobody is signed in any more. */
@@ -22,15 +24,18 @@ export class NotAdmittedError extends Error {
   }
 }
 
-/** The same object until something of it changes. Persons have the form of `personHeaderValue`, and `person` is `null` before the first answer. */
-export type PagePersonState = Readonly<{ person: string | null; hindrance: SignInHindrance | null }>;
+/**
+ * The same object until something of it changes. Persons have the form of `personHeaderValue`, and `person` is `null` before the first
+ * answer. `signIn` is how people sign in, `null` until the platform has said so. `isBack` says that a hindrance has gone.
+ */
+export type PagePersonState = Readonly<{ person: string | null; signIn: SignInKind | null; hindrance: SignInHindrance | null; isBack: boolean }>;
 
 /**
  * For whom this page was opened, as the first answer named them, and what the later answers say of the sign-in. Everything on the
  * page was read, and everything in its forms typed, for that one person, so the person never changes while the page is open.
  */
 export class PagePerson {
-  #state: PagePersonState = { person: null, hindrance: null };
+  #state: PagePersonState = { person: null, signIn: null, hindrance: null, isBack: false };
   readonly #watchers = new Set<() => void>();
 
   readonly state = (): PagePersonState => this.#state;
@@ -51,9 +56,15 @@ export class PagePerson {
     this.#become(this.#state.person, hindrance);
   }
 
-  #become(person: string | null, hindrance: SignInHindrance | null): void {
-    if (person === this.#state.person && JSON.stringify(hindrance) === JSON.stringify(this.#state.hindrance)) return;
-    this.#state = { person, hindrance };
+  /** The platform said how people sign in. */
+  signsIn(signIn: SignInKind): void {
+    this.#become(this.#state.person, this.#state.hindrance, signIn);
+  }
+
+  #become(person: string | null, hindrance: SignInHindrance | null, signIn = this.#state.signIn): void {
+    const state = { person, signIn, hindrance, isBack: hindrance === null && (this.#state.hindrance !== null || this.#state.isBack) };
+    if (JSON.stringify(state) === JSON.stringify(this.#state)) return;
+    this.#state = state;
     for (const changed of this.#watchers) changed();
   }
 }

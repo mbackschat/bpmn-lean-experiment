@@ -103,6 +103,19 @@ test("once somebody else signs in in a second tab, the first one does nothing in
   expect(done[0]).toContain("by Anna");
 });
 
+test("the line on the sign-in stays in sight in a narrow window however far down the page is read, and leaves room for it", async ({ context }) => {
+  const session: Session = { person: "Anna" };
+  const page = await openTab(context, session, []);
+  await page.setViewportSize({ width: 320, height: 480 });
+  session.person = "A person with a rather long name";
+  await comeBackTo(page);
+  const line = page.getByText("is signed in now, but this page was opened for Anna.", { exact: false });
+  await expect(line).toBeVisible();
+  await page.evaluate(() => { window.scrollTo(0, document.documentElement.scrollHeight); });
+  await expect(line).toBeInViewport();
+  expect((await line.locator("..").boundingBox())!.height).toBeLessThan(240);
+});
+
 test("the browser asks before Sign out and a reload take an entry away that was not sent, and only then", async ({ context }) => {
   const page = await openTab(context, { person: "Anna" }, []);
   const asked: string[] = [];

@@ -181,6 +181,20 @@ test("says in a live region that the platform was updated, as soon as an answer 
     /aria-live="polite"><p>The platform was updated\. Reloading this page loses what you entered and what it knows of actions whose outcome is open\. If a start or a Message got no answer, send the same values again after the reload to learn what became of it, unless your browser lets the page store nothing\. Copy what you need, then reload the page\.<\/p><\/div>/u);
 });
 
+test("tells a screen reader once the platform takes the page again, and says nothing of it before", (t) => {
+  t.after(() => { pagePerson.named("Anna%20M."); });
+  const again = () => /<p class="again" aria-live="polite">(.*?)<\/p>/u.exec(renderToStaticMarkup(createElement(AppShell, {
+    activeWorkspace: AppWorkspace.Work, about: null, definitions: null, operations: null, signedIn: null, work: null,
+    onNavigate: () => undefined, navigationHref: (workspace: string) => `#/${workspace}`, homeHref: "#/work", onHome: () => undefined,
+  })))![1];
+  pagePerson.named("Anna%20M.");
+  assert.equal(again(), "");
+  pagePerson.hindered({ kind: "ended" });
+  assert.equal(again(), "");
+  pagePerson.named("Anna%20M.");
+  assert.equal(again(), "You are signed in again. What you entered is still here.");
+});
+
 /** The page's text at the side and in its live region, without the marks of React. */
 function shellFor(signedIn: PublicMe | null): Readonly<{ identity: string; notice: string }> {
   const html = renderToStaticMarkup(createElement(AppShell, {
@@ -210,5 +224,5 @@ test("says in the live region why the platform takes nothing from the page, that
   pagePerson.named("J%C3%BCrgen");
   assert.match(notice(), /^<p><strong>Jürgen<\/strong> is signed in now, but this page was opened for <strong>Anna M\.<\/strong>\. It sends nothing any more, .* What was entered is still here\. Copy what you need, then reload the page\. Or sign in as Anna M\. again in another tab, then come back to this one\.<\/p>$/u);
   pagePerson.hindered({ kind: "notNamed", message: "Tell whoever runs the platform." });
-  assert.equal(notice(), "<p>Tell whoever runs the platform. What you entered is still here.</p>");
+  assert.equal(notice(), '<p>Tell whoever runs the platform. What you entered is still here. <a href="#/work" target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one and go on.</p>');
 });
