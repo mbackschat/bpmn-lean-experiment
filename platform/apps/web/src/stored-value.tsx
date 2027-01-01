@@ -131,7 +131,8 @@ export function ReplacementChoice({ entry, field, isDisabled, onKeep, stored }: 
   return (
     <>
       <p className={styles.helpText!}>{replacementText(stored, entry, field)}</p>
-      <Button everyPress variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onKeep}>
+      {/* Not `everyPress`: a choice takes what is told away from the page, which can move the next field's button under the pointer. */}
+      <Button variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onKeep}>
         {storedText !== nothing && isShort(storedText) ? `Keep ${storedText}` : keepStored}
       </Button>
     </>

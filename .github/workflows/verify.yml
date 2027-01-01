@@ -1,5 +1,5 @@
 name: Verify
-# A branch that is never merged: one trial of 253b0c91d11251a7400152be770cc01cdcf1ddc2, in which the shared button holds the click rule. Every job resets
+# A branch that is never merged: one trial of 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368, in which the shared button holds the click rule. Every job resets
 # its checkout to exactly that version, so each red line counts. No failed test turns a job red: read the lines that begin with READING. Each
 # part says how many tests ran and how many were expected at least: the numbers of measure/joint-176-b, with the tests that this version
 # adds. Each part has a limit in seconds of its own, and each job one in minutes from its last time. The browser tests of the rule are in
@@ -52,7 +52,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 
@@ -114,7 +114,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 
@@ -176,7 +176,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 
@@ -184,7 +184,7 @@ jobs:
         if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
         env:
           CI: "true"
-        run: node "$RUNNER_TEMP/trial-part.mjs" part "platform tests" 600 4380 0 './scripts/pnpm.sh run test:pre-push:platform'
+        run: node "$RUNNER_TEMP/trial-part.mjs" part "platform tests" 600 4383 0 './scripts/pnpm.sh run test:pre-push:platform'
 
       - name: Name what did not run
         if: always()
@@ -247,7 +247,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 
@@ -318,7 +318,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 
@@ -436,7 +436,7 @@ jobs:
         id: exact
         run: |
           cp .github/trial-part.mjs "$RUNNER_TEMP/trial-part.mjs"
-          git reset --quiet --hard 253b0c91d11251a7400152be770cc01cdcf1ddc2
+          git reset --quiet --hard 094c0c8e3c0a0c5c58751f0e80fbfb5be5f0d368
           test -z "$(git status --porcelain)"
           echo "READING version under test: $(git rev-parse HEAD)"
 

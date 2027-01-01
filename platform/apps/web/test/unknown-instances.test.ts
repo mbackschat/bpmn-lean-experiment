@@ -14,8 +14,9 @@ import { releaseOf, submitInstanceRelease } from "../src/unknown-instance-releas
 import type { InstanceReleaseNotice } from "../src/unknown-instance-release.ts";
 import type { InstanceReleases, UnknownInstancesView } from "../src/unknown-instances.tsx";
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
-const pressed = new Map<string, () => void>();
+const pressed = new Map<string, Parameters<typeof clickButton>[0]>();
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const { ReleaseWarning, UnknownInstancesSection, useReleaseChoice } = await loadSection();
 
@@ -32,6 +33,8 @@ const section = (view: UnknownInstancesView, choice: InstanceReleases["choice"],
 const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(() =>
   section(view as UnknownInstancesView, useReleaseChoice(view as UnknownInstancesView), notice, busy))).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
 const plain = (html: string): string => html.replaceAll(/<[^>]+>/gu, "");
+/** A mouse click at this moment; `detail` 2 is the second of a pair. */
+const click = (detail = 1) => ({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
 
 test("the list tells how many are unknown, what may have happened to each, and releases those that are missing for an hour", () => {
   const html = render(some);
@@ -43,6 +46,28 @@ test("the list tells how many are unknown, what may have happened to each, and r
   assert.equal(html.match(/aria-label="Leave out Process instance/gu)?.length, 2);
   assert.equal(html.match(/aria-label="Open Process instance/gu)?.length, 3);
   assert.doesNotMatch(text, /Product 2| more\. They/u);
+});
+
+test("a double click on Leave out does not take the instance in again before a release", async () => {
+  const view: PublicUnknownInstances = { ...none, withoutEnd: 2, unknown: 2, instances: [entry("ended"), entry("other")] };
+  const page = pageOf(() => useReleaseChoice(view));
+  await page.settle();
+  const shown = () => {
+    pressed.clear();
+    return plain(renderToStaticMarkup(section(view, page.result)).replaceAll("<!-- -->", ""));
+  };
+  const press = (label: string, detail: number) => {
+    shown();
+    clickButton(pressed.get(label)!, click(detail));
+    page.draw();
+  };
+  press("Leave out Process instance ended", 1);
+  // The button that takes it in again stands where the pressed one was.
+  press("Take in Process instance ended", 2);
+  assert.match(shown(), /Release 1 Process instance(?!s)/u);
+  press("Take in Process instance ended", 1);
+  assert.match(shown(), /Release 2 Process instances/u, "a single click counts");
+  page.leave();
 });
 
 test("an instance whose hour ends while the page is open joins no release before somebody takes it in, also after the list was read again", async (t) => {
@@ -61,7 +86,7 @@ test("an instance whose hour ends while the page is open joins no release before
   };
   const press = (label: string) => {
     shown();
-    pressed.get(label)!();
+    clickButton(pressed.get(label)!, click());
     page.draw();
   };
   const again = (next: UnknownInstancesView) => {
@@ -110,7 +135,7 @@ test("those left out because their date passed are told by their number and take
   };
   const press = (label: string) => {
     text();
-    pressed.get(label)!();
+    clickButton(pressed.get(label)!, click());
     page.draw();
   };
   await page.settle();
@@ -156,7 +181,7 @@ test("an instance that a later reading brings joins no release before somebody t
   assert.ok(pressed.has("Take in Process instance moved up") && pressed.has("Leave out Process instance b"));
   await read("unknown");
   assert.match(await read(list("c", "d")), /2 Process instances are left out[\s\S]*Take in these 2 Process instances/u, "the next ones after a release");
-  pressed.get("Take in these 2 Process instances")!();
+  clickButton(pressed.get("Take in these 2 Process instances")!, click());
   assert.match(await read(list("c", "d")), /Release 2 Process instances/u);
   page.leave();
 });
@@ -270,7 +295,7 @@ async function loadSection(): Promise<Readonly<{
   const chunk = built.output.find((output) => output.type === "chunk");
   if (chunk === undefined) throw new Error("The unknown instances test bundle is missing.");
   let runnable = chunk.code;
-  // The buttons are the real ones, and `pressed` has what each named one does.
+  // The buttons are the real ones, and `pressed` has what each named one was given.
   Object.assign(globalThis, { pressedInTest: pressed });
   const [kit, react] = [import.meta.resolve("@bpmn-lean/platform-ui-kit"), import.meta.resolve("react")].map((url) => JSON.stringify(url));
   const watchedKit = `data:text/javascript,${encodeURIComponent(`
@@ -278,7 +303,7 @@ async function loadSection(): Promise<Readonly<{
     import { Button as Real } from ${kit};
     export * from ${kit};
     export function Button(props) {
-      globalThis.pressedInTest.set(props["aria-label"] ?? [props.children].flat().join(""), props.onPress);
+      globalThis.pressedInTest.set(props["aria-label"] ?? [props.children].flat().join(""), props);
       return createElement(Real, props);
     }
   `)}`;
