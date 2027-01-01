@@ -8,7 +8,10 @@ import { createRecoveryLoops, recoveryWorkerFamilies } from "../dist/family-loop
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
-test("what a family still has under way when its attempt ends sends the engine nothing any more", async () => {
+test("what a family still has under way when its attempt ends sends the engine nothing any more", async (context) => {
+  // The attempts' time is over when the test says so, and not before each family has asked, however slow the computer is.
+  context.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const everyFamilyAsked = Promise.withResolvers<void>();
   const limits = new AsyncLocalStorage<number>();
   const sent: string[] = [];
   const ask = (what: string) => { if (Date.now() < (limits.getStore() ?? Infinity)) sent.push(what); };
@@ -29,10 +32,12 @@ test("what a family still has under way when its attempt ends sends the engine n
       handle: async (_lease, { deadlineEpochMs }) => {
         ask(`${family} in time`);
         const late = (async () => {
-          while (Date.now() < deadlineEpochMs) await new Promise((resolve) => setTimeout(resolve, 5));
+          await everyFamilyAsked.promise;
+          if (Date.now() < deadlineEpochMs) context.mock.timers.setTime(deadlineEpochMs);
           ask(`${family} late`);
         })();
         left.push(late);
+        if (left.length === recoveryWorkerFamilies.length) everyFamilyAsked.resolve();
         await late;
         return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
       },

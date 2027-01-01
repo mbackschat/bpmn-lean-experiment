@@ -1,6 +1,7 @@
 /** The names of steps, by the file that each process of an instance came with. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { DefinitionStepNameService } from "@bpmn-lean/platform-definitions";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
@@ -116,18 +117,28 @@ test("a store that is away is reported once for each time and asked again only a
   assert.deepEqual([await told(service, step(inScore, "Score_S"), step("o", "Order_S")), reported.length], [["notYet", "Order begins"], 2]);
 });
 
-test("a list waits no longer than its time, and what was read meanwhile is there for the next look", async () => {
+test("a list waits no longer than its time, and what was read meanwhile is there for the next look", { timeout: 20_000 }, async (context) => {
   const { made, step, store, check } = await platform();
   const { promise: slow, resolve } = Promise.withResolvers<void>();
   const service = made({ waitMs: 20, artifacts: { ...store, get: async (digest: string) => {
-    if (digest === check.source.sha256) await slow;
+    if (digest === check.source.sha256) {
+      // The time of the look is over only now, when the first file is read, however long that took.
+      context.mock.timers.tick(20);
+      await slow;
+    }
     return await store.get(digest);
   } } });
+  context.mock.timers.enable({ apis: ["setTimeout"] });
   const look = async () => await told(service, step("o", "Order_S"), step(inCheck, "Check_S"), step(inScore, "Score_S"));
   assert.deepEqual(await look(), ["Order begins", "notYet", "notYet"]);
   resolve();
-  await new Promise((done) => { setTimeout(done, 20); });
-  assert.deepEqual(await look(), ["Order begins", "Check begins", "Score begins"]);
+  // No look waits or asks the store until all is read, as the one before ran out of its time.
+  let names = await look();
+  for (; names.includes("notYet"); names = await look()) {
+    context.signal.throwIfAborted();
+    await setImmediate();
+  }
+  assert.deepEqual(names, ["Order begins", "Check begins", "Score begins"]);
 });
 
 test("one answer waits two seconds in all for a silent store, and for ten seconds no other one waits at all", { timeout: 20_000 }, async (context) => {

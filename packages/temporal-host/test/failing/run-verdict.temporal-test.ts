@@ -20,6 +20,7 @@ import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
 import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { meshed } from "../fixtures/programs.ts";
+import { whileSending } from "../fixtures/sent.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -98,8 +99,9 @@ for (const { what, programOf, startCode, held, readsWhenClosed } of [
     let completed: ReturnType<ProcessClient["command"]> | undefined;
     await servedBy(environment.nativeConnection, queue, [], async () => {
       completed = complete("T");
-      completed.catch(() => undefined);
-      const said = await until("a failed Workflow Task", () => taskFailures(id), (failures) => failures.length > 0);
+      // The server refuses an input whose Task failed too often, and it is sent again below. One that fails before any Task did never arrived.
+      const arrived = completed.catch(async (reason: unknown) => { if ((await taskFailures(id)).length === 0) throw reason; });
+      const said = await whileSending(arrived, until("a failed Workflow Task", () => taskFailures(id), (failures) => failures.length > 0));
       assert.match(said[0]!, held);
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       assert.equal(await status(), "RUNNING");
@@ -137,10 +139,9 @@ test("a Worker told to stop while it waits for a verdict stops at once, and the 
   const began = Date.now();
   const seconds = (): string => ((Date.now() - began) / 1_000).toFixed(1);
   const started = processes.start({ workflowId: id, program, config, start });
-  started.catch(() => undefined);
   // The Worker has the Task once the server counts it as started; the check then takes the 10 s an admission may run.
-  await until("the Workflow Task under way", async () => (await environment.client.workflow.getHandle(id).describe().catch(() => null))?.raw.pendingWorkflowTask?.startedTime ?? null,
-    (at) => at !== null);
+  await whileSending(started, until("the Workflow Task under way", async () => (await environment.client.workflow.getHandle(id).describe().catch(() => null))?.raw.pendingWorkflowTask?.startedTime ?? null,
+    (at) => at !== null));
   await new Promise((resolve) => setTimeout(resolve, 1_000));
   const told = Date.now();
   first.shutdown();

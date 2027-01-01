@@ -16,7 +16,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity, PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 
-import { listWorkTasks, readTaskDetail, readWorkAudit } from "../test/http-support.ts";
+import { httpDeadlineMs, listWorkTasks, readTaskDetail, readWorkAudit } from "../test/http-support.ts";
 import { navigate } from "./workspace-navigation.ts";
 
 type StringBindings = readonly (readonly [name: string, value: string])[];
@@ -91,7 +91,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
       }), apiOrigin), {
         method: "DELETE",
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(5_000),
+        signal: AbortSignal.timeout(httpDeadlineMs),
       });
       expect(released.status).toBe(200);
       await released.arrayBuffer();
@@ -111,7 +111,7 @@ export async function completeInvoiceJourney(page: Page, journey: InvoiceJourney
     await expect(tasks.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
     completed.push(id);
     await expect.poll(async () => {
-      const response = await fetch(new URL(workTaskPath(id), apiOrigin), { signal: AbortSignal.timeout(5_000) });
+      const response = await fetch(new URL(workTaskPath(id), apiOrigin), { signal: AbortSignal.timeout(httpDeadlineMs) });
       await response.arrayBuffer();
       return response.status;
     }).toBe(404);
@@ -189,7 +189,7 @@ async function proveCompletion(
   completed: readonly PublicWorkTaskId[],
 ): Promise<void> {
   const response = await fetch(new URL(executionPublicationExportPath(instance.processInstanceId), apiOrigin), {
-    signal: AbortSignal.timeout(5_000),
+    signal: AbortSignal.timeout(httpDeadlineMs),
   });
   expect(response.status).toBe(200);
   const publication = decodeExecutionPublicationExport(await response.json(), publicationIdentityForPublicProcessInstance(instance));

@@ -51,6 +51,7 @@ import {
   requireOnlyNewIdentity,
   waitForOnlyNewWorkflow,
   waitForWorkflow,
+  giveUpAfterMs,
 } from "./temporal-support.ts";
 import type { TemporalWorkflowExecution } from "./temporal-support.ts";
 
@@ -389,7 +390,7 @@ async function waitForStartedSchedule(
   scheduleId: string,
 ): Promise<Awaited<ReturnType<typeof getDefinitionSchedule>>> {
   let latest: Awaited<ReturnType<typeof getDefinitionSchedule>> | undefined;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getDefinitionSchedule(origin, definition, scheduleId);
     if (latest.value.status === DefinitionScheduleStatus.Started) {
       return latest;
@@ -404,7 +405,7 @@ async function waitForAcceptedPublication(
   publicationId: string,
 ): Promise<Awaited<ReturnType<typeof getMessageStartPublication>>> {
   let latest: Awaited<ReturnType<typeof getMessageStartPublication>> | undefined;
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getMessageStartPublication(origin, publicationId);
     if (latest.value.status === MessageStartPublicationStatus.Accepted) {
       return latest;

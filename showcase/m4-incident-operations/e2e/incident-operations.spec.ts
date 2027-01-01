@@ -287,15 +287,13 @@ async function waitForSnapshot(
   expected: string,
   matches: (snapshot: CapturedSnapshot["value"]) => boolean,
 ): Promise<CapturedSnapshot> {
-  let captured = await listIncidents(apiOrigin);
-  for (let attempt = 0; attempt < 100 && !matches(captured.value); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  let captured: CapturedSnapshot | undefined;
+  // Without a limit of its own: the test's ends a wait for what never comes.
+  await expect.poll(async () => {
     captured = await listIncidents(apiOrigin);
-  }
-  if (!matches(captured.value)) {
-    throw new Error(`${expected} did not become visible, observed ${captured.value.incidents.length} incidents`);
-  }
-  return captured;
+    return matches(captured.value) ? expected : `${captured.value.incidents.length} incidents`;
+  }, { timeout: 0, intervals: [25] }).toBe(expected);
+  return captured!;
 }
 
 function capture<Result>(

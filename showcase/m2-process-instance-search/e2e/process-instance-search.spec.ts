@@ -273,6 +273,9 @@ async function startDefinition(
   return result.instance;
 }
 
+/** A wait without a limit of its own: the test's ends one for what never comes. */
+const untilTheTestEnds = { timeout: 0, intervals: [50] };
+
 async function scheduleDefinitionStart(
   request: APIRequestContext,
   definition: DeployedDefinitionVersion,
@@ -298,16 +301,15 @@ async function scheduleDefinitionStart(
   expect([200, 201]).toContain(put.status());
   expect(decodeDefinitionSchedule(await put.json() as unknown).status)
     .toBe(DefinitionScheduleStatus.Scheduled);
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  let instance: PublicProcessInstanceIdentity | undefined;
+  await expect.poll(async () => {
     const response = await request.get(url, { headers: { accept: "application/json" } });
     expect(response.status()).toBe(200);
     const schedule = decodeDefinitionSchedule(await response.json() as unknown);
-    if (schedule.status === DefinitionScheduleStatus.Started) {
-      return schedule.instance;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("browser setup definition Schedule did not start");
+    if (schedule.status === DefinitionScheduleStatus.Started) instance = schedule.instance;
+    return schedule.status;
+  }, untilTheTestEnds).toBe(DefinitionScheduleStatus.Started);
+  return instance!;
 }
 
 async function publishMessageStart(
@@ -325,16 +327,15 @@ async function publishMessageStart(
     },
   });
   expect([200, 201, 202]).toContain(put.status());
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  let instance: PublicProcessInstanceIdentity | undefined;
+  await expect.poll(async () => {
     const response = await request.get(url, { headers: { accept: "application/json" } });
     expect(response.status()).toBe(200);
     const publication = decodeMessageStartPublication(await response.json() as unknown);
-    if (publication.status === MessageStartPublicationStatus.Accepted) {
-      return publication.instance;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("browser setup Message Start publication was not accepted");
+    if (publication.status === MessageStartPublicationStatus.Accepted) instance = publication.instance;
+    return publication.status;
+  }, untilTheTestEnds).toBe(MessageStartPublicationStatus.Accepted);
+  return instance!;
 }
 
 function requireCapability(

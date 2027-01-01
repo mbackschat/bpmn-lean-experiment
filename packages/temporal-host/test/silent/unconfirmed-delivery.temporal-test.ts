@@ -26,6 +26,7 @@ import { boundarySequence, startedBy } from "../fixtures/boundary-sequence.ts";
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { hasUserTask, until } from "../fixtures/live-instance.ts";
 import { bundleOfRelease } from "../fixtures/other-release.ts";
+import { published, whileSending } from "../fixtures/sent.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const { EngineWorker } = await load("engine-worker") as typeof import("../../src/engine-worker.ts");
@@ -113,11 +114,9 @@ async function named(context: TestContext, population: PopulationClient, withinM
 /** What the kernel writes of a Message: `committed` with one receiver that waited, else `fanOut` with an entry for each start (`packages/kernel/src/run/population.ts`, `resolutionJson`). */
 type Resolution = Readonly<{ kind: string; entries?: readonly Readonly<{ kind: string; code?: string; deploymentId?: number; instanceId?: string }>[] }>;
 
-/** The Message with the ID `messageId` of the first version; its caller may hear that the population stands, and `answerOf` reads what became of it. */
-function publish(population: PopulationClient, commandId: string, messageId: string, mode: "any" | "executionsOnly"): void {
-  population.command("publish", { commandId, address: { channel: { kind: "directMessage", messageId }, definition: { deploymentId: 1 } }, criteria: [], variables: [], mode })
-    .catch(() => undefined);
-}
+/** The Message with the ID `messageId` of the first version, and `answerOf` reads what became of it. */
+const publish = (population: PopulationClient, commandId: string, messageId: string, mode: "any" | "executionsOnly"): Promise<void> =>
+  published(population, { commandId, address: { channel: { kind: "directMessage", messageId }, definition: { deploymentId: 1 } }, criteria: [], variables: [], mode });
 
 /** What the Message `commandId` did. */
 async function answerOf(context: TestContext, population: PopulationClient, commandId: string): Promise<Resolution> {
@@ -154,8 +153,9 @@ describe("an instance that does not answer the ingress at the first attempt", { 
       await seen("the instance at rest", async () => (await environment.client.workflow.getHandle(workflowId).describe()).raw,
         ({ pendingWorkflowTask, pendingActivities }) => pendingWorkflowTask == null && (pendingActivities ?? []).length === 0, 20_000);
 
-      publish(population, "m1", "M", "executionsOnly");
-      const over = firstOver(context, queue, "deliverInOrder");
+      const sending = publish(population, "m1", "M", "executionsOnly");
+      const over = whileSending(sending, firstOver(context, queue, "deliverInOrder"));
+      // It is awaited below.
       over.catch(() => undefined);
       // Well past the two seconds after which it would be named, and within the first attempt.
       for (let second = 0; second < 15; second += 1) await pause();
@@ -165,7 +165,7 @@ describe("an instance that does not answer the ingress at the first attempt", { 
       assert.deepEqual(await named(context, population), { asked: "delivery", workflowId, others: 0, message: { deploymentId: 1, messageId: "M" } });
 
       leaves = await serve();
-      assert.equal((await answerOf(context, population, "m1")).kind, "committed");
+      assert.equal((await whileSending(sending, answerOf(context, population, "m1"))).kind, "committed");
       assert.deepEqual((await population.standing()).stands, []);
       const { view } = await processes.hostView(workflowId);
       assert.equal(view?.openWaits.filter((wait) => wait.id.elementId === "OnH1M").length, 1, "it took the Message once");
@@ -183,8 +183,8 @@ describe("an instance that does not answer the ingress at the first attempt", { 
       try {
         const program = await startedBy("message", "N");
         assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", label: null, digest: "first", program }));
-        publish(population, "m1", "N", "any");
-        const { workflowId, ...told } = await named(context, population, 80_000);
+        const sending = publish(population, "m1", "N", "any");
+        const { workflowId, ...told } = await whileSending(sending, named(context, population, 80_000));
         assert.deepEqual(told, { asked: "start", others: 0, message: { deploymentId: 1, messageId: "N" } });
         const events = await seen("a failed Task of the instance", () => eventsOf(workflowId), (held) => held.some((event) => event.workflowTaskFailedEventAttributes != null), 20_000);
         await leaves();
@@ -199,16 +199,15 @@ describe("an instance that does not answer the ingress at the first attempt", { 
           assert.deepEqual([originalExecutionRunId, firstExecutionRunId], [runId, runId], "this is its first Run");
           await instance.terminate("no release can begin it");
           leaves = await engineOf(queue, unfit);
-          const { kind, code } = startIn(await answerOf(context, population, "m1"));
+          const { kind, code } = startIn(await whileSending(sending, answerOf(context, population, "m1")));
           assert.deepEqual([kind, code], ["failed", "workflow-closed"]);
           assert.deepEqual((await population.standing()).stands, []);
           await leaves();
           leaves = await engineOf(queue, await loadWorkflowBundle());
-          publish(population, "m2", "N", "any");
-          begun = startIn(await answerOf(context, population, "m2")).instanceId;
+          begun = startIn(await whileSending(publish(population, "m2", "N", "any"), answerOf(context, population, "m2"))).instanceId;
         } else {
           leaves = await engineOf(queue, await loadWorkflowBundle());
-          begun = startIn(await answerOf(context, population, "m1")).instanceId;
+          begun = startIn(await whileSending(sending, answerOf(context, population, "m1"))).instanceId;
           assert.deepEqual((await population.standing()).stands, []);
         }
         assert.ok(begun !== undefined, "it started none");

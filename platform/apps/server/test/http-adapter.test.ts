@@ -400,12 +400,14 @@ test("a read learns that nobody waits for its answer and that the server stops, 
 test("an upload that breaks off is no failure of the server, wherever a route reads it, and what failed at the same time is one", { timeout: 10_000 }, async () => {
   const { reports, reporter } = recordingInternalFailures();
   const read: string[] = [];
+  const begun = new Map(["/caught", "/wrapped", "/failed", "/uncaught"].map((path) => [path, Promise.withResolvers<void>()]));
   const server = createPlatformHttpServer({
     publicOrigin: "http://public.example",
     reportInternalFailure: reporter,
     routes: [async (request) => {
       const { pathname } = new URL(request.url);
       const reading = request.arrayBuffer().finally(() => { read.push(pathname); });
+      begun.get(pathname)!.resolve();
       if (pathname === "/uncaught") await reading;
       try {
         await reading;
@@ -416,30 +418,34 @@ test("an upload that breaks off is no failure of the server, wherever a route re
       return new Response("ok");
     }],
   });
-  const paths = ["/caught", "/wrapped", "/failed", "/uncaught"];
   await withListeningServer(server, async (port) => {
-    for (const path of paths) {
+    for (const [path, { promise: routeReads }] of begun) {
       const upload = sendNodeRequest({ host: "127.0.0.1", port, method: "POST", path, headers: { "content-length": "1000" } }).on("error", () => undefined);
       await new Promise((resolve) => { upload.write("the first part", resolve); });
-      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      await routeReads;
       upload.destroy();
       while (!read.includes(path)) await new Promise((resolve) => { setTimeout(resolve, 5); });
     }
   });
-  assert.deepEqual(read, paths);
+  assert.deepEqual(read, [...begun.keys()]);
   assert.deepEqual(reports.map(({ path, error }) => [path, (error as Error).message]), [["/failed", "store unavailable"]]);
 });
 
 test("a client that hangs up is no failure of the server, before its answer or within it, and an answer that breaks off is one", { timeout: 10_000 }, async () => {
   const { reports, reporter } = recordingInternalFailures();
   const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+  const { promise: routeWaits, resolve: routeIsThere } = Promise.withResolvers<void>();
   const answered: string[] = [];
   const server = createPlatformHttpServer({
     publicOrigin: "http://public.example",
     reportInternalFailure: reporter,
     routes: [async (request) => {
       const { pathname } = new URL(request.url);
-      if (pathname === "/before") await left;
+      if (pathname === "/before") {
+        request.signal.addEventListener("abort", () => { leave(); });
+        routeIsThere();
+        await left;
+      }
       answered.push(pathname);
       if (pathname !== "/broken") return new Response("x".repeat(20_000_000));
       return new Response(new ReadableStream({ start: (controller) => { controller.error(new Error("the body broke off")); } }));
@@ -451,9 +457,10 @@ test("a client that hangs up is no failure of the server, before its answer or w
     const within = sendNodeRequest({ host: "127.0.0.1", port, path: "/within" }, (response) => { response.once("data", () => { response.destroy(); }); }).on("error", () => undefined);
     within.end();
     await new Promise((resolve) => { within.once("close", resolve); });
+    await routeWaits;
     before.destroy();
-    await new Promise((resolve) => { setTimeout(resolve, 50); });
-    leave();
+    // The route answers once the server knows that the client is gone.
+    await left;
     const broken = sendNodeRequest({ host: "127.0.0.1", port, path: "/broken" }, (response) => { response.on("error", () => undefined).resume(); }).on("error", () => undefined);
     broken.end();
     await new Promise((resolve) => { broken.once("close", resolve); });

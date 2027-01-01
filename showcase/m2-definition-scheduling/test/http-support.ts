@@ -15,6 +15,7 @@ import {
   definitionTimerStartPath,
   definitionsCollectionPath,
 } from "@bpmn-lean/platform-contracts";
+import { defaultAnswerLimitMs } from "@bpmn-lean/platform-server";
 import type {
   DefinitionSchedule,
   DefinitionScheduleConflictErrorResponse,
@@ -24,7 +25,8 @@ import type {
   PublicTimerStart,
 } from "@bpmn-lean/platform-contracts";
 
-const httpDeadlineMs = 5_000;
+/** Longer than the server takes for any answer: whoever breaks a request off before that never reads what a slow one tells. */
+const httpDeadlineMs = defaultAnswerLimitMs + 5_000;
 
 export type CapturedJson<Result> = Readonly<{
   status: number;

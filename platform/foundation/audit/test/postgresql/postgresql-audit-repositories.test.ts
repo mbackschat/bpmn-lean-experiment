@@ -105,10 +105,12 @@ if (baseUrl === undefined) {
     await harness.publishWork(workItem(1));
     await harness.publishIncident(incidentItem(1));
     let answers = 0;
+    const eachLooked = Promise.withResolvers<void>();
     const counting = {
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
         const answer = await runtime.query<Row>(query);
         answers += 1;
+        if (answers === 4) eachLooked.resolve();
         return answer;
       },
       transaction: async () => assert.fail("a look opens no transaction"),
@@ -122,7 +124,8 @@ if (baseUrl === undefined) {
       incident.search({ limit: 10 }).then((items) => items.map(({ event }) => event.eventId)),
       incident.snapshotHostingProcessInstance("host", limits).then(({ events }) => events.map(({ eventId }) => eventId)),
     ]);
-    for (let tries = 0; answers < 4 && tries < 1_000; tries += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+    // A look that fails first ends the test with its reason.
+    await Promise.race([eachLooked.promise, looks]);
     await harness.publishWork(workItem(2));
     await harness.publishIncident(incidentItem(2));
     for (const ordinal of [1, 2]) {

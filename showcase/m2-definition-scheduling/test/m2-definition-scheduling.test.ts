@@ -55,6 +55,7 @@ import {
   waitForExactScheduleAction,
   waitForOpenUserTask,
   waitForScheduleCleanup,
+  giveUpAfterMs,
 } from "./temporal-support.ts";
 import type { ObservedScheduleAction, TemporalHistory } from "./temporal-support.ts";
 
@@ -692,7 +693,7 @@ async function waitForScheduleStatus<Status extends DefinitionSchedule["status"]
   status: Status,
 ): Promise<CapturedJson<Extract<DefinitionSchedule, { status: Status }>>> {
   let latest: CapturedJson<DefinitionSchedule> | undefined;
-  for (let attempt = 0; attempt < 300; attempt += 1) {
+  for (const endsAt = Date.now() + giveUpAfterMs; Date.now() < endsAt;) {
     latest = await getDefinitionSchedule(origin, definition, scheduleId);
     if (latest.value.status === status) {
       return latest as CapturedJson<Extract<DefinitionSchedule, { status: Status }>>;
