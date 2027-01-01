@@ -70,7 +70,7 @@ export type LastHistoryCheck = Readonly<
     through: number;
     beganAt: string;
     isLate: boolean;
-    /** How many entries it found damaged or missing that are neither marked nor counted in the answer: more than it names, or such that the database cannot read. */
+    /** How many entries it found damaged or missing that are neither marked nor counted in the answer, because it names only the first 1,000. */
     unmarked: number;
   }
 >;

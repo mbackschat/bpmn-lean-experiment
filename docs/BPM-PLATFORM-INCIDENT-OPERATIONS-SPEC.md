@@ -889,7 +889,7 @@ type PublicHistoryLosses = DeepReadonly<{
       entries: number;
       damaged: number;
       missing: number;
-      /** How many of these the history marks only where a page reaches them: more than the check names, or such that the database cannot read. */
+      /** How many of these the history marks only where a page reaches them: those beyond the first 1,000 that the check names. */
       unmarked: number;
       /** Each index that lacks entries of its table, with their number, or `null` where the database cannot use or read it. */
       indexLosses: { index: string; table: string; entries: number | null }[];

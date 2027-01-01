@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isHistoryWhole, unmarkedEntries } from "@bpmn-lean/platform-contracts";
+import { unmarkedEntries } from "@bpmn-lean/platform-contracts";
 
 import { damage, event, history } from "./support/two-records.ts";
 
@@ -65,13 +65,59 @@ test("of the damage that the check found a look reads what its page or the newes
   assert.deepEqual([marks, completeness.damaged, completeness.missing, asked().length], [[{ kind: "unreadable", position: 0, count: 1 }, { kind: "missing", position: 0, count: 1 }], 1, 1, 302]);
 });
 
-test("a look names how many entries the check counted and no look marks, because there are too many or the database cannot read them", async () => {
-  const unreadable = history(head);
-  unreadable.unreadableEntries.set(unreadable.records.first, 300);
-  await unreadable.check();
-  const { marks, completeness } = await unreadable.look({ order: "newestFirst" });
-  assert.deepEqual([marks, completeness.comparison, completeness.damaged, unmarkedEntries(completeness)], [[], "compared", 0, 1]);
-  assert.equal(isHistoryWhole(completeness), false);
+/** The entries of one page of a table, as they lie there. */
+const onePage = (from: number) => Array.from({ length: 25 }, (_, index) => from + index);
+
+test("entries that the database cannot read in one record are shown from the other, each marked, and hide nothing else from anybody", async () => {
+  for (const lost of ["first", "second"] as const) for (const readEntries of [false, true]) {
+    const why = `${lost}, a page reads ${readEntries ? "its entries" : "the index alone"}`;
+    const { records, unreadableEntries, pages, look, lookAtInstance, sent } = history(head);
+    pages.readEntries = readEntries;
+    const [newest, older] = [onePage(head - 30), onePage(10)];
+    unreadableEntries.set(records[lost], [...older, ...newest]);
+    const ofNewest = await look({ order: "newestFirst" });
+    assert.deepEqual(ofNewest.events, Array.from({ length: 50 }, (_, index) => event(head - index)), why);
+    assert.deepEqual(ofNewest.marks, newest.toReversed().map((ordinal) => ({ kind: "oneRecord", position: head - ordinal })), why);
+    assert.deepEqual([ofNewest.completeness.comparison, ofNewest.completeness.damaged, ofNewest.completeness.missing], ["compared", 25, 0], why);
+    assert.ok(sent().length < 200, `${String(sent().length)} statements`);
+    const ofOldest = await look();
+    assert.deepEqual([ofOldest.events, ofOldest.marks.length, ofOldest.completeness.damaged], [Array.from({ length: 50 }, (_, index) => event(index + 1)), 25, 50], why);
+    const ofAnother = await lookAtInstance("nobody's");
+    assert.deepEqual([ofAnother.events, ofAnother.marks, ofAnother.completeness.damaged], [[], [], 0], `${why}: nothing of them concerns another instance`);
+  }
+});
+
+test("an entry that the database can read in no record stands unreadable in its place, and the daily check has every look count it", async () => {
+  const { records, unreadableEntries, look, check } = history(head);
+  for (const record of [records.first, records.second]) unreadableEntries.set(record, [3, head - 2]);
+  const newest = await look({ order: "newestFirst" });
+  assert.deepEqual([newest.events.length, newest.marks, newest.completeness.damaged], [49, [{ kind: "unreadable", position: 2, count: 1 }], 1]);
+  await check();
+  const { marks, completeness } = await look();
+  assert.deepEqual([marks, completeness.damaged, unmarkedEntries(completeness)], [[{ kind: "unreadable", position: 2, count: 1 }], 2, 0]);
+});
+
+test("in a short history too each record makes up for what the other lost, and a record of which hardly anything can be read is left aside", async () => {
+  const short = history(100);
+  const [ofFirst, ofSecond] = [onePage(1), onePage(20)];
+  short.unreadableEntries.set(short.records.first, ofFirst).set(short.records.second, ofSecond);
+  const { events, marks, completeness } = await short.look();
+  assert.deepEqual([events.length, marks.find(({ kind }) => kind === "unreadable"), completeness.comparison, completeness.damaged], [44, { kind: "unreadable", position: 19, count: 6 }, "compared", 44]);
+  const scattered = history(head);
+  scattered.unreadableEntries.set(scattered.records.first, Array.from({ length: 1_000 }, (_, index) => 10 * (index + 1)));
+  const alone = await scattered.look();
+  assert.deepEqual([alone.events.length, alone.marks, alone.completeness.comparison], [50, [], "oneRecordUsable"]);
+  assert.ok(scattered.refusals() < 600, String(scattered.refusals()));
+});
+
+test("where the database can read nothing of a record, a look finds that out in a few statements and shows the other alone", async () => {
+  const { records, unreadable, look, refusals } = history(head);
+  unreadable.add(records.second);
+  assert.equal((await look()).completeness.comparison, "oneRecordUsable");
+  assert.ok(refusals() < 40, String(refusals()));
+});
+
+test("a look names how many entries the check counted and no look marks, because there are too many", async () => {
   const many = history(12_500);
   for (let ordinal = 1; ordinal <= 1_200; ordinal += 1) damage(many.records.first, ordinal, null);
   await many.check();

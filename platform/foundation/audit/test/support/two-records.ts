@@ -18,8 +18,10 @@ export function history(head: number) {
   const heads = { first: head, second: head };
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
-  /** The one entry of a record that it cannot read. It refuses each statement that reaches this entry, and counts the entries without it, in the index. */
-  const unreadableEntries = new Map<Stored, number>();
+  /** The entries of a record that it cannot read. It refuses each statement that reaches one of them, and counts the entries without them, in the index. */
+  const unreadableEntries = new Map<Stored, readonly number[]>();
+  /** Whether a page reads the entries that it selects, as where not everybody sees a part of the table yet, and not their index alone. */
+  const pages = { readEntries: false };
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
   /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it. */
@@ -67,7 +69,7 @@ export function history(head: number) {
       const upTo = (kind: string) => named(kind).filter((ordinal) => ordinal <= through).map(String);
       return answers("known", [{
         entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
-        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named("unreadable").length),
+        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000)),
         known_damaged: upTo("damaged"), known_missing: upTo("missing"), index_losses: JSON.parse(String(check?.result_index_losses ?? "null")),
       }]);
     }
@@ -108,17 +110,17 @@ export function history(head: number) {
     // A statement about one record alone names the rows that it reads, and a page is read from an index. Any other names a range or its entries.
     const readsRows = /AS stored\b/u.test(text);
     const readsIndex = /AS (?:own_head|own_count)\b/u.test(text);
-    const reaches = (ordinal: number | undefined) => {
-      if (ordinal === undefined || readsRows || readsIndex || text.includes("AS page")) return false;
+    const reaches = (ordinal: number) => {
+      if (readsRows || readsIndex || text.includes("AS page")) return false;
       if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) return (values[0] as readonly number[]).includes(ordinal);
       const [from, to] = (/AS found\b/u.test(text) && text.includes("WITH places") ? values.slice(1) : values) as readonly [number, number];
       return ordinal >= from && ordinal <= to;
     };
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
-      if (unreadable.has(asked) || reaches(unreadableEntries.get(asked))) refuse();
+      if (unreadable.has(asked) || unreadableEntries.get(asked)?.some(reaches) === true) refuse();
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
-      rows.some(({ ordinal }) => Number(ordinal) === unreadableEntries.get(record)) ? refuse() : answers(kind, rows);
+      rows.some(({ ordinal }) => unreadableEntries.get(record)?.includes(Number(ordinal)) === true) ? refuse() : answers(kind, rows);
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
@@ -149,9 +151,11 @@ export function history(head: number) {
     const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
       .every(([, column, place]) => Buffer.from(values[Number(place) - 1] as string | Uint8Array).equals(row[column!] as Uint8Array));
     if (text.includes("AS page")) {
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(record.get(ordinal)!))
+      const [from, to] = values as readonly [number, number];
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && isSelected(record.get(ordinal)!))
         .flatMap((ordinal) => Array.from({ length: text.includes("GROUP BY") ? 1 : timesIn(record, ordinal) }, () => ordinal));
-      return answers("shown", (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) })));
+      const page = (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) }));
+      return pages.readEntries ? stored("shown", page) : answers("shown", page);
     }
     const direction = text.includes("DESC") ? -1 : 1;
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])") && /AS stored\b/u.test(text)) {
@@ -170,7 +174,7 @@ export function history(head: number) {
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, twice, lacking, late, following, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, pages, twice, lacking, late, following, told,
     unusable, counts,
     /** The lengths of the parts since this was asked last. */
     parts: () => {
@@ -183,7 +187,6 @@ export function history(head: number) {
     passDays: () => { isLate = true; },
     asked: () => asked,
     known: () => named("damaged", "missing"),
-    unreadableToTheCheck: () => named("unreadable"),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
       const session = { query, transaction: async <Result>(run: (own: Readonly<{ query: typeof query }>) => Promise<Result>) => await run({ query }) } as unknown as PostgresqlRuntime;

@@ -1,5 +1,4 @@
 import { HistoryMarkKind } from "@bpmn-lean/platform-contracts";
-import { sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { auditPageSql, selectsByHosting, unjudgedSql } from "./audit-filter.js";
@@ -7,11 +6,7 @@ import type { AuditFilter } from "./audit-filter.js";
 import { copyOfRow, maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
 import { decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
-
-/** Whether `error` is PostgreSQL's answer that it cannot read what is stored: damaged pages (class XX) or a disk that fails (class 58). */
-export function isUnreadableRecord(error: unknown): boolean {
-  return /^(?:XX|58)/u.test(sqlStateOf(error) ?? "");
-}
+import { readableParts, refusedNumbers, upToRefusals } from "./postgresql-history-parts.js";
 
 export type AuditRecordSource<Event> = Readonly<{
   /** The stream and which of its two records this is. */
@@ -38,6 +33,9 @@ const decodedLength = 10_000;
 /** How many of the others PostgreSQL judges in one statement, so that none comes near the five seconds after which it would be ended. */
 const judgedLength = 200_000;
 
+/** How many refusals a look takes to find which of the entries behind the other record the database cannot read. One damaged page of a table takes about 60. */
+const narrowingRefusals = 500;
+
 /** One of the two records of a stream read by itself, where the other has nothing to compare it with. */
 export class PostgresqlAuditRecord<Event extends HostedEvent> {
   readonly #database: Pick<PostgresqlRuntime, "query">;
@@ -57,21 +55,26 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
   /**
    * The entries behind `after` up to `through`, which the other record does not have. The first of them are read and judged one by one,
    * whatever their texts say, among them the one at which a delivery that stands still has stopped. Of the others PostgreSQL names those that
-   * are gone or of which a filter cannot tell. Null if too many are not whole. `goesOn` throws where nobody waits any more.
+   * are gone or of which a filter cannot tell. One that the database cannot read is not whole, whomever it concerns. Null if too many are not whole.
+   * `goesOn` throws where nobody waits any more.
    */
   async entriesBehind(selection: HistorySelection, after: number, through: number, goesOn: () => void): Promise<RecordReading<Event> | null> {
     let entries: readonly HistoryEntry<Event>[] = [];
     const notWhole: HistoryEntry<Event>[] = [];
     const decodedThrough = Math.min(through, after + decodedLength);
+    const mayNarrow = upToRefusals(narrowingRefusals, goesOn);
     for (let from = after + 1; from <= through;) {
       goesOn();
       const isDecoded = from <= decodedThrough;
       const to = isDecoded ? Math.min(from + portionLength - 1, decodedThrough) : Math.min(from + judgedLength - 1, through);
-      const reading = isDecoded ? await this.#decoded(selection, from, to) : await this.#judgedByTexts(selection, from, to, true);
-      if (reading === null) return null;
-      notWhole.push(...reading.notWhole);
-      if (notWhole.length > maximumDifferingEntries) return null;
-      entries = mergedEntries(entries, reading.entries, selection);
+      const read = async (first: number, last: number) => isDecoded ? await this.#decoded(selection, first, last) : await this.#judgedByTexts(selection, first, last, true);
+      for await (const part of readableParts(from, to, { mayNarrow }, read)) {
+        const reading = part.isRead ? part.found : readingOf(refusedNumbers(part, 1).map((ordinal) => this.#judged(ordinal, null, selection)), selection);
+        if (reading === null) return null;
+        notWhole.push(...reading.notWhole);
+        if (notWhole.length > maximumDifferingEntries) return null;
+        entries = mergedEntries(entries, reading.entries, selection);
+      }
       from = to + 1;
     }
     return { entries, notWhole };

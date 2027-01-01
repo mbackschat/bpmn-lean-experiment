@@ -14,8 +14,8 @@ export const checksTable = "bpmn_platform.action_history_checks";
 /** Which entries they found not whole, of each history the first `maximumDifferingEntries` of a check, and what they found of each. */
 export const damageTable = "bpmn_platform.action_history_damage";
 
-/** What a check found of an entry that is not whole. `Unreadable` is what the database refused to read, and `Damaged` any other that is there. */
-export const KnownDamage = { Damaged: "damaged", Missing: "missing", Unreadable: "unreadable" } as const;
+/** What a check found of an entry that is not whole. What the database cannot read in one of its records is damaged. */
+export const KnownDamage = { Damaged: "damaged", Missing: "missing" } as const;
 export type KnownDamage = typeof KnownDamage[keyof typeof KnownDamage];
 
 export const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
@@ -26,14 +26,10 @@ export const checkEveryMs = 86_400_000;
 /** Whether a day went by without a check that ended, where the last one ended at `endedAt`. */
 export const isLateSql = (endedAt: string) => `${endedAt} < ${nowSql} - ${String(2 * checkEveryMs)}`;
 
-/**
- * How many entries the last check of the row `stored` counted that no look marks by itself: more than it names, or such that the database cannot
- * read. To read one of these would refuse the whole look.
- */
-export const unmarkedSql = `least(stored.result_damaged + stored.result_missing, greatest(0, stored.result_damaged + stored.result_missing - ${String(maximumDifferingEntries)})
-  + (SELECT count(*) FROM ${damageTable} AS unread WHERE unread.history = stored.history AND unread.kind = '${KnownDamage.Unreadable}'))`;
+/** How many entries the last check of the row `stored` counted beyond those that it names, which no look marks unless its page reaches them. */
+export const unmarkedSql = `greatest(0, stored.result_damaged + stored.result_missing - ${String(maximumDifferingEntries)})`;
 
-/** The entries up to `through` that the daily check found damaged or missing and that the database can read, what came of the last one, and the indexes that it found to lack entries. One that began and never ended is late as well, from its begin on. */
+/** The entries up to `through` that the daily check found damaged or missing, what came of the last one, and the indexes that it found to lack entries. One that began and never ended is late as well, from its begin on. */
 export async function readKnownDamage(
   database: Pick<PostgresqlRuntime, "query">, history: HistoryName, through: number,
 ): Promise<Readonly<{ damaged: readonly number[]; missing: readonly number[]; indexLosses: readonly ActionHistoryIndexLoss[]; lastCheck: LastHistoryCheck }>> {

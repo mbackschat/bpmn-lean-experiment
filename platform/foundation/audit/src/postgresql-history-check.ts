@@ -3,7 +3,6 @@ import type { ActionHistoryIndexLoss } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { copyOfRow, judgedEntry, maximumDifferingEntries, namesItsProcess, readableCopy } from "./history-entry.js";
-import { isUnreadableRecord } from "./postgresql-audit-record.js";
 import { workStream } from "./postgresql-audit-repository.js";
 import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
@@ -11,12 +10,13 @@ import { decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js"
 import { countedFurther, noIndexCounted } from "./postgresql-history-indexes.js";
 import type { IndexCounting } from "./postgresql-history-indexes.js";
 import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, KnownDamage, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
+import { isUnreadableRecord, readableParts, upToRefusals } from "./postgresql-history-parts.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 /** How many entries are read and judged at once. Nothing else of the recovery Worker runs while they are judged. */
 const portionLength = 1_000;
-/** How many statements at most narrow down what of a portion the database cannot read. One damaged page of a table takes about 40. */
-const narrowingStatements = 200;
+/** How many refusals it takes at most to narrow down what of a portion the database cannot read. One damaged page of a table takes about 50. */
+const narrowingRefusals = 100;
 
 /** Selects the key of each history whose check is due or not at its end, as `candidate_key`. One that began in a time to come is from before the clock was put back. */
 export const dueActionHistoryChecksSql = `
@@ -33,7 +33,7 @@ export const dueActionHistoryChecksSql = `
  */
 type Result = Readonly<{ entries: number; damaged: number; missing: number; isCompared: boolean; indexLosses: readonly ActionHistoryIndexLoss[] }>;
 
-/** What the last checks of both histories found together, and how many of these entries no look reads again; `checkedAtEpochMs` is the time of the older one, and `isLate` says that a day went by without one. */
+/** What the last checks of both histories found together, and how many of these entries it did not name; `checkedAtEpochMs` is the time of the older one, and `isLate` says that a day went by without one. */
 export type ActionHistoryCheckResult = Result & Readonly<{ unmarked: number; checkedAtEpochMs: number; isLate: boolean }>;
 
 /** Where a check stands. Entries are never changed or removed, so one that goes on later tells of the same history. */
@@ -136,25 +136,18 @@ export class ActionHistoryCheck {
     stream: PostgresqlAuditStream<Event, Row>, first: number, last: number, narrowsUntilMs: number,
   ): Promise<readonly NotWhole[]> {
     const refused = new Set<number>();
-    let statementsLeft = narrowingStatements;
-    const rowsOf = async <Read extends PostgresqlRow>(columnsSql: string, table: string, from: number, to: number): Promise<readonly Read[]> => {
-      try {
-        return (await this.database.query<Read>({
-          text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],
-        })).rows;
-      } catch (error: unknown) {
-        if (!isUnreadableRecord(error)) throw error;
+    const isWithinLimit = upToRefusals(narrowingRefusals, () => undefined);
+    const mayNarrow = () => isWithinLimit() && Date.now() < narrowsUntilMs;
+    const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read | null>> => {
+      const rows: Read[] = [];
+      for await (const part of readableParts(first, last, { mayNarrow }, async (from, to) => (await this.database.query<Read>({
+        text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],
+      })).rows)) {
+        if (part.isRead) rows.push(...part.found);
+        else for (let ordinal = part.from; ordinal <= part.to; ordinal += 1) refused.add(ordinal);
       }
-      if (from === to || statementsLeft < 2 || Date.now() >= narrowsUntilMs) {
-        for (let ordinal = from; ordinal <= to; ordinal += 1) refused.add(ordinal);
-        return [];
-      }
-      statementsLeft -= 2;
-      const middle = Math.floor((from + to) / 2);
-      return [...await rowsOf<Read>(columnsSql, table, from, middle), ...await rowsOf<Read>(columnsSql, table, middle + 1, to)];
+      return rowsByOrdinal(rows, `ordinal of the ${stream.name}`);
     };
-    const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read | null>> =>
-      rowsByOrdinal(await rowsOf<Read>(columnsSql, table, first, last), `ordinal of the ${stream.name}`);
     const sources = await read<SourceRow & Readonly<{ hosting_process_instance_id: unknown }>>(`${sourceColumnsSql}, hosting_process_instance_id`, stream.source);
     const sinks = await read<Row>(stream.columnsSql, stream.sink);
     const notWhole: NotWhole[] = [];
@@ -163,7 +156,7 @@ export class ActionHistoryCheck {
       const source = sources.get(ordinal);
       const entry = judgedEntry(ordinal, copyOfRow(source, (row) => sourceCopy(stream, row)), copyOfRow(sinks.get(ordinal), (row) => readableCopy(() => stream.decodeRow(row).event)));
       if (isUnreadable || entry.kind !== "whole" || !namesItsProcess(source?.hosting_process_instance_id, entry.event)) {
-        notWhole.push({ ordinal, kind: isUnreadable ? KnownDamage.Unreadable : entry.kind === HistoryMarkKind.Missing ? KnownDamage.Missing : KnownDamage.Damaged });
+        notWhole.push({ ordinal, kind: !isUnreadable && entry.kind === HistoryMarkKind.Missing ? KnownDamage.Missing : KnownDamage.Damaged });
       }
     }
     return notWhole;

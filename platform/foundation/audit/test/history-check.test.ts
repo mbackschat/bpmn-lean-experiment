@@ -110,15 +110,15 @@ test("a check goes on to the end behind any damage, names the first thousand ent
   assert.deepEqual([seen.known().length, seen.known()[0], seen.known().at(-1)], [902, 1_800, 4_950]);
 });
 
-test("where the database cannot read an entry, the check narrows it down, notes it and goes on behind it", async () => {
+test("where the database cannot read an entry, the check narrows it down, names it and goes on behind it", async () => {
   const seen = history(3_000);
-  seen.unreadableEntries.set(seen.records.second, 1_500);
+  seen.unreadableEntries.set(seen.records.second, [1_500]);
   damage(seen.records.first, 2_400, null);
   assert.deepEqual(await seen.check(), { ...whole(3_000), damaged: 2, isTold: true });
-  assert.deepEqual([seen.unreadableToTheCheck(), seen.known()], [[1_500], [2_400]]);
+  assert.deepEqual(seen.known(), [1_500, 2_400]);
   seen.unreadableEntries.clear();
   assert.equal((await seen.check()).damaged, 1);
-  assert.deepEqual(seen.unreadableToTheCheck(), [], "once it can be read again it is noted no more");
+  assert.deepEqual(seen.known(), [2_400], "once it can be read again it is named no more");
   const lost = history(3_000);
   lost.unreadable.add(lost.records.second);
   assert.deepEqual(await lost.check(), { ...whole(3_000), damaged: 3_000, isTold: true });

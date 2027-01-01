@@ -50,9 +50,7 @@ test("where one record cannot be used, the other is shown alone, and the answer 
     const damages: readonly (readonly [string, (made: ReturnType<typeof history>) => void])[] = [
       ["its head set back alone", ({ heads }) => { heads[lost] = 1; }],
       ["more than a thousand entries gone", ({ records }) => { for (let ordinal = 1; ordinal <= 1_001; ordinal += 1) records[lost].delete(ordinal); }],
-      ["a page of it that the database cannot read", ({ records, unreadable }) => { unreadable.add(records[lost]); }],
-      // Behind the entries shown, so that nothing but the reading of all texts meets it.
-      ["such a page, where its entries are counted without it", ({ records, unreadableEntries }) => { unreadableEntries.set(records[lost], 900); }],
+      ["none of it that the database can read", ({ records, unreadable }) => { unreadable.add(records[lost]); }],
     ];
     for (const [why, apply] of damages) {
       const made = history(1_010);
@@ -146,6 +144,17 @@ test("where very many entries wait, those behind the first ten thousand are judg
   const { events, marks, completeness } = await look({ order: "newestFirst" });
   assert.deepEqual([events.length, marks.find(({ kind }) => kind === "missing"), completeness], [49, { kind: "missing", position: 10, count: 1 }, { ...compared, damaged: 3, missing: 1, notCopied: 11_996 }]);
   assert.equal(sent().filter((kind) => kind === "portion").length, 10);
+});
+
+test("an entry that waits for its copy and that the database cannot read stands unreadable in its place, however many wait", async () => {
+  const { records, unreadableEntries, look } = undelivered(12_010, 12_000);
+  // One that is read by itself, and one behind the ten thousand of which that is so.
+  unreadableEntries.set(records.first, [12, 11_990]);
+  const counts = { ...compared, damaged: 2, notCopied: 11_998 };
+  const oldest = await look();
+  assert.deepEqual([oldest.events.length, oldest.marks[1], oldest.completeness], [49, { kind: "unreadable", position: 11, count: 1 }, counts]);
+  const newest = await look({ order: "newestFirst" });
+  assert.deepEqual([newest.events.length, newest.marks.find(({ kind }) => kind === "unreadable"), newest.completeness], [49, { kind: "unreadable", position: 20, count: 1 }, counts]);
 });
 
 test("a look whose request ends reads no further portion of the waiting entries, and no second record", async () => {

@@ -90,7 +90,7 @@ test("the daily check of the action history tells what it found, and nothing whe
   assert.match(text({}), /The last check of the action history, at .*, found 2 damaged entries and 1 missing among 1,200\. The history marks them in their place and shows all others/u);
   assert.match(text({ damaged: 1, missing: 0 }), /found 1 damaged entry among 1,200\./u);
   assert.match(text({ damaged: 0, missing: 3 }), /found 3 missing entries among 1,200\./u);
-  assert.match(text({ damaged: 1_300, missing: 0, unmarked: 300 }), /in their place and shows all others\. It marks and counts 300 of them only where a page reaches them, because the database cannot read them or there are more than 1,000\. Every action goes on\./u);
+  assert.match(text({ damaged: 1_300, missing: 0, unmarked: 300 }), /in their place and shows all others\. It marks and counts 300 of them only where a page reaches them, because there are more than 1,000\. Every action goes on\./u);
   assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action: how far one of them goes is lost or cannot be read/u);
   assert.match(text({ isLate: true, damaged: 0, missing: 0 }), /was last checked at .*, which should happen every day\. Check that a recovery Worker of the platform is running/u);
   assert.equal(text({ damaged: 0, missing: 0 }), "");

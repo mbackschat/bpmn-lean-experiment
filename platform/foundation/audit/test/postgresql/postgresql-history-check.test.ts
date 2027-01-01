@@ -104,7 +104,7 @@ if (baseUrl === undefined) {
     });
   }
 
-  test("what the database cannot read is stored as that, counted, and never asked for by a look", async () => {
+  test("what the database cannot read is narrowed down to its entries, which are named as damaged", async () => {
     const { ask, due, found, drop, runtime } = await histories(8);
     try {
       /** The database with a damaged page, on which the entries 4 and 5 stand in each table. */
@@ -119,9 +119,9 @@ if (baseUrl === undefined) {
         const { apply } = await new ActionHistoryCheck({ query, transaction: async (run) => await runtime.transaction(run) }).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 60_000, signal: new AbortController().signal });
         await runtime.transaction(apply);
       }
-      assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 4]]);
+      assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 0]]);
       assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, kind FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
-        ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, kind: "unreadable" }))));
+        ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, kind: "damaged" }))));
     } finally {
       await drop();
     }

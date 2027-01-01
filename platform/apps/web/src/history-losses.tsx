@@ -105,7 +105,7 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
         <p role="status">
           The last check of the action history, at {at}, found {foundText(damaged, missing)} among {entries.toLocaleString("en")}. The history marks them
           in their place and shows all others.
-          {unmarked === 0 ? "" : ` It marks and counts ${unmarked.toLocaleString("en")} of them only where a page reaches them, because the database cannot read them or there are more than 1,000.`} Every
+          {unmarked === 0 ? "" : ` It marks and counts ${unmarked.toLocaleString("en")} of them only where a page reaches them, because there are more than 1,000.`} Every
           action goes on.
         </p>
       ) : null}

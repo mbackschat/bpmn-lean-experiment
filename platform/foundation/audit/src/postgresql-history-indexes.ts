@@ -3,7 +3,7 @@ import { sqlStateOf } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { AuditFilter } from "./audit-filter.js";
-import { isUnreadableRecord } from "./postgresql-audit-record.js";
+import { isUnreadableRecord } from "./postgresql-history-parts.js";
 import { decodeAuditInteger } from "./postgresql-audit-values.js";
 import { HistoryName } from "./postgresql-history-damage.js";
 
