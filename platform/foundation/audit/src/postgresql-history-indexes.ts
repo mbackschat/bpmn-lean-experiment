@@ -143,17 +143,17 @@ async function countedPart(
   database: Pick<PostgresqlRuntime, "transaction">, table: string, { name, columns }: HistoryIndex, { through, after, length }: Readonly<{ through: number; after: Place | null; length: number }>,
 ): Promise<Readonly<{ entries: number; last: Place | null }> | "tooLong" | typeof tableUnreadable | null> {
   const [first, ...others] = columns;
-  const list = columns.join(", ");
+  const list = listSql(columns);
   const values: unknown[] = [through];
-  const behind = (compared: readonly Column[], place: Place) => `(${compared.join(", ")}) > (${compared.map((column, index) => {
+  const behind = (compared: readonly Column[], place: Place) => `(${listSql(compared)}) > (${listSql(compared.map((column, index) => {
     values.push(place[index]);
     const parameter = `$${String(values.length)}`;
     return column === "ordinal" ? `${parameter}::bigint` : column === "action_kind" ? `${parameter}::text` : `decode(${parameter}, 'hex')`;
-  }).join(", ")})`;
+  }))})`;
   const isAmongEmpty = after?.[0] === null;
   const begins = after === null ? `${first} IS NOT NULL` : !isAmongEmpty ? behind(columns, after)
     : after.length === 1 ? `${first} IS NULL` : `${first} IS NULL AND ${behind(others, after.slice(1))}`;
-  const shown = columns.map((column) => column === "ordinal" ? "ordinal::text" : column === "action_kind" ? "action_kind" : `encode(${column}, 'hex')`).join(", ");
+  const shown = listSql(columns.map((column) => column === "ordinal" ? "ordinal::text" : column === "action_kind" ? "action_kind" : `encode(${column}, 'hex')`));
   let row: PostgresqlRow | undefined;
   let tablePath: unknown;
   try {
@@ -162,7 +162,7 @@ async function countedPart(
       // each part. It ends the statement after half of the time that the connection has, and so before the driver, which would cut the connection.
       const { rows: [settings] } = await session.query<PostgresqlRow>({
         text: `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false) AS is_usable, pg_relation_filepath(to_regclass($2)) AS table_path,
-          ${["seqscan", "bitmapscan", "sort", "incremental_sort"].map((way) => `set_config('enable_${way}', 'off', true)`).join(", ")},
+          ${listSql(["seqscan", "bitmapscan", "sort", "incremental_sort"].map((way) => `set_config('enable_${way}', 'off', true)`))},
           set_config('statement_timeout', (SELECT (setting::bigint / 2)::text FROM pg_settings WHERE name = 'statement_timeout'), true)`, values: [name, table],
       });
       tablePath = settings?.table_path;
@@ -178,6 +178,11 @@ async function countedPart(
   }
   if (row === undefined) return null;
   return { entries: decodeAuditInteger(row.counted, "entries of an index"), last: (row.last ?? (isAmongEmpty ? null : beforeEmpty)) as Place | null };
+}
+
+/** The expressions as a list of SQL. */
+function listSql(expressions: readonly string[]): string {
+  return expressions.map((expression, index) => index === 0 ? expression : `, ${expression}`).join("");
 }
 
 /** Whether the database names the file at `path`, or a later gigabyte of it, as what it cannot read. Its message alone says so, and the path stands in it in every language. */
