@@ -21,19 +21,23 @@ const browserDownloadPort: DefinitionPresentationDownloadPort = {
   revokeObjectUrl: (objectUrl) => URL.revokeObjectURL(objectUrl),
 };
 
+/** Has the browser save `file`, which has arrived whole, under `fileName`. */
+export function saveFile(file: Blob, fileName: string, port: DefinitionPresentationDownloadPort = browserDownloadPort): void {
+  const objectUrl = port.createObjectUrl(file);
+  try {
+    port.click(objectUrl, fileName);
+  } finally {
+    port.revokeObjectUrl(objectUrl);
+  }
+}
+
 /** Downloads the verified resolved presentation, never source bytes or a raw DI sidecar. */
 export function downloadDefinitionPresentation(
   presentation: ResolvedBpmnDiagramPresentation,
   port: DefinitionPresentationDownloadPort = browserDownloadPort,
 ): void {
   const bytes = new TextEncoder().encode(presentation.presentationBpmnXml);
-  const blob = new Blob([bytes], { type: "application/bpmn+xml" });
-  const objectUrl = port.createObjectUrl(blob);
-  try {
-    port.click(objectUrl, presentationFileName(presentation));
-  } finally {
-    port.revokeObjectUrl(objectUrl);
-  }
+  saveFile(new Blob([bytes], { type: "application/bpmn+xml" }), presentationFileName(presentation), port);
 }
 
 function presentationFileName(

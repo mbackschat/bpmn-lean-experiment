@@ -16,6 +16,7 @@ import {
   decodePublicApiErrorResponse,
   definitionCallersPath,
   definitionCallsPath,
+  definitionDecisionFilePath,
   definitionDecisionFilesPath,
   definitionNoticesPath,
   definitionsCollectionPath,
@@ -197,7 +198,7 @@ export class DefinitionApiClient {
     if (response.status !== 200) {
       return await this.#throwApiError(response);
     }
-    requireXml(response);
+    requireXml(response, "definition source");
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength !== definition.source.byteLength) {
       throw new DefinitionProtocolError("definition source byte length does not match its deployed identity");
@@ -222,6 +223,18 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("decision-files response does not match the requested definition version");
     }
     return files;
+  }
+
+  /** One DMN file of a version as it was deployed. An answer that is something else, as a page that a proxy puts in between, is refused. */
+  async getDecisionFile({ processId, version, name, byteLength }: Readonly<{ processId: string; version: number; name: string; byteLength: number }>): Promise<Blob> {
+    const response = await this.#fetch(this.#url(definitionDecisionFilePath(processId, version, name)), { headers: { accept: "application/xml" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    requireXml(response, "decision file");
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength !== byteLength) {
+      throw new DefinitionProtocolError("decision file byte length does not match its deployed identity");
+    }
+    return new Blob([bytes], { type: "application/xml" });
   }
 
   /** The notices about the model of `definition`, which must be the answer for that very version. */
@@ -441,7 +454,7 @@ function decodeResponse<Result>(
   }
 }
 
-function requireXml(response: Response): void {
+function requireXml(response: Response, label: string): void {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   switch (mediaType) {
     case "application/bpmn+xml":
@@ -449,7 +462,7 @@ function requireXml(response: Response): void {
     case "text/xml":
       return;
     default:
-      throw new DefinitionProtocolError("definition source response has an unexpected media type");
+      throw new DefinitionProtocolError(`${label} response has an unexpected media type`);
   }
 }
 

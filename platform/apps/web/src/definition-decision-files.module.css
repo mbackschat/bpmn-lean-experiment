@@ -21,23 +21,14 @@
 }
 
 .files li {
+  display: grid;
+  gap: var(--ui-space-3);
   border: var(--ui-border);
   border-radius: var(--ui-radius-control);
   padding: var(--ui-space-3) var(--ui-space-4);
   background: var(--ui-color-inset);
   overflow-wrap: anywhere;
 }
-
-.files a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--ui-color-accent-hover);
-  text-decoration: underline;
-}
-
-.files a:hover { color: var(--ui-color-accent); }
-.files a:focus-visible { outline: 2px solid var(--ui-color-focus); outline-offset: 2px; }
 
 .files dl {
   display: grid;

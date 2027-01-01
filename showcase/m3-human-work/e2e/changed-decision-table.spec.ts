@@ -42,7 +42,7 @@ async function deploy(page: Page, table: string, version: number): Promise<void>
     .setInputFiles({ name: "discount.dmn", mimeType: "application/octet-stream", buffer: Buffer.from(table, "utf8") });
   await dialog.getByRole("button", { name: "Deploy definition", exact: true }).click();
   await expect(page.getByRole("heading", { name: `Process_Discount, version ${version}`, level: 2 })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Decision tables" }).getByRole("link", { name: "discount.dmn", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Decision tables" }).getByRole("button", { name: "Download discount.dmn", exact: true })).toBeVisible();
 }
 
 async function start(page: Page, version: number): Promise<void> {
