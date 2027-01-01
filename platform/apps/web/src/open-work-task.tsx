@@ -6,6 +6,7 @@ import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
 import type { DefinitionApiClient } from "./definitions-api";
 import { LinkedWorkTask } from "./linked-work-task.tsx";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery } from "./task-detail-reading.ts";
 import {
   createRetainedCompletionOperation,
@@ -107,7 +108,7 @@ export function OpenWorkTask({
       {selected === null ? (
         <LinkedWorkTask
           link={rowId}
-          detail={linked.data}
+          detail={isRefusedReading(linked.error) ? undefined : linked.data}
           isPending={linkedId !== null && linked.isPending}
           error={claimError ?? linked.error}
           isClaiming={isClaiming}

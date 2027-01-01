@@ -33,6 +33,7 @@ import type {
 } from "./incident-audit-load.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { recordedEventCountText } from "./recorded-event-count.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import styles from "./incident-audit-panel.module.css";
 
 export type IncidentAuditPanelProps = Readonly<{
@@ -82,6 +83,12 @@ export function IncidentAuditPanel({
       );
     } catch (cause: unknown) {
       if (resolveIncidentAuditFailureFocus(sequence.current, activeLoad) === null) return;
+      if (isRefusedReading(cause)) {
+        setHistory({ events: [], marks: [] });
+        setCompleteness(null);
+        setNextCursor(null);
+        setSearched(false);
+      }
       setError(errorMessage(cause));
     } finally {
       if (sequence.current.isCurrent(activeLoad.generation)) setLoading(false);

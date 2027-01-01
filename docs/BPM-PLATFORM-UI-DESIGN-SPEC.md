@@ -255,6 +255,8 @@ The page offers deploying a model, preparing a showcase, planning or cancelling 
 
 The groups can change while a page is open. The page asks again when the person comes back to its tab, at once when they open the deployment dialog, and after each refusal. Whoever is no longer in the group then keeps an open dialog with everything chosen, a sentence says why it cannot be sent, and it can be sent once they are in the group again. The form of a planned start gives way to that sentence and comes back with the date that was chosen, and the one for a Message with its value. Why a request was refused stays there until the next one, and so does what the page says of a Message whose outcome it does not know. A refused repeat of a deployment whose first answer was lost also says to look for the version under Definitions, since the refusal tells only of the repeat.
 
+What only the operations group may read goes from an open page as soon as the platform refuses it, with its names, buttons and search and with an open question about one of its entries, and the reason stands in its place. Any other failure leaves the last answer there and says how old it is.
+
 The pinned Cockpit of CIB Seven shows deployments and has no form for a new one. Its Tasklist [lists only the processes that the person may start](../../oss/cibseven/cibseven/webapps/frontend/ui/tasklist/client/scripts/process/plugins/action/modals/cam-tasklist-process-start-modal.js) and says nothing of the others. Product 2 deviates by saying what is missing and who has it.
 
 ## Who is signed in
