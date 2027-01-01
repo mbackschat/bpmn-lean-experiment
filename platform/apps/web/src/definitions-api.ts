@@ -330,7 +330,8 @@ export class DefinitionApiClient {
       },
       body: Uint8Array.from(commandBytes).buffer,
     });
-    if (response.status !== 200 && response.status !== 201 && response.status !== 422) {
+    // With 422 comes a start that was refused, or the error of a command that could not be read.
+    if (response.status !== 200 && response.status !== 201 && (response.status !== 422 || await tellsError(response))) {
       return await this.#throwApiError(response, DefinitionStartApiErrorCodes);
     }
     const result = decodeResponse(
@@ -408,6 +409,11 @@ function deploymentMultipart(
   form.append("sourceOverlaySha256", overlay.sha256);
   // BPD-CAPTURE-01 preserves literal bytes; native FormData owns its matching transport boundary.
   return form;
+}
+
+async function tellsError(response: Response): Promise<boolean> {
+  const body = await readJson(response.clone());
+  return typeof body === "object" && body !== null && Object.hasOwn(body, "error");
 }
 
 async function readJson(response: Response): Promise<unknown> {

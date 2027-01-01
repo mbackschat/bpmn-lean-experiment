@@ -6,6 +6,23 @@ import type { ReactElement } from "react";
 import type { Container } from "react-dom/client";
 import type { TestContext } from "node:test";
 
+// A request is sent only after the digest of its values, which another thread computes: no count of turns and no time waits for that.
+let digests = 0;
+const digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+globalThis.crypto.subtle.digest = async (...asked) => {
+  digests += 1;
+  try {
+    return await digest(...asked);
+  } finally {
+    digests -= 1;
+  }
+};
+
+/** Lets every answer already given arrive, also a digest that is still being computed. */
+export async function settled(): Promise<void> {
+  for (let turn = 0; turn < 5; turn = digests > 0 ? 0 : turn + 1) await new Promise(setImmediate);
+}
+
 // All of a browser that React asks for before it draws an element; set here, since React decides at its import whether it is in one.
 Object.assign(globalThis, { window: { event: undefined, HTMLIFrameElement: class {} } });
 
@@ -52,9 +69,7 @@ export function pageOf<Result>(hook: () => Result, around: (page: ReactElement) 
     get result() { return result; },
     draw,
     /** Lets every answer already given arrive, and React draw what the hook itself changed. A test that changes what the hook is given calls `draw`. */
-    settle: async (): Promise<void> => {
-      for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
-    },
+    settle: settled,
     leave: (): void => { flushSync(() => { root.unmount(); }); },
   };
 }

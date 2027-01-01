@@ -60,9 +60,11 @@ test("reclaimed task cannot submit cached detail from its previous claim generat
   });
 
   const row = tasks.getByRole("row").filter({ has: page.getByText(fixtureLabels.task, { exact: true }) });
-  await row.getByRole("button", { name: "Release", exact: true }).click();
+  // The list has just come back in place of the task's page, which takes a pointer half a second later.
+  await row.getByRole("button", { name: "Release", exact: true }).click({ delay: 600 });
   await expect(row).toContainText("Unclaimed");
-  await row.getByRole("button", { name: "Claim", exact: true }).click();
+  // The released row has another button now, which takes a pointer half a second later.
+  await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
   await expect(row).toContainText("Claimed by demo-user");
   await row.getByRole("button", { name: editName, exact: true }).click();
   await requested.promise;

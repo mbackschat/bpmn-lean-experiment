@@ -357,7 +357,10 @@ test("String drafts survive permitted navigation and a failed Start without edit
     { name: "request", value: { kind: "string", value: " Invoice 17 · Δ " } },
   ] };
   expect(commands).toEqual([expected, expected]);
+  // What the answer, and then the removal, moved takes no pointer for half a second.
+  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
+  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
   await expect(panel.getByRole("group")).toHaveCount(0);
   await businessKey.fill("");
@@ -367,4 +370,279 @@ test("String drafts survive permitted navigation and a failed Start without edit
   // The repeat of the failed start is the same start; the one after its answer is another.
   expect(startIds[1]).toBe(startIds[0]);
   expect(startIds[2]).not.toBe(startIds[0]);
+});
+
+test("a double click starts one instance, and a start whose answer was lost is asked after once the page is loaded again", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const startIds: string[] = [];
+  let loseAnswer = false;
+  await page.route("**/versions/7/starts/*", async (route) => {
+    startIds.push(new URL(route.request().url()).pathname);
+    if (loseAnswer) {
+      loseAnswer = false;
+      await route.abort();
+    } else {
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+    }
+  });
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  const start = panel.getByRole("button", { name: "Start version 7", exact: true });
+  const box = (await start.boundingBox())!;
+  const middle = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  await page.mouse.dblclick(...middle);
+  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+  // The second click of a slower pair, after the answer, and a key on the button that keeps the focus.
+  await page.mouse.click(...middle, { clickCount: 2 });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(start).toBeDisabled();
+  await expect(start).toBeFocused();
+  expect(startIds).toHaveLength(1);
+
+  // “Start another” starts at once. The second click of its pair starts nothing, before the answer and after it.
+  const another = panel.getByRole("button", { name: "Start another", exact: true });
+  const beside = (await another.boundingBox())!;
+  await page.mouse.dblclick(beside.x + beside.width / 2, beside.y + beside.height / 2);
+  await expect.poll(() => startIds.length).toBe(2);
+  await expect(another).toBeEnabled();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // A held key is one press.
+  await another.focus();
+  for (let repeat = 0; repeat < 3; repeat += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect.poll(() => startIds.length).toBe(3);
+  await expect(another).toBeEnabled();
+
+  loseAnswer = true;
+  // A press that is meant comes more than half a second after the last one the button took.
+  await page.waitForTimeout(600);
+  await another.click();
+  await expect(panel.getByRole("alert")).toContainText("start again here with the same version, business key and values");
+  await expect(another).toHaveCount(0);
+  await expect(start).toBeFocused();
+  await page.reload();
+  const open = panel.getByText("no final answer for the start sent at", { exact: false });
+  await expect(open).toBeVisible();
+  await start.click();
+  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+  await expect(open).toHaveCount(0);
+  expect(startIds).toHaveLength(5);
+  expect(startIds[4]).toBe(startIds[3]);
+  expect(new Set(startIds).size).toBe(4);
+});
+
+test("publications without an answer stand there after a reload, and a double click on “Forget it” forgets one", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const published = {
+    ...definition,
+    startCapabilities: { messageStarts: [{ startEventId: "Start", channel: { kind: "operationMessage", interfaceId: "Orders", interfaceOperationId: "receive", messageId: "Order" } }], timerStarts: [] },
+  };
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [published] } }));
+  await page.route(`**/api/v1/definitions/${definition.processId}/versions`, (route) => route.fulfill({ json: { processId: definition.processId, versions: [published] } }));
+  await page.route("**/api/v1/message-start-publications/*", (route) => route.abort());
+  await openDefinitions(page);
+  await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Message Start publication", exact: true });
+  const forget = panel.getByRole("button", { name: "Forget it: a further publication is a new one", exact: true });
+  for (const [sent, businessKey] of ["4711", "4712"].entries()) {
+    await panel.getByLabel("Business key (optional)", { exact: true }).fill(businessKey);
+    await panel.getByRole("button", { name: "Publish Message Start", exact: true }).click();
+    await expect(forget).toHaveCount(sent + 1);
+  }
+  await page.reload();
+  await expect(forget).toHaveCount(2);
+  // The second click lands where the first was, on the button that has moved up there.
+  await forget.first().dblclick();
+  await expect(forget).toHaveCount(1);
+  // The press of that second click may move the focus on to the button it landed on.
+  const notice = panel.getByRole("status").filter({ hasText: "no final answer" });
+  await expect.poll(() => notice.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  await panel.getByRole("button", { name: "Forget another", exact: true }).click();
+  // The button has moved within the last half second, in which it takes no pointer.
+  await page.waitForTimeout(600);
+  await forget.click();
+  await expect(forget).toHaveCount(0);
+  await expect(panel.getByRole("textbox", { name: /^Publication ID/u })).toBeFocused();
+});
+
+test("where the browser stores nothing for the page, an open start lasts as long as the page, and the page says so", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  await page.addInitScript(() => {
+    const store = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "bpmnLean.openRequests") throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      store.call(this, key, value);
+    };
+  });
+  await page.route("**/versions/7/starts/*", (route) => route.abort());
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  const start = panel.getByRole("button", { name: "Start version 7", exact: true });
+  await start.click();
+  await expect(panel.getByText("only until it is reloaded or closed", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(start).toBeVisible();
+  await expect(panel.getByText("no final answer", { exact: false })).toHaveCount(0);
+});
+
+/** Two planned starts, the first of which can only be removed from the list and the second cancelled, and what was cancelled. */
+async function openSchedules(page: Page): Promise<string[]> {
+  await installPublicApiFixtures(page);
+  const timerStart = { startEventId: "TimerStart", durationMs: 60_000 };
+  const planned = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [timerStart] } };
+  const entry = (scheduleId: string, status: string) => ({ scheduleId, definition: planned, timerStart, dueAt: "2030-01-01T00:00:00.000Z", status, instance: null });
+  const cancelled: string[] = [];
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [planned] } }));
+  await page.route(`**/api/v1/definitions/${definition.processId}/versions`, (route) => route.fulfill({ json: { processId: definition.processId, versions: [planned] } }));
+  await page.route("**/versions/7/schedules", (route) => route.fulfill({ json: { definition: planned, schedules: [entry("first", "outcomeUnknown"), entry("second", "scheduled")] } }));
+  await page.route("**/versions/7/schedule-occurrences*", (route) => route.fulfill({ json: { definition: planned, timerStart, occurrences: [] } }));
+  await page.route("**/versions/7/schedules/*", async (route) => {
+    const scheduleId = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    // A second click of a pair can land on “Refresh”, which only reads.
+    const isCancel = route.request().method() === "DELETE";
+    if (isCancel) cancelled.push(scheduleId);
+    await route.fulfill({ json: entry(scheduleId, scheduleId === "first" ? "outcomeUnknown" : isCancel ? "cancelled" : "scheduled") });
+  });
+  await openDefinitions(page);
+  await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Definition schedules", exact: true }).getByRole("listitem")).toHaveCount(2);
+  // The folded section reads the list and then the dates as soon as the version is shown. The dates move the list, so wait for
+  // what the person sees of them; what they moved takes no pointer for half a second.
+  await expect(page.getByText("No later occurrence of this Timer Start remains.", { exact: true })).toBeVisible();
+  await page.waitForTimeout(600);
+  return cancelled;
+}
+
+async function centreOf(button: Locator): Promise<readonly [number, number]> {
+  await button.scrollIntoViewIfNeeded();
+  const box = (await button.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+test("a double click on “Remove from the list” cancels no other planned start", async ({ page }) => {
+  const cancelled = await openSchedules(page);
+  const list = page.getByRole("list", { name: "Definition schedules", exact: true });
+  const remove = await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true }));
+  await page.mouse.click(...remove);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  // For whoever reads the run: whether the next entry's button has come to where the second click of the pair goes.
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", remove);
+  console.log(`under the pointer after the entry went: ${under}`);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // A single click right after the entry went is not taken either, and is told at its button.
+  const cancel = list.getByRole("button", { name: "Cancel", exact: true });
+  await expect(list.getByRole("alert")).toHaveCount(0);
+  await expect(cancel).toBeEnabled();
+  await page.mouse.click(...await centreOf(cancel));
+  await expect(list.getByRole("alert")).toHaveText("The list had just changed, so this click was not taken. Press again.");
+  // And a second click of a pair on the button itself, wherever the style sheets put it, later than any rule of time holds it.
+  await page.waitForTimeout(600);
+  await page.mouse.move(...await centreOf(cancel));
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(300);
+  expect(cancelled).toEqual(["first"]);
+  await cancel.click();
+  await expect.poll(() => cancelled).toEqual(["first", "second"]);
+  await expect(list.getByRole("alert")).toHaveCount(0);
+});
+
+test("a double click on “Start another” whose start fails at once forgets nothing", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  let isAway = false;
+  await page.route("**/versions/7/starts/*", async (route) => {
+    if (isAway) await route.abort();
+    else await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+  });
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
+  const another = panel.getByRole("button", { name: "Start another", exact: true });
+  const beside = (await another.boundingBox())!;
+  const middle = [beside.x + beside.width / 2, beside.y + beside.height / 2] as const;
+  isAway = true;
+  await page.mouse.click(...middle);
+  const forget = panel.getByRole("button", { name: "Forget it: a further start is a new one", exact: true });
+  await expect(forget).toBeVisible();
+  // For whoever reads the run: whether the notice has moved its button to where the second click of the pair goes.
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", middle);
+  console.log(`under the pointer after the failed start: ${under}`);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // And on the button itself, wherever the style sheets put it, later than any rule of time holds it.
+  await page.waitForTimeout(600);
+  const at = (await forget.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(forget).toHaveCount(1);
+  await expect(panel.getByText("no final answer for the start sent at", { exact: false })).toBeVisible();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("a second tap right after “Remove from the list” cancels no other planned start", async ({ page }) => {
+    const cancelled = await openSchedules(page);
+    const list = page.getByRole("list", { name: "Definition schedules", exact: true });
+    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true })));
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Cancel", exact: true })));
+    // Nothing is to happen, which only time shows.
+    await page.waitForTimeout(600);
+    expect(cancelled).toEqual(["first"]);
+  });
+
+  test("two quick taps on “Start” and on “Start another” start one instance each", async ({ page }) => {
+    await installPublicApiFixtures(page);
+    let starts = 0;
+    await page.route("**/versions/7/starts/*", async (route) => {
+      starts += 1;
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+    });
+    // For whoever reads the run: how the browser counts each tap, which decides whether the count alone would do.
+    const taps: string[] = [];
+    page.on("console", (message) => {
+      if (!message.text().startsWith("tap:")) return;
+      taps.push(message.text());
+      console.log(message.text());
+    });
+    await page.addInitScript(() => {
+      document.addEventListener("click", (event) => {
+        const on = (event.target as Element).closest("button")?.textContent;
+        console.log(`tap: detail ${event.detail} at ${Math.round(event.timeStamp)} ms on ${on}`);
+      }, true);
+    });
+    await openDefinitions(page);
+    const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+    const middleOf = async (button: Locator) => {
+      const box = (await button.boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+
+    const start = await middleOf(panel.getByRole("button", { name: "Start version 7", exact: true }));
+    await page.touchscreen.tap(...start);
+    await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+    await page.touchscreen.tap(...start);
+    await expect.poll(() => taps.length).toBe(2);
+
+    const another = panel.getByRole("button", { name: "Start another", exact: true });
+    const beside = await middleOf(another);
+    // The answer is there before the second tap, and no wait of the test lies between the two.
+    const answered = page.waitForResponse("**/versions/7/starts/*");
+    await page.touchscreen.tap(...beside);
+    await answered;
+    await expect(another).toBeEnabled();
+    await page.touchscreen.tap(...beside);
+    await expect.poll(() => taps.length).toBe(4);
+    // Nothing is to happen, which only time shows.
+    await page.waitForTimeout(600);
+    expect(starts).toBe(2);
+    // A tap that is meant then starts one more.
+    await page.touchscreen.tap(...beside);
+    await expect.poll(() => starts).toBe(3);
+  });
 });

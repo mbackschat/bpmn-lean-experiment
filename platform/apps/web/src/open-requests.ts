@@ -1,0 +1,254 @@
+/**
+ * The requests that no answer has decided: a start by hand, a start by Message and a Message to waiting instances, each with the
+ * identity under which the same values sent again ask what became of it and do nothing twice.
+ *
+ * They are kept in the tab's `sessionStorage`, so a reload does not lose them, and nowhere that outlives the tab: somebody else who
+ * sends the same values from the same computer means a request of their own, and must not be answered with an old instance. Of the
+ * values only a SHA-256 digest is kept, which for a short value can be found by trying, and an ID that the person typed is kept as
+ * typed. Where the browser gives no storage, they last as long as the page.
+ */
+import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+
+import { DefinitionApiError } from "./definitions-api.ts";
+import { refusesSubmission } from "./submission-refusal.ts";
+
+export const OpenRequestKind = {
+  Start: "start",
+  MessageStart: "messageStart",
+  CorrelatedMessage: "correlatedMessage",
+} as const;
+
+export type OpenRequestKind = typeof OpenRequestKind[keyof typeof OpenRequestKind];
+
+/** What is kept of one request: `sentAt` is when it was first sent, `digest` stands for its values. */
+export type OpenRequest = Readonly<{
+  kind: OpenRequestKind;
+  processId: string;
+  version: number;
+  id: string;
+  sentAt: string;
+  digest: string;
+}>;
+
+export type RequestStorage = Readonly<{
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}>;
+
+/** One sending of a request; exactly one of its four ends is called with what the answer told. */
+export type Sending = Readonly<{
+  id: string;
+  /** Whether an earlier sending of this identity may have done something, which no answer to this one tells anything of. */
+  sentBefore: boolean;
+  /** No answer decided it: it stays open. */
+  unanswered: () => void;
+  /** An answer told that nothing was done, under an identity that serves on as long as the page does. */
+  answered: () => void;
+  /** An answer decided what became of it. */
+  decided: () => void;
+  /** An answer told that nothing was done, and the identity is not held for the values. */
+  unused: () => void;
+}>;
+
+/** The requests of one kind that a tab keeps; a person who has more open has lost track of them anyway. */
+export const rememberedRequests = 50;
+
+const storageKey = "bpmnLean.openRequests";
+
+/** Whether an error answer to the first sending of an identity says that nothing was done under it. */
+export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
+  !sentBefore && cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false));
+
+/** The tab's own storage; none where the browser refuses it, which some do with an exception. */
+export function tabStorage(): RequestStorage | null {
+  try {
+    // Typed by hand, since tests also compile this module where the types of a browser are absent.
+    return (globalThis as typeof globalThis & Readonly<{ sessionStorage?: RequestStorage }>).sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+type Held = OpenRequest & {
+  /** How many sendings of it are on their way. */
+  sending: number;
+  /** An answer told that nothing was done: it is not open, only its identity serves on. */
+  answered: boolean;
+  /** A sending of it got no answer, so that what another sending is told says nothing of the request. */
+  unheard: boolean;
+};
+
+export class OpenRequests {
+  /** By kind, version, digest and identity, the one sent last at the end. */
+  readonly #held = new Map<string, Held>();
+  /** Of each kind the panel that was mounted last: an earlier one is gone, and an answer that reaches it is seen by nobody. */
+  readonly #panels = new Map<OpenRequestKind, object>();
+  #isKept: boolean;
+  readonly #storage: RequestStorage | null;
+  readonly #now: () => Date;
+  readonly #watchers = new Set<() => void>();
+  /** What `open` has answered since the last change, which React needs to be the same object each time. */
+  readonly #shown = new Map<string, readonly OpenRequest[]>();
+
+  constructor(storage: RequestStorage | null = null, now: () => Date = () => new Date()) {
+    this.#storage = storage;
+    this.#now = now;
+    this.#isKept = storage !== null;
+    for (const kept of readKept(storage)) this.#held.set(keyOf(kept), { ...kept, sending: 0, answered: false, unheard: true });
+  }
+
+  /** Whether the last change could be written to the storage, so that the requests outlive a reload. */
+  isKept(): boolean {
+    return this.#isKept;
+  }
+
+  /** A panel tells that it is mounted, and tells it again with the same `panel` after it was hidden. */
+  show(kind: OpenRequestKind, panel: object): void {
+    this.#panels.set(kind, panel);
+  }
+
+  /** No panel is mounted, as while no version is selected: an answer that comes now is seen by nobody. */
+  hide(): void {
+    this.#panels.clear();
+  }
+
+  /** Tells later whether the panel that is mounted now is still the last one, and so still there to show an answer. */
+  stillShown(kind: OpenRequestKind): () => boolean {
+    const asked = this.#panels.get(kind);
+    return () => asked === this.#panels.get(kind);
+  }
+
+  /**
+   * The identity under which `values` are sent now, kept before anything is sent: `chosen` where the person chose one, else that
+   * of the same values where it is still held, else `draw()`.
+   */
+  async send(
+    { kind, definition, values }: Readonly<{ kind: OpenRequestKind; definition: DeployedDefinitionVersion; values: string }>,
+    draw: () => string,
+    chosen?: string,
+  ): Promise<Sending> {
+    const isStillShown = this.stillShown(kind);
+    const digest = await digestOf(values);
+    const { processId, version } = definition;
+    // Of several identities of these values, the one sent last is asked after.
+    const last = [...this.#held.values()].findLast((held) => held.kind === kind && held.processId === processId && held.version === version && held.digest === digest);
+    const id = chosen ?? last?.id ?? draw();
+    const key = keyOf({ kind, processId, version, digest, id });
+    const same = this.#held.get(key);
+    this.#held.delete(key);
+    this.#held.set(key, { kind, processId, version, id, digest, sentAt: same?.sentAt ?? this.#now().toISOString(), sending: (same?.sending ?? 0) + 1, answered: false, unheard: same?.unheard ?? false });
+    this.#forgetOldest(kind);
+    this.#changed();
+    const end = (apply: (entry: Held) => void): void => {
+      const entry = this.#held.get(key);
+      if (entry === undefined) return;
+      apply(entry);
+      this.#changed();
+    };
+    /** Whether "nothing done", told of one sending, is true of the request: no other one is on its way or got no answer. */
+    const speaksForAll = (entry: Held): boolean => entry.sending === 0 && !entry.unheard;
+    return {
+      id,
+      sentBefore: same !== undefined && !same.answered,
+      unanswered: () => { end((entry) => { entry.sending -= 1; entry.unheard = true; }); },
+      answered: () => { end((entry) => { entry.sending -= 1; entry.answered = speaksForAll(entry); }); },
+      // What no panel shows stays open, so that the panel mounted next does not offer it as never sent.
+      decided: () => {
+        end((entry) => {
+          if (isStillShown()) this.#held.delete(key);
+          else {
+            entry.sending -= 1;
+            entry.unheard = true;
+          }
+        });
+      },
+      unused: () => { end((entry) => { entry.sending -= 1; if (speaksForAll(entry)) this.#held.delete(key); }); },
+    };
+  }
+
+  /** Whether `id` already stands for a request, so that other values need another one. */
+  holds(id: string): boolean {
+    return [...this.#held.values()].some((held) => held.id === id);
+  }
+
+  /**
+   * Takes away what is held under `id`: an answer decided it, or the person does not want it asked after any more. A chosen ID
+   * can stand for several values, of which `digest` names the one that is meant.
+   */
+  drop(kind: OpenRequestKind, definition: DeployedDefinitionVersion, id: string, digest?: string): void {
+    for (const [key, held] of this.#held) {
+      if (held.kind === kind && held.processId === definition.processId && held.version === definition.version && held.id === id
+        && (digest === undefined || held.digest === digest)) this.#held.delete(key);
+    }
+    this.#changed();
+  }
+
+  /** The requests of one kind and version that have been sent and are neither on their way nor decided, the oldest sent first. */
+  open(kind: OpenRequestKind, definition: DeployedDefinitionVersion): readonly OpenRequest[] {
+    const asked = keyOf({ kind, processId: definition.processId, version: definition.version, digest: "", id: "" });
+    let shown = this.#shown.get(asked);
+    if (shown === undefined) {
+      shown = [...this.#held.values()]
+        .filter((held) => held.kind === kind && held.processId === definition.processId && held.version === definition.version
+          && held.sending === 0 && !held.answered)
+        .sort((one, other) => one.sentAt.localeCompare(other.sentAt));
+      this.#shown.set(asked, shown);
+    }
+    return shown;
+  }
+
+  readonly watch = (changed: () => void): (() => void) => {
+    this.#watchers.add(changed);
+    return () => { this.#watchers.delete(changed); };
+  };
+
+  #forgetOldest(kind: OpenRequestKind): void {
+    let excess = [...this.#held.values()].filter((held) => held.kind === kind).length - rememberedRequests;
+    for (const [key, held] of this.#held) {
+      if (excess <= 0) return;
+      if (held.kind !== kind) continue;
+      this.#held.delete(key);
+      excess -= 1;
+    }
+  }
+
+  #changed(): void {
+    this.#shown.clear();
+    const kept = [...this.#held.values()].filter((held) => !held.answered)
+      .map(({ kind, processId, version, id, sentAt, digest }): OpenRequest => ({ kind, processId, version, id, sentAt, digest }));
+    try {
+      this.#storage?.setItem(storageKey, JSON.stringify(kept));
+      this.#isKept = this.#storage !== null;
+    } catch {
+      // Without storage the requests last as long as the page.
+      this.#isKept = false;
+    }
+    for (const changed of this.#watchers) changed();
+  }
+}
+
+const keyOf = ({ kind, processId, version, digest, id }: Pick<OpenRequest, "kind" | "processId" | "version" | "digest" | "id">): string =>
+  JSON.stringify([kind, processId, version, digest, id]);
+
+async function digestOf(values: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(values));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function readKept(storage: RequestStorage | null): readonly OpenRequest[] {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(storageKey) ?? "[]");
+    return Array.isArray(kept) ? kept.filter(isOpenRequest) : [];
+  } catch {
+    return [];
+  }
+}
+
+const kinds: ReadonlySet<unknown> = new Set(Object.values(OpenRequestKind));
+
+function isOpenRequest(kept: unknown): kept is OpenRequest {
+  if (typeof kept !== "object" || kept === null) return false;
+  const { kind, processId, version, id, sentAt, digest } = kept as Partial<Record<keyof OpenRequest, unknown>>;
+  return kinds.has(kind) && typeof processId === "string" && typeof version === "number" && typeof id === "string"
+    && typeof sentAt === "string" && typeof digest === "string";
+}

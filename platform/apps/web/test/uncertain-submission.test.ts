@@ -4,9 +4,11 @@ import { test } from "node:test";
 import { undecidedStartRetrySeconds } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
+import { DefinitionStartAttempts, keepFailingStart, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
+import { OpenRequestKind, OpenRequests, rememberedRequests } from "../src/open-requests.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition-submission-advice.ts";
+import { settled } from "./hook-page.ts";
 
 const input = { bytes: new Uint8Array([1]), sourceId: "a.bpmn", semanticProfile: "profile" };
 const answering = (status: number, code: string) => new DefinitionApiClient("http://localhost", async () =>
@@ -117,7 +119,7 @@ test("no advice after an open outcome leads to a second instance, and each names
   }
   for (const advice of [repeatStartHere, undecidedStart]) {
     assert.match(advice(""), /also where Operations does not list it/u);
-    assert.match(advice(""), /after that, a start is a new one and may give a second instance/u);
+    assert.match(advice(""), /in another tab or browser, a start is a new one and may give a second instance/u);
   }
 });
 
@@ -156,12 +158,12 @@ test("a start without an instance keeps its identity while other values and anot
 });
 
 test("the page remembers as many starts without an instance as it says, the oldest yielding first", async () => {
-  assert.match(repeatStartHere("start-1"), new RegExp(`the last ${rememberedStarts} starts`, "u"));
+  assert.match(repeatStartHere("start-1"), new RegExp(`the last ${rememberedRequests} starts`, "u"));
   const { sent, start } = page();
-  const values = Array.from({ length: rememberedStarts }, (_, index) => `v${index}`);
+  const values = Array.from({ length: rememberedRequests }, (_, index) => `v${index}`);
   for (const value of [...values, "v0", "one more", "v0", "v1"]) await start(value);
   // Sending "v0" again made it the youngest, so "v1" gave way.
-  assert.deepEqual(sent.slice(rememberedStarts), ["start-1", `start-${rememberedStarts + 1}`, "start-1", `start-${rememberedStarts + 2}`]);
+  assert.deepEqual(sent.slice(rememberedRequests), ["start-1", `start-${rememberedRequests + 1}`, "start-1", `start-${rememberedRequests + 2}`]);
 });
 
 test("a late answer to a start ends no later one of the same values", async () => {
@@ -176,12 +178,15 @@ test("a late answer to a start ends no later one of the same values", async () =
     },
   }, definition, valued("a"));
   const [first, repeated] = [start(), start()];
+  await settled();
   waiting[0]!(started);
   await first;
   const next = start();
+  await settled();
   waiting[1]!(started);
   await repeated;
   const nextRepeated = start();
+  await settled();
   for (const answer of waiting) answer(started);
   await Promise.all([next, nextRepeated]);
   assert.deepEqual(sent, ["start-1", "start-1", "start-2", "start-2"]);
@@ -195,4 +200,49 @@ test("a rejection does not end a start whose first sending may still be on its w
   assert.equal(await start("a"), "started");
   assert.equal(new Set(sent).size, 1);
   assert.equal(await page(new DefinitionApiError(404, "notFound", "Not found.")).start("a"), "Not found.");
+});
+
+test("a start that the server could not read as a command says only why, as nothing was started", async () => {
+  const attempts = new DefinitionStartAttempts(() => "start-1");
+  assert.equal(await attempts.start(answering(422, "invalidRequest"), definition, valued("a")).then(() => null, messageOf), "The server's message.");
+});
+
+test("an undecided start whose repeat by the page is rejected keeps its identity, also over a reload", async () => {
+  let kept: string | null = null;
+  const storage = { getItem: () => kept, setItem: (_key: string, value: string) => { kept = value; } };
+  let sendings = 0;
+  let isEarlierOpen = false;
+  const api = {
+    start: async (): Promise<ProcessInstanceStartResult> => {
+      if ((sendings += 1) === 1) throw new DefinitionApiError(503, "startUndecided", "It cannot be confirmed yet.");
+      return rejected;
+    },
+  };
+  const attempts = new DefinitionStartAttempts(() => "start-1", async () => undefined, new OpenRequests(storage));
+  await attempts.start(api, definition, valued("a"), undefined, () => { isEarlierOpen = true; });
+  assert.deepEqual([new OpenRequests(storage).open(OpenRequestKind.Start, definition).map(({ id }) => id), isEarlierOpen], [["start-1"], true]);
+});
+
+test("of two sendings under way, the one that gets no answer keeps the start open, whatever the other is told and when", async () => {
+  for (const order of [["rejected", "lost"], ["lost", "rejected"]] as const) {
+    const ends: { answer: (result: ProcessInstanceStartResult) => void; lose: () => void }[] = [];
+    let kept: string | null = null;
+    const storage = { getItem: () => kept, setItem: (_key: string, value: string) => { kept = value; } };
+    const attempts = new DefinitionStartAttempts(() => "start-1", undefined, new OpenRequests(storage));
+    const api = { start: () => new Promise<ProcessInstanceStartResult>((resolve, reject) => { ends.push({ answer: resolve, lose: () => { reject(unanswered); } }); }) };
+    // Each is taken up at once, since one of them fails before the other is answered.
+    const send = () => attempts.start(api, definition, valued("a")).then(({ status }) => status, messageOf);
+    const sendings = [send()];
+    await settled();
+    sendings.push(send());
+    await settled();
+    for (const told of order) {
+      if (told === "rejected") ends[0]!.answer(rejected);
+      else ends[1]!.lose();
+      await settled();
+    }
+    await Promise.all(sendings);
+    assert.equal(attempts.requests.open(OpenRequestKind.Start, definition).length, 1, order.join(" then "));
+    assert.equal(new OpenRequests(storage).open(OpenRequestKind.Start, definition).length, 1, order.join(" then "));
+  }
 });

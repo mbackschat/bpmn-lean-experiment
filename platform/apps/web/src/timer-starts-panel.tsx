@@ -4,7 +4,7 @@ import { TimerStartEngineLack, TimerStartState, TimerStartWish, openNotMade } fr
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartListResponse } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, ConfirmationDialog, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { LatestRequest } from "./latest-request.ts";
 import { changeNotice, inShownOrder, noticeOfReading } from "./timer-start-notices.ts";
@@ -15,6 +15,8 @@ import {
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
+import { useListClicks } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;
@@ -159,6 +161,11 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   const timers = list?.timerStarts ?? [];
   const missed = timers.flatMap((timer) => timer.notMade.filter((entry) => openNotMade(entry) > 0).map((entry): MissedDates => ({ timer, entry })));
   const question = asked === null ? null : changeQuestion(asked.timer, asked.wish);
+  /* “Mark as done” and, in the timers below the dates, “Ask the engine again” act at once: one list to the rule, from the top. */
+  const clicks = useListClicks(list === null ? undefined : JSON.stringify([notice?.message, unread]), [
+    ...missed.map(({ timer, entry }): ListEntry => [doneButton(timer, entry)]),
+    ...timers.map((timer): ListEntry => [againButton(timer), JSON.stringify([timer.state, timer.pending, timer.engineLacks])]),
+  ]);
   return (
     <section className={styles.panel} data-ui="timer-starts" aria-labelledby="timer-starts-heading">
       <div className={styles.heading}>
@@ -177,7 +184,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
           <p>Mark an entry as done once you have looked at it. That starts nothing, and the entry comes back at the next such date.</p>
           <DataTable
             aria-label="Dates without an instance"
-            columns={missedColumns(busy, onDone)}
+            columns={missedColumns(busy, onDone, clicks)}
             responsiveMode={DataTableResponsiveMode.Cards}
             rowId={({ timer, entry }) => `${timerName(timer)} ${entry.reason} ${entry.refusal ?? ""}`}
             rows={missed}
@@ -187,7 +194,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
       {timers.length === 0 ? null : (
         <DataTable
           aria-label="Timers"
-          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); }, (timer) => { onChange(timer, TimerStartWish.Held); })}
+          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); }, (timer, click) => { if (clicks.takes(click, againButton(timer))) onChange(timer, TimerStartWish.Held); }, (timer) => clicks.told(againButton(timer)))}
           responsiveMode={DataTableResponsiveMode.Cards}
           rowDetails={{ title: "details", content: (timer) => <TimerDetails timer={timer} /> }}
           rowId={timerName}
@@ -212,7 +219,17 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   );
 }
 
-function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): readonly DataTableColumn<MissedDates>[] {
+/** Names the “Mark as done” of a date without an instance among the buttons of the page. */
+function doneButton(timer: PublicTimerStart, entry: PublicTimerStartNotMade): string {
+  return JSON.stringify(["done", timerName(timer), entry.reason, entry.refusal]);
+}
+
+/** Names the “Ask the engine again” of a timer among the buttons of the page. */
+function againButton(timer: PublicTimerStart): string {
+  return JSON.stringify(["again", timerName(timer)]);
+}
+
+function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"], clicks: ReturnType<typeof useListClicks>): readonly DataTableColumn<MissedDates>[] {
   return [{
     id: "process", header: "Process", responsiveLabel: "Process",
     cell: ({ timer: { processId, version } }) => <><code>{processId}</code> version {version}</>,
@@ -224,17 +241,22 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): reado
     },
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
-    cell: ({ timer, entry }) => (
-      <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onDone(timer, entry); }}>
-        Mark as done
-      </Button>
-    ),
+    cell: ({ timer, entry }) => {
+      const button = doneButton(timer, entry);
+      return <>
+        <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (clicks.takes(click, button)) onDone(timer, entry); }}>
+          Mark as done
+        </Button>
+        {clicks.told(button)}
+      </>;
+    },
   }];
 }
 
 function timerColumns(
   nowMs: number, busy: boolean, openInstance: TimerStartsProps["openInstance"], ask: (timer: PublicTimerStart, wish: TimerStartWish) => void,
-  onHoldAgain: (timer: PublicTimerStart) => void,
+  onHoldAgain: (timer: PublicTimerStart, click: Readonly<{ detail: number; timeStamp: number }>) => void,
+  toldOfAgain: (timer: PublicTimerStart) => ReactNode,
 ): readonly DataTableColumn<PublicTimerStart>[] {
   const instance = (processInstanceId: string) => openInstance === undefined ? <code>{processInstanceId}</code> : (
     <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
@@ -285,9 +307,10 @@ function timerColumns(
             ? (
               <div className={styles.cell}>
                 <span>Can be released once the engine has confirmed that it is held</span>
-                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onHoldAgain(timer); }}>
+                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { onHoldAgain(timer, click); }}>
                   Ask the engine again
                 </Button>
+                {toldOfAgain(timer)}
               </div>
             )
             : <Button aria-label={`Release timer of ${timerName(timer)}`} isDisabled={busy} onPress={() => { ask(timer, TimerStartWish.Active); }}>Release timer</Button>;

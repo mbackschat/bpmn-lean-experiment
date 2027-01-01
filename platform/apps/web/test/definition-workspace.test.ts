@@ -599,3 +599,25 @@ test("an older version gives no advice, a waiting one says for what it waits, an
     caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, changes: all(), steps: steps() }) });
   assert.match(numbered, /In the engine this upload is Check version 5\.[\s\S]*Order version 2 \(your upload 1 of Credit\) →calls Check version 5 \(your upload 3\)/u);
 });
+
+test("while no version is shown, as between two processes, no panel is there to take an answer", () => {
+  type Requests = Readonly<{ show: (kind: string, panel: object) => void; stillShown: (kind: string) => () => boolean }>;
+  type Child = Readonly<{ props?: Readonly<{ startAttempts?: Readonly<{ requests: Requests }> }> }> | null;
+  let selected: DeployedDefinitionVersion | null = review;
+  const unused = {} as never;
+  const draw = DefinitionWorkspace as unknown as (props: object) => Readonly<{ props: Readonly<{ children: readonly Child[] }> }>;
+  const page = pageOf(() => draw({
+    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    definitions: [], versions: [], pendingVersions: [], selected, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
+    onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined, deployment: null,
+  }));
+  const requests = page.result.props.children.flatMap((child) => child?.props?.startAttempts?.requests ?? [])[0]!;
+  requests.show("start", {});
+  const isStillShown = requests.stillShown("start");
+  page.draw();
+  assert.equal(isStillShown(), true);
+  selected = null;
+  page.draw();
+  assert.equal(isStillShown(), false);
+  page.leave();
+});

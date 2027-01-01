@@ -8,6 +8,8 @@ import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
+import { useListClicks } from "./use-spent-press.ts";
+import type { ListEntry } from "./use-spent-press.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -21,8 +23,13 @@ export function DefinitionSchedulePanel({
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
-    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+    schedules, unnamed, isListed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
+  /* “Cancel” and “Remove from the list” act at once. The status and a pending cancellation decide an entry's text and buttons. */
+  const clicks = useListClicks(
+    isListed ? JSON.stringify([listError, error, removed, isPlanned, page?.occurrences]) : undefined,
+    schedules.map((schedule): ListEntry => [schedule.scheduleId, JSON.stringify([schedule.status, "cancelling" in schedule && schedule.cancelling])]),
+  );
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">
@@ -80,9 +87,12 @@ export function DefinitionSchedulePanel({
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
-          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null}>
+          <Button type="submit" isPending={busy !== null} isDisabled={page?.selected == null} {...(isPlanned ? { "aria-disabled": true } : {})}>
             {busy === "create" ? "Creating…" : "Create schedule"}
           </Button>
+          <div className={styles.waiting} role="status">
+            {isPlanned ? <p>{isStoredOnly ? "A schedule for this date is stored. Read the message below before you count on it." : "The schedule for this date is created."} Choose another date to create a further one.</p> : null}
+          </div>
         </form>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
@@ -103,7 +113,8 @@ export function DefinitionSchedulePanel({
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}
-              onCancel={() => { void cancel(schedule); }}
+              dropped={clicks.told(schedule.scheduleId)}
+              onCancel={(click) => { if (clicks.takes(click, schedule.scheduleId)) void cancel(schedule); }}
             />
           ))}
         </ul>

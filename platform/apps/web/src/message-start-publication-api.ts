@@ -6,6 +6,7 @@ import {
   MessageStartPublicationStatus,
   MessageStartApiErrorCodes,
   parseWireJson,
+  PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -23,6 +24,18 @@ import {
   sameExactDefinition,
   snapshotExactDefinition,
 } from "./exact-definition.ts";
+
+/** No answer to a publication came back, so nobody knows whether the platform has it. */
+export class MessageStartPublicationUnansweredError extends Error {
+  constructor(cause: unknown) {
+    super("No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.", { cause });
+    this.name = "MessageStartPublicationUnansweredError";
+  }
+}
+
+/** In the place of the server's words for `startUndecided`, which speak to programs of the request. */
+const undecidedPublication = "It is not known yet whether this publication started an instance. That does not mean that it failed: the instance may exist already. Wait a little, then publish again under the same publication ID with the same business key: that tells what became of it and starts no second instance. Under another publication ID it can.";
+const undecidedLook = "It is not known yet what became of this publication. Wait a little, then refresh it again.";
 
 /** Same-origin Message Start publication client bound to one exact deployed definition. */
 export class MessageStartPublicationApiClient {
@@ -52,20 +65,20 @@ export class MessageStartPublicationApiClient {
         "content-type": "application/json",
       },
       body: JSON.stringify(expected.request),
-    });
+    }).catch((cause: unknown) => { throw new MessageStartPublicationUnansweredError(cause); });
     switch (response.status) {
       case 200:
       case 201:
       case 202:
       case 422: {
-        if (response.status === 422 && !await tellsPublication(response)) return await this.#throwApiError(response);
+        if (response.status === 422 && !await tellsPublication(response)) return await this.#throwApiError(response, undecidedPublication);
         const publication = await readPublication(response);
         requirePublicationIdentity(publication, expected);
         requirePutStatus(response.status, publication.status);
         return publication;
       }
       default:
-        return await this.#throwApiError(response);
+        return await this.#throwApiError(response, undecidedPublication);
     }
   }
 
@@ -80,7 +93,7 @@ export class MessageStartPublicationApiClient {
       headers: { accept: "application/json" },
     });
     if (response.status !== 200) {
-      return await this.#throwApiError(response);
+      return await this.#throwApiError(response, undecidedLook);
     }
     const publication = await readPublication(response);
     requirePublicationIdentity(publication, expected);
@@ -91,17 +104,14 @@ export class MessageStartPublicationApiClient {
     return new URL(messageStartPublicationPath(publicationId), this.#origin);
   }
 
-  async #throwApiError(response: Response): Promise<never> {
+  async #throwApiError(response: Response, undecided: string): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
       (value) => decodePublicApiErrorResponse(value, MessageStartApiErrorCodes),
       "Message Start publication API error response",
     );
-    throw new DefinitionApiError(
-      response.status,
-      decoded.error.code,
-      decoded.error.message,
-    );
+    const { code, message } = decoded.error;
+    throw new DefinitionApiError(response.status, code, code === PublicApiErrorCode.StartUndecided ? undecided : message);
   }
 }
 
@@ -111,6 +121,16 @@ type PublicationTargetSnapshot = Readonly<{
   messageStart: PublicMessageStartCapability;
   request: PutMessageStartPublicationRequest;
 }>;
+
+/** Refuses what `publish` refuses before it sends anything. */
+export function requireSendable(
+  publicationId: string,
+  definition: DeployedDefinitionVersion,
+  messageStart: PublicMessageStartCapability,
+  key: Readonly<{ businessKey?: string }>,
+): void {
+  snapshotTarget(publicationId, definition, messageStart, key);
+}
 
 function snapshotTarget(
   publicationId: string,

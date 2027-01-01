@@ -153,7 +153,8 @@ async function completeHumanWork(page: Page, modelId: string): Promise<void> {
     const row = tasks.getByRole("row").filter({ hasText: name });
     await expect(row).toContainText("Unclaimed");
     await expect(row.getByRole("button", { name: `Edit task: ${name}`, exact: true })).toHaveCount(0);
-    await row.getByRole("button", { name: "Claim", exact: true }).click();
+    // A second task moves up when the completed one above it leaves the list, and takes a pointer half a second later.
+    await row.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
     await row.getByRole("button", { name: `Edit task: ${name}`, exact: true }).click();
     if (modelId === "expense-exception-review") {
       await tasks.getByLabel("Request reference").fill("EXP-RC-001");

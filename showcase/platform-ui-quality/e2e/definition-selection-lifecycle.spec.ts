@@ -206,7 +206,9 @@ test("start results stay with the exact version that was started", async ({ page
   await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
   const pending = Promise.withResolvers<void>();
   const requested = Promise.withResolvers<void>();
+  const startIds: string[] = [];
   await page.route("**/versions/7/starts/*", async (route) => {
+    startIds.push(new URL(route.request().url()).pathname);
     requested.resolve();
     await pending.promise;
     await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "instance-version-7", definition } } });
@@ -217,12 +219,20 @@ test("start results stay with the exact version that was started", async ({ page
   await page.getByRole("button", { name: "Start version 7" }).click();
   await requested.promise;
   await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("8");
+  await expect(page.getByRole("button", { name: "Start version 8" })).toBeVisible();
   const response = page.waitForResponse("**/versions/7/starts/*");
   pending.resolve();
   await response;
   await page.waitForLoadState("networkidle");
   await expect(page.getByTestId("started-instance-id")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Start version 8" })).toBeEnabled();
+  // Nobody saw the answer, so the start stands open for its version, and the same values ask after it.
+  await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("7");
+  await expect(page.getByText("no final answer for the start sent at", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Start version 7" }).click();
+  await expect(page.getByTestId("started-instance-id")).toHaveText("instance-version-7");
+  expect(startIds).toHaveLength(2);
+  expect(startIds[1]).toBe(startIds[0]);
 });
 
 test("a deployment that succeeded closes its form and shows its version while the lists cannot be read", async ({ page }) => {
@@ -369,6 +379,13 @@ for (const destination of Object.values(GuidedStartDestination)) {
       await page.waitForLoadState("networkidle");
       if (destination === GuidedStartDestination.Current) {
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
+        // Back from the instance, the result stands there and the button waits.
+        await page.goBack();
+        await expect(page.getByTestId("started-instance-id")).toHaveText("guided-instance");
+        const start = page.getByRole("button", { name: "Start version 3", exact: true });
+        await expect(start).toBeDisabled();
+        await start.click({ force: true });
+        await expect(page.getByRole("button", { name: "Start another", exact: true })).toBeVisible();
       } else {
         await expect(page).toHaveURL(selectedUrl);
         if (destination === GuidedStartDestination.Workspace) {
@@ -382,7 +399,8 @@ for (const destination of Object.values(GuidedStartDestination)) {
       }
       expect(starts).toBe(1);
       if (destination === GuidedStartDestination.WorkspaceReturn) {
-        await page.getByRole("button", { name: "Start version 3", exact: true }).click();
+        // The same values are started again only at the person's word.
+        await page.getByRole("button", { name: "Start another", exact: true }).click();
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
         expect(starts).toBe(2);
       }

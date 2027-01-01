@@ -17,6 +17,7 @@ import type {
   PublicWorkTask,
   WorkCompletionRequest,
   WorkCompletionResult,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -1068,4 +1069,140 @@ test("a search stands in the field and shows its matches, and an opened task and
   const none = render("other");
   assert.match(none, /No matches found in the open tasks that you can see\..*Why a match might be missing/su);
   assert.doesNotMatch(none, /No current tasks/u);
+});
+
+/** A listed task called `elementId`, unclaimed or claimed by `claimedBy`. */
+const named = (elementId: string, claimedBy: string | null): PublicWorkTask => ({
+  ...task, task: { ...task.task, id: { ...task.task.id, elementId } }, claim: claimedBy === null ? null : { actorId: claimedBy, generation: 1 },
+});
+
+/** The task list in React, with its buttons pressed as a browser would tell them and its table read row by row. */
+function taskListPage(api: object) {
+  const client = createQueryClient();
+  const page = pageOf(
+    () => (WorkInboxPanel as unknown as (props: object) => ReactElement)({ api, createActionId: () => "action" }),
+    (children) => createElement(QueryClientProvider, { client, children }),
+  );
+  type Drawn = Readonly<{
+    children?: ReactNode; "aria-label"?: string; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
+    rows?: readonly PublicWorkTask[]; columns?: readonly Readonly<{ id: string; cell: (row: PublicWorkTask) => ReactNode }>[];
+  }>;
+  const drawn = (node: ReactNode): readonly Drawn[] => Array.isArray(node) ? node.flatMap(drawn)
+    : isValidElement<Drawn>(node) ? [node.props, ...drawn(node.props.children)] : [];
+  const cellOf = (row: number): readonly Drawn[] => {
+    const table = drawn(page.result).find((props) => props["aria-label"] === "Current tasks")!;
+    return drawn(table.columns!.find(({ id }) => id === "action")!.cell(table.rows![row]!));
+  };
+  // The query client tells its readers on a timer of no delay, which only a later timer is sure to follow.
+  const round = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await page.settle();
+  };
+  const settle = async (): Promise<void> => {
+    do await round(); while (client.isFetching() + client.isMutating() > 0);
+    await round();
+  };
+  const click = async (label: string, row: number, detail: number, timeStamp: number): Promise<void> => {
+    const { onClick, onPress } = cellOf(row).find(({ children }) => children === label)!;
+    if (onClick !== undefined) onClick({ detail, timeStamp });
+    else onPress!();
+    await settle();
+  };
+  const told = (row: number): boolean => cellOf(row).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again.");
+  /** Leaves the task's own page for the list. */
+  const back = async (): Promise<void> => {
+    (drawn(page.result).find((props) => "onBack" in props) as unknown as Readonly<{ onBack: () => void }>).onBack();
+    await settle();
+  };
+  return { back, client, page, settle, click, told, refetch: async () => { await client.invalidateQueries({ queryKey: ["work", "tasks"] }); await settle(); } };
+}
+
+test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
+  visibleBrowser(t);
+  let list = [named("A", null), named("B", null)];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(),
+    listTasks: async () => ({ tasks: list }),
+    // The server lists the person's own tasks first, which moves another into the row that the click was made in.
+    claim: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`claim ${id.elementId}`);
+      list = [named(id.elementId, "demo-user"), ...list.filter((row) => row.task.id.elementId !== id.elementId)];
+      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
+    },
+    release: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`release ${id.elementId}`);
+      list = [...list.filter((row) => row.task.id.elementId !== id.elementId), named(id.elementId, null)];
+      return { taskId: id, claimGeneration: 2, released: true as const };
+    },
+  };
+  const { client, page, settle, click, told } = taskListPage(api);
+  await settle();
+  await click("Claim", 1, 1, performance.now() + 600);
+  await click("Claim", 1, 2, performance.now() + 600);
+  assert.equal(told(1), false);
+  await click("Claim", 1, 1, 0);
+  assert.deepEqual([sent, told(1)], [["claim B"], true]);
+  await click("Claim", 1, 1, performance.now() + 600);
+  assert.deepEqual(sent, ["claim B", "claim A"]);
+  await click("Release", 0, 1, performance.now() + 600);
+  await click("Release", 0, 2, performance.now() + 600);
+  await click("Release", 0, 1, 0);
+  assert.deepEqual([sent, told(0)], [["claim B", "claim A", "release A"], true]);
+  await click("Release", 0, 1, performance.now() + 600);
+  page.leave();
+  client.clear();
+  assert.deepEqual(sent, ["claim B", "claim A", "release A", "release B"]);
+});
+
+test("a click is taken where only what stands below its row changed, and not where a row above it went", async (t) => {
+  visibleBrowser(t);
+  let list = [named("A", null), named("B", null), named("C", null)];
+  const sent: string[] = [];
+  const api = {
+    ...inertApi(),
+    listTasks: async () => ({ tasks: list }),
+    claim: async (id: PublicWorkTask["task"]["id"]) => {
+      sent.push(`claim ${id.elementId}`);
+      return { taskId: id, claim: { actorId: "demo-user", generation: 1 } };
+    },
+  };
+  const { client, page, settle, click, told, refetch } = taskListPage(api);
+  await settle();
+  // B and D go, and A is renamed: nothing changed above A, and the row of B stood above C.
+  list = [{ ...named("A", null), task: { ...named("A", null).task, name: "Renamed" } }, named("C", null)];
+  await refetch();
+  // A time long past: such a click is taken only where its row has never moved.
+  await click("Claim", 1, 1, 0);
+  assert.deepEqual([sent, told(1)], [[], true]);
+  await click("Claim", 0, 1, 0);
+  assert.deepEqual([sent, told(0)], [["claim A"], false]);
+  page.leave();
+  client.clear();
+});
+
+test("a mark that comes on a row above, which makes that row higher, holds the click below it back", async (t) => {
+  visibleBrowser(t);
+  let list: WorkTaskSnapshot["tasks"] = [named("A", null), named("B", null)];
+  const { client, page, settle, click, told, refetch } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
+  await settle();
+  list = [{ ...named("A", null), mayBeOver: true }, named("B", null)];
+  await refetch();
+  await click("Claim", 1, 1, 0);
+  assert.equal(told(1), true);
+  page.leave();
+  client.clear();
+});
+
+test("the list that comes back in place of a task's page holds its clicks back for a moment", async (t) => {
+  visibleBrowser(t);
+  const list = [named("A", "demo-user"), named("B", null)];
+  const { back, client, page, settle, click, told } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
+  await settle();
+  await click("Edit task", 0, 1, 0);
+  await back();
+  await click("Claim", 1, 1, 0);
+  assert.equal(told(1), true);
+  page.leave();
+  client.clear();
 });

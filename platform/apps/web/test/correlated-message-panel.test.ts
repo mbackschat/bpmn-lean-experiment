@@ -18,6 +18,7 @@ import type {
   PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
 
+import { OpenRequests } from "../src/open-requests.ts";
 import { pageOf } from "./hook-page.ts";
 
 const dependencies = [
@@ -228,12 +229,20 @@ test("sending again takes the result of the sending before away, also where no a
   const answers = [async () => semantic({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target }), async () => { throw new Error("No answer came back."); }];
   const definition = base.definition;
   const api = { getCapabilities: async () => ({ definition, messages: [base.correlatedMessage] }), publish: () => answers.shift()!() };
-  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition }));
+  const requests = new OpenRequests();
+  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition, requests }));
   const told = () => renderToStaticMarkup(page.result);
   const send = async () => {
     formOf(page.result)!.props.onSubmit!({ preventDefault: () => undefined });
     await page.settle();
   };
+  await page.settle();
+  // The form sends no Message without a value.
+  type Field = ReactElement<{ name?: string; children?: unknown; onChange?: (event: object) => void }>;
+  const fieldOf = (node: unknown): Field | undefined => Array.isArray(node) ? node.map(fieldOf).find((found) => found !== undefined)
+    : typeof node !== "object" || node === null || !("props" in node) ? undefined
+    : (node as Field).props.name === "messageValue" ? node as Field : fieldOf((node as Field).props.children);
+  fieldOf(page.result)!.props.onChange!({ currentTarget: { value: "4711" } });
   await page.settle();
   await send();
   assert.match(told(), /Delivered to one matching Process/u);
