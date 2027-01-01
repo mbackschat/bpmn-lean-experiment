@@ -345,6 +345,7 @@ function isAlphaFixtureState(state: ExecutionPublicationFixtureState): boolean {
     case ExecutionPublicationFixtureState.Available:
     case ExecutionPublicationFixtureState.Delayed:
     case ExecutionPublicationFixtureState.Gap:
+    case ExecutionPublicationFixtureState.Old:
     case ExecutionPublicationFixtureState.BrokenOffExport:
       return false;
   }
