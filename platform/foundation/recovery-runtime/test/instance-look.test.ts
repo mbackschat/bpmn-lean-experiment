@@ -10,12 +10,14 @@ function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
   const at = {
     now: 1_000_000, began: null as number | null, pages: [["a"], ["b"], ["c"]] as (readonly string[])[], mark: "run:1" as string | null, asked: [] as (string | null)[], ends: [] as number[],
     looks: [] as WholeLook[], told: [] as ListedPage[], waited: [] as number[], slow: 0, limited: (_asked: number): boolean => false, refuses: (_asked: number): boolean => false, meanwhile: async (): Promise<void> => {},
+    /** What happens before a page is stored. */
+    writing: async (): Promise<void> => {},
     /** In how many parts a look is stored, how many of them come once it counts, what happens before each, and how many looks were to be stored. */
     parts: 1, partsAfter: 0, stores: 0, storing: async (_sinceMs: () => number): Promise<void> => {},
   };
   const repository: InstanceLookRepository = {
     read: async () => ({ beganAtEpochMs: at.began, nowEpochMs: at.now }),
-    writePage: async (_after, page) => { at.told.push(page); },
+    writePage: async (_after, page) => { await at.writing(); at.told.push(page); },
     store: (after, look, sinceMs) => {
       let [left, isStored] = [at.parts, false];
       at.stores += 1;
@@ -278,6 +280,47 @@ test("the last page that comes a second time, to an attempt that ran out, change
   };
   await looks.step(inTime());
   assert.deepEqual([at.stores, at.looks.map((look) => shownBy(look).map(({ mark }) => mark))], [1, [["run:2"]]]);
+});
+
+test("a page that could not be stored leaves nothing in the look, so that an instance that moves on meanwhile has one mark", async () => {
+  const { at, service } = platform();
+  at.pages = [["a"]];
+  at.writing = async () => { throw new Error("connection lost"); };
+  const looks = service();
+  await assert.rejects(looks.step(inTime()), /connection lost/u);
+  at.writing = async () => {};
+  at.mark = "run:2";
+  assert.equal(await looks.step(inTime()), null);
+  const marks = (listed: Iterable<Readonly<{ mark: string | null }>>) => [...listed].map(({ mark }) => mark);
+  assert.deepEqual([marks(at.told[0]!.listed), marks(shownBy(at.looks[0]!))], [["run:2"], ["run:2"]]);
+});
+
+test("a look begins when the first page that counts was asked for, also where the next attempt asked for it again meanwhile", async () => {
+  const { at, service } = platform();
+  at.pages = [["a"], ["b"]];
+  const looks = service();
+  const [writes, written, asked, late] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  at.writing = async () => {
+    at.writing = async () => {};
+    writes.resolve();
+    await written.promise;
+  };
+  const ranOut = looks.step(inTime());
+  await writes.promise;
+  at.now += 11_000;
+  at.meanwhile = async () => {
+    at.meanwhile = async () => {};
+    asked.resolve();
+    await late.promise;
+  };
+  const next = looks.step(inTime());
+  await asked.promise;
+  written.resolve();
+  await ranOut;
+  late.resolve();
+  await next;
+  const began = { beganAtEpochMs: 1_000_000, listed: [["a", 1_000_000], ["b", 1_011_200]] };
+  assert.deepEqual(at.looks.map((look) => ({ beganAtEpochMs: look.beganAtEpochMs, listed: shownBy(look).map(({ processInstanceId, listedAtEpochMs }) => [processInstanceId, listedAtEpochMs]) })), [began]);
 });
 
 test("a page that failed lengthens the rest by nothing, however long it took", async () => {
