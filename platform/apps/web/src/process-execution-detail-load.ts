@@ -1,4 +1,4 @@
-import { LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
+import { ExecutionPublicationUnavailableMessage, LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { cameOld } from "./answer-age.ts";
@@ -27,6 +27,8 @@ export type ProcessExecutionDetailLoadState =
       answeredAtMs: number;
       /** How many readings in a row got no answer since. They say nothing of the instance, so what is shown stays, with its age. */
       unanswered: number;
+      /** What the server gave as the reason at the last of them, `null` where it gave none. */
+      why: string | null;
     }>
   | Readonly<{
       kind: typeof ProcessExecutionDetailLoadKind.Failed;
@@ -56,6 +58,11 @@ function isAnswer(cause: unknown): boolean {
   if (cause instanceof ProcessExecutionUnavailableError) return cause.message === LocalExecutionHistoryTooLongMessage;
   if (cause instanceof ProcessExecutionApiError) return cause.status < 500;
   return cause instanceof ProcessExecutionProtocolError && !(cause instanceof ProcessExecutionForeignAnswerError);
+}
+
+/** The server's own words on why it has nothing newer, `null` where it says no more than that. */
+function reasonOf(cause: unknown): string | null {
+  return cause instanceof ProcessExecutionUnavailableError && cause.message !== ExecutionPublicationUnavailableMessage ? cause.message : null;
 }
 
 /** How `requested` failed: by whose request, after how many failures in a row, and behind which shown revision. */
@@ -139,10 +146,10 @@ export class ProcessExecutionDetailLoader {
       const publication = await api.getComplete(instance, held?.publication);
       if (!this.#requests.isCurrent(generation)) return;
       if (publication.current.revision < (before.seenRevision ?? 0)) throw new ProcessExecutionProtocolError("committed execution revision regressed during polling");
-      publish({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: Date.now(), unanswered: 0 });
+      publish({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: Date.now(), unanswered: 0, why: null });
     } catch (cause: unknown) {
       if (!this.#requests.isCurrent(generation)) return;
-      publish(held === undefined || isAnswer(cause) ? failedLoad(instance, cause, before) : { ...held, unanswered: held.unanswered + 1 });
+      publish(held === undefined || isAnswer(cause) ? failedLoad(instance, cause, before) : { ...held, unanswered: held.unanswered + 1, why: reasonOf(cause) });
     }
   }
 }

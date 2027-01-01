@@ -151,9 +151,9 @@ export function OldPart({ old, what, nothingNewer = null, children, onReadAgain 
   );
 }
 
-/** What `OldPart` announces where the server itself gave no answer since `sinceMs`, which is later than the time that the old part is from. */
-export function NoNewerAnswer({ sinceMs, what }: Readonly<{ sinceMs: number; what: "answer" | "numbers" }>) {
-  return <>The platform has given no newer {what} since <Since epochMs={sinceMs} />. This page tries again by itself.</>;
+/** What `OldPart` announces where the server itself gave no answer since `sinceMs`, which is later than the time that the old part is from. `why` is the server's own reason. */
+export function NoNewerAnswer({ sinceMs, what, why = null }: Readonly<{ sinceMs: number; what: "answer" | "numbers"; why?: string | null }>) {
+  return <>The platform has given no newer {what} since <Since epochMs={sinceMs} />. {why === null ? null : `It says: ${why} `}This page tries again by itself.</>;
 }
 
 /** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */

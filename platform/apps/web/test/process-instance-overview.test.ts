@@ -32,8 +32,8 @@ test("the Overview names the revisions that are missing, and says nothing where 
 });
 
 /** The note about an answer that was `cameOldMs` old when it came, `ageMs` ago. */
-const note = (ageMs: number, status = "running", cameOldMs = 0, unanswered = 0, isLocal = false) => renderToStaticMarkup(createElement(OldInstanceNote, {
-  answeredAtMs: Date.UTC(2026, 11, 31, 10), unanswered,
+const note = (ageMs: number, status = "running", cameOldMs = 0, unanswered = 0, isLocal = false, why: string | null = null) => renderToStaticMarkup(createElement(OldInstanceNote, {
+  answeredAtMs: Date.UTC(2026, 11, 31, 10), unanswered, why,
   publication: {
     age: isLocal ? undefined : { oldestEpochMs: Date.UTC(2026, 11, 31, 9), ageMs: cameOldMs, freshForMs: 30_000 - cameOldMs, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } },
     current: { revision: 7, state: { status } },
@@ -66,6 +66,13 @@ test("a page whose readings get no answer says so beside the age of what it show
   assert.equal(note(1_000, "running", 0, 1, true), "", "one failure passes unnoticed");
   assert.match(note(1_000, "running", 0, 2, true), /role="status">This Process instance could not be read again since <time dateTime="2026-12-31T10:00:00\.000Z">[^<]*<\/time>\. It is shown as it was then\./u);
   assert.equal(note(1_000, "completed", 0, 2, true), "");
+});
+
+test("the note beside an old state gives the platform's own reason for having nothing newer", () => {
+  const why = "This Process instance has ended, and the platform has not read the end of each of its steps yet.";
+  assert.match(note(1_000, "running", 360_000, 1, false, why), /The platform has given no newer answer since <time [^>]*>[^<]*<\/time>\. It says: This Process instance has ended, and the platform has not read the end of each of its steps yet\. This page tries again by itself\.<\/p>/u);
+  assert.match(note(1_000, "running", 0, 2, true, why), /It is shown as it was then\. The platform says: This Process instance has ended, [^<]* yet\.<\/p>/u);
+  assert.doesNotMatch(note(1_000, "running", 360_000, 1), /says/u);
 });
 
 test("the Overview calls an old state the last known one, and a fresh one the present one", () => {

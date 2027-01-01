@@ -21,7 +21,7 @@ const selected: PublicProcessInstanceIdentity = { processInstanceId: "instance",
   source: { kind: "bpmnSource", id: "source", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
 } };
 
-const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: 0, unanswered: 0 });
+const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: 0, unanswered: 0, why: null });
 
 /** Answers each read with the next of `answers`, an error thrown. */
 function answering(...answers: ReadonlyArray<ShownExecution | Error>): ProcessExecutionApi {
@@ -71,6 +71,13 @@ test("a reading that the page made by itself and that got no answer leaves the s
     assert.deepEqual(kept, [0, 1, 2, 3].map((unanswered) => [true, true, unanswered]), cause.message);
     assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, false)), [5_000, 2_000, 4_000, 8_000, null], cause.message);
   }
+});
+
+test("the reason that the server gives for having nothing newer stays beside the state for as long as it is the last word", async () => {
+  const why = "This Process instance has ended, and the platform has not read the end of each of its steps yet.";
+  const states = await shown(answering(publicationAt(1), new ProcessExecutionUnavailableError(why), new TypeError("fetch failed"), new ProcessExecutionUnavailableError(why),
+    new ProcessExecutionUnavailableError(), new ProcessExecutionUnavailableError(why), publicationAt(2)), 7, true);
+  assert.deepEqual(states.map((state) => state?.kind === ProcessExecutionDetailLoadKind.Current ? state.why : state?.kind), ["pending", null, why, null, why, null, why, null]);
 });
 
 test("an answer takes the shown state away, also after readings without one", async () => {

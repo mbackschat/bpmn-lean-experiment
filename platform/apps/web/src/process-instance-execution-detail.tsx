@@ -241,7 +241,7 @@ function ProcessInstanceExecutionDetail({
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
       {state.kind !== ProcessExecutionDetailLoadKind.Current ? null
         // The button goes with the answer, and the focus is not to go with it.
-        : <OldInstanceNote publication={state.publication} answeredAtMs={state.answeredAtMs} unanswered={state.unanswered} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
+        : <OldInstanceNote publication={state.publication} answeredAtMs={state.answeredAtMs} unanswered={state.unanswered} why={state.why} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
       {takenUp ? <TakenUpNote /> : null}
       {released === null ? null : <ReleasedNote release={released} />}
       {isKnownOver(current, cancellation.notice, released !== null) ? null
@@ -283,18 +283,18 @@ function isToldUnanswered({ publication: { age, current }, unanswered }: Readonl
 /**
  * Says of an instance that was read longer ago than permitted since when it may have gone on. Why the server has nothing newer is not
  * told, since it cannot tell a silent engine from a reading that is late for this one instance. Where the server itself gave no answer since
- * `answeredAtMs`, it says only that.
+ * `answeredAtMs`, it says only that, with the reason that the server gave (`why`).
  */
-export function OldInstanceNote({ publication, answeredAtMs, unanswered, released, onReadAgain }: Readonly<{
-  publication: Pick<ShownExecution, "age" | "current">; answeredAtMs: number; unanswered: number; released: boolean; onReadAgain: () => void;
+export function OldInstanceNote({ publication, answeredAtMs, unanswered, why, released, onReadAgain }: Readonly<{
+  publication: Pick<ShownExecution, "age" | "current">; answeredAtMs: number; unanswered: number; why: string | null; released: boolean; onReadAgain: () => void;
 }>) {
   const old = useOldAge(changingAge(publication, released));
-  if (isToldUnanswered({ publication, unanswered }, released)) return <NotReadAgain sinceMs={answeredAtMs} what="This Process instance" />;
+  if (isToldUnanswered({ publication, unanswered }, released)) return <NotReadAgain sinceMs={answeredAtMs} what="This Process instance">{why === null ? null : ` The platform says: ${why}`}</NotReadAgain>;
   return (
     <OldPart
       old={old}
       what="This Process instance is shown"
-      nothingNewer={unanswered > 0 ? <NoNewerAnswer sinceMs={answeredAtMs} what="answer" /> : old?.cameOld === true
+      nothingNewer={unanswered > 0 ? <NoNewerAnswer sinceMs={answeredAtMs} what="answer" why={why} /> : old?.cameOld === true
         ? "Nothing newer can be read at the moment: the engine may not be answering or no longer know this instance, or the platform may be behind with its reading. This page tries again by itself."
         : null}
       onReadAgain={onReadAgain}
