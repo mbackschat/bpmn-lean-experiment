@@ -18,7 +18,7 @@ import { WorkApiClient, WorkApiError, WorkProtocolError } from "../src/work-task
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 type Props = Parameters<typeof import("../src/claimed-tasks-panel.tsx").ClaimedTasksPanel>[0];
-const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit", "@tanstack/react-query"] as const;
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit", "@tanstack/react-query", "@tanstack/react-router"] as const;
 const { ClaimedTasksPanel } = await loadPart<{ ClaimedTasksPanel: ComponentType<Props> }>("claimed-tasks-panel.tsx");
 const { taskHistoryRow } = await loadPart<Pick<typeof import("../src/action-history-stream.tsx"), "taskHistoryRow">>("action-history-stream.tsx");
 
