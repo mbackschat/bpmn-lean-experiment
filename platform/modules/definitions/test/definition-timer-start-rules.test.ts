@@ -5,7 +5,7 @@ import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/pl
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-const { answered, changedTimers, hasEnded, nextOrder, toPublicTimerStart, wishWithoutRecord } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
+const { answered, changedTimers, hasEnded, neededBy, nextOrder, toPublicTimerStart, wishWithoutRecord } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
   typeof import("../src/definition-timer-start-rules.ts");
 
 test("without a record, the engine's timer tells what the next version takes over, unless an order ended it", () => {
@@ -141,4 +141,19 @@ test("a date that the engine refused is told with the platform's reason where it
   const [stored] = [...rows()].filter(({ engine }) => engine !== null);
   const told = toPublicTimerStart({ ...stored!, engine: { ...stored!.engine!, notMade: entries } }, 2).notMade;
   assert.deepEqual(told, [{ ...entries[0], refusalReason: "tooManyTimers", done: null }, { ...entries[1], done: null }, { ...entries[2], done: null }]);
+});
+
+test("the next date of the running version's timer is one to register a newer version before, which ends that timer", () => {
+  const nextDueAt = new Date(120_000).toISOString();
+  const running: StoredTimerStart = {
+    reference, startEventId: "S", schedule: null, wanted: TimerStartWish.Active, revision: 1, setBy: TimerStartSetter.Default, actorId: null, fromVersion: null,
+    setAtEpochMs: 0, confirmed: true, beginsHeld: false, engine: { ...timerOf({ state: TimerStartState.Active, revision: 1 }), nextDueAt }, readAtEpochMs: 1, engineLacks: null,
+    marks: [], startByHand: null, writes: 1,
+  };
+  const of = (timer: StoredTimerStart, newest: number, nowEpochMs = 0) => neededBy({ running: 1, replaced: null, newest, timers: [timer] }, nowEpochMs);
+  assert.equal(of(running, 2), 120_000, "also where the newer version has no timer");
+  assert.equal(of(running, 1), null, "no newer version waits");
+  assert.equal(of(running, 2, 120_000), null);
+  const held = { ...running, wanted: TimerStartWish.Held, engine: { ...running.engine!, state: TimerStartState.Held } };
+  assert.equal(of(held, 2), null, "a held timer starts nothing");
 });

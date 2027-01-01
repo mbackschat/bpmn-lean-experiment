@@ -113,11 +113,14 @@ export function nextOrder(timer: StoredTimerStart, isSuperseded: boolean): Defin
 
 /**
  * The first date still to come of a timer that the engine is yet to be told of: by then it has to know a hold, or the date starts what
- * nobody wants, and an activation or a registration, or the date starts nothing. Of a schedule that the engine never answered for, only
- * that of one date tells it. No later date is worked out, so a timer names each date that the engine told of once.
+ * nobody wants, and an activation or a registration, or the date starts nothing. An active timer counts too while a newer version waits for
+ * its registration, which ends it: until then the old version starts. Of a schedule that the engine never answered for, only that of one
+ * date tells it. No later date is worked out, so a timer names each date that the engine told of once.
  */
-export function neededBy({ running, timers }: ProcessTimerStarts, nowEpochMs: number): number | null {
-  const dates = timers.filter((timer) => nextOrder(timer, running !== null && timer.reference.version < running) !== null)
+export function neededBy({ running, newest, timers }: ProcessTimerStarts, nowEpochMs: number): number | null {
+  const isEndedByNewest = ({ reference, engine }: StoredTimerStart): boolean =>
+    running !== null && newest !== null && newest > running && reference.version === running && engine?.state === TimerStartState.Active;
+  const dates = timers.filter((timer) => isEndedByNewest(timer) || nextOrder(timer, running !== null && timer.reference.version < running) !== null)
     .map(({ engine, schedule }) => engine?.nextDueAt ?? (schedule?.kind === "date" ? schedule.at : null))
     .flatMap((at) => at !== null && Date.parse(at) > nowEpochMs ? [Date.parse(at)] : []);
   return dates.length === 0 ? null : Math.min(...dates);
