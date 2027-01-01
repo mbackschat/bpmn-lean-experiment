@@ -12,8 +12,9 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import { decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, decodePublicStoppedInstances, enginePopulationPath, failingInstancesPath, historyLossesPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, mePath, decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, decodePublicStoppedInstances, enginePopulationPath, failingInstancesPath, historyLossesPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PostgresqlQuery,
@@ -125,8 +126,10 @@ test("shared composition reports an unexpected request failure through its repor
   }
 });
 
-test("the health address says with its status alone whether the database answers, and the log says why it does not", async () => {
-  const reports: InternalFailureReport[] = [];
+test("the health address says with its status alone whether the database answers, and the log says once in five minutes why it does not", async () => {
+  const lines: string[] = [];
+  const clock = { now: 0 };
+  const told = () => lines.splice(0).map((line) => JSON.parse(line) as Readonly<{ family: string; repeated?: number; error: Readonly<{ name: string }> }>).map(({ family, repeated, error }) => [family, repeated, error.name]);
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const statements: string[] = [];
@@ -145,7 +148,8 @@ test("the health address says with its status alone whether the database answers
         },
       }),
       createEngineRuntime: () => fakeEngine([]),
-      reportInternalFailure: (report) => reports.push(report),
+      reportInternalFailure: () => assert.fail("a probe has no line of its own"),
+      reportServiceFailure: createFailureReporter<string>("serviceFailure", { writeLine: (line) => { lines.push(line); }, now: () => clock.now }),
     }),
   });
   const ask = async (method: string, path: string) => {
@@ -158,13 +162,57 @@ test("the health address says with its status alone whether the database answers
     assert.deepEqual(await ask("GET", "/readyz"), [200, "", "no-store"]);
     assert.deepEqual(await ask("HEAD", "/readyz"), [200, "", "no-store"]);
     assert.equal(statements.length, 2);
-    assert.deepEqual(reports, []);
+    assert.deepEqual(lines, []);
     isAnswering = false;
-    assert.deepEqual(await ask("GET", "/readyz"), [503, "", "no-store"]);
-    assert.deepEqual(reports, [{ route: "readiness", method: "GET", path: "/readyz", error: refusal }]);
+    for (let probe = 0; probe < 3; probe += 1) assert.deepEqual(await ask("GET", "/readyz"), [503, "", "no-store"]);
+    assert.deepEqual(told(), [["readiness", undefined, "Error"]]);
+    clock.now = 5 * 60_000;
+    await ask("GET", "/readyz");
+    assert.deepEqual(told(), [["readiness", 2, "Error"]]);
     assert.equal((await ask("POST", "/readyz"))[0], 404);
     assert.equal((await ask("GET", "/"))[0], 200, "the guide names the page for the liveness probe, which an outage of the database must not fail");
-    assert.equal(reports.length, 1);
+    assert.deepEqual(lines, []);
+  } finally {
+    await runtime.close();
+    await rm(webAssetDirectory, { recursive: true, force: true });
+  }
+});
+
+test("behind a gateway the shared server answers each person as themselves, and nobody else but for the page and the health address", async () => {
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const secret = "first-secret-0123456789-abcdefghijk";
+  const statements: string[] = [];
+  const faults: unknown[] = [];
+  const webAssetDirectory = await mkdtemp(join(tmpdir(), "bpmn-platform-shared-web-"));
+  await writeFile(join(webAssetDirectory, "index.html"), "<head></head>");
+  const gateway = { secrets: [secret], groupsFormat: ",", personHeader: "X-Forwarded-User", groupsHeader: "X-Forwarded-Groups", signOutUrl: "/sign_out" } as const;
+  const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin, webAssetDirectory, gateway, operationsGroupId: "chiefs" }, {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => fakeDatabase(statements, []),
+      createEngineRuntime: () => fakeEngine([]),
+      reportInternalFailure: () => assert.fail("nothing failed"),
+      reportServiceFailure: (family, error) => { faults.push([family, (error as Error).message]); },
+    }),
+  });
+  const ask = async (path: string, headers: Readonly<Record<string, string>> = {}, method = "GET") => await fetch(`${origin}${path}`, { method, headers, signal: AbortSignal.timeout(2_000) });
+  const as = (person: string, groups: string) => ({ "Bpmn-Gateway-Secret": secret, "X-Forwarded-User": person, "X-Forwarded-Groups": groups });
+  try {
+    await runtime.listen();
+    statements.length = 0;
+    const [anna, bob] = await Promise.all([ask(mePath(), as("Anna", "\u{1f600}, chiefs,\uff5a".replace(/[^ -~]+/gu, (text) => Buffer.from(text, "utf8").toString("latin1")))), ask(mePath(), as("Bob", ","))]);
+    const signIn = { kind: "gateway", signOutUrl: "/sign_out" };
+    assert.deepEqual(await anna.json(), { person: "Anna", groups: ["chiefs", "\uff5a", "\u{1f600}"], isOperator: true, signIn });
+    assert.deepEqual(await bob.json(), { person: "Bob", groups: [], isOperator: false, signIn });
+    assert.deepEqual([(await ask(mePath(), as("Bob", ","), "POST")).status, (await ask(`${mePath()}?person=Anna`, as("Bob", ","))).status], [405, 400]);
+    assert.equal((await ask(failingInstancesPath(), as("Bob", "operators"))).status, 403);
+    assert.deepEqual(faults, []);
+    for (const path of [mePath(), "/api/v1/definitions", failingInstancesPath(), "/api/v1/nowhere", "/assets/missing.js"]) {
+      assert.deepEqual([(await ask(path)).status, (await ask(path, { "X-Forwarded-User": "Anna", "X-Forwarded-Groups": "chiefs" })).status], [401, 401], path);
+    }
+    assert.deepEqual([...new Set(faults.map((fault) => JSON.stringify(fault)))], [JSON.stringify(["signIn", FailureDiagnosis.SignInSecret])]);
+    assert.deepEqual(statements, [], "nothing was read for nobody");
+    assert.deepEqual([(await ask("/")).status, (await ask("/readyz")).status], [200, 200]);
   } finally {
     await runtime.close();
     await rm(webAssetDirectory, { recursive: true, force: true });

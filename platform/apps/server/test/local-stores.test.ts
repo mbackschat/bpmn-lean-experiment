@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { FailureDiagnosis, incidentAuditPath, processInstancesPath, workAuditPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import { createPlatformServer, createStderrInternalFailureReporter, readPlatformServerConfig, reportPlatformServerFailure, runPlatformServer } from "@bpmn-lean/platform-server";
 import type { PlatformServerConfig, PlatformServerCompositionOverrides } from "@bpmn-lean/platform-server";
 
@@ -102,7 +103,10 @@ for (const [name, path, status] of [
       const lines: string[] = [];
       const runtime = await start(readPlatformServerConfig({
         ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_PORT: String(port),
-      }), { reportInternalFailure: createStderrInternalFailureReporter((line) => lines.push(line)) });
+      }), {
+        reportInternalFailure: createStderrInternalFailureReporter((line) => lines.push(line)),
+        reportServiceFailure: createFailureReporter<string>("serviceFailure", { writeLine: (line) => { lines.push(line); } }),
+      });
       try {
         const origin = await runtime.listen();
         const file = join(dataDirectory, name);

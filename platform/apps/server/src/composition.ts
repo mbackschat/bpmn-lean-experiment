@@ -22,10 +22,10 @@ import {
 } from "@bpmn-lean/platform-audit";
 import type { HistoryDamageReport } from "@bpmn-lean/platform-audit";
 import {
-  FakeActorResolver,
   OperationsAuthorizationDecision,
   OperationsAuthorizationPolicy,
   OperationsAuthorizationSurface,
+  RequestActors,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -153,7 +153,9 @@ import { engineRoundEveryMs, startRegistrationRounds } from "./local-registratio
 import { startTimerRounds } from "./local-timer-starts.js";
 import { localStore } from "./local-store-damage.js";
 import { requireSoundLocalStores } from "./local-store-epochs.js";
+import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
+import { createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
   closeAfterFailure,
@@ -308,10 +310,7 @@ async function createLocalPlatformServer(
     const incidentAuditSearch = new IncidentAuditSearchService(
       incidentAuditRepository,
     );
-    const actors = new FakeActorResolver({
-      id: snapshot.fakeActorId,
-      groups: [...snapshot.fakeActorGroups],
-    });
+    const actors = new RequestActors();
     const authorization = new TaskAuthorizationPolicy();
     const operationsAuthorization = new OperationsAuthorizationPolicy(
       snapshot.operationsGroupId,
@@ -729,14 +728,19 @@ async function createLocalPlatformServer(
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportInternalFailure,
     });
+    const signIn = createSingleUserSignIn({ id: snapshot.fakeActorId, groups: [...snapshot.fakeActorGroups] });
     const server = createPlatformHttpServerFromValidatedOrigin({
       publicOrigin: snapshot.publicOrigin,
       reportInternalFailure,
       answerLimitMs,
       unanswered: unansweredDefinitionRequest,
       webBuild: web?.webBuild ?? null,
-      routes: [
-        createReadinessRoute(async () => await repository.hasRegisteredVersion(), reportInternalFailure),
+      openRoutes: [
+        createReadinessRoute(async () => await repository.hasRegisteredVersion(), (error) => reportServiceFailure(ServiceFailureFamily.Readiness, error)),
+        ...(web === null ? [] : [web.route]),
+      ],
+      personal: { signIn, actors, routes: [
+        createMeRoute({ actors, authorization: operationsAuthorization, signIn: signIn.told }),
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
@@ -755,8 +759,7 @@ async function createLocalPlatformServer(
         (request) => scheduleRoutes.handle(request),
         (request) => timerStartRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
-        ...(web === null ? [] : [web.route]),
-      ],
+      ] },
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
     resources.push(startRegistrationRounds({

@@ -5,6 +5,7 @@ export {
 } from "./actor-context.js";
 export type { ActorResolver } from "./fake-actor-resolver.js";
 export { FakeActorResolver } from "./fake-actor-resolver.js";
+export { NoActorError, RequestActors } from "./request-actors.js";
 export {
   InvalidOperationsAuthorizationConfigurationError,
   OperationsAuthorizationDecision,

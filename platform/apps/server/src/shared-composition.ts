@@ -63,12 +63,13 @@ import type {
 } from "@bpmn-lean/platform-engine-gateway";
 import { writeFactLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
-  FakeActorResolver,
   OperationsAuthorizationDecision,
   OperationsAuthorizationPolicy,
   OperationsAuthorizationSurface,
+  RequestActors,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
+import type { ActorResolver } from "@bpmn-lean/platform-identity-policy";
 import {
   ExecutionPublicationHttpRoutes,
   FlowNodeMetricsHttpRoutes,
@@ -137,7 +138,6 @@ import {
   defaultAnswerLimitMs,
   createPlatformHttpServerFromValidatedOrigin,
 } from "./http-adapter.js";
-import type { PlatformHttpRoute } from "./http-adapter.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
 import {
   createStderrInternalFailureReporter,
@@ -147,7 +147,9 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import { createMeRoute } from "./me-route.js";
 import { createReadinessRoute } from "./readiness-route.js";
+import { createGatewaySignIn, createSingleUserSignIn } from "./sign-in.js";
 import {
   NodePlatformServerRuntime,
   closeAfterFailure,
@@ -278,10 +280,7 @@ function composeSharedPlatformServer(
     runtime: database,
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),
   });
-  const actors = new FakeActorResolver({
-    id: config.fakeActorId,
-    groups: [...config.fakeActorGroups],
-  });
+  const actors = new RequestActors();
   const taskAuthorization = new TaskAuthorizationPolicy();
   const operationsAuthorization = new OperationsAuthorizationPolicy(
     config.operationsGroupId,
@@ -477,7 +476,6 @@ function composeSharedPlatformServer(
   const reportIncidentTexts = (error: unknown): void => { reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }); };
   const routes = createSharedRoutes({
     config,
-    staticAssets: web === null ? [] : [web.route],
     projectionMaxAgeMs,
     database,
     actors,
@@ -513,9 +511,19 @@ function composeSharedPlatformServer(
     reportServiceFailure,
     reportInternalFailure,
   });
+  const signIn = config.gateway === null
+    ? createSingleUserSignIn({ id: config.fakeActorId, groups: [...config.fakeActorGroups] })
+    : createGatewaySignIn({
+      settings: config.gateway, publicOrigin: config.publicOrigin,
+      reportRefused: (error) => reportServiceFailure(ServiceFailureFamily.SignIn, error),
+    });
   const server = createPlatformHttpServerFromValidatedOrigin({
     publicOrigin: config.publicOrigin,
-    routes,
+    openRoutes: [
+      createReadinessRoute(async () => await definitions.hasRegisteredVersion(), (error) => reportServiceFailure(ServiceFailureFamily.Readiness, error)),
+      ...(web === null ? [] : [web.route]),
+    ],
+    personal: { signIn, actors, routes: [createMeRoute({ actors, authorization: operationsAuthorization, signIn: signIn.told }), ...routes] },
     reportInternalFailure,
     answerLimitMs,
     unanswered: unansweredDefinitionRequest,
@@ -527,10 +535,9 @@ function composeSharedPlatformServer(
 
 type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   config: ValidatedPlatformServerConfig;
-  staticAssets: readonly PlatformHttpRoute[];
   projectionMaxAgeMs: number;
   database: PostgresqlRuntime;
-  actors: FakeActorResolver;
+  actors: ActorResolver;
   taskAuthorization: TaskAuthorizationPolicy;
   operationsAuthorization: OperationsAuthorizationPolicy;
   definitions: PostgresqlDefinitionRepository;
@@ -567,7 +574,6 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
 function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const {
     config,
-    staticAssets,
     projectionMaxAgeMs,
     database,
     actors,
@@ -762,7 +768,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     reportInternalFailure,
   });
   return [
-    createReadinessRoute(async () => await definitions.hasRegisteredVersion(), reportInternalFailure),
     (request: Request) => operatorAuditRoutes.handle(request),
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),
@@ -781,7 +786,6 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => scheduleRoutes.handle(request),
     (request: Request) => timerStartRoutes.handle(request),
     (request: Request) => definitionRoutes.handle(request),
-    ...staticAssets,
   ];
 }
 

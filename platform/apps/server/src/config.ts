@@ -11,6 +11,8 @@ import {
 import { currentListSizes, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import { PlatformConfigurationError } from "./configuration-error.js";
+import { gatewaySettingNames, readGatewaySettings, snapshotGatewaySettings } from "./gateway-settings.js";
+import type { GatewaySettings } from "./gateway-settings.js";
 import {
   validatePublicOrigin,
 } from "./public-origin.js";
@@ -54,8 +56,11 @@ export type PlatformServerConfig = Readonly<{
   temporalConnectTimeoutMs: number;
   /** Required: the profile catalog, served requirements and effect bound have no safe default. */
   engineDeployment: EngineDeployment;
+  /** The one person everybody is where no gateway says who sends a request. */
   fakeActorId: string;
   fakeActorGroups: readonly string[];
+  /** What says who sends a request, in shared mode only; `null` or absent where everybody is the one person. */
+  gateway?: GatewaySettings | null;
   operationsGroupId: string;
   /** How many instances one look at the task list asks the engine for in local mode; in shared mode recovery asks them. */
   maxWorkProcesses: number;
@@ -74,6 +79,7 @@ export type ValidatedPlatformServerConfig = Readonly<
     | "projectionMaxAgeMs"
     | "webAssetDirectory"
     | "timerStartDefault"
+    | "gateway"
   > & {
     publicOrigin: ValidatedPublicOrigin;
     storageMode: PlatformStorageMode;
@@ -81,6 +87,7 @@ export type ValidatedPlatformServerConfig = Readonly<
     projectionMaxAgeMs: number | null;
     webAssetDirectory: string | null;
     timerStartDefault: TimerStartWish;
+    gateway: GatewaySettings | null;
   }
 >;
 
@@ -89,6 +96,7 @@ export function readPlatformServerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): PlatformServerConfig {
   const storage = readStorageConfig(environment);
+  const gateway = readIdentity(environment, storage.storageMode === PlatformStorageMode.Shared);
   const host = readNonemptyString(environment, "PLATFORM_HOST", defaultHost);
   const port = readPort(environment, "PLATFORM_PORT", defaultPort);
   return {
@@ -141,6 +149,7 @@ export function readPlatformServerConfig(
       defaultFakeActorId,
     ),
     fakeActorGroups: readFakeActorGroups(environment),
+    gateway,
     operationsGroupId: readIdentifier(
       environment,
       "PLATFORM_OPERATIONS_GROUP_ID",
@@ -172,8 +181,10 @@ export function snapshotPlatformServerConfig(
     projectionMaxAgeMs: config.projectionMaxAgeMs ?? null,
     webAssetDirectory: config.webAssetDirectory ?? null,
     timerStartDefault: requireTimerStartDefault(config.timerStartDefault ?? TimerStartWish.Active, "timerStartDefault"),
+    gateway: config.gateway == null ? null : snapshotGatewaySettings(config.gateway),
   };
   validateStorageConfig(normalized);
+  requireSharedForGateway(normalized.gateway !== null, normalized.storageMode === PlatformStorageMode.Shared);
   if (normalized.webAssetDirectory !== null) {
     requireNonempty(normalized.webAssetDirectory, "webAssetDirectory");
   }
@@ -213,6 +224,39 @@ function toldAsSetting<T>(read: () => T): T {
   }
 }
 
+export const PlatformIdentity = Object.freeze({
+  SingleUser: "singleUser",
+  Gateway: "gateway",
+} as const);
+
+/** The gateway that says who sends a request, `null` where everybody is the one person. Shared mode, which others reach, must say which. */
+function readIdentity(environment: NodeJS.ProcessEnv, isShared: boolean): GatewaySettings | null {
+  const identity = environment.PLATFORM_IDENTITY;
+  if (identity === undefined && isShared) {
+    throw new PlatformConfigurationError("PLATFORM_IDENTITY is required in shared storage mode; with singleUser everybody who reaches the server acts as the same person");
+  }
+  switch (identity) {
+    case undefined:
+    case PlatformIdentity.SingleUser:
+      for (const name of gatewaySettingNames) requireAbsent(environment, name, "available only with PLATFORM_IDENTITY gateway");
+      return null;
+    case PlatformIdentity.Gateway:
+      requireSharedForGateway(true, isShared);
+      for (const name of ["PLATFORM_FAKE_ACTOR_ID", "PLATFORM_FAKE_ACTOR_GROUPS_JSON"]) requireAbsent(environment, name, "not available with PLATFORM_IDENTITY gateway");
+      // Their defaults fit one person at one computer: every change from a browser would be refused, or a group of the customer's that happens to have that name would rule.
+      for (const name of ["PLATFORM_PUBLIC_ORIGIN", "PLATFORM_OPERATIONS_GROUP_ID"]) {
+        if (environment[name] === undefined) throw new PlatformConfigurationError(`${name} is required with PLATFORM_IDENTITY gateway`);
+      }
+      return readGatewaySettings(environment);
+    default:
+      throw new PlatformConfigurationError("PLATFORM_IDENTITY must be singleUser or gateway");
+  }
+}
+
+function requireSharedForGateway(hasGateway: boolean, isShared: boolean): void {
+  if (hasGateway && !isShared) throw new PlatformConfigurationError("PLATFORM_IDENTITY gateway is available only in shared storage mode");
+}
+
 function readStorageConfig(environment: NodeJS.ProcessEnv): Pick<
   PlatformServerConfig,
   "storageMode" | "postgresqlRuntimeUrl" | "projectionMaxAgeMs"
@@ -220,8 +264,8 @@ function readStorageConfig(environment: NodeJS.ProcessEnv): Pick<
   const storageMode = environment.PLATFORM_STORAGE_MODE ?? PlatformStorageMode.Local;
   switch (storageMode) {
     case PlatformStorageMode.Local:
-      requireAbsent(environment, "PLATFORM_POSTGRESQL_RUNTIME_URL");
-      requireAbsent(environment, "PLATFORM_PROJECTION_MAX_AGE_MS");
+      requireAbsent(environment, "PLATFORM_POSTGRESQL_RUNTIME_URL", "available only in shared storage mode");
+      requireAbsent(environment, "PLATFORM_PROJECTION_MAX_AGE_MS", "available only in shared storage mode");
       return { storageMode, postgresqlRuntimeUrl: null, projectionMaxAgeMs: null };
     case PlatformStorageMode.Shared:
       return {
@@ -384,10 +428,8 @@ function readRequiredPositiveSafeInteger(
   return decoded;
 }
 
-function requireAbsent(environment: NodeJS.ProcessEnv, name: string): void {
-  if (environment[name] !== undefined) {
-    throw new PlatformConfigurationError(`${name} is available only in shared storage mode`);
-  }
+function requireAbsent(environment: NodeJS.ProcessEnv, name: string, why: string): void {
+  if (environment[name] !== undefined) throw new PlatformConfigurationError(`${name} is ${why}`);
 }
 
 function requireNonempty(value: string, name: string): void {

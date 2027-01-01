@@ -463,3 +463,36 @@ test("keeps tracked and pending sources and manifests inside the product boundar
     [],
   );
 });
+
+test("only the named files ask who acts, and one file alone reads the headers of the gateway that say it", async () => {
+  const { sources } = await repositoryProductBoundary(projectRoot);
+  const shipped = sources.filter(({ path }) => /^platform\/(?:[^/]+\/)+src\//u.test(path));
+  const naming = (pattern: RegExp) => shipped.filter(({ source }) => pattern.test(source)).map(({ path }) => path).sort();
+  // Whoever asks gets the person of the request at work, and an error without one: a file belongs here only if all it does for that person is done within the request.
+  assert.deepEqual(naming(/\bresolveActor\b/u), [
+    "platform/apps/server/src/composition.ts",
+    "platform/apps/server/src/me-route.ts",
+    "platform/apps/server/src/shared-composition.ts",
+    "platform/foundation/identity-policy/src/fake-actor-resolver.ts",
+    "platform/foundation/identity-policy/src/request-actors.ts",
+    "platform/modules/operate/src/engine-population-http-routes.ts",
+    "platform/modules/operate/src/execution-publication-http-routes.ts",
+    "platform/modules/operate/src/failing-instances-http-routes.ts",
+    "platform/modules/operate/src/flow-node-metrics-http-routes.ts",
+    "platform/modules/operate/src/history-losses-http-routes.ts",
+    "platform/modules/operate/src/incident-http-routes.ts",
+    "platform/modules/operate/src/instance-release-http-routes.ts",
+    "platform/modules/operate/src/instance-search-http-routes.ts",
+    "platform/modules/operate/src/instance-waiting-steps-http-routes.ts",
+    "platform/modules/operate/src/operator-audit-export-http-routes.ts",
+    "platform/modules/operate/src/process-instance-http-routes.ts",
+    "platform/modules/operate/src/stopped-instances-http-routes.ts",
+    "platform/modules/work/src/work-audit-service.ts",
+    "platform/modules/work/src/work-completion-service.ts",
+    "platform/modules/work/src/work-mutation-service.ts",
+    "platform/modules/work/src/work-task-projection.ts",
+  ]);
+  assert.deepEqual(naming(/\breadGatewayPerson\b/u), ["platform/apps/server/src/gateway-person.ts", "platform/apps/server/src/sign-in.ts"]);
+  assert.deepEqual(naming(/bpmn-gateway-/iu), ["platform/apps/server/src/gateway-settings.ts"]);
+  assert.deepEqual(naming(/\brawHeaders\b/u), ["platform/apps/server/src/gateway-person.ts", "platform/apps/server/src/http-adapter.ts", "platform/apps/server/src/sign-in.ts"]);
+});

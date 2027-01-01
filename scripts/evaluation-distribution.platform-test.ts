@@ -167,6 +167,7 @@ test("evaluation distribution has the closed healthy topology", async () => {
     serviceBlock(compose, "platform-api"),
     /PLATFORM_PUBLIC_ORIGIN: \$\{BPMN_EVALUATION_ORIGIN:-http:\/\/localhost:3000\}/u,
   );
+  assert.match(serviceBlock(compose, "platform-api"), /^ {6}PLATFORM_IDENTITY: singleUser$/mu, "a shared server does not start without it");
   assert.match(
     serviceBlock(compose, "platform-api"),
     /PLATFORM_PROJECTION_MAX_AGE_MS: \$\{BPMN_EVALUATION_PROJECTION_MAX_AGE_MS:-30000\}/u,
