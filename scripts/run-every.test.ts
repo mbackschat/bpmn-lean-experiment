@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("./run-every.ts", import.meta.url));
 
 function runEvery(...commands: readonly string[]) {
-  const { status, stderr, stdout } = spawnSync(process.execPath, [script, ...commands], { encoding: "utf8", timeout: 30_000, env: { ...process.env, RUN_EVERY_SILENCE_MS: "1500" } });
+  const { status, stderr, stdout } = spawnSync(process.execPath, [script, ...commands], { encoding: "utf8", timeout: 30_000, env: { ...process.env, RUN_EVERY_SILENCE_MS: "1500", RUN_EVERY_GRACE_MS: "1000" } });
   return { status, ran: stdout.trim().split("\n"), failures: stderr.split("\n").filter((line) => line.startsWith("RUN_EVERY_FAILED")) };
 }
 
@@ -52,14 +52,33 @@ test("of a test file that waits for good the runner names the file", async (t) =
   assert.match(ran.join("\n"), /waits-for-good\.test\.mjs/u);
 });
 
-test("what ends it ends the command under way too", async () => {
-  const child = spawn(process.execPath, [script, "echo $$; exec sleep 20"], { stdio: ["ignore", "pipe", "inherit"] });
-  const [written] = await once(child.stdout, "data") as [Buffer];
-  child.kill("SIGTERM");
-  await once(child, "exit");
-  const command = Number(written.toString().trim());
-  // The signal is delivered at once, the end of the process a moment later.
-  const isRunning = (): boolean => { try { process.kill(command, 0); return true; } catch { return false; } };
-  for (let turn = 0; isRunning() && turn < 50; turn += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
-  assert.equal(isRunning(), false);
+test("what ends it ends the command under way too, names it and begins no other", async () => {
+  const child = spawn(process.execPath, [script, "echo $$; exec sleep 20", "echo after"], { stdio: ["ignore", "pipe", "pipe"] });
+  let [told, ran] = ["", ""];
+  child.stderr.on("data", (written: Buffer) => { told += written.toString(); });
+  const begun = once(child.stdout, "data");
+  child.stdout.on("data", (written: Buffer) => { ran += written.toString(); });
+  await begun;
+  child.kill("SIGINT");
+  await once(child, "close");
+  assert.equal(child.exitCode, 1);
+  assert.match(told, /^RUN_EVERY_FAILED echo \$\$; exec sleep 20: ended by SIGINT$/mu);
+  assert.throws(() => process.kill(Number(ran.trim()), 0), { code: "ESRCH" }, `only the command ran, and it is gone: ${ran}`);
+});
+
+test("what a command leaves behind holds nothing up and fails nothing", () => {
+  const began = performance.now();
+  assert.deepEqual(runEvery("(sleep 12) & echo done", "echo after"), { status: 0, ran: ["done", "after"], failures: [] });
+  assert.ok(performance.now() - began < 10_000);
+});
+
+test("of commands that write nothing the one that hangs is named, also where such a list is itself in one", () => {
+  const { failures } = runEvery(`${process.execPath} ${script} true "sleep 20"`);
+  assert.ok(failures.some((line) => line.startsWith("RUN_EVERY_FAILED sleep 20: ended")), failures.join("\n"));
+});
+
+test("what takes no notice of the signal is killed", () => {
+  const { ran, status } = runEvery(`${process.execPath} -e 'process.on("SIGTERM", () => {}); console.log(process.pid); setInterval(() => {}, 1000)' | cat`);
+  assert.equal(status, 1);
+  assert.throws(() => process.kill(Number(ran[0]), 0), { code: "ESRCH" });
 });
