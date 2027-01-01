@@ -132,7 +132,7 @@ jobs:
 
       - name: Put the verify.yml of the branch under test back for the tests that read it
         run: |
-          git show dc35db7b6b3bd7da830080d2b9e33531bbfb44f0:.github/workflows/verify.yml > .github/workflows/verify.yml
+          git show 4df8c18e30393cbe08be66ffaec380543f548731:.github/workflows/verify.yml > .github/workflows/verify.yml
           git -c user.name=trial -c user.email=trial@invalid commit -qm "trial: the branch's own verify.yml" -- .github/workflows/verify.yml
 
       - name: Platform tests
