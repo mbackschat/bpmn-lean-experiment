@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.State.Criteria
+public import Kernel.Laws.State.Criteria
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.State.Chain
 public import Kernel.Feature.Correlation
@@ -11,12 +11,13 @@ import all Kernel.Feature.Correlation
 
 The rules of [CIB-EXT-0025](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0025--message-correlation-by-api-criteria-and-delivered-variables)
 and of the [subscriptions semantics](../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md#messages) for a
-delivery's or publication's API criteria, independent of `Kernel.Feature.Correlation` and `Kernel.State.Criteria` but for
+delivery's or publication's API criteria, independent of `Kernel.Feature.Correlation` but for
 the theorems that the kernel's variable criteria are the law's, which are stated of that evaluator: what
-one criterion means for a waiting item, that the criteria form a conjunction, which criteria the command is refused for
-before any waiting item or start is asked, which a start refuses, that a criterion reaching a start installs
+one criterion means for a waiting item, that the criteria form a conjunction, that a criterion reaching a start installs
 nothing, the verdict on a modeled key's value and which open items refuse a publication for one
-([population semantics](../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). Nothing executable imports this module.
+([population semantics](../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). Which criteria a
+command and a start are refused for is the law of `Kernel.Laws.State.Criteria`, whose witnesses stand here with the other
+criteria. Nothing executable imports this module.
 
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it.
@@ -180,59 +181,7 @@ theorem localVariable_holds {s : State} {item : OpenItem} {name : String} {expec
   obtain ⟨owner, own, bound⟩ := (localVariable_iff s item name expected).mp met
   exact ⟨owner, waitScope?_holds own, bound⟩
 
-/-! ## The command's refusal -/
-
-/-- A criterion naming a variable, which CIB's variable query compares. -/
-def NamesVariable (criterion : CorrelationMatch) : Prop :=
-  match criterion.target with
-  | .processVariable _ | .localVariable _ => True
-  | .businessKey | .processInstance => False
-
-/-- A Decimal, a String list, a list or a map, which CIB's variable query refuses as an Object value. -/
-def ObjectValued : Value → Prop
-  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => True
-  | .null _ | .bool _ | .int _ _ | .string _ => False
-
-/-- Two criteria name one target: CIB's criteria are a map. -/
-def Repeated (criteria : List CorrelationMatch) : Prop :=
-  ¬ (criteria.map (·.target)).Nodup
-
-/-- The refusal one profile reading gives criteria that name no target twice; `startOnly` is a publication reaching
-only root Message starts. Under `apiCriteria` a start-only publication with a variable criterion is rejected, as CIB
-fails it, and otherwise a variable criterion with an Object value is unsupported, as CIB rolls it back; under
-`modeledKey`, which reads a criterion only as a modeled key, a target other than a Process variable is unsupported. -/
-def ReadingRefuses (correlation : MessageCorrelation) (startOnly : Bool) (criteria : List CorrelationMatch)
-    (failure : Failure) : Prop :=
-  match correlation with
-  | .apiCriteria =>
-    (startOnly = true ∧ (∃ criterion ∈ criteria, NamesVariable criterion) ∧ failure = .rejected "criteria-start-only") ∨
-    (¬ (startOnly = true ∧ ∃ criterion ∈ criteria, NamesVariable criterion) ∧
-      (∃ criterion ∈ criteria, NamesVariable criterion ∧ ObjectValued criterion.expected) ∧
-      failure = .unsupported "correlation-criterion-not-primitive")
-  | .modeledKey =>
-    (∃ criterion ∈ criteria, ∀ name, criterion.target ≠ .processVariable name) ∧
-      failure = .unsupported "profile-message-correlation-api-criteria"
-
-/-- The command's verdict on its criteria under the readings of the deployments it may reach, decided before any
-waiting item or start is asked: `criteria-duplicate` under every reading, else the refusal of the first reading that
-refuses, else none. It reads the criteria, the mode and the readings alone, so it is never read per item as no match. -/
-def CommandVerdict (readings : List MessageCorrelation) (startOnly : Bool) (criteria : List CorrelationMatch) :
-    Option Failure → Prop
-  | some failure =>
-    (Repeated criteria ∧ failure = .rejected "criteria-duplicate") ∨
-    (¬ Repeated criteria ∧ ∃ earlier reading later, readings = earlier ++ reading :: later ∧
-      (∀ admitted ∈ earlier, ∀ other, ¬ ReadingRefuses admitted startOnly criteria other) ∧
-      ReadingRefuses reading startOnly criteria failure)
-  | none => ¬ Repeated criteria ∧ ∀ reading ∈ readings, ∀ failure, ¬ ReadingRefuses reading startOnly criteria failure
-
-/-- The verdict of criteria that reach a root Message start under `reading`: under `apiCriteria` a business-key or
-process-instance criterion is unsupported, since CIB starts under the key or ignores the instance, which the kernel
-reproduces neither; variable criteria pass; under `modeledKey` a start reads no criterion. -/
-def StartVerdict : MessageCorrelation → List CorrelationMatch → Option Failure → Prop
-  | .apiCriteria, criteria, some failure =>
-    (∃ criterion ∈ criteria, ¬ NamesVariable criterion) ∧ failure = .unsupported "start-criterion-not-variable"
-  | .apiCriteria, criteria, none => ∀ criterion ∈ criteria, NamesVariable criterion
-  | .modeledKey, _, verdict => verdict = none
+/-! ## What a start installs -/
 
 /-- A start a publication's criteria reached installs nothing of them: the started instance's root holds only what the
 start writes, its delivered variables and its payload by the catch rule (`written`), since CIB uses a variable criterion
@@ -567,6 +516,14 @@ theorem start_key_unsupported : StartVerdict .apiCriteria [keyIs "k"] (some (.un
 
 theorem start_key_passing_rejected : ¬ StartVerdict .apiCriteria [keyIs "k"] none := by
   simp [StartVerdict, NamesVariable, keyIs]
+
+theorem modeled_start_key_unsupported :
+    StartVerdict .modeledKey [keyIs "k"] (some (.unsupported "profile-message-correlation-api-criteria")) :=
+  modeled_key_reading
+
+/-- A start under modeled keys never ignores a criterion that names none. -/
+theorem modeled_start_key_passing_rejected : ¬ StartVerdict .modeledKey [keyIs "k"] none := fun passes =>
+  passes.2 .modeledKey (by simp) _ ⟨⟨keyIs "k", by simp, fun _ => by simp [keyIs]⟩, rfl⟩
 
 /-- The criterion `order = 1` reached the start; the instance holds only its delivered variable `amount`. -/
 def started : State :=

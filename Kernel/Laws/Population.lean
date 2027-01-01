@@ -4,6 +4,7 @@ public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Population.Deploy
 public import Kernel.Laws.Population.InstanceNames
 import Kernel.Laws.State
+import Kernel.Laws.State.Criteria
 import all Kernel.Population
 import all Kernel.Population.Contract
 import all Kernel.Population.Signals
@@ -28,12 +29,15 @@ the derived instance identities `startedInstanceId`, `cascadeInstanceId` and `ti
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it. The witnesses read only the laws, never a population mechanism's body.
 
-The lemmas about the mechanisms' bodies are three. `linearizeReceivers_linearized` is that the kernel lists a snapshot
+The lemmas about the mechanisms' bodies are five. `linearizeReceivers_linearized` is that the kernel lists a snapshot
 in the defined linearization, which `Linearized.unique` makes the only one. `runStimuli_held` is that a run reaches its instances only through
 `Step.step` of their deployments' programs, so whatever `Step.step` keeps of an instance every instance it holds keeps
 (`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`. `timerStartCheck_agrees` is that a
 Timer start check reads of the compact registry only its deployment's key's current entry, so a host that keeps the
-registry by key answers it from that key's record (`Kernel.Laws.Population.Deploy.Agrees`).
+registry by key answers it from that key's record (`Kernel.Laws.Population.Deploy.Agrees`). `publicationCriteriaRefusal_of`
+is that a publication's criteria are refused over the compact registry as over every registered deployment, and
+`messageStartCandidates_described` that a name reaches no start of a deployment whose names do not address, so its
+reading may be left out there.
 -/
 
 @[expose] public section
@@ -988,5 +992,22 @@ theorem timerStartCheck_agrees (registry part : CompactRegistry) (keys names : L
   | none => rfl
   | some named =>
     simp only [timerStartCheck, agrees.current named.key (keyed named rfl)]
+
+/-! ## The criteria of a publication -/
+
+/-- A publication's criteria are refused over the compact registry as over the readings of every registered deployment,
+in registration order. -/
+theorem publicationCriteriaRefusal_of (summaries : List DeploymentSummary) (publication : Publication) :
+    publicationCriteriaRefusal (CompactRegistry.of summaries).readings publication =
+      publicationCriteriaRefusal (summaries.map (·.messageCorrelation)) publication := by
+  unfold publicationCriteriaRefusal
+  exact Laws.State.criteriaRefusal_congr (fun _ => by rw [findSome?_filter, findSome?_filter, of_readings]) _ _
+
+/-- A name reaches no Message start of a deployment whose names do not address. -/
+theorem messageStartCandidates_described {program : Program} (name : String)
+    (described : program.options.messageNames ≠ .addresses) : messageStartCandidates program (.name name) = [] := by
+  refine List.filterMap_eq_nil_iff.mpr ?_
+  rintro ⟨header, trigger⟩ _
+  simp [described]
 
 end Kernel.Laws.Population
