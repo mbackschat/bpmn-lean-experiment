@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { DiagnosedFailure, FailureDiagnosis, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, wholeEvents, workItem } from "./support/audit-repository-contract.ts";
+import { wholeEvents } from "./support/audit-repository-contract.ts";
+import { incidentRows, workRows } from "./support/stored-audit-rows.ts";
 
 const wait = { limitMs: 200, intervalMs: 5 };
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
@@ -137,29 +138,4 @@ function digest(ordinals: readonly number[]): string {
 
 function sumThrough(head: number): string {
   return String(head * (head + 1) / 2);
-}
-
-function workRows(head: number): readonly PostgresqlRow[] {
-  return Array.from({ length: head }, (_, index) => {
-    const { ordinal, event } = workItem(index + 1);
-    return {
-      ordinal: String(ordinal), event_id: Buffer.from(event.eventId), actor_id: Buffer.from(event.actorId),
-      task_process_instance_id: Buffer.from(event.taskId.processInstanceId), hosting_process_instance_id: Buffer.from(event.hostingProcessInstanceId),
-      task_element_id: Buffer.from(event.taskId.elementId), task_activation: String(event.taskId.activation), action_kind: event.action.kind,
-      action_id: Buffer.from(event.action.actionId), action_outcome: event.action.outcome, event_json: JSON.stringify(event),
-    };
-  });
-}
-
-function incidentRows(head: number): readonly PostgresqlRow[] {
-  return Array.from({ length: head }, (_, index) => {
-    const { ordinal, event } = incidentItem(index + 1);
-    const subject = Object.entries(incidentAuditSubjectColumns(event)).map(([column, value]) =>
-      [column, typeof value === "string" ? Buffer.from(value) : value === null ? null : String(value)] as const);
-    return {
-      ordinal: String(ordinal), event_id: Buffer.from(event.eventId), actor_id: Buffer.from(event.actorId),
-      hosting_process_instance_id: Buffer.from(event.hostingProcessInstanceId), ...Object.fromEntries(subject), action_kind: event.actionKind,
-      action_id: Buffer.from(event.actionId), outcome: event.outcome, event_json: JSON.stringify(event),
-    };
-  });
 }
