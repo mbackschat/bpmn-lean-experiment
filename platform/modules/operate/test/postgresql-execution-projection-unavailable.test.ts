@@ -252,7 +252,7 @@ const pageFreshnessOf = async (changed: Row) => {
 
 test("names the time at which the history was confirmed last, however long ago for the page and within the permitted age for an export", async () => {
   const young = { now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" };
-  for (const of of [freshnessOf, pageFreshnessOf]) assert.deepEqual(await of(young), { observedAfterEpochMs: 940, nowEpochMs: 1_940, maxAgeMs: 1_000 });
+  for (const read of [freshnessOf, pageFreshnessOf]) assert.deepEqual(await read(young), { observedAfterEpochMs: 940, nowEpochMs: 1_940, maxAgeMs: 1_000 });
   const old = { now_epoch_ms: "1941", confirmed_at_epoch_ms: "940" };
   assert.deepEqual(await freshnessOf(old),
     { kind: "unavailable", why: "The state of this Process instance was last confirmed 2 seconds ago, and none older than 1 second is exported." });
@@ -261,8 +261,8 @@ test("names the time at which the history was confirmed last, however long ago f
 });
 
 test("says why an instance is neither shown nor exported where nothing is damaged, and nothing of what is", async () => {
-  for (const of of [freshnessOf, pageFreshnessOf]) {
-    const why = async (changed: Row) => { const read = await of(changed); return read !== null && "kind" in read && read.kind === "unavailable" ? read.why : assert.fail("it is shown"); };
+  for (const read of [freshnessOf, pageFreshnessOf]) {
+    const why = async (changed: Row) => { const answered = await read(changed); return answered !== null && "kind" in answered && answered.kind === "unavailable" ? answered.why : assert.fail("it is shown"); };
     assert.match((await why({ confirmed_at_epoch_ms: null })) ?? "", /does not know when the state of this Process instance was last confirmed/u);
     for (const now_epoch_ms of ["1000", "1798723380000"]) {
       assert.equal(await why({ now_epoch_ms, confirmed_at_epoch_ms: "0" }), "The platform has not read the whole history of this Process instance yet.", now_epoch_ms);

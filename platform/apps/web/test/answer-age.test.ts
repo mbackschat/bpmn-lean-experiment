@@ -97,13 +97,15 @@ test("the age of an old answer goes on counting while the same answer is shown, 
   let age: AnswerAge | undefined = answered(10_000);
   let drawn = 0;
   const page = pageOf(() => { drawn += 1; return useOldAge(age); });
+  // Asked by a call each time: after a comparison with `null` the type of `page.result` itself would stay `null`.
+  const old = () => page.result;
   assert.equal(page.result, null);
   const after = async (ms: number) => {
     for (let passed = 0; passed < ms; passed += 1_000) clock.pass(1_000);
     await page.settle();
     return page.result?.words;
   };
-  assert.deepEqual([await after(20_000), page.result?.cameOld, page.result?.sinceEpochMs], ["less than a minute", false, oldestEpochMs]);
+  assert.deepEqual([await after(20_000), old()?.cameOld, old()?.sinceEpochMs], ["less than a minute", false, oldestEpochMs]);
   assert.equal(await after(30_000), "1 minute");
   const before = drawn;
   assert.equal(await after(59_000), "1 minute");
@@ -113,10 +115,10 @@ test("the age of an old answer goes on counting while the same answer is shown, 
   assert.equal(await after(1_000), "1 hour");
   age = answered(360_000);
   page.draw();
-  assert.deepEqual([page.result?.words, page.result?.cameOld], ["6 minutes", true]);
+  assert.deepEqual([old()?.words, old()?.cameOld], ["6 minutes", true]);
   age = answered(49 * 3_600_000);
   page.draw();
-  assert.equal(page.result?.words, "2 days");
+  assert.equal(old()?.words, "2 days");
   age = answered(0);
   page.draw();
   assert.equal(page.result, null);
