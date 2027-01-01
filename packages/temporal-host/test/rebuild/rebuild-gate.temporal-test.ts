@@ -263,12 +263,13 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 });
 
 /**
- * They rest at about 1,440 Events, and an Event took 1.4 to 2.5 ms (hosted run 53050287023, 2026-12-31, in which such ten were built 11 and 12
- * times). A machine on which the ten builds together stay within the time of one Workflow Task would show nothing: there they get home without
- * the gate too. So the test fails on it, and its message says why.
+ * They rest at about 1,640 Events. An Event took 1.4 to 2.5 ms on 2026-12-31 (hosted run 53050287023) and 1.1 ms on the fastest machine so far
+ * (2027-01-01), and 0.7 ms still shows something. A machine on which the ten builds together stay within the time of one Workflow Task would
+ * not: there they get home without the gate too. So the test fails on it. It fails the same way where the gate is missing, since then no
+ * build has a turn that could be measured.
  */
 test("ten long Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
-  const { queue, chains } = await longOnes(10, 1_300);
+  const { queue, chains } = await longOnes(10, 1_500);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
     for (const chain of chains) await wake(chain);
@@ -279,9 +280,9 @@ test("ten long Runs get home, of which none would in the time of a Workflow Task
     const togetherMs = turns.reduce((total, ms) => total + ms, 0);
     context.diagnostic(`home after ${homeMs.map(([ms]) => String(ms)).sort((one, other) => Number(one) - Number(other)).join(", ")} ms, built ${String(built.length)} times, ` +
       `${String(homeMs.reduce((total, [, ranOut]) => total + ranOut, 0))} Tasks ran out, the ten builds took ${String(togetherMs)} ms together`);
-    assert.ok(togetherMs > 1.1 * taskMs, `this machine is too fast for the proof: the ten builds took ${String(togetherMs)} ms together, less than a Workflow Task may; let the Runs grow longer`);
     // Beside each other all would be built again for each Task that ran out.
     assert.ok(built.length <= chains.length + 3, `${String(built.length)} times built`);
+    assert.ok(togetherMs > 1.1 * taskMs, `the turns of the ten builds make ${String(togetherMs)} ms together, no more than a Workflow Task may take: either they had no turns and the gate is missing, or this machine is too fast for the proof and the Runs have to grow longer`);
     assert.deepEqual(warned, []);
   });
 });
