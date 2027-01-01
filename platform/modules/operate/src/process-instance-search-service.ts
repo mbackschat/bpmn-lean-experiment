@@ -5,6 +5,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   ListedInstanceBusinessKeys,
+  ListedInstanceStarter,
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
   PublicProcessInstanceIdentity,
@@ -24,13 +25,24 @@ const defaultLimit = 50;
 const cursorPrefix = "v1.";
 const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 
-/** Given for a person who may see business keys, with who is told of the ones that could not be read. */
-export type BusinessKeysShown = Readonly<{ reportUnread(failure: DiagnosedFailure): void }>;
+/** Given for a person who may see business keys, or who started an instance, with who is told of what could not be read of them. */
+export type MemberShown = Readonly<{ reportUnread(failure: DiagnosedFailure): void }>;
+
+/**
+ * Tells who started instances, by their IDs: a name, or `null` for nobody. One that is missing in the answer has no starter that is
+ * known, and one that cannot be read is missing, too, and goes to `reportUnreadable`.
+ */
+export type InstanceStarters = Readonly<{
+  startersOf(processInstanceIds: readonly string[], reportUnreadable: (error: unknown) => void): Promise<ReadonlyMap<string, string | null>>;
+}>;
 
 /** Records and searches the exact confirmed-start registry without adding state. */
 export class ProcessInstanceSearchService {
   /** `reportDamaged` is told at every reading of each instance that the list only counts, since its own record is damaged. */
-  constructor(private readonly repository: ProcessInstanceRepository, private readonly reportDamaged: (failure: DiagnosedFailure) => void) {}
+  constructor(
+    private readonly repository: ProcessInstanceRepository, private readonly reportDamaged: (failure: DiagnosedFailure) => void,
+    private readonly starters: InstanceStarters,
+  ) {}
 
   /** Structural publisher port consumed by definitions without a module import. */
   async recordConfirmedProcessInstance(
@@ -45,12 +57,13 @@ export class ProcessInstanceSearchService {
 
   /**
    * Returns at most 50 by default or the requested maximum of 100 exact identities, with their business keys only where `keys` is
-   * given. A search by a key without it is refused before anything is read. A damaged one is counted in its place, and the look
+   * given, and who started them only where `starters` is. A search by a key without it is refused before anything is read. A damaged one is counted in its place, and the look
    * for exactly this one fails, since it must not say that there is none.
    */
   async searchProcessInstances(
     request: ProcessInstanceSearchRequest,
-    keys?: BusinessKeysShown,
+    keys?: MemberShown,
+    starters?: MemberShown,
   ): Promise<ProcessInstanceSearchPage> {
     const decoded = decodeProcessInstanceSearchRequest(request);
     if (decoded.businessKey !== undefined && keys === undefined) throw new TypeError("a search by a business key needs the right to see it");
@@ -68,6 +81,7 @@ export class ProcessInstanceSearchService {
     for (const row of damaged) this.#report(row);
     const pageRows = rows.filter(({ ordinal }) => ordinal >= lastOrdinal);
     const businessKeys = keys === undefined ? null : await this.#keysOf(pageRows.map(({ instance }) => instance.processInstanceId), decoded.businessKey, keys);
+    const startedBy = starters === undefined ? null : await this.#startersOf(pageRows.map(({ instance }) => instance.processInstanceId), starters);
     return {
       instances: pageRows.map(({ instance }) =>
         snapshotProcessInstanceIdentity(instance)
@@ -78,6 +92,7 @@ export class ProcessInstanceSearchService {
         lastReadAt: released.lastReadAtEpochMs === null ? null : new Date(released.lastReadAtEpochMs).toISOString(),
       }]),
       ...(businessKeys === null ? {} : { businessKeys }),
+      ...(startedBy === null ? {} : { startedBy }),
       ...(damaged.length === 0 ? {} : { unnamed: damaged.length }),
       nextCursor: hasMore ? encodeCursor(lastOrdinal) : null,
     };
@@ -87,8 +102,24 @@ export class ProcessInstanceSearchService {
     this.reportDamaged(leftOutInstance(FailureDiagnosis.InstanceRecordDamaged, processInstanceId, cause));
   }
 
+  /** Says of none who started it where nothing of that can be read, and the list goes on. What could not be read is reported once for the page. */
+  async #startersOf(listed: readonly string[], { reportUnread }: MemberShown): Promise<readonly ListedInstanceStarter[]> {
+    const unread: unknown[] = [];
+    let known: ReadonlyMap<string, string | null> = new Map();
+    try {
+      known = await this.starters.startersOf(listed, (error) => { unread.push(error); });
+    } catch (error: unknown) {
+      unread.push(error);
+    }
+    if (unread.length > 0) reportUnread(new DiagnosedFailure(FailureDiagnosis.StartersUnreadable, { cause: unread[0] }));
+    return listed.flatMap((processInstanceId) => {
+      const person = known.get(processInstanceId);
+      return person === undefined ? [] : [{ processInstanceId, person }];
+    });
+  }
+
   /** `null` where the keys cannot be read: they only help to recognize an instance, and the list goes on without them. */
-  async #keysOf(listed: readonly string[], searched: string | undefined, { reportUnread }: BusinessKeysShown): Promise<readonly ListedInstanceBusinessKeys[] | null> {
+  async #keysOf(listed: readonly string[], searched: string | undefined, { reportUnread }: MemberShown): Promise<readonly ListedInstanceBusinessKeys[] | null> {
     try {
       const { keys, damaged } = await this.repository.readBusinessKeys(listed.map((id) => ({ hostingProcessInstanceId: id, processInstanceId: id })));
       if (damaged > 0) reportUnread(new DiagnosedFailure(FailureDiagnosis.BusinessKeysUnreadable));

@@ -269,7 +269,7 @@ function composeSharedPlatformServer(
   const confirmed = new PostgresqlConfirmedProcessInstanceRepository(database);
   const processRepository = new PostgresqlProcessInstanceRepository(database);
   const processInstances = new ProcessInstanceSearchService(
-    processRepository, (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
+    processRepository, (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error), confirmed,
   );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
@@ -609,6 +609,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const messageStartRoutes = new MessageStartPublicationHttpRoutes(
     dependencies.messageStartService,
     reportInternalFailure,
+    () => dependencies.actors.resolveActor().id,
   );
   const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
     dependencies.correlatedMessageService,

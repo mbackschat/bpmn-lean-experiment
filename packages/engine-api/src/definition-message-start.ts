@@ -26,6 +26,7 @@ import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
   EngineStartReadinessStatus,
   StartDispatchKind,
+  foundStart,
   describeStart,
   prepareStart,
   sameIntent,
@@ -33,11 +34,13 @@ import {
   unreadyStart,
   EngineStartDescriptionStatus,
   type EngineStartReadiness,
+  type FoundStart,
   type PreparedStart,
   takenVerdict,
   type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
+import { asStored, startedBy } from "./starter.js";
 
 export const engineMessageStartProtocol = "bpmn-kernel-message-start";
 
@@ -75,6 +78,8 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
   messageStart: EngineMessageStartSelection;
   /** What the caller's business calls the instance. It belongs to the intent, so a repeat with another one is another start. */
   businessKey?: string | null;
+  /** Who sends the Message (`EngineDefinitionStartPreparationRequest`). */
+  starter?: string | null;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -106,7 +111,7 @@ export type EngineDefinitionMessageStartPreparationResult =
   | Refusal;
 
 export type EngineDefinitionMessageStartResult =
-  | Readonly<{ status: EngineDefinitionMessageStartStatus.Started }>
+  | (Readonly<{ status: EngineDefinitionMessageStartStatus.Started }> & FoundStart)
   | Refusal;
 
 export type EngineDefinitionMessageStartDescriptionRequest = Readonly<{
@@ -148,7 +153,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
   Promise<Refusal | Readonly<{ send: () => Promise<EngineDefinitionMessageStartResult> }>> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const prepared = await prepare(snapshot(request), host);
+  const prepared = await prepare(snapshot(request), host, expected);
   if ("failure" in prepared) return prepared;
   const deployment = given ?? await engineDeploymentScope(host, prepared.compiled.compilation.definition);
   if ("code" in deployment) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: deployment };
@@ -161,7 +166,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
   return {
     send: async () => {
       const dispatched = await start.send();
-      return dispatched.kind === StartDispatchKind.Started ? { status: EngineDefinitionMessageStartStatus.Started } : refusedDispatch(dispatched);
+      return dispatched.kind === StartDispatchKind.Started ? { status: EngineDefinitionMessageStartStatus.Started, ...foundStart(dispatched) } : refusedDispatch(dispatched);
     },
   };
 }
@@ -189,11 +194,12 @@ export async function describeBpmnDefinitionMessageStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "resources" | "expectedStarts" | "businessKey"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "resources" | "expectedStarts" | "businessKey" | "starter"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
   resources: readonly EngineResourceSelection[];
   expectedStarts: readonly EngineStartCapability[] | null;
   businessKey: string | null;
+  starter: string | null;
 }>;
 
 function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> &
@@ -212,6 +218,7 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
     expectedStarts: structuredClone(request.expectedStarts ?? null),
     messageStart: structuredClone(request.messageStart),
     businessKey: request.businessKey == null ? null : requireWireString(request.businessKey, "businessKey"),
+    starter: request.starter == null ? null : requireWireString(request.starter, "starter"),
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     commandId: requireWireString(request.commandId, "commandId"),
     workflowId: requireWireString(request.workflowId, "workflowId"),
@@ -219,7 +226,8 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
   };
 }
 
-async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | Refusal> {
+/** `expected` as of a direct start (`asStored`). */
+async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineIntent | null = null): Promise<PreparedStart | Refusal> {
   const tooLong = commandIdentifierRefusal(snapshot.commandId);
   if (tooLong !== null) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: tooLong };
   const read = await compileStoredProgram({ ...snapshot, host });
@@ -250,20 +258,24 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
       },
     };
   }
-  const stimulus: JsonValue = {
-    kind: "start",
-    commandId: snapshot.commandId,
-    instanceId: snapshot.processInstanceId,
-    startEvent: snapshot.messageStart.startEventId,
-    trigger: { kind: "message", channel: snapshot.messageStart.channel },
-    variables: [],
-    ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
-  };
   const runnable = await runnableProgram(host, compiled);
   if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };
-  const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
-    stimulus);
-  return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
+  return asStored((starter): PreparedStart | Refusal => {
+    const variables = startedBy(runnable, snapshot.messageStart.startEventId, [], starter);
+    if ("code" in variables) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: variables };
+    const stimulus: JsonValue = {
+      kind: "start",
+      commandId: snapshot.commandId,
+      instanceId: snapshot.processInstanceId,
+      startEvent: snapshot.messageStart.startEventId,
+      trigger: { kind: "message", channel: snapshot.messageStart.channel },
+      variables: variables as unknown as JsonValue,
+      ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
+    };
+    const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
+      stimulus);
+    return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
+  }, snapshot.starter, expected);
 }
 
 function identityMatches(compiled: CompiledDefinition, snapshot: Snapshot): boolean {

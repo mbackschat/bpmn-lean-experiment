@@ -294,6 +294,7 @@ async function createLocalPlatformServer(
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
       (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
+      confirmedRepository,
     );
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
@@ -519,6 +520,7 @@ async function createLocalPlatformServer(
     const publicationRoutes = new MessageStartPublicationHttpRoutes(
       publicationService,
       reportInternalFailure,
+      () => actors.resolveActor().id,
     );
     const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
       correlatedMessageService,

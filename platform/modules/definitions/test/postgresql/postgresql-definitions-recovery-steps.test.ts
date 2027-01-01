@@ -112,7 +112,7 @@ if (baseUrl === undefined) {
     const definition = await seedDefinition(runtime, artifacts);
     const repository = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const processInstanceId = "direct\u0000😀";
-    await repository.reserveDirect(directReservation(processInstanceId, definition));
+    await repository.reserveDirect({ ...directReservation(processInstanceId, definition), starter: { person: "anna" } });
     let startCalls = 0;
     let describeCalls = 0;
     const recovery = new PostgresqlDirectStartRecoveryStep({
@@ -153,6 +153,69 @@ if (baseUrl === undefined) {
     );
     assert.equal((await repository.get(processInstanceId))?.state, "confirmed");
     assert.equal(startCalls, 1);
+  });
+
+  test("recovery that meets a start in the engine already does not keep who stands in the row as its starter", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    await confirmed.reserveDirect({ ...directReservation("lost", definition), starter: { person: "carl" } });
+    const direct = new PostgresqlDirectStartRecoveryStep({
+      runtime, host: { ready: readyStart(async () => ({ status: "started", found: true })), describe: async () => assert.fail("its start was answered") },
+    });
+    await apply(runtime, await continueIntermediate(runtime, await direct.prepare(directKey("lost"))));
+    const { state, starter } = (await confirmed.get("lost"))!;
+    assert.deepEqual([state, starter], ["confirmed", undefined]);
+
+    const publications = new PostgresqlMessageStartPublicationRepository(runtime);
+    const record = { ...messageRecord(definition, "lost message"), startedBy: "carl" };
+    await publications.reserve(record);
+    const message = new PostgresqlMessageStartRecoveryStep({
+      runtime, artifacts, definitions: new PostgresqlDefinitionRepository(runtime), identities: messageIdentities, locators: { canonicalLocator: (id) => `message:${id}` },
+      host: {
+        ready: async () => ({ status: "ready", send: async () => ({ status: "started", found: true }) }),
+        describe: async () => assert.fail("its start was answered"),
+      },
+    });
+    await apply(runtime, await continueIntermediate(runtime, await message.prepare(messageKey("lost message"))));
+    const published = (await publications.get("lost message"))!;
+    const instance = (await confirmed.get(record.identity.processInstanceId))!;
+    assert.deepEqual([published.state, published.startedBy, instance.state, instance.starter], ["accepted", undefined, "confirmed", undefined]);
+  });
+
+  // The statements of the version before migration 0058, whose Worker may have been left running.
+  test("an earlier recovery Worker beside the starter's columns leaves an instance without a starter, or the name that stands in its row", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const bytes = (value: string) => Buffer.from(value, "utf8");
+    const { instance, locator } = directReservation("found by the earlier", definition);
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.confirmed_process_instances (
+          process_instance_id, public_instance_json, work_locator,
+          direct_intent_json, direct_start_command,
+          state, operate_pending, work_pending
+        ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true)
+        ON CONFLICT (process_instance_id) DO NOTHING
+      `,
+      values: [bytes(instance.processInstanceId), JSON.stringify(instance), bytes(locator)],
+    });
+    assert.deepEqual([(await confirmed.get("found by the earlier"))?.state, (await confirmed.get("found by the earlier"))?.starter], ["confirmed", undefined]);
+    await confirmed.reserveDirect({ ...directReservation("repeated", definition), starter: { person: "carl" } });
+    for (const [next, before] of [["starting", "reserved"], ["confirmed", "starting"]] as const) {
+      await runtime.query({
+        text: `
+          UPDATE bpmn_platform.confirmed_process_instances
+          SET state = $1,
+            operate_pending = ($1 = 'confirmed'),
+            work_pending = ($1 = 'confirmed')
+          WHERE process_instance_id = $2 AND state = $3
+        `,
+        values: [next, bytes("repeated"), before],
+      });
+    }
+    assert.deepEqual([(await confirmed.get("repeated"))?.state, (await confirmed.get("repeated"))?.starter], ["confirmed", { person: "carl" }]);
   });
 
   test("direct recovery leaves a start the engine leaves undecided reserved, and sends it once the engine decides", async () => {
@@ -283,10 +346,8 @@ if (baseUrl === undefined) {
     assert.equal(deleteCalls, 2);
     await apply(runtime, cleanup);
     assert.equal((await schedules.get(record.reference))?.cleanupComplete, true);
-    assert.equal(
-      (await confirmed.get(record.identity.processInstanceId))?.state,
-      "confirmed",
-    );
+    const { state, starter } = (await confirmed.get(record.identity.processInstanceId))!;
+    assert.deepEqual([state, starter], ["confirmed", { person: null }], "a date began it, and nobody");
   });
 
   test("Schedule recovery keeps a firing row and records the engine's refusal without confirmation", async () => {
@@ -628,7 +689,7 @@ if (baseUrl === undefined) {
     const definition = await seedDefinition(runtime, artifacts);
     const publications = new PostgresqlMessageStartPublicationRepository(runtime);
     const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
-    const record = { ...messageRecord(definition, "message\u0000😀"), businessKey: "4711" };
+    const record = { ...messageRecord(definition, "message\u0000😀"), businessKey: "4711", startedBy: "anna😀" };
     await publications.reserve(record);
     let hostCalls = 0;
     let registryReadable = false;
@@ -678,6 +739,7 @@ if (baseUrl === undefined) {
     await apply(runtime, started);
     assert.equal((await publications.get(record.publicationId))?.state, "accepted");
     assert.equal((await confirmed.get(record.identity.processInstanceId))?.state, "confirmed");
+    assert.deepEqual((await confirmed.get(record.identity.processInstanceId))?.starter, { person: "anna😀" });
     assert.deepEqual(await listedMessageStarts(), [], "the transaction that stores the confirmation takes the start off the list");
     assert.equal(
       await applyIntermediateFence(runtime, dispatch),

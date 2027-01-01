@@ -59,12 +59,13 @@ import type {
   DirectProcessInstanceHost,
   DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
+  InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
-import { lacksStartCommand, sameIntent, sameStartCommandBytes } from "./confirmed-process-instance-values.js";
+import { isOtherPerson, lacksStartCommand, sameIntent, sameStartCommandBytes, starterMember } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import { unlessKeptBack } from "./engine-population-words.js";
 
@@ -101,8 +102,8 @@ export class DefinitionStartService {
 
   /**
    * Starts one instance for `reference`, however often it is asked. A repeat is answered from the stored start and sends
-   * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since. `actorId` is who asks,
-   * kept where a timer starts instances of the version as well.
+   * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since. `actorId` is who asks:
+   * the start keeps it, and where it is known, a repeat by another person is a conflict.
    *
    * Where the engine has no population to ask, another request may have stored or sent the start while this one asked, and a restored
    * database may lack one that runs. So the engine is asked for the address and then the row is read, which is stored before a start is
@@ -152,7 +153,9 @@ export class DefinitionStartService {
     ) {
       throw new DefinitionStartIntegrityError(selectedReference);
     }
+    const starter: InstanceStarter | undefined = actorId === null ? undefined : { person: actorId };
     const held = await this.#confirmedInstances.find(processInstanceId);
+    if (held !== null && isAnotherPersons(held, startCommandBytes, starter)) return conflict(HeldStartAddress.OtherPerson, selectedReference);
     const uncompared = held !== null && lacksStartCommand(held);
     if (held !== null && !uncompared && answersByItself(held, startCommandBytes)) {
       return await this.#repeat(held, startCommandBytes, definition, selectedReference);
@@ -187,6 +190,7 @@ export class DefinitionStartService {
           locator: prepared.locator,
           intent: prepared.intent,
           startCommandBytes: Uint8Array.from(startCommandBytes),
+          ...starterMember(starter),
         } satisfies DirectProcessInstanceReservation;
         if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
@@ -250,7 +254,7 @@ export class DefinitionStartService {
     if (intent === null || held.startCommandBytes === null) return await this.#repeatUncompared(held);
     if (!sameStartCommandBytes(held.startCommandBytes, startCommandBytes)) return conflict(HeldStartAddress.OtherStart, reference);
     return await this.#sendOrContest(
-      { instance, locator, intent, startCommandBytes: held.startCommandBytes },
+      { instance, locator, intent, startCommandBytes: held.startCommandBytes, ...starterMember(held.starter) },
       this.directStartRecoveryHost(),
       definition,
       reference,
@@ -294,6 +298,7 @@ export class DefinitionStartService {
         stored === null ||
         (stored.state !== ConfirmedProcessInstanceState.AddressTaken && sameStartCommandBytes(stored.startCommandBytes, reservation.startCommandBytes))
       ) {
+        if (stored !== null && isOtherPerson(stored.starter, reservation.starter)) return conflict(HeldStartAddress.OtherPerson, reference);
         throw error;
       }
       return await this.#contest(stored, reservation, definition, reference);
@@ -312,24 +317,29 @@ export class DefinitionStartService {
     definition: DefinitionMetadata,
     reference: DefinitionReference,
   ): Promise<DefinitionVersionStartResult> {
+    if (isAnotherPersons(held, own.startCommandBytes, own.starter)) return conflict(HeldStartAddress.OtherPerson, reference);
     if (lacksStartCommand(held)) return await this.#repeatFound(held, own, true, reference);
     if (held.state === ConfirmedProcessInstanceState.Confirmed) return await this.#repeat(held, own.startCommandBytes, definition, reference);
     const isOwn = sameStartCommandBytes(held.startCommandBytes, own.startCommandBytes);
+    const otherStart = isOpen(held) && isOtherPerson(held.starter, own.starter) ? HeldStartAddress.OtherPerson : HeldStartAddress.OtherStart;
     const found = await this.#describe(own);
     switch (found.status) {
       case "matching": {
         const taken = await this.#confirmedInstances.takeOver(held, own);
-        if (taken !== null) return startedBefore(taken, true);
+        if (taken !== null) return isOtherPerson(taken.starter, own.starter) ? conflict(HeldStartAddress.OtherPerson, reference) : startedBefore(taken, true);
         const moved = await this.#confirmedInstances.find(own.instance.processInstanceId);
         if (moved === null) throw new DefinitionStartIntegrityError(reference);
         return await this.#contest(moved, own, definition, reference);
       }
-      case "divergent":
+      case "divergent": {
         if (isOwn && held.state === ConfirmedProcessInstanceState.IntegrityFailure) await this.#confirmedInstances.endAsAddressTaken(held);
-        return conflict(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : heldStartAddress(found.held, definition), reference);
+        if (await this.#isRefused(held, isOwn)) return conflict(HeldStartAddress.Refused, reference);
+        const holder = heldStartAddress(found.held, definition);
+        return conflict(holder === HeldStartAddress.OtherStart ? otherStart : holder, reference);
+      }
       case "missing":
         if (held.state === ConfirmedProcessInstanceState.AddressTaken) return conflict(HeldStartAddress.Gone, reference);
-        if (!isOwn) return conflict(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : HeldStartAddress.OtherStart, reference);
+        if (!isOwn) return conflict(await this.#isRefused(held, isOwn) ? HeldStartAddress.Refused : otherStart, reference);
         // Its row ended as a start that nothing came of, and the engine keeps the verdict no longer.
         if (held.state === ConfirmedProcessInstanceState.IntegrityFailure) return refused(definition, null);
         throw new DefinitionStartIntegrityError(reference);
@@ -502,6 +512,15 @@ function answersByItself(held: ConfirmedProcessInstanceRecord, startCommandBytes
   }
 }
 
+function isOpen({ state }: ConfirmedProcessInstanceRecord): boolean {
+  return state === ConfirmedProcessInstanceState.Reserved || state === ConfirmedProcessInstanceState.Starting || state === ConfirmedProcessInstanceState.Indeterminate;
+}
+
+/** Whether `held` answers for its address and is known to be of another person than `starter`, who is told that before any difference in the details. */
+function isAnotherPersons(held: ConfirmedProcessInstanceRecord, startCommandBytes: Uint8Array, starter: InstanceStarter | undefined): boolean {
+  return answersByItself(held, startCommandBytes) && isOtherPerson(held.starter, starter);
+}
+
 function startedBefore({ instance }: ConfirmedProcessInstanceRecord, contentCompared: boolean): StartedDefinitionVersionStart {
   return { status: DefinitionVersionStartStatus.Started, created: false, contentCompared, instance: structuredClone(instance) };
 }
@@ -541,7 +560,7 @@ function directReadiness(
       }
       switch (result.status) {
         case EngineDefinitionStartStatus.Started:
-          return { status: "started" };
+          return { status: "started", ...(result.found === undefined ? {} : { found: result.found }) };
         case EngineDefinitionStartStatus.Rejected:
         case EngineDefinitionStartStatus.IntegrityFailure:
           return result.failure.code === definitionStartAddressTakenCode

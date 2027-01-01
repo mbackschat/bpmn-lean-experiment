@@ -204,6 +204,8 @@ export const HeldStartAddress = {
   OtherStart: "otherStart",
   /** It was sent under the same version number while that number held another file, profile or overlay, as before a database was restored. */
   OtherDefinition: "otherDefinition",
+  /** Another person sent it, so its original details are nothing that whoever asks now could send. */
+  OtherPerson: "otherPerson",
   /** The engine once held it there and keeps it no longer. */
   Gone: "gone",
   /** The engine refused it: no instance runs there, and none ever does. */

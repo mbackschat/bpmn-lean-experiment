@@ -81,6 +81,12 @@ const thrown = admitted({
   flows: [flow("f0", "S", "Th"), flow("f1", "Th", "T"), flow("f2", "T", "E")],
 });
 
+/** `S -> T -> Th -> E`: `T` is a Service Task, and `Th` throws a Signal to the population behind its result. */
+const thrownBehindEffect = admitted({
+  ...append(replace(base(), "T", activity("T", serviceWork())), throwing("Th", signalThrow)),
+  flows: [flow("f0", "S", "T"), flow("f1", "T", "Th"), flow("f2", "Th", "E")],
+});
+
 const effectDetails = (state: State): unknown[] =>
   valuesOf(state.openItems).flatMap((item) => (item.kind.tag === "effect" ? [item.kind.detail.issuer] : []));
 
@@ -148,6 +154,14 @@ test("a thrown Signal's intent carries the thrower's issuer", () => {
   assert.deepEqual(committed(run(thrown, null, startAs(alice))).intents.map((intent) => intent.issuer),
     [{ userId: "alice", groupIds: ["clerks"] }]);
   assert.deepEqual(committed(run(thrown, null, startAs())).intents.map((intent) => intent.issuer), [null]);
+});
+
+test("a Signal thrown behind an effect's result carries no issuer, whoever began the instance", () => {
+  const result = { kind: "effectResult", commandId: "result", occurrence: at("T"), outcome: { kind: "success", outputs: [] } };
+  const started = committed(run(thrownBehindEffect, null, startAs(alice)));
+  assert.deepEqual(effectDetails(started), [{ userId: "alice", groupIds: ["clerks"] }]);
+  // CIB-LIM-0220: CIB throws it as the user whose command ran the Service Task.
+  assert.deepEqual(committed(run(thrownBehindEffect, started, result)).intents.map((intent) => intent.issuer), [null]);
 });
 
 test("an instance of an asyncBefore Multi-Instance body records no issuer, as CIB's body job runs it unauthenticated", () => {

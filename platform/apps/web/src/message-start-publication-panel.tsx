@@ -16,7 +16,7 @@ import type { MessageStartPublicationApiClient } from "./message-start-publicati
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import { refusedStartMessage } from "./start-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
-import { nothingDone, OpenRequestKind } from "./open-requests.ts";
+import { isTaken, nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
 import styles from "./message-start-publication-panel.module.css";
 
@@ -124,6 +124,7 @@ export function MessageStartPublicationPanel({
       show(answer);
     } catch (cause: unknown) {
       if (sending !== undefined && nothingDone(cause, sending.sentBefore)) sending.unused();
+      else if (isTaken(cause)) sending?.taken();
       else sending?.unanswered();
       setError(errorMessage(cause));
     } finally {

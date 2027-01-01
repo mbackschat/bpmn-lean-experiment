@@ -24,7 +24,7 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
       if (/^\s*INSERT INTO bpmn_platform\.confirmed_process_instances/u.test(text)) {
         confirmed ??= {
           process_instance_id: values[0], public_instance_json: values[1], work_locator: values[2], direct_intent_json: null,
-          direct_start_command: null, state: "confirmed", operate_pending: true, work_pending: true,
+          direct_start_command: null, state: "confirmed", operate_pending: true, work_pending: true, starter_kind: values[3], started_by: values[4],
         };
         return rows();
       }
@@ -49,7 +49,7 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
         process_instance_id: bytes(record.identity.processInstanceId), command_id: bytes(record.identity.commandId),
         workflow_id: bytes(record.identity.workflowId), intent_protocol: bytes(record.intent.protocol),
         intent_sha256: record.intent.intentSha256, state: record.state,
-        business_key: record.businessKey === undefined ? null : bytes(record.businessKey),
+        business_key: record.businessKey === undefined ? null : bytes(record.businessKey), started_by: record.startedBy === undefined ? null : bytes(record.startedBy),
       });
     },
   };
@@ -75,13 +75,16 @@ export function recoveryRuntime(repository: ConfirmedProcessInstanceRepository):
           state: record.state,
           operate_pending: record.operatePending,
           work_pending: record.workPending,
+          starter_kind: record.starter === undefined ? null : record.starter.person === null ? "nobody" : "person",
+          started_by: record.starter === undefined || record.starter.person === null ? null : Buffer.from(record.starter.person),
         }] };
       }
       if (/^\s*UPDATE bpmn_platform\.confirmed_process_instances/u.test(text)) {
-        const updated = await repository.compareAndSetState(
-          await judgedIn(values[2] as ConfirmedProcessInstanceRecord["state"], repository.get(decoder.decode(values[1] as Uint8Array))),
-          values[0] as ConfirmedProcessInstanceRecord["state"],
-        );
+        const judged = await judgedIn(values[2] as ConfirmedProcessInstanceRecord["state"], repository.get(decoder.decode(values[1] as Uint8Array)));
+        const { starter: _starter, ...nobodyKnown } = judged;
+        const updated = values[3] === true
+          ? await repository.takeOver(judged, nobodyKnown)
+          : await repository.compareAndSetState(judged, values[0] as ConfirmedProcessInstanceRecord["state"]);
         return { rowCount: updated === null ? 0 : 1, rows: [] };
       }
       throw new Error(`the witness runtime does not answer ${text}`);

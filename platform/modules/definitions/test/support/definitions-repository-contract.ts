@@ -39,7 +39,7 @@ import { judgedIn } from "./judged-row.ts";
 export type DefinitionsRepositoryContractFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionNumberRepository & DefinitionEngineRegistrationRepository & DefinitionDeploymentNumberRepository & DefinitionCallRepository & HumanTaskCatalogRepository;
   presentations: DefinitionPresentationRepository;
-  confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> }>;
+  confirmed: ConfirmedProcessInstanceRepository & Readonly<{ startersOf(processInstanceIds: readonly string[], reportUnreadable: (error: unknown) => void): Promise<ReadonlyMap<string, string | null>>; recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> }>;
   schedules: DefinitionScheduleRepository;
   messages: MessageStartPublicationRepository;
   dispose: () => Promise<void>;
@@ -516,6 +516,46 @@ export function registerDefinitionsRepositoryContract(
       const refused = await confirmed.compareAndSetState(await judgedIn("reserved", confirmed.get("failed")), "integrityFailure");
       assert.deepEqual(await confirmed.takeOver(refused!, { ...failed, intent, startCommandBytes: null }), { ...record, ...failed });
       assert.equal((await confirmed.get(id))?.startCommandBytes?.byteLength, startCommandBytes.byteLength);
+    });
+  });
+
+  test(`${label}: a start keeps its starter through every state and delivery, and a person, nobody and not known are told apart`, async () => {
+    await usingFixture(createFixture, async ({ definitions, confirmed, messages }) => {
+      const intent = { protocol: "direct-v1", intentSha256: "5".repeat(64) };
+      const startCommandBytes = new TextEncoder().encode('{"initialVariables":[]}');
+      const starter = { person: "anna 😀, clerk" };
+      const byPerson = confirmedPublication("by a person");
+      const asked = { ...byPerson, intent, startCommandBytes, starter };
+      const { record } = await confirmed.reserveDirect(asked);
+      assert.deepEqual(record, { ...asked, state: "reserved", operatePending: false, workPending: false });
+      assert.deepEqual((await confirmed.reserveDirect({ ...asked, starter: { person: "carl" } })).record, record, "the first one stays");
+      const starting = await confirmed.compareAndSetState(record, "starting");
+      assert.equal(await confirmed.compareAndSetState({ ...starting!, starter: { person: "carl" } }, "confirmed"), null, "a row with another starter is another row");
+      const done = await confirmed.compareAndSetState(starting!, "confirmed");
+      assert.deepEqual((await confirmed.acknowledge(done!, "work"))?.starter, starter);
+
+      for (const [id, known] of [["by nobody", { person: null }], ["not known", undefined]] as const) {
+        const { record: kept } = await confirmed.confirm(confirmedPublication(id), null, known);
+        assert.deepEqual([kept.starter, Object.hasOwn(kept, "starter")], [known, known !== undefined]);
+        assert.deepEqual((await confirmed.confirm(confirmedPublication(id), null, { person: "carl" })).record, kept);
+      }
+      const reserved = { ...confirmedPublication("reserved"), intent, startCommandBytes, starter };
+      const failed = await confirmed.compareAndSetState((await confirmed.reserveDirect(reserved)).record, "integrityFailure");
+      const read = async () => [...await confirmed.startersOf(["reserved", "by nobody", "not known", "missing", "by a person"], (error) => { throw error; })].sort();
+      assert.deepEqual(await read(), [["by a person", starter.person], ["by nobody", null]], "a start that failed began no instance");
+      const taken = await confirmed.takeOver(failed!, { ...confirmedPublication("reserved"), intent, startCommandBytes: null, starter });
+      assert.deepEqual(taken?.starter, starter, "the start that takes the place brings its starter");
+      const { record: another } = await confirmed.reserveDirect({ ...reserved, ...confirmedPublication("another") });
+      const wrong = await confirmed.compareAndSetState(another, "integrityFailure");
+      const replaced = await confirmed.takeOver(wrong!, { ...confirmedPublication("another"), intent: { ...intent, intentSha256: "6".repeat(64) }, startCommandBytes });
+      assert.deepEqual([replaced?.state, replaced?.starter], ["confirmed", undefined], "or brings none");
+      assert.deepEqual(await confirmed.startersOf([], (error) => { throw error; }), new Map());
+
+      const message = { ...messagePublication(await definitions.allocateNext(messageMetadata(), null, []), "publication-a", 1), startedBy: starter.person };
+      const { record: published } = await messages.reserve(message);
+      assert.deepEqual(published, { ...message, state: "reserved" });
+      assert.equal(await messages.compareAndSet({ ...published, startedBy: "carl" }, "starting"), null);
+      assert.equal((await messages.compareAndSet(published, "starting"))?.startedBy, starter.person);
     });
   });
 

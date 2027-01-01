@@ -66,9 +66,10 @@ function platform({ gateway, definition }: Engine, rows = new InMemoryConfirmedP
     host: service.directStartRecoveryHost(),
     recover: async () => { await service.reconcileProcessInstance(instanceId); },
     state: async () => (await rows.get(instanceId))?.state,
+    starter: async () => (await rows.get(instanceId))?.starter,
     /** The answer without the identities, which are the same in every case. */
-    start: async (value: string) => {
-      const answer = await service.start({ processId, version: 1, startId: "start" }, { initialVariables: [{ name: "text", value: { kind: "string", value } }] });
+    start: async (value: string, person: string | null = null) => {
+      const answer = await service.start({ processId, version: 1, startId: "start" }, { initialVariables: [{ name: "text", value: { kind: "string", value } }] }, person);
       switch (answer.status) {
         case "started": return { status: answer.status, created: answer.created, contentCompared: answer.contentCompared };
         case "conflict": return { status: answer.status, held: answer.held };
@@ -194,8 +195,8 @@ test("a start that was taken up answers its repeat, whose command is kept then, 
   for (const earlier of ["nothing", "a wrong repeat"]) {
     const restored = platform(one);
     if (earlier !== "nothing") assert.deepEqual(await restored.start("b"), conflict("otherStart"));
-    await restored.takeUp({ instance, locator }, intent);
-    await restored.takeUp({ instance, locator }, intent);
+    await restored.takeUp({ instance, locator }, intent, false);
+    await restored.takeUp({ instance, locator }, intent, false);
     assert.deepEqual([(await restored.rows.get(instanceId))?.startCommandBytes, restored.delivered], [null, [instanceId]]);
     assert.deepEqual(await restored.start("b"), conflict("otherStart"));
     assert.deepEqual(await restored.start("a"), started(false));
@@ -223,7 +224,7 @@ test("a repeat of a start that was taken up is answered as not compared where th
   }))];
   for (const changed of changes) {
     const restored = platform(one, undefined, changed);
-    await restored.takeUp({ instance, locator }, intent);
+    await restored.takeUp({ instance, locator }, intent, false);
     assert.deepEqual(await restored.start("a"), started(false, false));
     assert.deepEqual((await restored.rows.get(instanceId))?.intent, intent);
   }
@@ -235,8 +236,135 @@ test("a found start whose intent was not learned is answered as not compared, wh
   await first.start("a");
   const { instance, locator } = (await first.rows.get(instanceId))!;
   const restored = platform(one);
-  await restored.takeUp({ instance, locator }, null);
+  await restored.takeUp({ instance, locator }, null, false);
   for (const value of ["a", "b"]) assert.deepEqual(await restored.start(value), started(false, false));
+});
+
+test("a start keeps who sent it, before it is sent, and its repeat is that person's alone", async () => {
+  const one = await engine();
+  let atSending: unknown;
+  const { start, starter } = platform(one, undefined, { readyDefinitionVersionStart: async (request) => {
+    const readiness = await one.gateway.readyDefinitionVersionStart(request);
+    return readiness.status === "ready" ? { status: readiness.status, send: async () => { atSending = await starter(); return await readiness.send(); } } : readiness;
+  } });
+  assert.deepEqual(await start("a", "anna"), started(true));
+  assert.deepEqual([atSending, await starter()], [{ person: "anna" }, { person: "anna" }]);
+  assert.deepEqual(await start("a", "anna"), started(false));
+  // Whoever is another person is told so first: the original details would not help them either.
+  for (const value of ["a", "b"]) assert.deepEqual(await start(value, "carl"), conflict("otherPerson"));
+  assert.deepEqual(await start("b", "anna"), conflict("otherStart"));
+  assert.deepEqual([await starter(), await chains(one.host)], [{ person: "anna" }, 1]);
+});
+
+test("of two persons who send the same start at once one begins the instance, and the other is told that it is another person's", async () => {
+  const one = await engine();
+  const { start, starter } = platform(one);
+  const persons = ["anna", "carl"] as const;
+  const answers = await Promise.all(persons.map(async (person) => await start("a", person)));
+  assert.deepEqual(statuses(answers), ["conflict", "started"]);
+  const winner = persons[answers.findIndex(({ status }) => status === "started")]!;
+  assert.deepEqual([await starter(), answers.find(({ status }) => status === "conflict"), await chains(one.host)], [{ person: winner }, conflict("otherPerson"), 1]);
+});
+
+test("a start whose starter is not known is answered to whoever repeats it, and nobody becomes its starter by that", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  assert.equal(await first.starter(), undefined);
+  for (const person of ["anna", "carl"]) assert.deepEqual(await first.start("a", person), started(false));
+  assert.equal(await first.starter(), undefined);
+
+  const { instance, locator, intent } = (await first.rows.get(instanceId))!;
+  const restored = platform(one);
+  await restored.takeUp({ instance, locator }, intent, false);
+  assert.deepEqual(await restored.start("a", "carl"), started(false));
+  assert.notEqual((await restored.rows.get(instanceId))?.startCommandBytes ?? null, null);
+  assert.equal(await restored.starter(), undefined, "Carl brought the values, and who started it is still not known");
+  assert.deepEqual(await restored.start("a", "anna"), started(false));
+});
+
+test("a repeat that meets its lost start in the engine before anybody took that up does not become its starter", async () => {
+  const one = await engine();
+  await platform(one).start("a", "anna");
+  const restored = platform(one);
+  assert.equal((await restored.start("a", "carl")).status, "started");
+  assert.deepEqual([await restored.state(), await restored.starter(), await chains(one.host)], ["confirmed", undefined, 1]);
+  assert.deepEqual(await restored.start("a", "anna"), started(false));
+  const again = platform(one);
+  let isLate = false;
+  const { start, starter, state } = platform(one, again.rows, { readyDefinitionVersionStart: async (request) => {
+    const readiness = await one.gateway.readyDefinitionVersionStart(request);
+    if (readiness.status !== "ready") return readiness;
+    return { status: readiness.status, send: async () => {
+      const answer = await readiness.send();
+      // A reader that found no outcome moved the row on while the engine answered.
+      isLate = await again.rows.compareAndSetState((await again.rows.get(instanceId))!, "indeterminate") !== null;
+      return answer;
+    } };
+  } });
+  assert.equal((await start("a", "carl")).status, "started");
+  assert.deepEqual([isLate, await state(), await starter()], [true, "confirmed", undefined]);
+});
+
+test("the worker that sends a repeat of a lost start does not keep its asker as the starter, and keeps whoever began one", async () => {
+  for (const isLost of [true, false]) {
+    const one = await engine();
+    if (isLost) await platform(one).start("a", "anna");
+    const rows = new InMemoryConfirmedProcessInstanceRepository();
+    const reserve = rows.reserveDirect.bind(rows);
+    const reserved = new Promise<void>((resolve) => {
+      // The server ends between the reservation and the start.
+      rows.reserveDirect = async (reservation) => { await reserve(reservation); resolve(); return await new Promise(() => undefined); };
+    });
+    void platform(one, rows).start("a", "carl");
+    await reserved;
+    const restored = platform(one, rows);
+    assert.equal(await restored.state(), "reserved");
+    const runtime = recoveryRuntime(rows);
+    await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: restored.host }), runtime, instanceId, PostgresqlDefinitionsRecoveryStepKind.Complete);
+    assert.deepEqual([await restored.state(), await restored.starter()], ["confirmed", isLost ? undefined : { person: "carl" }]);
+  }
+});
+
+test("where a wrong start stands in the row of a lost one, the right one takes its place and nobody is named as its starter", async () => {
+  const one = await engine();
+  await platform(one).start("a", "anna");
+  const restored = platform(one);
+  assert.deepEqual(await restored.start("b", "carl"), conflict("otherStart"));
+  assert.deepEqual(await restored.starter(), { person: "carl" });
+  assert.deepEqual(await restored.start("a", "anna"), started(false));
+  assert.equal(await restored.starter(), undefined);
+});
+
+test("also while a start is open, or after it failed here though the engine has it, another person is told that it is not theirs", async () => {
+  for (const [open, engineHasIt] of [["indeterminate", true], ["indeterminate", false], ["integrityFailure", true]] as const) {
+    const one = await engine();
+    if (engineHasIt) await platform(one).start("a");
+    const { rows } = platform(one);
+    const sample = platform(await engine());
+    await sample.start("a");
+    const { instance, locator, intent, startCommandBytes } = (await sample.rows.get(instanceId))!;
+    const { record } = await rows.reserveDirect({ instance, locator, intent: intent!, startCommandBytes: startCommandBytes!, starter: { person: "anna" } });
+    const starting = await rows.compareAndSetState(record, "starting");
+    await rows.compareAndSetState(starting!, open);
+    const { start, starter, state } = platform(one, rows);
+    const failed = open === "integrityFailure";
+    assert.deepEqual(await start("b", "carl"), conflict(failed ? "otherStart" : "otherPerson"), "of a failed start nothing tells whose the address is");
+    assert.deepEqual(await start("a", "carl"), conflict("otherPerson"));
+    assert.deepEqual([await starter(), await state()], [{ person: "anna" }, failed ? "confirmed" : open]);
+  }
+});
+
+test("an instance that no caller started has nobody as its starter, which is not the same as not knowing it", async () => {
+  const one = await engine();
+  const first = platform(one);
+  await first.start("a");
+  const { instance, locator } = (await first.rows.get(instanceId))!;
+  for (const [startedByEngine, starter] of [[true, { person: null }], [false, undefined]] as const) {
+    const restored = platform(one);
+    await restored.takeUp({ instance, locator }, null, startedByEngine);
+    assert.deepEqual(await restored.starter(), starter);
+  }
 });
 
 test("a request that stores its start while the same one is taken up goes on with it", async () => {
@@ -247,7 +375,7 @@ test("a request that stores its start while the same one is taken up goes on wit
   const rows = new InMemoryConfirmedProcessInstanceRepository();
   const restored = platform(one, rows, { readyDefinitionVersionStart: async (request) => {
     const readiness = await one.gateway.readyDefinitionVersionStart(request);
-    if (await rows.get(instanceId) === null) await restored.takeUp({ instance, locator }, intent);
+    if (await rows.get(instanceId) === null) await restored.takeUp({ instance, locator }, intent, false);
     return readiness;
   } });
   assert.deepEqual(await restored.start("a"), started(false));

@@ -164,7 +164,15 @@ export type StartRefusal = Readonly<{
 /** The verdict of `refusal` as the starts of both kinds pass it on. */
 export const takenVerdict = ({ verdict }: StartRefusal): Readonly<{ verdict?: EngineStartVerdict | null }> => verdict === undefined ? {} : { verdict };
 
-export type StartDispatch = Readonly<{ kind: StartDispatchKind.Started }> | StartRefusal;
+/**
+ * Present where the address held this very start already, so that the request began nothing: it repeats one whose answer or record was
+ * lost, whoever sent that.
+ */
+export type FoundStart = Readonly<{ found?: true }>;
+
+export const foundStart = ({ found }: FoundStart): FoundStart => found === undefined ? {} : { found };
+
+export type StartDispatch = (Readonly<{ kind: StartDispatchKind.Started }> & FoundStart) | StartRefusal;
 
 export enum EngineStartReadinessStatus {
   Ready = "ready",
@@ -257,7 +265,7 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
   const verdict = await retainedStartVerdict(host, described);
   switch (verdict) {
     case EngineStartDescriptionStatus.Matching:
-      return { kind: StartDispatchKind.Started };
+      return { kind: StartDispatchKind.Started, found: true };
     case EngineStartDescriptionStatus.NotCommitted:
       return {
         kind: StartDispatchKind.Rejected,
