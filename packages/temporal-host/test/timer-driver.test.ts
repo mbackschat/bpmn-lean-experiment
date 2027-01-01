@@ -382,6 +382,16 @@ test("an answer of the kernel is read for what it says of the driver", () => {
   }
 });
 
+test("a driver that is held goes on in a new Run once an order that changes nothing brings the word to end", async () => {
+  const { temporal, order } = server();
+  await order(Active, 0);
+  assert.equal((await order(Held, 1))?.taken, true);
+  temporal.run(id)!.info.continueAsNewSuggested = true;
+  assert.equal((await order(Active, 7))?.taken, false);
+  await temporal.settle(() => false, { patient: false });
+  assert.deepEqual(temporal.executions.get(id)!.map(({ status }) => status), ["CONTINUED_AS_NEW", "RUNNING"]);
+});
+
 test("the driver's Workflow reaches no kernel, so no change of it can break the history of one that sleeps", async () => {
   const reached = new Set<string>();
   const packages = new Set<string>();

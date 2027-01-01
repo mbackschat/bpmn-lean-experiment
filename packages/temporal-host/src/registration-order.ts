@@ -70,10 +70,18 @@ export class RegistrationOrder {
     return told(taken);
   }
 
-  /** The verdict on the registration named; `null` when the ingress holds neither it nor a later one of its chain. */
+  /**
+   * The verdict on the registration named; `null` when the ingress holds neither it nor a later one of its chain. Some only ask
+   * whether there is one and wait for nothing. Cancelling the ingress rejects it for them too, and of a rejection that nobody
+   * handles the SDK fails the Workflow Task (1.27.0, `vm-shared.js`).
+   */
   verdict({ workflowId, id, revision }: Pick<NamedRegistration, "id" | "workflowId" | "revision">): Promise<RegistrationVerdict> | null {
     const last = this.last.get(workflowId);
-    if (last?.id === id) return told(last);
+    if (last?.id === id) {
+      const verdict = told(last);
+      verdict.catch(() => undefined);
+      return verdict;
+    }
     return last !== undefined && last.revision > revision ? Promise.resolve(superseded) : null;
   }
 }

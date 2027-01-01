@@ -36,9 +36,9 @@
  * An action may take minutes, and the Run cannot end meanwhile. Whoever is refused makes its Update again and reaches the
  * next Run, since a history that has no room for an Update is far past what the server suggests to end a Run at, a tenth
  * of the budget: the Run ends after the action, which waits for no Update refused here, as the chain it reaches registers,
- * asks and offers without this judgement. An idle Run sees the suggestion only as it takes an Update or an Activity
- * answers, for the SDK evaluates no condition after a refused Update (`tryUnblockConditions`): a budget within one such
- * step of the suggestion could refuse everybody for good.
+ * asks and offers without this judgement. An idle Run sees the suggestion only as an Update that it takes
+ * begins or ends, for no condition reads what a refused one refreshes (`workflow-host.ts`, `mustEnd`): a budget within one
+ * such step of the suggestion could refuse everybody for good.
  */
 import { canonicalBytes } from "./capacity.js";
 import { closingBytes } from "./population-closing.js";
@@ -304,9 +304,17 @@ export class RunFence<P, S, M> {
     return this.lacksFor(state, now, updates, load, sender) ?? (later === 0 ? null : this.freshLacks(state, later));
   }
 
-  /** Whether the Run takes an Update of `sender` with `load` that leaves `state`. */
+  /**
+   * Whether the Run takes an Update of `sender` with `load` that leaves `state`. It leaves the walk as it was: validators ask,
+   * a rebuild of the Run runs none, and what one measured may differ by a few bytes from what the Run goes on with.
+   */
   admits(state: IngressState<M>, load: Load, sender: Sender, frame = this.frame): boolean {
-    return this.lacks(state, 1, load, sender, frame) === null && this.historyHolds(load.bytes + this.closing(state), load.events);
+    const { walked } = this;
+    try {
+      return this.lacks(state, 1, load, sender, frame) === null && this.historyHolds(load.bytes + this.closing(state), load.events);
+    } finally {
+      this.walked = walked;
+    }
   }
 
   /** The code of what this Run lacks to reach `receivers` of `state`'s fan-out beside those `updates`. */
