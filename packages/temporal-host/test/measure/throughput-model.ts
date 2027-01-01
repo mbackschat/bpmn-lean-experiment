@@ -50,6 +50,9 @@ export const ordinary = (kind: Kind, suffix = ""): Promise<JsonValue> => {
 export const waiter = (name: string, key: string): Promise<JsonValue> =>
   wireProgram("message", [name], [catching("Waits", name), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key });
 
+/** What fills today's ingress: waits for the Message `paid`. The Process and its Event must not bear one identifier, or the reader refuses the model. */
+export const standing = (): Promise<JsonValue> => waiter(paid, "Standing");
+
 /** Waits for one person alone. */
 export const person = (): Promise<JsonValue> => wireProgram("message", [], [user("Waits"), flows(["Start", "Waits"], ["Waits", "End"])].join(""), null, { key: "Person" });
 

@@ -11,7 +11,7 @@ import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId,
 
 import { End, gapsOf, runOf } from "./task-rows.ts";
 import { kindOf, sleep } from "./throughput-load.ts";
-import { keyOf, keyedPublicationOf, paid, publicationOf, startOf, waiter } from "./throughput-model.ts";
+import { keyOf, keyedPublicationOf, paid, publicationOf, standing as model, startOf } from "./throughput-model.ts";
 import { Workers, address, docker, namespace, output, prepared } from "./throughput-parts.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -48,7 +48,7 @@ async function arm(wantedS: number): Promise<void> {
   const [population, processes, workers] = [new PopulationClient(client, name, config), new ProcessClient(client, name), new Workers(process.env["WORKER_IMAGE"] ?? "")];
   try {
     await workers.start(name, 1);
-    const program = await waiter(paid, "Waits");
+    const program = await model();
     const deployed = await population.registerDeployment({ deploymentRequestId: "waits", label: null, digest: "waits", program });
     if (!("deploymentId" in deployed)) throw new Error(`the engine refuses the model: ${JSON.stringify(deployed)}`);
     const start = async (id: string): Promise<void> => {

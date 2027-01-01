@@ -122,7 +122,7 @@ class Entries {
   }
 
   /** How long each entry waited for its word, and how many have none. */
-  async words(): Promise<{ readonly ms: readonly number[]; readonly wordless: number }> {
+  async words(beforeMs = Infinity): Promise<{ readonly ms: readonly number[]; readonly wordless: number }> {
     const heard = new Map<number, number>();
     for (const id of this.#receivers) {
       for (const { eventTime, workflowExecutionSignaledEventAttributes: signaled } of (await this.#world.client.workflow.getHandle(id).fetchHistory()).events ?? []) {
@@ -132,7 +132,7 @@ class Entries {
         for (const put of JSON.parse(Buffer.from(data).toString("utf8")) as number[]) heard.set(put, Math.min(heard.get(put) ?? Infinity, atMs));
       }
     }
-    return { ms: [...heard].flatMap(([put, atMs]) => { const sent = this.sentMs.get(put); return sent === undefined ? [] : [Math.max(0, atMs - sent)]; }), wordless: [...this.sentMs.keys()].filter((put) => !heard.has(put)).length };
+    return { ms: [...heard].flatMap(([put, atMs]) => { const sent = this.sentMs.get(put); return sent === undefined || sent >= beforeMs ? [] : [Math.max(0, atMs - sent)]; }), wordless: [...this.sentMs.keys()].filter((put) => !heard.has(put)).length };
   }
 }
 const { intakeQueue } = await load("handler-queue") as typeof import("../../src/handler-queue.ts");
@@ -215,7 +215,7 @@ async function changeOf({ name, arm, isBusy, isSmall, runEvents, taskS, perSecon
       refusedInHistory: changes.reduce((sum, { refused }) => sum + refused, 0), refusedByServerLog: await refusedByLog(entries.id, beganMs).catch(kindOf), lostTasks: changes.reduce((sum, { lost }) => sum + lost, 0),
       attemptsWithoutEvents: changes.reduce((sum, { hidden }) => sum + hidden, 0), mostInARow: Math.max(0, ...changes.map(({ inARow }) => inARow)), mostAttemptsSeen: entries.mostAttempts,
       standstillsOf10S: lengths.filter((ms) => ms >= standstillMs).length, standstillS: { median: rounded((spread(lengths).medianMs ?? 0) / 1_000, 1), longest: rounded(Math.max(0, ...lengths) / 1_000, 1) },
-      eventsAtTheEnd: spread(changes.map(({ events }) => events)), elsewhereOver5S: others.length, wordMs: spread(words.ms), entries: entries.sentMs.size, wordless: words.wordless, signalsSentAgain: entries.repeats,
+      eventsAtTheEnd: spread(changes.map(({ events }) => events)), elsewhereOver5S: others.length, wordMs: spread(ended === null ? words.ms : (await entries.words(ended.atMs - 2_000)).ms), wordMsWithTheEndedWorker: ended === null ? null : spread(words.ms), entries: entries.sentMs.size, wordless: words.wordless, signalsSentAgain: entries.repeats,
       workersPercent: use.workersOfTheirSharePercent, machinePercent: use.machinePercent, besideAMinute: isBusy ? rounded(perMinute, 0) : 0, minutes: rounded((measuredMs - beganMs) / 60_000, 1) };
     result(`${name}:`, numbers);
     if (arm === "a") result(`HYPOTHESIS A${isBusy ? ", busy Workers" : ""}:`, hypothesisWord(changes));
@@ -323,7 +323,12 @@ async function firstChanges(): Promise<void> {
     must("refused completions in Event History", changes.reduce((sum, { refused }) => sum + refused, 0));
     must("refused completions in the server's log", await refusedByLog(entries.id, beganMs));
     must("shortest Task time of a Run, s", Math.min(...runs.map(({ taskS }) => taskS)), (value) => value === 30);
-    must("most Events of a Run that ends at 150", Math.max(...changes.map(({ events }) => events)), (value) => value >= 150 && value <= 600);
+    // No upper limit: how far a Run grows beyond its line while Signals keep coming is a property of the part, not of the counting (INTAKE-3-CAUSES.md).
+    must("fewest Events of a Run that ends at 150", Math.min(...changes.map(({ events }) => events)), (value) => value >= 150 && value <= 300);
+    const byServer = await Promise.all(runs.slice(0, -1).map(async ({ runId }) => (await world.client.workflow.getHandle(entries.id, runId).describe()).historyLength));
+    must("ended Runs whose Events the server counts differently", runs.slice(0, -1).filter(({ events }, at) => events !== byServer[at]).length, (value) => value === 0);
+    reading("FIRST each change, its Events, refused completions and seconds without a completed Task:", changes.map(({ events, refused, hidden, standstillMs: ms }) => [events, refused + hidden, rounded(ms / 1_000, 1)]));
+    reading("FIRST Events of a Run that ends at 150:", spread(changes.map(({ events }) => events)));
     must("words heard", ms.length, (value) => value >= 500);
     must("entries without a word", wordless, (value) => value === 0);
     reading("FIRST Signals sent again:", String(entries.repeats));
