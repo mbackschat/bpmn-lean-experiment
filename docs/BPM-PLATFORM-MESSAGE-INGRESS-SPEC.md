@@ -30,9 +30,11 @@ type EngineOperationMessageChannel = DeepReadonly<{
   messageId: string;
 }>;
 
+type EngineDirectMessageChannel = DeepReadonly<{ kind: "directMessage"; messageId: string }>;
+
 type EngineMessageStartCapability = DeepReadonly<{
   startEventId: string;
-  channel: EngineOperationMessageChannel;
+  channel: EngineOperationMessageChannel | EngineDirectMessageChannel;
 }>;
 
 type EngineDefinitionStartCapabilities = DeepReadonly<{
@@ -41,7 +43,13 @@ type EngineDefinitionStartCapabilities = DeepReadonly<{
 }>;
 ```
 
-The registered Message Start profile publishes its exact Start Event and complete operation-addressed channel. Every other current profile publishes an empty `messageStarts` collection. The collection shape preserves multiplicity without claiming that multiple Message Start Events are currently admitted. Product 2 requires exactly one capability equal to the request before reservation.
+A definition publishes each Message start with its exact Start Event and its complete channel, and an empty `messageStarts` collection where it has none. A Message start that names an Operation has the operation-addressed channel. One that names only its Message, as nearly every model made for CIB Seven does, has the direct channel, which holds the `id` of the Message and not its name. Product 2 requires exactly one capability equal to the request before reservation, so the channel of another version, of another Start Event or with an Operation that the model does not name is refused with `422` and starts nothing. Several Message starts of one definition are several capabilities. Under `bpmn-2.0.2` two of them can have the same channel, and the Start Event in the request then decides; a CIB profile refuses two starts whose Messages have the same name (`message.duplicateName`), as CIB Seven does.
+
+A start that names no Message at all is refused at deployment (`message.unspecified`), and so is one whose Message has no name under a CIB profile (`message.unnamed`). Each of these refusals says what to change in the model.
+
+A Message start that stores what its Message brings (`dataOutput`) deploys, and every publication to it is refused with `message-payload-required`, since a publication carries no content yet. That is no reason to refuse the version, whose other Start Events work. Its deployment, and later `GET …/versions/{version}/notices`, answer with the notice `platform.messageStartNeedsContent` for each such Start Event, whose `detail` says so in a sentence and what to change.
+
+People know a Message by its name, and the channel identifies it. `GET /api/v1/definitions/{processId}/versions/{version}/notices` therefore tells the names of the Messages that start a process, as `messageNames: [{ messageId, name }]`, also of versions deployed long ago. The field is absent where no such Message has a name that the engine reads as a fixed text, an empty or blank one included. The page shows the name beside the `id`, and offers the choice where there are several starts. Where the names cannot be read it says so and offers to read them again. After a publication it opens the started instance, and a further publication begins in an empty form with a new `publicationId`; one whose outcome is not known yet stays named above that form until an answer decides it.
 
 The platform engine gateway maps this Product 1 value into a platform-owned capability with the same public fields. `platform/contracts` never imports Product 1. `DeployedDefinitionVersion`, definition-module metadata, SQLite definition rows, and embedded definition snapshots widen atomically from exact `{ timerStarts }` to exact `{ messageStarts, timerStarts }`.
 
@@ -59,9 +67,11 @@ type PublicOperationMessageChannel = Readonly<{
   messageId: string;
 }>;
 
+type PublicDirectMessageChannel = Readonly<{ kind: "directMessage"; messageId: string }>;
+
 type PublicMessageStartCapability = Readonly<{
   startEventId: string;
-  channel: PublicOperationMessageChannel;
+  channel: PublicOperationMessageChannel | PublicDirectMessageChannel;
 }>;
 
 type PutMessageStartPublicationRequest = Readonly<{
@@ -125,6 +135,8 @@ There is no `DELETE`, collection route, replacement, retry-reset, or operator ov
 A start that the engine tells nothing of, after it may have been sent, or that gets no answer [within 30 seconds](../platform/apps/server/README.md), is answered with `503/startUndecided` and `Retry-After`, by `PUT` and `GET`, as a [direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) in that state is. The same request again cannot start a second instance. `503/operatorNeeded`, without `Retry-After`, tells by `PUT` and `GET` that the engine cannot take the start before whoever runs the platform acts, as of a direct start. The message says what is known after the failure, as there: that the publication is stored and unsent, so that it is sent once the engine takes it and another `publicationId` would start a second instance; that neither the platform nor the engine knows a start with this ID; or only that this request stored and started nothing. The limit for an engine that stands for another reason holds here too.
 
 ## Correlated Messages of a version
+
+**This works only for a wait with a modeled correlation key, and so never under a CIB profile.** An Intermediate Catch Message Event or an arm of an Event-Based Gateway may have one under `bpmn-2.0.2`, with an Operation. A CIB profile refuses a modeled key at deployment (`message.correlation.modeled`, [CIB-LIM-0002](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0002-modeled-bpmn-key-and-context-correlation-is-not-executed)). Every wait without a key deploys and is left out of `GET …/correlated-messages`: `messages` is empty, the page shows no form, and a `PUT` is answered with `404`. The same is true of a Receive Task, a boundary Event and an Event Sub-Process under every profile. So Product 2 cannot yet send a Message to a waiting instance of a model made for CIB Seven, though the engine can (`publishEngineMessage`). The [migration guide](CIB-SEVEN-MIGRATION-GUIDE.md#messages-and-signals-from-outside) tells customers, and the owner wants it [before the first release](OWNER-INTENTS-REGISTER.md).
 
 `PUT /api/v1/definitions/{processId}/versions/{version}/correlated-messages/publications/{commandId}` delivers a Message to the one instance of the version that waits for it with the same correlation key. The answer is the publication under every status in this table, and `resolution` tells what became of the Message. Only a delivered one has a status of success.
 

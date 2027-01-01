@@ -44,10 +44,16 @@ export type PublicOperationMessageChannel = Readonly<{
   messageId: string;
 }>;
 
+/** The channel of a Message that its Event names without an Operation, as models made for CIB Seven do. */
+export type PublicDirectMessageChannel = Readonly<{ kind: "directMessage"; messageId: string }>;
+
+/** What the model calls the Message that `messageId` identifies. */
+export type PublicMessageName = Readonly<{ messageId: string; name: string }>;
+
 /** Platform-owned projection of one resolved Message Start capability. */
 export type PublicMessageStartCapability = Readonly<{
   startEventId: string;
-  channel: PublicOperationMessageChannel;
+  channel: PublicOperationMessageChannel | PublicDirectMessageChannel;
 }>;
 
 /** Start capabilities published for one exact deployed definition version. */
@@ -85,13 +91,15 @@ export type DeploymentNotice = Readonly<{
  * its engine at that moment is not among them. `null` when the engine cannot read the files as it is set up now, which asking again
  * does not change; whatever passes is an error answer. `isRegisteredOtherwise` is there only where the engine is known to hold the
  * version with another program than it now reads from the files, as after an update: what the notices say need not hold for its
- * instances, and the version takes no new start from here.
+ * instances, and the version takes no new start from here. `messageNames` is there only where a Message with a name starts the process:
+ * `startCapabilities` identify a Message, and people know it by its name.
  */
 export type DefinitionNoticesResponse = Readonly<{
   processId: string;
   version: number;
   notices: readonly DeploymentNotice[] | null;
   isRegisteredOtherwise?: true;
+  messageNames?: readonly PublicMessageName[];
 }>;
 
 export type DeployedDefinitionResult = Readonly<{

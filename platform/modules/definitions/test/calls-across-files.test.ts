@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { DiagnosedFailure, FailureDiagnosis, calledDefinitionPath, decodeCalledDefinitionResponse, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DeploymentNotice, PublicCalledProcess, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
-import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, readCalledDefinitionToKeep, versionReplacedCode } from "@bpmn-lean/platform-definitions";
+import { DefinitionHttpRoutes, DefinitionRegistrationUndecidedError, DefinitionStartService, readCalledDefinition, readCalledDefinitionToKeep, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
 import { callingFile as file, type CallingProcess as Process } from "./support/calling-files.ts";
 import { decisionPlatform, profile, standardReading } from "./support/decision-file-platform.ts";
@@ -98,6 +98,17 @@ test("a version stored while the engine's population ended is no matter of waiti
   assert.deepEqual(await deploy(file({ id: "Check" })),
     [409, "versionPending: Version 1 of `Check` is saved. The engine has not taken it yet, and waiting alone does not change that: whoever operates this platform has to " +
       "look at its log. Do not send the file again."]);
+});
+
+test("a caller that waits for a process whose Message name has no place left is told what frees one, and not to ask the operator", async () => {
+  const { deploy, failing } = platform();
+  const full = () => { throw new DefinitionRegistrationUndecidedError({ processId: "Check", version: 1 }, "full", FailureDiagnosis.EngineRegistrationUndecided, "No place is left for `Checked`."); };
+  failing.set("Check", [full, full]);
+  await deploy(file({ id: "Check" }));
+  assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] })),
+    [409, "versionPending: Version 1 of `Order` is saved. It calls the process `Check`, of which the engine has not taken version 1 yet, and waits for it. No place is left for `Checked`. " +
+      "Deploy a new version of one of them that does not begin with it; the version that waits is then taken by itself, which can take up to five minutes. " +
+      "A new version of `Check` would wait too. To go on at once, deploy the model under another process ID and give the Message another name there. The page of version 1 tells how it stands."]);
 });
 
 test("a process that is neither deployed nor on its way is refused at once, also beside one that is", async () => {

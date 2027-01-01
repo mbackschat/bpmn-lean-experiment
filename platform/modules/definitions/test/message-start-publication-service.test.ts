@@ -238,10 +238,8 @@ test("snapshots exact host input again after asynchronous preparation", async ()
 
     assert.equal(host.startedRequest?.bytes[0], 1);
     assert.equal(host.startedRequest?.definition.source.id, "message-source");
-    assert.equal(
-      host.startedRequest?.messageStart.channel.interfaceOperationId,
-      "SubmitOrder",
-    );
+    const channel = host.startedRequest?.messageStart.channel;
+    assert.equal(channel?.kind === "operationMessage" && channel.interfaceOperationId, "SubmitOrder");
     repository.close();
   });
 });

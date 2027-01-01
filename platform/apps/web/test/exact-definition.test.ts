@@ -52,8 +52,7 @@ test("snapshots both exact start-capability arrays without retaining caller alia
   const snapshot = snapshotExactDefinition(mutable);
 
   mutable.source.sha256 = "e".repeat(64);
-  mutable.startCapabilities.messageStarts[0]!.channel.interfaceOperationId =
-    "changedOperation";
+  Object.assign(mutable.startCapabilities.messageStarts[0]!.channel, { interfaceOperationId: "changedOperation" });
   mutable.startCapabilities.timerStarts[0]!.durationMs = 2_000;
 
   assert.deepEqual(snapshot, definition);
@@ -61,8 +60,7 @@ test("snapshots both exact start-capability arrays without retaining caller alia
 
 test("distinguishes Message Start operation drift when every other identity fact agrees", () => {
   const drifted = createMutableDefinition();
-  drifted.startCapabilities.messageStarts[0]!.channel.interfaceOperationId =
-    "receiveChangedOrder";
+  Object.assign(drifted.startCapabilities.messageStarts[0]!.channel, { interfaceOperationId: "receiveChangedOrder" });
 
   assert.equal(sameExactDefinition(definition, createMutableDefinition()), true);
   assert.equal(sameExactDefinition(definition, drifted), false);

@@ -178,6 +178,11 @@ export const definitionSchedulesIndexesSql = `
 
 export const messageStartBusinessKeySqliteColumn = "business_key TEXT CHECK (length(CAST(business_key AS BLOB)) > 0)";
 
+const messageStartOperationSqliteColumnsSql = `message_interface_id TEXT,
+      message_interface_operation_id TEXT,`;
+/** A start whose Message its Event names without an Operation has neither. */
+const messageStartOperationSqliteCheckSql = "CHECK ((message_interface_id IS NULL) = (message_interface_operation_id IS NULL))";
+
 export const messageStartPublicationsTableSql = `
     CREATE TABLE IF NOT EXISTS message_start_publications (
       publication_id TEXT NOT NULL PRIMARY KEY,
@@ -200,8 +205,7 @@ export const messageStartPublicationsTableSql = `
         length(start_capabilities_json) > 0
       ),
       message_start_event_id TEXT NOT NULL,
-      message_interface_id TEXT NOT NULL,
-      message_interface_operation_id TEXT NOT NULL,
+      ${messageStartOperationSqliteColumnsSql}
       message_id TEXT NOT NULL,
       process_instance_id TEXT NOT NULL UNIQUE,
       command_id TEXT NOT NULL UNIQUE,
@@ -214,7 +218,8 @@ export const messageStartPublicationsTableSql = `
       state TEXT NOT NULL CHECK (state IN (
         'reserved', 'starting', 'accepted', 'indeterminate', 'integrityFailure', 'addressTaken'
       )),
-      ${messageStartBusinessKeySqliteColumn}
+      ${messageStartBusinessKeySqliteColumn},
+      ${messageStartOperationSqliteCheckSql}
     ) STRICT
   `;
 
@@ -229,7 +234,8 @@ export const definitionSqliteTables = [
   { name: "message_start_publications", sql: messageStartPublicationsTableSql },
 ] as const;
 
-/** Prior admission contained no overlay columns and no business key, and a date belonged to its first planned start for good; all other table meaning is identical. */
+/** Prior admission contained no overlay columns and no business key, every Message start had an Operation, and a date belonged to its first planned start for good; all other table meaning is identical. */
 export function priorDefinitionSqliteTableSql(currentSql: string): string {
-  return withoutAddressTaken(currentSql).replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,").replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "");
+  return withoutAddressTaken(currentSql).replace("process_instance_id TEXT NOT NULL,", "process_instance_id TEXT NOT NULL UNIQUE,").replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "")
+    .replace(messageStartOperationSqliteColumnsSql, messageStartOperationSqliteColumnsSql.replaceAll("TEXT,", "TEXT NOT NULL,")).replace(`,\n      ${messageStartOperationSqliteCheckSql}`, "");
 }

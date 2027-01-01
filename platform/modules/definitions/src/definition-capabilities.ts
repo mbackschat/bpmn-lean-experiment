@@ -75,33 +75,19 @@ function decodeTimerStartCapability(value: unknown): DefinitionTimerStartCapabil
 function decodeMessageStartCapability(
   value: unknown,
 ): DefinitionMessageStartCapability {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, ["startEventId", "channel"]) ||
-    !isNonemptyWellFormedString(value.startEventId) ||
-    !isRecord(value.channel) ||
-    !hasOnlyKeys(value.channel, [
-      "kind",
-      "interfaceId",
-      "interfaceOperationId",
-      "messageId",
-    ]) ||
-    value.channel.kind !== "operationMessage" ||
-    !isNonemptyWellFormedString(value.channel.interfaceId) ||
-    !isNonemptyWellFormedString(value.channel.interfaceOperationId) ||
-    !isNonemptyWellFormedString(value.channel.messageId)
-  ) {
-    throw new UndecodableValueError("definition messageStarts capability is invalid");
+  if (isRecord(value) && hasOnlyKeys(value, ["startEventId", "channel"]) && isNonemptyWellFormedString(value.startEventId) && isRecord(value.channel)) {
+    const { kind, interfaceId, interfaceOperationId, messageId } = value.channel;
+    if (kind === "directMessage" && hasOnlyKeys(value.channel, ["kind", "messageId"]) && isNonemptyWellFormedString(messageId)) {
+      return { startEventId: value.startEventId, channel: { kind, messageId } };
+    }
+    if (
+      kind === "operationMessage" && hasOnlyKeys(value.channel, ["kind", "interfaceId", "interfaceOperationId", "messageId"]) &&
+      isNonemptyWellFormedString(interfaceId) && isNonemptyWellFormedString(interfaceOperationId) && isNonemptyWellFormedString(messageId)
+    ) {
+      return { startEventId: value.startEventId, channel: { kind, interfaceId, interfaceOperationId, messageId } };
+    }
   }
-  return {
-    startEventId: value.startEventId,
-    channel: {
-      kind: value.channel.kind,
-      interfaceId: value.channel.interfaceId,
-      interfaceOperationId: value.channel.interfaceOperationId,
-      messageId: value.channel.messageId,
-    },
-  };
+  throw new UndecodableValueError("definition messageStarts capability is invalid");
 }
 
 function isNonemptyWellFormedString(value: unknown): value is string {

@@ -6,10 +6,10 @@ import { setTimeout as wait } from "node:timers/promises";
 
 import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { openListsContract } from "../support/open-lists-contract.ts";
-import { completeReview, emptyTables, openLists, operateOn, readingFamily, retryOf } from "../support/open-lists.ts";
-import type { OpenLists } from "../support/open-lists.ts";
+import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { openListsContract } from "../../support/open-lists-contract.ts";
+import { completeReview, emptyTables, openLists, operateOn, readingFamily, retryOf } from "../../support/open-lists.ts";
+import type { OpenLists } from "../../support/open-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 

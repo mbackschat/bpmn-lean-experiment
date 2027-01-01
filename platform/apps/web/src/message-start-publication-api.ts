@@ -7,6 +7,7 @@ import {
   MessageStartApiErrorCodes,
   parseWireJson,
   PublicApiErrorCode,
+  sameMessageStart,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -169,12 +170,7 @@ function snapshotMessageStart(
 ): PublicMessageStartCapability {
   return {
     startEventId: messageStart.startEventId,
-    channel: {
-      kind: messageStart.channel.kind,
-      interfaceId: messageStart.channel.interfaceId,
-      interfaceOperationId: messageStart.channel.interfaceOperationId,
-      messageId: messageStart.channel.messageId,
-    },
+    channel: { ...messageStart.channel },
   };
 }
 
@@ -267,17 +263,6 @@ function requirePutStatus(
     default:
       return assertNever(httpStatus);
   }
-}
-
-function sameMessageStart(
-  left: PublicMessageStartCapability,
-  right: PublicMessageStartCapability,
-): boolean {
-  return left.startEventId === right.startEventId &&
-    left.channel.kind === right.channel.kind &&
-    left.channel.interfaceId === right.channel.interfaceId &&
-    left.channel.interfaceOperationId === right.channel.interfaceOperationId &&
-    left.channel.messageId === right.channel.messageId;
 }
 
 function assertNever(value: never): never {

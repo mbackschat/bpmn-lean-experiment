@@ -459,6 +459,10 @@ test("a registration is refused for good by its content or its record alone, and
     "host.population.deploymentMessageStartsBound"]) {
     assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Refused, code]);
   }
+  const full = await registerEngineDeployment({ ...registration,
+    host: { ...host, population: { ...host.population, registerDeployment: async () => ({ refused: "host.population.messageStartSubscribersBound" }),
+      messageStarters: async () => { throw new Error("no answer"); } } } });
+  assert.match("failure" in full ? full.failure.evidence : "", /^64 other processes begin with a Message named `[^`]+`\. The engine takes at most 64\.$/u, "told without the population's word too");
   const recorded = "deployment.messageStartName";
   assert.deepEqual(await answered({ refused: recorded, earlier: { refused: recorded } }), [EngineDeploymentStatus.Refused, recorded]);
   assert.deepEqual(await answered({ refused: conflict, earlier: { refused: recorded } }), [EngineDeploymentStatus.Refused, recorded], "the request's own answer");

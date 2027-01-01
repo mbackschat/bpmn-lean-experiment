@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionDeployResult } from "@bpmn-lean/platform-contracts";
 import { DefinitionDeploymentService, DefinitionHttpRoutes } from "@bpmn-lean/platform-definitions";
-import { engineDeploymentCapacity, type RegisteredDefinitionVersion } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionRegistrationStatus, engineDeploymentCapacity, type RegisteredDefinitionVersion } from "@bpmn-lean/platform-engine-gateway";
 
 import { decisionPlatform, files, profile, ruleProcess } from "./support/decision-file-platform.ts";
 
@@ -44,6 +44,30 @@ test("from four fifths of the limit on each deployment tells its sender and the 
     assert.ok(status === 201 && result.status === "deployed");
     assert.deepEqual(result.notices.filter(({ code }) => code === "platform.engineDeploymentsRunningOut").map(({ detail }) => detail), notices, String(taken));
     assert.deepEqual(diagnoses(platform.told), told, String(taken));
+  }
+});
+
+test("any other refusal of the engine's that is for good tells its sender the version, the code and that the file must change", async () => {
+  for (const answer of [
+    { refused: "host.population.deploymentMessageStartsBound" }, { refused: "host.capacity.stimulus" },
+    { refused: "process.notExecutable", earlier: { refused: "process.notExecutable" } }, { refused: "any.later", earlier: { refused: "any.later" } },
+  ]) {
+    const platform = platformAfter(0);
+    platform.host.population.registerDeployment = async () => answer;
+    const [status, { error }] = await platform.post() as readonly [number, { error: { code: string; message: string } }];
+    assert.deepEqual([status, error.code], [409, "conflict"], answer.refused);
+    assert.equal(error.message, `The engine refused version 1 of P for good (${answer.refused}). That version cannot be started and is not listed. ` +
+      "Sending the same file again does not help: change what the code names and deploy the changed file.");
+  }
+});
+
+test("a version whose stored file the engine reads otherwise, or reads no more, tells its sender to send the file again and not to change it", async () => {
+  for (const code of ["definitionIdentityDrift", "definitionCompilationRejected"]) {
+    const platform = platformAfter(0);
+    platform.engine.registerDefinitionVersion = async () => ({ status: DefinitionRegistrationStatus.Unproducible, failure: { code, evidence: "read otherwise" } });
+    const [status, { error }] = await platform.post() as readonly [number, { error: { code: string; message: string } }];
+    assert.deepEqual([status, error.code, error.message], [409, "conflict", `The engine refused version 1 of P for good (${code}), because it no longer reads the stored file as the platform did. ` +
+      "That version cannot be started and is not listed. Send the file again: it becomes a new version, or the answer says what to change in it. If this message comes again, tell whoever operates this platform."]);
   }
 });
 

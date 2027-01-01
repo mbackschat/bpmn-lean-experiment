@@ -141,12 +141,9 @@ test("M2 publishes one exact Message Start after response loss and replays", asy
     publicCaptures.push(versionTwo);
     assert.equal(versionTwo.value.version, 2);
     assert.notEqual(versionTwo.value.source.sha256, versionOne.value.source.sha256);
-    assert.equal(
-      versionTwo.value.startCapabilities.messageStarts[0]?.channel.interfaceOperationId,
-      versionTwoOperation,
-    );
     const versionTwoMessageStart = versionTwo.value.startCapabilities.messageStarts[0];
-    assert.ok(versionTwoMessageStart !== undefined);
+    assert.ok(versionTwoMessageStart?.channel.kind === "operationMessage");
+    assert.equal(versionTwoMessageStart.channel.interfaceOperationId, versionTwoOperation);
 
     const workflowsBefore = await listWorkflowExecutions(client);
     const schedulesBefore = await listScheduleIds(client);

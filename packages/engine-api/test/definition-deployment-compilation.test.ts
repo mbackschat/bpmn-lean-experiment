@@ -15,6 +15,8 @@ import {
   type EngineDiagnostic,
 } from "@bpmn-lean/engine-api";
 
+import { deploymentContentCodes, messageStartSubscribersBoundCode, registrationRefusedForGood } from "@bpmn-lean/temporal-host/host";
+
 import { cibProfile, limits, sha256, standardProfile, testHost, type TestHost } from "./support.ts";
 
 const definitions = (body: string): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
@@ -147,4 +149,61 @@ test("a Call to an older version of a process that its own file declares is told
   assert.equal((await told(`camunda:calledElementBinding="version" camunda:calledElementVersion="2"`))?.evidence, `\`Caller\` calls version 2 of \`Callee\`, ${rest}`);
   assert.equal((await told(`camunda:calledElementBinding="versionTag" camunda:calledElementVersionTag="stable"`))?.evidence,
     `\`Caller\` calls \`Callee\` with the tag \`stable\`, ${rest}`);
+});
+
+/** A process that begins with one Message for each of `names`. */
+function begunBy(processId: string, names: readonly string[]): Uint8Array {
+  const starts = names.map((_, index) => `<bpmn:startEvent id="Start_${index}"><bpmn:messageEventDefinition id="By_${index}" messageRef="Message_${index}"/></bpmn:startEvent>
+    <bpmn:sequenceFlow id="Flow_${index}" sourceRef="Start_${index}" targetRef="End"/>`);
+  return definitions(`${names.map((name, index) => `<bpmn:message id="Message_${index}" name="${name}"/>`).join("")}
+    <bpmn:process id="${processId}" isExecutable="true">${starts.join("")}<bpmn:endEvent id="End"/></bpmn:process>`);
+}
+
+const named = (count: number): readonly string[] => Array.from({ length: count }, (_, index) => `Order ${index + 1}`);
+const straight = (id: string, start: string): string => `<bpmn:process id="${id}" isExecutable="true">
+  <bpmn:startEvent id="${start}"/><bpmn:endEvent id="${id.slice(0, 9)}_End"/><bpmn:sequenceFlow id="${id.slice(0, 9)}_Flow" sourceRef="${start}" targetRef="${id.slice(0, 9)}_End"/></bpmn:process>`;
+const processes = (count: number): Uint8Array =>
+  definitions(Array.from({ length: count }, (_, index) => straight(`P${index}`, `Start_${index}`)).join(""));
+const long = (length: number): string => `L${"o".repeat(length - 1)}`;
+
+/** For each limit on the content of a deployment a document over it and what its author reads, or `null` where the engine itself forms what is limited. */
+const overLimit: Readonly<Record<string, Readonly<{ bytes: Uint8Array; told: RegExp }> | null>> = {
+  "host.population.deploymentMessageStartsBound": { bytes: begunBy("Order", named(5)), told: /^`Order` begins with 5 Messages of different names\. The engine takes at most 4\. /u },
+  "host.population.deploymentKeysBound": { bytes: processes(17), told: /^The file has 17 processes\. The engine takes at most 16\. /u },
+  "host.population.messageStartNameBound": { bytes: begunBy("Order", ["\u00fc".repeat(128)]), told: /, with which `Order` begins, has 256 bytes in UTF-8\. The engine takes at most 255 there\. /u },
+  "host.population.processKeyBound": { bytes: definitions(straight(long(256), "Start")), told: / has 256 characters\. The engine takes at most 255\.$/u },
+  "host.capacity.elementIdentifier": { bytes: definitions(straight("Order", long(256))), told: / has 256 characters\. The engine takes at most 255\.$/u },
+  "host.capacity.program": { bytes: definitions(`<bpmn:process id="Order" isExecutable="true">${Array.from({ length: 900 }, (_, index) => `<bpmn:startEvent id="Start_${index}"/>`).join("")}</bpmn:process>`), told: /^The program exceeds the host's 196608-byte bound /u },
+  "host.capacity.stimulus": null,
+  "host.population.deploymentRequestIdBound": null,
+  "host.population.deploymentDigestBound": null,
+};
+
+test("a document over any limit that the engine refuses for good is refused at its compilation, with the limit and its own count", async () => {
+  const limited = Object.keys(overLimit);
+  assert.deepEqual(limited.filter((code) => !registrationRefusedForGood(code)), []);
+  assert.deepEqual(deploymentContentCodes.filter((code) => !limited.includes(code)), [], "a new limit gets its words here");
+  const host = testHost();
+  for (const [code, over] of Object.entries(overLimit)) {
+    if (over === null) continue;
+    const refused = await refusalOf(host, over.bytes);
+    assert.equal(refused?.code, code);
+    assert.match(refused.evidence, over.told);
+  }
+  for (const most of [begunBy("Order", named(4)), processes(16), begunBy("Order", [`${"\u00fc".repeat(127)}a`])]) assert.equal(await refusalOf(host, most), null);
+});
+
+test("one process too many that begins with the same Message is refused at its compilation, but not a new version of one of the others", async () => {
+  const host = testHost();
+  for (let number = 1; number <= 64; number += 1) {
+    const bytes = begunBy(`P${number}`, ["Prices changed"]);
+    const registered = await registerEngineDeployment({ host, bytes, sourceId: "s", expectedSha256: await sha256(bytes), profile: standardProfile, expectedProcessId: `P${number}`, version: 1, limits });
+    assert.equal(registered.status, EngineDeploymentStatus.Registered);
+  }
+  const refused = await refusalOf(host, begunBy("P65", ["Order", "Prices changed"]));
+  assert.equal(refused?.code, messageStartSubscribersBoundCode);
+  assert.match(refused.evidence, /^64 other processes begin with a Message named `Prices changed`\. The engine takes at most 64\. /u);
+  assert.equal(await refusalOf(host, begunBy("P64", ["Prices changed"])), null);
+  const unread: TestHost = { ...host, population: { ...host.population, messageStarters: async () => { throw new Error("no answer"); } } };
+  assert.equal(await refusalOf(unread, begunBy("P65", ["Prices changed"])), null, "without the population's word the registration decides");
 });

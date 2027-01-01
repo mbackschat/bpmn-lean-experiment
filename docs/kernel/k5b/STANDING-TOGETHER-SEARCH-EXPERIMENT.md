@@ -1,6 +1,6 @@
 # K5b search: what stands together between two steps (2027-01-01)
 
-Question: does a statement about the **places** of pending work, instead of its history, survive at the models where the statements about merging lines of work fell (PF61, PF66 and PF67 of the [findings ledger](PILOT-FINDINGS-LEDGER.md))? This was a search on the TypeScript kernel under profile `bpmn-2.0.2`. It contains no Lean and proves nothing. The [opening record](README.md) owns K5b's status; the next step is open.
+Question: does a statement about the **places** of pending work, instead of its history, survive at the models where the statements about merging lines of work fell (PF61, PF66 and PF67 of the [findings ledger](PILOT-FINDINGS-LEDGER.md))? This was a search on the TypeScript kernel under profile `bpmn-2.0.2`. It contains no Lean and proves nothing. The [opening record](README.md) owns K5b's status; [the second step](#the-second-step) ended without a proof, and none follows before the first release.
 
 Marks: **measured** is read from hosted run 53061320173 or 53066672030, or from a short local run where the line says so. **Judged** is the author's reading. Unmarked figures are measured in the second hosted run. The scripts were written for this one task and are not retained in the repository, so this page describes what they held.
 
@@ -86,3 +86,13 @@ The bar was set before the search: at least 90 % of the accepted any-order scena
 
 - **Comparing raw maps.** One content has several trees, so a comparison of the raw variable store reported 18 accepted models with two results. By data, by journal and by encoded state each had one. The same false alarm stands in PF65. Compare as the hosted search does ([`keysOfView`](../../../packages/differential/test/schedule-oracle.ts)).
 - **Counting runs made while drawing.** Some generators run the kernel to choose their inputs, before admission is known. A listener on every step counts those runs under the name of the model before. Switch it off while a model is drawn.
+
+## The second step
+
+The owner allowed one more hour the same day. Hosted run 53137463729 drew 34,369 fresh accepted models; these figures are measured there, the causes are judged.
+
+- **No accepted model had two results.** One model did not end, and 63 ran in one order only.
+- **The bar is missed.** 1,070 of 1,329 models of the fresh set are covered, 80.5 % where 90 % were needed, and 27 of the 38 scenarios. The rule about how work moves was also broken by a process that is called from two places.
+- **"Covered" says less than it seemed.** The search compared the table of what may be due together with the runs by element names. In the named small models another pair had the same names for 98 % of the exact pairs, so a missing pair could go unseen. The figures are an upper limit of what a proof would reach. That no model had two results does not use the table and stands.
+- **Most of the gap is caution.** The usual case is a condition that already holds when its Sub-Process starts: the table pairs its boundary Event with the first step inside. The engine never offers both, because every notice, such as a firing Event or a cancellation, is finished before an ordinary step moves. So "any order" means any order the engine permits; with the other order the open work would be the same and the history would not.
+- **Still open for a proof:** two instances of one parallel loop, a sequential loop that writes what other work reads, a process called from two places, and a statement that a join finds every required arrival of one scope occurrence once.

@@ -1,4 +1,4 @@
-/** Migrations 0037 and 0038 over a database that holds a direct start and a Message start in every state from before them. */
+/** Migrations 0037, 0038 and 0057 over a database that holds a direct start and a Message start in every state from before them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -123,5 +123,13 @@ if (baseUrl === undefined) {
     assert.equal((await messages.compareAndSet(messageOpen, "addressTaken"))?.state, "addressTaken");
     const { record } = await direct.confirm(confirmedPublication("found"), intent);
     assert.deepEqual([record.intent, record.startCommandBytes, record.state], [intent, null, "confirmed"]);
+
+    // Migration 0057: a start without an Operation stands beside the earlier ones, which keep theirs, and none has half of one.
+    const messageStart = { startEventId: "MessageStart", channel: { kind: "directMessage", messageId: "Order" } } as const;
+    const withoutOperation = { ...messagePublication(definition, "message without an Operation", 6), messageStart };
+    await messages.reserve(withoutOperation);
+    assert.deepEqual((await messages.get(withoutOperation.publicationId))?.messageStart, messageStart);
+    assert.deepEqual((await messages.get("message reserved"))?.messageStart, messagePublication(definition, "message reserved", 0).messageStart);
+    await assert.rejects(runtime.query({ text: "UPDATE bpmn_platform.message_start_publications SET message_interface_id = NULL WHERE message_interface_id IS NOT NULL" }));
   });
 }

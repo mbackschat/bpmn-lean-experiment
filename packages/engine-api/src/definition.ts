@@ -8,7 +8,10 @@ import {
   capabilitiesJson,
   decodeProgram,
   definitionCapabilities,
+  elementStart,
   hostRequirements,
+  programElement,
+  rootStarts,
   type Program,
 } from "@bpmn-lean/kernel";
 import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
@@ -84,6 +87,8 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
   userTasks: readonly EngineDefinitionUserTask[];
+  /** Its Start Events that a publication without a payload never starts. */
+  startsNeedingPayload: readonly string[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
   /** The keys of the processes that its deployment gives a version to: its own first, then the other ones of the document. */
@@ -208,6 +213,28 @@ export async function readDefinition(
     refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value, notices: read.notices };
 }
 
+/** What the author of a model can do about its Messages, where the code alone does not tell it. */
+const messageRemedies: ReadonlyMap<string, string> = new Map([
+  ["message.unspecified", "the element names no Message, so choose one for it in the modeler, or create one and give it a name"],
+  ["message.unnamed", "the Message of the element has no name, by which it is addressed, so give it one in the modeler"],
+  ["start.messageNameExpression", "the Message begins the process, when there is no variable yet to compute its name from, so give it a fixed name without an expression"],
+]);
+
+/** What the author of a model can do about a refusal of its Messages, `null` where the code alone tells it. */
+function messageRemedy(program: Program, code: string): string | null {
+  if (code !== "message.duplicateName") return messageRemedies.get(code) ?? null;
+  const starts = programCapabilities(program).starts.flatMap(({ startEventId, trigger }) =>
+    trigger.kind === "message" && trigger.messageName !== null ? [{ startEventId, name: trigger.messageName }] : []);
+  // The kernel names no element of the two. All Start Events of the process wait in one place, so two of them with one name are such a pair.
+  const pair = starts.flatMap((first, index) => starts.slice(index + 1).filter(({ name }) => name === first.name).map((second) => ({ first, second })))[0];
+  const which = pair === undefined
+    ? "two Events that wait in one place have Messages of the same name: two Start Events of one process, two Event Sub-Processes side by side, " +
+      "an Event Sub-Process and a boundary Event of the Sub-Process around it, two boundary Events of one step, a Receive Task and its own boundary Event, " +
+      "or two Events behind one Event-Based Gateway; so"
+    : `the Start Events \`${pair.first.startEventId}\` and \`${pair.second.startEventId}\` have Messages of the same name \`${pair.first.name}\`, so`;
+  return `${which} nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events`;
+}
+
 /**
  * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
  * expanded name, only in the evidence, so the diagnostic's shape stays one element.
@@ -218,7 +245,7 @@ function admissionDiagnostic(program: Program, json: JsonValue, refusal: Admissi
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element);
+  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element) ?? messageRemedy(program, refusal.code);
   return { code: refusal.code, element: refusal.element,
     evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === null ? "" : `; ${help}`}.` };
 }
@@ -264,6 +291,16 @@ export async function admissionRejection(read: ReadDefinition, waitMs: number, r
     complete: complete && verdict.skipped.length === 0 };
 }
 
+/** The Start Events of the process that store what their Message brings: a publication without a payload is refused there (`message-payload-required`). */
+function startsNeedingPayload(program: Program): readonly string[] {
+  const begunByMessage = new Set(programCapabilities(program).starts.flatMap(({ startEventId, trigger }) => trigger.kind === "message" ? [startEventId] : []));
+  return rootStarts(program).flatMap(([publicId, id]) => {
+    const element = programElement(program, id);
+    const start = element === null ? null : elementStart(element);
+    return begunByMessage.has(publicId) && start !== null && (start[1].subscription?.outputs.length ?? 0) > 0 ? [publicId] : [];
+  });
+}
+
 export function programCapabilities(program: Program): EngineDefinitionCapabilities {
   return engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(program)));
 }
@@ -285,6 +322,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       hostRequirements: hostRequirements(decoded),
       capabilities: programCapabilities(decoded),
       userTasks: definitionUserTasks(decoded),
+      startsNeedingPayload: startsNeedingPayload(decoded),
       notices,
       declaredProcesses: declaredProcesses(decoded),
       calledElsewhere: calledElsewhere(program),
