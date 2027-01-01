@@ -40,6 +40,7 @@ test("grants every Operations surface to the exact operators group", () => {
     "unknownInstanceList",
     "unknownInstanceRelease",
     "businessKeys",
+    "messages",
   ]);
   for (const surface of surfaces) {
     assert.equal(

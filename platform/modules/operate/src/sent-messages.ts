@@ -127,7 +127,13 @@ export class SentMessageService {
 
   async #send(commandId: string, contentSha256: string, request: SendMessageRequest): Promise<MessageResult | "conflict"> {
     const { repository, sender, reportFailure } = this.options;
-    const sent = await sender.send(commandId, request, reportFailure);
+    let sent: Awaited<ReturnType<MessageSender["send"]>>;
+    try {
+      sent = await sender.send(commandId, request, reportFailure);
+    } catch (error: unknown) {
+      reportFailure(error);
+      return { kind: "undecided" };
+    }
     try {
       if (sent.kind === "conflict") {
         await repository.withdraw(commandId, contentSha256);

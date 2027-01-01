@@ -142,9 +142,10 @@ test("what is not decided is sent again under the same identifier, and is never 
 });
 
 test("a server that ended before or after the sending loses nothing: the next one sends again, and the recovery stores what was settled", async (context) => {
-  const { at, engine, server, result } = platform(context);
+  const { at, engine, reports, server, result } = platform(context);
   engine.send = async () => { throw new Error("the server ended"); };
-  for (const id of ["before", "after"]) await assert.rejects(server().service.send(id, waits));
+  for (const id of ["before", "after"]) assert.deepEqual(await result(server().service.send(id, waits)), undecided, "nobody may be told that nothing was sent");
+  assert.equal(reports.length, 2);
   const { service, settle } = server();
   assert.deepEqual([await settle(), engine.asked], [{ again: false, failure: null }, []], "not before half a minute");
   at.now += 31 * second;
