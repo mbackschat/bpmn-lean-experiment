@@ -10,6 +10,7 @@
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionApiError } from "./definitions-api.ts";
+import { sha256 } from "./sha256.ts";
 import { refusesSubmission } from "./submission-refusal.ts";
 
 export const OpenRequestKind = {
@@ -141,7 +142,7 @@ export class OpenRequests {
     chosen?: string,
   ): Promise<Sending> {
     const isStillShown = this.stillShown(kind);
-    const digest = await digestOf(values);
+    const digest = await sha256(new TextEncoder().encode(values));
     const { processId, version } = definition;
     // Of several identities of these values, the one sent last is asked after.
     const last = [...this.#held.values()].findLast((held) => held.kind === kind && held.processId === processId && held.version === version && held.digest === digest);
@@ -249,11 +250,6 @@ export class OpenRequests {
 
 const keyOf = ({ kind, processId, version, digest, id }: Pick<OpenRequest, "kind" | "processId" | "version" | "digest" | "id">): string =>
   JSON.stringify([kind, processId, version, digest, id]);
-
-async function digestOf(values: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(values));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 function readKept(storage: RequestStorage | null): readonly OpenRequest[] {
   try {

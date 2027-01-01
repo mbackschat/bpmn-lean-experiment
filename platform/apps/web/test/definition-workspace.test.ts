@@ -5,13 +5,14 @@ import { test } from "node:test";
 import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicCallerInForce, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { Children, createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DefinitionApiClient, DefinitionDeploymentInput } from "../src/definitions-api.ts";
 import type { FurtherCallers } from "../src/definition-calls.tsx";
 import type { DefinitionWorkspaceProps, VersionNoticesReading } from "../src/definition-workspace.tsx";
-import { pageOf, visibleBrowser } from "./hook-page.ts";
+import { pageOf, settled, visibleBrowser } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 import { build } from "vite";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-query", "@tanstack/react-router"] as const;
@@ -39,8 +40,11 @@ async function bundled(source: string): Promise<unknown> {
 const module = await bundled("../src/deferred-definition-workspace.tsx") as Readonly<{
   readDefinitionDeploymentInput: (form: FormData) => Promise<DefinitionDeploymentInput>;
 }>;
-const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
-  DecisionFileList: ComponentType<Readonly<{ answer: DefinitionDecisionFilesResponse }>>;
+type DecisionFileApi = Pick<DefinitionApiClient, "getDecisionFile">;
+type DecisionFileShown = Readonly<{ api: DecisionFileApi; processId: string; version: number; file: DefinitionDecisionFilesResponse["files"][number] }>;
+const { DecisionFileDownload, DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
+  DecisionFileDownload: (shown: DecisionFileShown) => ReactElement;
+  DecisionFileList: ComponentType<Readonly<{ api: DecisionFileApi; answer: DefinitionDecisionFilesResponse }>>;
 }>;
 const { CallsOfVersion, useCallsOfVersion, useFurtherCallers } = await bundled("../src/definition-calls.tsx") as Readonly<{
   useFurtherCallers: (api: Pick<DefinitionApiClient, "getCallers">, definition: DeployedDefinitionVersion, first: DefinitionCallsResponse["callersInForce"]) => FurtherCallers;
@@ -404,15 +408,58 @@ test("a long refusal shows twenty findings and says how many more there are", ()
 
 test("a version's page names its DMN files, their decisions and who has the same decision in another file", () => {
   const list = (files: DefinitionDecisionFilesResponse["files"]) =>
-    renderToStaticMarkup(createElement(DecisionFileList, { answer: { processId: "Process/A", version: 2, files } })).replaceAll("<!-- -->", "");
+    renderToStaticMarkup(createElement(DecisionFileList, { api: { getDecisionFile: async () => assert.fail("nobody asked for a file") }, answer: { processId: "Process/A", version: 2, files } })).replaceAll("<!-- -->", "");
   assert.equal(list([]), "");
   const html = list([{ name: "rate 1.dmn", sha256: "a".repeat(64), byteLength: 5, decisions: [
     { id: "rate", elsewhere: [{ processId: "Process_B", version: 3 }, { processId: "Process_C", version: 1 }] }, { id: "discount", elsewhere: [] },
   ] }]);
-  assert.match(html, /href="\/api\/v1\/definitions\/Process%2FA\/versions\/2\/decision-files\/rate%201\.dmn" download="rate 1\.dmn"/u);
+  assert.match(html, /<span[^>]*>rate 1\.dmn<\/span><button[^>]* aria-label="Download rate 1\.dmn"[^>]*>Download<\/button>/u);
+  assert.doesNotMatch(html, /href=/u, "a link would save whatever the server answers, a refusal too");
   assert.match(html, /<code>rate<\/code><p[^>]*>The newest version of 2 other processes has this decision in a different file: <span><code>Process_B<\/code>, version 3<\/span><span>; <code>Process_C<\/code>, version 1<\/span>\.<\/p>/u);
   assert.match(html, /<code>discount<\/code><\/dd>/u);
   assert.ok(html.includes("a".repeat(64)));
+});
+
+test("a DMN file is saved under its name once it has arrived, and a refusal is told and saves nothing", async (t) => {
+  const file = { name: "rate 1.dmn", sha256: "a".repeat(64), byteLength: 4, decisions: [] };
+  const saved: unknown[] = [];
+  Object.assign(globalThis, { document: {
+    createElement: () => { const link = { href: "", download: "", click: () => { saved.push([link.download, link.href.startsWith("blob:")]); }, remove: () => undefined }; return link; },
+    body: { append: () => undefined },
+  } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  let answer = Promise.withResolvers<Blob>();
+  const asked: unknown[] = [];
+  const api = { getDecisionFile: async (wanted: unknown) => { asked.push(wanted); return await answer.promise; } };
+  const page = pageOf(() => DecisionFileDownload({ api, processId: "Process/A", version: 2, file }));
+  type Shown = ReactElement<Readonly<{ children?: ReactNode; isPending?: boolean; role?: string }>>;
+  const within = (element: Shown | ReactElement): readonly Shown[] =>
+    Children.toArray((element.props as Readonly<{ children?: ReactNode }>).children).filter((child) => isValidElement<object>(child));
+  const shown = () => within(page.result);
+  const button = () => within(shown()[0]!)[1]!;
+  const press = (): void => { clickButton(button().props, { detail: 1 }); };
+  press();
+  await settled();
+  assert.deepEqual([asked, button().props.isPending, saved], [[{ processId: "Process/A", version: 2, ...file }], true, []]);
+  answer.resolve(new Blob(["<a/>"]));
+  await settled();
+  assert.deepEqual([button().props.isPending, shown().length, saved], [false, 1, [["rate 1.dmn", true]]]);
+
+  answer = Promise.withResolvers<Blob>();
+  press();
+  answer.reject(new Error("You are not signed in."));
+  await settled();
+  const [, told] = shown();
+  assert.equal(told!.props.role, "alert");
+  assert.match(renderToStaticMarkup(createElement("p", null, told!.props.children)).replaceAll("<!-- -->", ""), /rate 1\.dmn could not be downloaded: You are not signed in\./u);
+  assert.equal(saved.length, 1);
+  answer = Promise.withResolvers<Blob>();
+  press();
+  await settled();
+  assert.equal(shown().length, 1, "a new attempt takes the old refusal away");
+  answer.resolve(new Blob(["<a/>"]));
+  await settled();
+  assert.equal(saved.length, 2);
 });
 
 test("reading the definitions again adds only the note that takes no room", () => {

@@ -265,6 +265,8 @@ function liveDemoSession(
 function liveDemoEnvironment(session: LiveDemoSession): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    // The session names this address alone, whatever the terminal says for a stack of its own.
+    BPMN_EVALUATION_ADDRESS: "127.0.0.1",
     BPMN_EVALUATION_ORIGIN: session.origin,
     BPMN_EVALUATION_PORT: String(session.port),
     BPMN_EVALUATION_NAMESPACE: "bpmn-evaluation",

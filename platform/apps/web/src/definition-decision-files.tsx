@@ -1,16 +1,16 @@
-import { definitionDecisionFilePath } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDecisionFilesResponse, DeployedDefinitionVersion, PublicDecision } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DeployedDefinitionVersion, PublicDecision, PublicDecisionFile } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { useEffect, useState } from "react";
 
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { saveFile } from "./definition-presentation-download.ts";
 import styles from "./definition-decision-files.module.css";
 
 type Reading = Readonly<{ answer: DefinitionDecisionFilesResponse } | { error: string }> | null;
 
 /** The DMN files a version was deployed with. A version without any shows nothing, as do its first moments. */
 export function DefinitionDecisionFiles({ api, definition }: Readonly<{
-  api: Pick<DefinitionApiClient, "listDecisionFiles">;
+  api: Pick<DefinitionApiClient, "listDecisionFiles" | "getDecisionFile">;
   definition: DeployedDefinitionVersion;
 }>) {
   const [reading, setReading] = useState<Reading>(null);
@@ -34,10 +34,12 @@ export function DefinitionDecisionFiles({ api, definition }: Readonly<{
       </section>
     );
   }
-  return <DecisionFileList answer={reading.answer} />;
+  return <DecisionFileList api={api} answer={reading.answer} />;
 }
 
-export function DecisionFileList({ answer: { processId, version, files } }: Readonly<{ answer: DefinitionDecisionFilesResponse }>) {
+type DecisionFileApi = Pick<DefinitionApiClient, "getDecisionFile">;
+
+export function DecisionFileList({ api, answer: { processId, version, files } }: Readonly<{ api: DecisionFileApi; answer: DefinitionDecisionFilesResponse }>) {
   if (files.length === 0) return null;
   return (
     <section className={styles.panel} aria-labelledby="decision-files-heading">
@@ -46,7 +48,7 @@ export function DecisionFileList({ answer: { processId, version, files } }: Read
       <ul className={styles.files}>
         {files.map((file) => (
           <li key={file.name}>
-            <a href={definitionDecisionFilePath(processId, version, file.name)} download={file.name}>{file.name}</a>
+            <DecisionFileDownload api={api} processId={processId} version={version} file={file} />
             <dl>
               <div>
                 <dt>Decision IDs</dt>
@@ -58,6 +60,32 @@ export function DecisionFileList({ answer: { processId, version, files } }: Read
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Saves one file. A link to its address would save whatever is answered there, also a refusal, and under the file's name. */
+export function DecisionFileDownload({ api, processId, version, file }: Readonly<{ api: DecisionFileApi; processId: string; version: number; file: PublicDecisionFile }>) {
+  const [isPending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  async function download(): Promise<void> {
+    setPending(true);
+    setFailure(null);
+    try {
+      saveFile(await api.getDecisionFile({ processId, version, ...file }), file.name);
+    } catch (cause: unknown) {
+      setFailure(cause instanceof Error ? cause.message : "Unknown platform failure");
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      <div className={styles.file}>
+        <span>{file.name}</span>
+        <Button everyPress variant={ButtonVariant.Secondary} isPending={isPending} aria-label={`Download ${file.name}`} onPress={() => { void download(); }}>Download</Button>
+      </div>
+      {failure === null ? null : <p className={styles.error} role="alert">{file.name} could not be downloaded: {failure}</p>}
+    </>
   );
 }
 

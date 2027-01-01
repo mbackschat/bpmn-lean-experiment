@@ -78,7 +78,7 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
     );
     this.#requireCurrent(generation);
     if (response.status !== 200) await this.#throwApiError(response);
-    requireCanonicalJsonMediaType(response);
+    requireJsonMediaType(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     this.#requireCurrent(generation);
     let value: OperatorAuditExport;
@@ -151,12 +151,6 @@ function requireJsonMediaType(response: Response): void {
   const mediaType = response.headers.get("content-type")
     ?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== jsonMediaType) {
-    throw new OperatorAuditProtocolError("operator audit export has an unexpected media type");
-  }
-}
-
-function requireCanonicalJsonMediaType(response: Response): void {
-  if (response.headers.get("content-type")?.trim().toLowerCase() !== `${jsonMediaType}; charset=utf-8`) {
     throw new OperatorAuditProtocolError("operator audit export has an unexpected media type");
   }
 }

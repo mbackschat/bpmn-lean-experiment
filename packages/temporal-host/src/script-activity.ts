@@ -10,7 +10,7 @@ import { EffectResultKind, ScriptFailure, type ScriptResult } from "./port.js";
 import { ScriptBroken, ScriptNotBegun, ScriptProcessLost, scriptProcesses, type ScriptProcesses, type ScriptTimes } from "./script-processes.js";
 
 /**
- * How many processes a Script may lose to an end from outside. The operating system ends one for its own lack of memory,
+ * How many processes a Script may lose (`ScriptProcessLost`). The operating system ends one for its own lack of memory,
  * which the next attempt may not meet, and as well for a Script whose typed arrays caused that lack, which every attempt would.
  */
 export const lostProcessBudget = 3;
@@ -88,7 +88,7 @@ export function createScriptActivity(scriptTimeoutMs: number, processes: ScriptP
         if (error instanceof ScriptBroken) return technicalFailure(error.failure, error.message);
         if (error instanceof ScriptProcessLost) {
           record = { lostProcesses: record.lostProcesses + 1 };
-          if (record.lostProcesses >= lostProcessBudget) return technicalFailure(ScriptFailure.Lost, `its process was ended from outside ${String(record.lostProcesses)} times`);
+          if (record.lostProcesses >= lostProcessBudget) return technicalFailure(ScriptFailure.Lost, `it lost its process ${String(record.lostProcesses)} times, at last so: ${error.message}`);
           context.heartbeat(record);
           throw error;
         }
