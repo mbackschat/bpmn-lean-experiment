@@ -528,6 +528,7 @@ async function createLocalPlatformServer(
     const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
       correlatedMessageService,
       reportInternalFailure,
+      operatorFor(OperationsAuthorizationSurface.WaitingInstanceMessages),
     );
     const processInstanceRoutes = new ProcessInstanceHttpRoutes({
       actors,

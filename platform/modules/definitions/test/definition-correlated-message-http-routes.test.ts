@@ -142,6 +142,21 @@ test("a publication that got no answer in time is told as open and says that a r
   }
 });
 
+test("only a member of the operations group sends a Message to a waiting instance, and everybody signed in reads which ones a version waits for", async () => {
+  let isOperator = false;
+  const { routes, publishes } = createFixture({ operator: () => isOperator ? { actorId: "olga" } : null });
+  const send = async (body: string) => (await routes.handle(new Request(publicationUrl(), { method: "PUT", headers: { "content-type": "application/json" }, body })))!;
+  for (const body of ["{}", "not JSON"]) {
+    const refused = await send(body);
+    assert.equal(refused.status, 403);
+    assert.deepEqual(await refused.json(), { error: { code: "forbidden", message: "Only members of the operations group can send a Message to a waiting instance. This request sent nothing." } });
+  }
+  assert.equal((await routes.handle(new Request(collectionUrl())))!.status, 200);
+  isOperator = true;
+  assert.equal((await send("{}")).status, 400);
+  assert.deepEqual(publishes, []);
+});
+
 test("rejects target smuggling and malformed bodies before service entry", async () => {
   const cases = [
     putRequest("{"),
@@ -326,6 +341,7 @@ type FixtureOptions = Readonly<{
   describeError?: unknown;
   publishResult?: DefinitionCorrelatedMessagePublishResult;
   publishError?: unknown;
+  operator?: () => Readonly<{ actorId: string }> | null;
 }>;
 
 function createFixture(options: FixtureOptions = {}) {
@@ -347,7 +363,7 @@ function createFixture(options: FixtureOptions = {}) {
         publication,
       });
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure), () => (body) => decodePublicApiErrorResponse(body, CorrelatedMessageApiErrorCodes));
+  }, options.reportInternalFailure ?? unexpectedInternalFailure, options.operator ?? (() => ({ actorId: "olga" }))), () => (body) => decodePublicApiErrorResponse(body, CorrelatedMessageApiErrorCodes));
   return { routes, describes, publishes };
 }
 

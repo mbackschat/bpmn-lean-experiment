@@ -618,6 +618,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
     dependencies.correlatedMessageService,
     reportInternalFailure,
+    operatorFor(OperationsAuthorizationSurface.WaitingInstanceMessages),
   );
   const processRoutes = new ProcessInstanceHttpRoutes({
     actors,

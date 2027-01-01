@@ -33,7 +33,7 @@ export const changingRoutes: readonly ChangingRoute[] = [
   { file: `${definitions}/http-routes.ts`, method: "POST", path: definitionsCollectionPath(), body: "<definitions/>", mayUse: "operationsGroup" },
   { file: `${definitions}/http-routes.ts`, method: "PUT", path: definitionVersionStartPath("P", 1, "s"), mayUse: "everybody" },
   { file: `${definitions}/message-start-publication-http-routes.ts`, method: "PUT", path: messageStartPublicationPath("m"), mayUse: "everybody" },
-  { file: `${definitions}/definition-correlated-message-http-routes.ts`, method: "PUT", path: definitionCorrelatedMessagePublicationPath("P", 1, "m"), mayUse: "everybody" },
+  { file: `${definitions}/definition-correlated-message-http-routes.ts`, method: "PUT", path: definitionCorrelatedMessagePublicationPath("P", 1, "m"), mayUse: "operationsGroup" },
   { file: `${definitions}/definition-schedule-http-routes.ts`, method: "PUT", path: definitionSchedulePath("P", 1, "s"), mayUse: "operationsGroup" },
   { file: `${definitions}/definition-schedule-http-routes.ts`, method: "DELETE", path: definitionSchedulePath("P", 1, "s"), mayUse: "operationsGroup" },
   { file: `${definitions}/definition-timer-start-http-routes.ts`, method: "PUT", path: definitionTimerStartPath("P", 1), mayUse: "operationsGroup" },
@@ -46,7 +46,10 @@ export const changingRoutes: readonly ChangingRoute[] = [
   { file: work, method: "PUT", path: freedClaimPath("a"), body: JSON.stringify({ taskId, heldBy: "demo-user", generation: 1 }), mayUse: "operationsGroup" },
 ];
 
-/** How often each source file names a changing method. A new route names one once more, and has no other way into the table above. */
+/**
+ * How often each source file names a changing method. A new route names one once more, unless it shares the line of another one, as a further
+ * kind of route would, or only asks whether the method is another than GET: such a one must be put into the table above by hand.
+ */
 export const namedMethods: Readonly<Record<string, Readonly<Partial<Record<string, number>>>>> = {
   [`${definitions}/definition-correlated-message-http-routes.ts`]: { PUT: 3 },
   [`${definitions}/definition-schedule-http-routes.ts`]: { DELETE: 1, PUT: 1 },

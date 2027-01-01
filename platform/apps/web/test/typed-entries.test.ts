@@ -192,7 +192,7 @@ test("a form that stays after it was sent tells that it was, and only once an an
     send: (page: ReactNode) => { clickButton(elementsOf(page).find(({ onPress }) => onPress !== undefined)!, { detail: 1 }); },
   }, {
     panel: await panelOf("../src/correlated-message-panel.tsx", "CorrelatedMessagePanel"),
-    own: { definition, requests: new OpenRequests(), api: {
+    own: { definition, operator: { isOperator: true, askAgain: () => undefined }, requests: new OpenRequests(), api: {
       getCapabilities: async () => ({ definition, messages: [capability] }),
       publish: unless({ resolution: { kind: "semantic", result: { kind: "rejected" } } }),
     } },
