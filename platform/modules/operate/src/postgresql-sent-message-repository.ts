@@ -54,9 +54,9 @@ export class PostgresqlSentMessageRepository implements SentMessageRepository {
   async newest(limit: number, before: Parameters<SentMessageRepository["newest"]>[1]): ReturnType<SentMessageRepository["newest"]> {
     const { rows } = await this.runtime.query({
       text: `
-        SELECT ${columns}, business_key, ${nowSql}::text AS now_epoch_ms FROM ${table}
+        SELECT ${columns}, business_key, ${nowSql}::text AS now_epoch_ms FROM ${table} AS sent
         WHERE kind = 'message' ${before === null ? "" : "AND sent_at_epoch_ms <= $2::bigint AND (sent_at_epoch_ms < $2::bigint OR command_id > $3)"}
-        ORDER BY sent_at_epoch_ms DESC, kind, command_id LIMIT $1
+        ORDER BY sent.sent_at_epoch_ms DESC, sent.command_id LIMIT $1
       `,
       values: [limit + 1, ...before === null ? [] : [before.sentAtEpochMs, encodePostgresqlByteText(before.commandId)]],
     });

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,3 +42,17 @@ for (const [name, exercise] of [
     }
   });
 }
+
+test("the local store reads a page of the list by its index and sorts nothing for it", async (t) => {
+  const repository = new SqliteSentMessageRepository(":memory:");
+  t.after(() => { repository.close(); });
+  const prepare = DatabaseSync.prototype.prepare;
+  const plans: string[] = [];
+  t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    plans.push(prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map(({ detail }) => String(detail)).join(" | "));
+    return prepare.call(this, sql);
+  });
+  await repository.newest(50, null);
+  await repository.newest(50, { sentAtEpochMs: 1, commandId: "a" });
+  assert.deepEqual(plans, ["kind=?", "kind=? AND sent_at_epoch_ms<?"].map((place) => `SEARCH sent_commands USING INDEX sent_commands_newest (${place})`));
+});

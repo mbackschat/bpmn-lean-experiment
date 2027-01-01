@@ -55,22 +55,26 @@ if (baseUrl === undefined) {
   });
 
   test("neither a Message nor the recovery goes through the others, however many there are", async () => {
-    const [answered, open] = [100_000, 10_000];
-    for (const [from, to, ended] of [[1, answered, true], [answered + 1, answered + open, false]] as const) {
+    // The Signals were sent after all seeded Messages, so a list that went by the time alone would pass them one by one.
+    const [answered, open, signals] = [100_000, 10_000, 50_000];
+    for (const [from, to, ended, kind] of [
+      [1, answered, true, "message"], [answered + 1, answered + open, false, "message"], [answered + open + 1, answered + open + signals, true, "signal"],
+    ] as const) {
       await seedInPortions({ first: from, last: to }, async (first, last) => {
         await runtime.query({
           text: `
             INSERT INTO ${table} (kind, command_id, actor_id, sent_at_epoch_ms, asks_at_epoch_ms, content_sha256, engine_sha256, name, receivers, value_names_json, result_json, answered_at_epoch_ms)
-            SELECT 'message', convert_to('seeded ' || number, 'UTF8'), 'shop'::bytea, 1700000000000 + number, 1700000030000 + number, repeat('ab', 32), repeat('12', 32), 'paid'::bytea, 'waiting', '{}',
+            SELECT $4::text, convert_to('seeded ' || number, 'UTF8'), 'shop'::bytea, 1700000000000 + number, 1700000030000 + number, repeat('ab', 32), repeat('12', 32), 'paid'::bytea, CASE WHEN $4 = 'message' THEN 'waiting' END, '{}',
               CASE WHEN $3 THEN '{"kind":"noReceiver"}' END, CASE WHEN $3 THEN 1700000001000 + number END
             FROM generate_series($1::bigint, $2::bigint) AS number
           `,
-          values: [first, last, ended],
+          values: [first, last, ended, kind],
         });
       });
     }
     await runtime.query({ text: `ANALYZE ${table}` });
-    assert.deepEqual(await ask(`SELECT count(*)::integer AS rows, count(answered_at_epoch_ms)::integer AS answered FROM ${table}`), [{ rows: answered + open, answered }]);
+    assert.deepEqual(await ask(`SELECT count(*)::integer AS rows, count(answered_at_epoch_ms)::integer AS answered FROM ${table} GROUP BY kind ORDER BY kind`),
+      [{ rows: answered + open, answered }, { rows: signals, answered: signals }]);
 
     const asked: PostgresqlQuery[] = [];
     const watched = new PostgresqlSentMessageRepository({
@@ -82,14 +86,19 @@ if (baseUrl === undefined) {
     assert.equal(asked.length, 2, "a Message costs two statements");
     await watched.find("one more");
     assert.equal((await watched.takeDue(50)).length, 50);
+    const sendings = asked.length;
     const page = await watched.newest(50, null);
     assert.equal((await watched.newest(50, page.next)).messages.length, 50);
     await watched.newest(50, { sentAtEpochMs: 1_700_000_000_000 + 50_000, commandId: "seeded 50000" });
-    for (const query of asked) {
+    for (const [index, query] of asked.entries()) {
       const { rows } = await runtime.query<{ "QUERY PLAN": unknown }>({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
       const plan = JSON.stringify(rows[0]?.["QUERY PLAN"]);
       assert.doesNotMatch(plan, /"Seq Scan"/u, query.text);
       assert.doesNotMatch(plan, /"Actual Rows":(?:[1-9]\d{3,})/u, query.text);
+      if (index < sendings) continue;
+      const blocks = Number(/"Shared Hit Blocks":(\d+),"Shared Read Blocks":(\d+)/u.exec(plan)?.slice(1).reduce((sum, each) => sum + Number(each), 0));
+      assert.ok(blocks <= 100, `a page of the list goes through ${String(blocks)} blocks: ${query.text}`);
+      assert.doesNotMatch(plan, /"Node Type":"Sort"/u, query.text);
     }
   });
 }

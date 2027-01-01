@@ -47,9 +47,8 @@ export class SqliteSentMessageRepository implements SentMessageRepository {
   async newest(limit: number, before: Parameters<SentMessageRepository["newest"]>[1]): ReturnType<SentMessageRepository["newest"]> {
     const after = before === null ? "" : "AND sent_at_epoch_ms <= ? AND (sent_at_epoch_ms < ? OR command_id > ?)";
     const place = before === null ? [] : [before.sentAtEpochMs, before.sentAtEpochMs, before.commandId];
-    // Left to choose, SQLite searches by the kind and sorts every row for one page.
     return readNewest(exactRows(this.#database.prepare(`
-      SELECT *, ? AS now_epoch_ms FROM sent_commands INDEXED BY sent_commands_newest WHERE kind = 'message' ${after} ORDER BY sent_at_epoch_ms DESC, kind, command_id LIMIT ?
+      SELECT *, ? AS now_epoch_ms FROM sent_commands WHERE kind = 'message' ${after} ORDER BY sent_at_epoch_ms DESC, command_id LIMIT ?
     `), this.now(), ...place, limit + 1), limit);
   }
 

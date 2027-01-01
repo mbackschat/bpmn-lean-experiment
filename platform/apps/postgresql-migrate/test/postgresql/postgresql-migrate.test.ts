@@ -75,7 +75,7 @@ const expectedMigrationNames = [
   "0057_message-starts-without-an-operation__553c7144dfdbd08b2c46bac3348e1581da49f3f90c4c3bf3f4ea15fbd97ff2bc",
   "0058_who-started-an-instance__7f7ce258bbaaf6c9989778e1319a8cfa0646ab8ce5e034c1f432c2aeaccd7fc9",
   "0059_tasks-without-a-group__d5f60c20b30bb0808f5d6c18bd4eec6a09eb68a714f40d83309acca5e32bb989",
-  "0061_sent-messages__63f2f2c66956ec63d66f90d20d985abd732d509d645a10be56bb3efc012718a6",
+  "0061_sent-messages__f200ca7872b8bb752acc57dc5cc3dda1d028d877de22b5aa43b43ba5aae14c7e",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",

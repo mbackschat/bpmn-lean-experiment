@@ -40,9 +40,9 @@ CREATE INDEX operate_sent_commands_open_idx
   ON bpmn_platform.operate_sent_commands (kind, asks_at_epoch_ms)
   WHERE answered_at_epoch_ms IS NULL;
 
--- The newest first, for a list that is read in pages.
+-- The newest of one kind first, for a list that is read in pages and never goes through those of the other kind.
 CREATE INDEX operate_sent_commands_newest_idx
-  ON bpmn_platform.operate_sent_commands (sent_at_epoch_ms DESC, kind, command_id);
+  ON bpmn_platform.operate_sent_commands (kind, sent_at_epoch_ms DESC, command_id);
 
 -- Every row is written twice. The ordinary shares of a table of some millions would leave its old rows and its statistics for days.
 ALTER TABLE bpmn_platform.operate_sent_commands

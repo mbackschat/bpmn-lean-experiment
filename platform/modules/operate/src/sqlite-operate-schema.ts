@@ -303,7 +303,7 @@ const sentCommandObjects: ReadonlyArray<readonly [string, string]> = [
     CREATE INDEX sent_commands_open ON sent_commands (kind, asks_at_epoch_ms) WHERE answered_at_epoch_ms IS NULL
   `],
   ["sent_commands_newest", `
-    CREATE INDEX sent_commands_newest ON sent_commands (sent_at_epoch_ms DESC, kind, command_id)
+    CREATE INDEX sent_commands_newest ON sent_commands (kind, sent_at_epoch_ms DESC, command_id)
   `],
 ];
 
