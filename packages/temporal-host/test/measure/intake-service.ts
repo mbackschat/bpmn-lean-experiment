@@ -345,7 +345,7 @@ export async function overloaded(highest: Pick<Climbed, "held" | "perMinute">, {
     const lost = current.book.journeys.filter(({ lostMs }) => lostMs !== null).length;
     const why = [...fewer.map((each) => `fewer ${each}`), ...(backMs === null ? ["not back"] : backMs > limit ? ["back too late"] : []), ...(oldest > overloadMs + limit ? [`a command was open for ${String(Math.round(oldest / 1_000))} s`] : []),
       ...(left > 0 ? [`${String(left)} instances did not finish`] : []), ...(lost > 0 ? [`${String(lost)} instances lost`] : []), ...(foundNobody(current) > 0 ? [`${String(foundNobody(current))} Messages found nobody`] : [])];
-    reading("OVERLOAD:", { verdict: why.length > 0 ? use.machinePercent > machineLimit.overload && why.every((each) => each.startsWith("fewer")) ? "SAYS NOTHING" : "REFUTED" : "NOT REFUTED", why, highest: full, step: highest.held, backAfterS: backMs === null ? null : Math.round(backMs / 1_000),
+    reading("OVERLOAD:", { verdict: limit === 0 ? "SAYS NOTHING" : why.length > 0 ? use.machinePercent > machineLimit.overload && why.every((each) => each.startsWith("fewer")) ? "SAYS NOTHING" : "REFUTED" : "NOT REFUTED", why, highest: full, step: highest.held, backAfterS: backMs === null ? null : Math.round(backMs / 1_000),
       limitS: Math.round(limit / 1_000), oldestCommandS: Math.round(oldest / 1_000), begun: current.book.journeys.length, answeredMessages: current.book.efforts.filter(({ outcome }) => outcome.kind === "committed").length, left, lost, machinePercent: use.machinePercent });
     return { done, calculated, backMs, oldest, machinePercent: use.machinePercent, finished: current.book.journeys.length - left - lost, left, lost };
   } finally {
