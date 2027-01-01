@@ -15,11 +15,13 @@ import { MessageStartPublicationApiClient } from "./message-start-publication-ap
 import { ProcessShowcasePanel } from "./process-showcase-panel.tsx";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./definition-workspace.module.css";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { useListedDefinitions } from "./use-listed-definitions.ts";
 
 export type DeferredDefinitionWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   origin: string;
+  operator: OperatorRight;
   /** `found` tells that the start was answered from an instance that the platform found in the engine. */
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
@@ -27,6 +29,7 @@ export type DeferredDefinitionWorkspaceProps = Readonly<{
 export function DeferredDefinitionWorkspace({
   origin,
   navigation,
+  operator,
   onOpenInstance,
 }: DeferredDefinitionWorkspaceProps) {
   const api = useMemo(() => new DefinitionApiClient(origin), [origin]);
@@ -41,7 +44,7 @@ export function DeferredDefinitionWorkspace({
   const scheduleApi = useMemo(() => new DefinitionScheduleApiClient(origin), [origin]);
   const [localCatalog, setLocalCatalog] = useState(false);
   const showCatalog = navigation === undefined ? localCatalog : navigation.search.view === "showcases";
-  const listed = useListedDefinitions(api, navigation, !showCatalog);
+  const listed = useListedDefinitions(api, navigation, !showCatalog, operator.askAgain);
   const navigationRef = useRef(navigation);
   navigationRef.current = navigation;
   const setShowCatalog = (show: boolean) => {
@@ -68,6 +71,7 @@ export function DeferredDefinitionWorkspace({
     {showCatalog ? (
     <ProcessShowcasePanel
       api={api}
+      operator={operator}
       definitions={listed.definitions}
       {...(navigation === undefined ? {} : { navigation })}
       onBack={() => { returnFocus.current = "explore"; setShowCatalog(false); void listed.refresh(); }}
@@ -84,6 +88,7 @@ export function DeferredDefinitionWorkspace({
     <Button everyPress ref={exploreButton} onPress={() => { listed.stopReading(); setShowCatalog(true); }}>Explore process showcases</Button>
     <DefinitionWorkspace
       api={api}
+      operator={operator}
       {...(navigation === undefined ? {} : { navigation })}
       correlatedMessageApi={correlatedMessageApi}
       definitions={listed.definitions}

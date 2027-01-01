@@ -69,6 +69,12 @@ async function opened(t: TestContext, api: Props["api"]) {
   t.after(() => { page.leave(); client.clear(); });
   await settle();
   return {
+    /** Which of the list, its search and the way to free a task the page shows. */
+    offered: () => ["columns", "onFind"].filter((mark) => shown(mark) !== undefined).concat(/Free a task/u.test(JSON.stringify(propsOf(page.result).map(({ children }: { children?: unknown }) => typeof children === "string" ? children : ""))) ? ["sentence"] : []),
+    refresh: async () => {
+      (propsOf(page.result).find(({ children }: { children?: unknown }) => children === "Refresh claimed tasks") as Readonly<{ onPress: () => void }>).onPress();
+      await settle();
+    },
     isListed: () => shown("columns") !== undefined,
     dialog: () => shown<Readonly<{ isOpen: boolean }>>("onConfirm")!,
     told: () => (propsOf(page.result).findLast((props) => ["alert", "status"].includes((props as { role?: string }).role ?? "")) as { children?: unknown }).children,
@@ -104,6 +110,26 @@ test("a task is freed from the claim that was shown, only after the question, an
   assert.deepEqual(freed, [["free-1", { taskId, heldBy: "anna", generation: 3 }]]);
   assert.equal(page.told(), "Check invoice is no longer claimed by anna. Now everybody in the group clerks can claim it.");
   assert.equal(page.isListed(), false);
+});
+
+test("once the platform refuses the list, the names, the buttons, the question and the search go, and they are back with the right", async (t) => {
+  let isOperator = true;
+  const page = await opened(t, {
+    listClaimedTasks: async () => {
+      if (!isOperator) throw new WorkApiError(403, "forbidden", "Only operators see who holds a task.");
+      return { tasks: [held] };
+    },
+    freeTask: async () => assert.fail("nobody confirmed"),
+  });
+  const everything = ["columns", "onFind", "sentence"];
+  assert.deepEqual(page.offered(), everything);
+  await page.ask();
+  isOperator = false;
+  await page.refresh();
+  assert.deepEqual([page.offered(), page.dialog().isOpen, page.told()], [[], false, "Only operators see who holds a task."]);
+  isOperator = true;
+  await page.refresh();
+  assert.deepEqual([page.offered(), page.dialog().isOpen], [everything, false]);
 });
 
 test("a second try after a lost answer is the same action, and the claim after it gets one of its own", async (t) => {
@@ -176,7 +202,7 @@ function propsOf(node: ReactNode): readonly object[] {
 
 function markup(snapshot: object): string {
   const client = createQueryClient();
-  client.setQueryData(["work", "claimed-tasks", null], snapshot);
+  client.setQueryData(["work", "claimed-tasks", null], { answer: snapshot });
   const never = async (): Promise<never> => assert.fail("drawing asks for nothing");
   return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(ClaimedTasksPanel, {
     api: { listClaimedTasks: never, freeTask: never }, find: undefined, onFind: () => undefined,

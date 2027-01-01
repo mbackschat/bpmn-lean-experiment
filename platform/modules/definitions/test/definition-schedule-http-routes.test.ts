@@ -410,7 +410,24 @@ test("rejects malformed/query/body route input and leaves unknown paths unclaime
   assert.equal(fixture.puts.length, 0);
 });
 
+test("only a member of the operations group plans a start or cancels one, and everybody signed in reads them", async () => {
+  const fixture = createFixture({ operator: () => null });
+  const unread = validPutRequest();
+  for (const request of [unread, putRequest("nonsense"), scheduleRequest("DELETE"), new Request(`${scheduleUrl()}?why=1`, { method: "DELETE" })]) {
+    const response = await fixture.routes.handle(request);
+    assert.deepEqual([response?.status, await responseJson(response)], [403, { error: {
+      code: PublicApiErrorCode.Forbidden, message: "Only members of the operations group can plan a start for a date or cancel one. This request changed nothing.",
+    } }]);
+  }
+  assert.equal(unread.bodyUsed, false);
+  assert.deepEqual([fixture.puts, fixture.deletes], [[], []]);
+  for (const url of [collectionUrl(), scheduleUrl(), "http://platform.test/api/v1/definitions/Process%2FTimer/versions/2/schedule-occurrences"]) {
+    assert.equal((await fixture.routes.handle(new Request(url)))?.status, 200, url);
+  }
+});
+
 type FixtureOptions = Readonly<{
+  operator?: () => Readonly<{ actorId: string }> | null;
   damaged?: number;
   reportInternalFailure?: InternalFailureReporter;
   definition?: DefinitionMetadata | null;
@@ -424,9 +441,11 @@ type FixtureOptions = Readonly<{
 function createFixture(options: FixtureOptions = {}): Readonly<{
   routes: DefinitionScheduleHttpRoutes;
   puts: PutDefinitionSchedule[];
+  deletes: DefinitionScheduleReference[];
   occurrenceQueries: Array<Readonly<{ from: string | null; limit: number }>>;
 }> {
   const puts: PutDefinitionSchedule[] = [];
+  const deletes: DefinitionScheduleReference[] = [];
   const occurrenceQueries: Array<Readonly<{ from: string | null; limit: number }>> = [];
   const service = {
     put: async (request: PutDefinitionSchedule): Promise<PutDefinitionScheduleResult> => {
@@ -446,10 +465,10 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
       if (options.occurrencesError !== undefined) throw options.occurrencesError;
       return { definition, timerStart: definition.startCapabilities.timerStarts[0], occurrences: [{ dueAt }] };
     },
-    delete: async (_reference: DefinitionScheduleReference) =>
-      structuredClone(
-        options.deleteResult === undefined ? cancelled : options.deleteResult,
-      ),
+    delete: async (reference: DefinitionScheduleReference) => {
+      deletes.push(reference);
+      return structuredClone(options.deleteResult === undefined ? cancelled : options.deleteResult);
+    },
   };
   const definitions = {
     getDefinitionMetadata: async (reference: DefinitionReference) =>
@@ -465,8 +484,10 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
       service,
       definitions,
       options.reportInternalFailure ?? unexpectedInternalFailure,
+      options.operator ?? (() => ({ actorId: "olga" })),
     ), () => (body) => decodePublicApiErrorResponse(body, DefinitionScheduleApiErrorCodes)),
     puts,
+    deletes,
     occurrenceQueries,
   };
 }

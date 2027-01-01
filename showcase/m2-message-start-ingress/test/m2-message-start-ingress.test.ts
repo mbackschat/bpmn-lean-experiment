@@ -414,7 +414,7 @@ async function startPlatform(
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups: ["reviewers", "operators"],
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
   });

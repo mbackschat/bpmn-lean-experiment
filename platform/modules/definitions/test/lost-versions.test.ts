@@ -215,7 +215,7 @@ test("without the engine's answer nothing is stored, and the wait for it ends", 
 
 function server(platform: Platform) {
   const reported: unknown[] = [];
-  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: ({ error }) => { reported.push(error); } });
+  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: ({ error }) => { reported.push(error); } });
   const ask = async (path: string, init?: RequestInit) => await routes.handle(new Request(`http://test${path}`, init)) ?? assert.fail(`no route for ${path}`);
   const post = async (bytes: Uint8Array, query: Readonly<Record<string, string>> = {}) => {
     const form = new FormData();

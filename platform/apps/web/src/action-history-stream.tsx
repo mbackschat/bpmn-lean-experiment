@@ -9,6 +9,7 @@ import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
 import { historyRows, joinedHistory } from "./history-rows.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { recordedEventCountText } from "./recorded-event-count.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import styles from "./action-history.module.css";
 
 type ActionRow = Readonly<{
@@ -61,7 +62,14 @@ export function ActionHistoryStream({ kind, read }: Props) {
       setCursor(page.nextCursor);
       setLoaded(true);
     } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) setError(cause instanceof Error ? cause.message : "The request could not be completed.");
+      if (!requests.current.isCurrent(generation)) return;
+      if (isRefusedReading(cause)) {
+        setHistory({ events: [], marks: [] });
+        setCompleteness(null);
+        setCursor(null);
+        setLoaded(false);
+      }
+      setError(cause instanceof Error ? cause.message : "The request could not be completed.");
     } finally {
       if (requests.current.isCurrent(generation)) {
         busy.current = false;

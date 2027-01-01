@@ -363,7 +363,7 @@ test("rejects malformed or noncanonical correlated Message route identities", ()
   );
 });
 
-test("answers 503 correlationUnavailable and engineUnanswered on top of the ordinary route errors, and only there", () => {
+test("answers 403 forbidden, 503 correlationUnavailable and engineUnanswered on top of the ordinary route errors, and only there", () => {
   assert.deepEqual(CorrelatedMessageApiErrorCodes, [
     PublicApiErrorCode.InvalidRequest,
     PublicApiErrorCode.MethodNotAllowed,
@@ -372,6 +372,7 @@ test("answers 503 correlationUnavailable and engineUnanswered on top of the ordi
     PublicApiErrorCode.NotFound,
     PublicApiErrorCode.InternalFailure,
     PublicApiErrorCode.Conflict,
+    PublicApiErrorCode.Forbidden,
     PublicApiErrorCode.CorrelationUnavailable,
     PublicApiErrorCode.EngineUnanswered,
   ]);
@@ -381,7 +382,7 @@ test("answers 503 correlationUnavailable and engineUnanswered on top of the ordi
   }
   assert.throws(
     () => decodePublicApiErrorResponse(
-      { error: { code: PublicApiErrorCode.Forbidden, message: "Not a correlated Message error." } },
+      { error: { code: PublicApiErrorCode.WorkSnapshotUnavailable, message: "Not a correlated Message error." } },
       CorrelatedMessageApiErrorCodes,
     ),
     /not allowed by this route/u,

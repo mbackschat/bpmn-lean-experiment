@@ -158,7 +158,7 @@ function createRoutes(
   return withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     {} as DefinitionStartService,
-    { maxSourceBytes: 1024, reportInternalFailure },
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1024, reportInternalFailure },
     presentation,
   ), () => (body) => decodePublicApiErrorResponse(body, DefinitionPresentationApiErrorCodes));
 }

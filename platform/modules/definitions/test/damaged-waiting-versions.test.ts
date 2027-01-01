@@ -20,7 +20,7 @@ async function platform(context: TestContext) {
   const file = join(root, "definitions.sqlite");
   const { deployment, deploy, engine, definitions, starts } = decisionPlatform(undefined, file);
   const [away, asked, told] = [new Set<string>(), [] as string[], [] as unknown[]];
-  const routes = new DefinitionHttpRoutes(deployment, starts as DefinitionStartService, { maxSourceBytes: 1_048_576, reportInternalFailure: ({ error }) => { told.push(error); } });
+  const routes = new DefinitionHttpRoutes(deployment, starts as DefinitionStartService, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: ({ error }) => { told.push(error); } });
   const register = engine.registerDefinitionVersion.bind(engine);
   engine.registerDefinitionVersion = async (request) => {
     asked.push(`${request.expectedProcessId}/${String(request.version)}`);

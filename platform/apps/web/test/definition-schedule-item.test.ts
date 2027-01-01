@@ -33,9 +33,9 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(runnable)
 }>;
 
 const noop = () => undefined;
-const render = (status: DefinitionSchedule["status"], more: object = {}, place: DefinitionScheduleItemProps["place"] = "counts") => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
+const render = (status: DefinitionSchedule["status"], more: object = {}, place: DefinitionScheduleItemProps["place"] = "counts", mayChange = true) => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
   schedule: { scheduleId: "s", dueAt: "2026-08-11T12:00:01.250Z", timerStart: { startEventId: "TimerStart" }, status, instance: null, ...more } as unknown as DefinitionSchedule,
-  place, busy: false, working: false, onRefresh: noop, onCancel: noop,
+  place, mayChange, busy: false, working: false, onRefresh: noop, onCancel: noop,
 }));
 
 test("a schedule whose outcome nobody can tell any more says so, claims nothing else, and can be removed", () => {
@@ -75,6 +75,16 @@ test("a cancelled one says whether its date has another plan that counts, and ot
   assert.doesNotMatch(render(DefinitionScheduleStatus.Cancelled, {}, "freed"), /plan it again/u, "its date has passed");
   for (const html of [earlier, freed]) assert.doesNotMatch(html, />Cancel</u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled, toCome), /planned for this date|final/u);
+});
+
+test("whoever may not plan is offered neither a cancellation nor a removal, and no sentence tells them to use one", () => {
+  const { Cancelled, IdTaken, OutcomeUnknown, Scheduled, Unconfirmed, Unserved } = DefinitionScheduleStatus;
+  const read = (status: DefinitionSchedule["status"], more: object = { cancelling: false }) => render(status, more, status === Cancelled ? "freed" : "counts", false);
+  for (const html of [read(Scheduled, {}), read(OutcomeUnknown, {}), read(IdTaken), read(Unserved), read(Unconfirmed), read(Cancelled, { dueAt: "2100-01-01T00:00:00.000Z" })]) {
+    assert.match(html, />Refresh</u);
+    assert.doesNotMatch(html, />Cancel<|Remove from the list|Cancel keeps|Cancel stores|plan it again/u);
+  }
+  assert.match(read(IdTaken), /start the process by hand, or ask a member of the operations group to plan another date\./u);
 });
 
 test("only a scheduled one offers the cancellation, and a finished one neither that nor the removal", () => {

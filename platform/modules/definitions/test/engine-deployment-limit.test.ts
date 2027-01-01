@@ -17,7 +17,7 @@ function platformAfter(taken: number, unreadable: readonly number[] = []) {
     processId: "Other", semanticProfile: profile.id, sourceOverlay: null, version: 1, sourceSha256: "a".repeat(64), decisionFiles: [], deploymentId: taken,
   };
   platform.engine.registeredVersions = async () => ({ versions: taken === 0 ? [] : [earlier], unreadable });
-  const routes = new DefinitionHttpRoutes(deployment, platform.starts, { maxSourceBytes: 1_000_000, reportInternalFailure: ({ error }) => { told.push(error); } });
+  const routes = new DefinitionHttpRoutes(deployment, platform.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000_000, reportInternalFailure: ({ error }) => { told.push(error); } });
   const post = async () => {
     const body = new FormData();
     body.append("bpmn", new Blob([Uint8Array.from(ruleProcess("P"))], { type: "application/xml" }), "p.bpmn");

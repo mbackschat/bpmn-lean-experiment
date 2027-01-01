@@ -160,6 +160,57 @@ test("processes and versions that are missing because the platform cannot read t
   assert.doesNotMatch(workspaceAfter(null).replaceAll("<!-- -->", ""), /missing here/u);
 });
 
+test("only a member of the operations group is offered a deployment, everybody else reads who can do it, and nobody anything before it is known", () => {
+  const shown = (isOperator: boolean | null) => workspaceAfter(null, { operator: { isOperator, askAgain: () => undefined } }).replaceAll("<!-- -->", "");
+  const button = /<button[^>]*>Add BPMN definition<\/button>/u;
+  assert.match(shown(true), button);
+  assert.match(shown(true), /Select or deploy a definition to inspect it\./u);
+  assert.doesNotMatch(shown(true), /operations group/u);
+  const others = shown(false);
+  assert.doesNotMatch(others, button);
+  assert.match(others, /<p>Only members of the operations group can deploy a process model\. Ask one of them, or ask whoever runs the platform to add you to the group\. You can start the processes that are deployed\.<\/p>/u);
+  assert.match(others, /<p>Select a definition to inspect it\.<\/p>/u);
+  assert.match(shown(null), /<p>Checking whether you can deploy a process model…<\/p>/u);
+  assert.doesNotMatch(shown(null), button);
+});
+
+test("a deployment dialog asks again who the person is as it opens, and stays with what was chosen while it refuses to send", async (t) => {
+  let asked = 0;
+  let isOperator = true;
+  const sent: string[] = [];
+  const unused = {} as never;
+  const page = pageOf(() => (DefinitionWorkspace as unknown as (props: DefinitionWorkspaceProps) => ReactElement)({
+    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    operator: { isOperator, askAgain: () => { asked += 1; } },
+    definitions: [], versions: [], pendingVersions: [], selected: null, deployment: null, timerChoice: null, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
+    onDeploy: async () => { sent.push("model"); return false; }, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
+  }));
+  t.after(() => { page.leave(); });
+  type Shown = Readonly<{ children?: ReactNode; title?: string; isOpen?: boolean; type?: string; role?: string; isDisabled?: boolean; onSubmit?: (event: object) => void }>;
+  const elementsOf = (node: ReactNode): readonly Shown[] => Children.toArray(node).flatMap((child) => isValidElement<Shown>(child) ? [child.props, ...elementsOf(child.props.children)] : []);
+  const dialog = () => elementsOf(page.result).find(({ title }) => title === "Add BPMN definition")!;
+  const state = () => {
+    const inside = elementsOf(dialog().children);
+    return [dialog().isOpen, inside.find(({ type }) => type === "submit")!.isDisabled, inside.some(({ role }) => role === "alert")];
+  };
+  const submit = async () => {
+    elementsOf(dialog().children).find(({ onSubmit }) => onSubmit !== undefined)!.onSubmit!({ preventDefault: () => undefined });
+    await page.settle();
+  };
+  assert.equal(asked, 0);
+  clickButton(elementsOf(page.result).find(({ children }) => children === "Add BPMN definition")!, { detail: 1 });
+  await page.settle();
+  assert.deepEqual([asked, state()], [1, [true, false, false]]);
+  isOperator = false;
+  page.draw();
+  await submit();
+  assert.deepEqual([state(), sent], [[true, true, true], []]);
+  isOperator = true;
+  page.draw();
+  await submit();
+  assert.deepEqual([state(), sent], [[true, false, false], ["model"]]);
+});
+
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
 function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
   return workspaceAfter({
@@ -174,7 +225,7 @@ function workspaceAfter(deployment: unknown, over: object = {}): string {
   const unused = {} as never;
   const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
   const workspace = createElement(DefinitionWorkspace, {
-    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    api: unused, operator: { isOperator: true, askAgain: () => undefined }, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
     definitions: [], versions: [], pendingVersions: [], selected: null, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
     deployment, ...over,
@@ -681,7 +732,7 @@ test("while no version is shown, as between two processes, no panel is there to 
   const unused = {} as never;
   const draw = DefinitionWorkspace as unknown as (props: object) => Readonly<{ props: Readonly<{ children: readonly Child[] }> }>;
   const page = pageOf(() => draw({
-    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    api: unused, operator: { isOperator: true, askAgain: () => undefined }, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
     definitions: [], versions: [], pendingVersions: [], selected, error: null, loading: false, notReadSinceMs: null, oldSinceMs: null,
     onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined, deployment: null,
   }));

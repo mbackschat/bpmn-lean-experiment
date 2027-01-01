@@ -24,6 +24,9 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { changingRoutes } from "./support/changing-routes.ts";
+import type { ChangingRoute } from "./support/changing-routes.ts";
+
 test("shared startup performs one bounded readiness query and closes engine before PostgreSQL", async () => {
   const events: string[] = [];
   const statements: string[] = [];
@@ -220,6 +223,40 @@ test("behind a gateway the shared server answers each person as themselves, and 
   } finally {
     await runtime.close();
     await rm(webAssetDirectory, { recursive: true, force: true });
+  }
+});
+
+test("the shared server refuses each route of the operations group to everybody else before it reads anything", async () => {
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const secret = "first-secret-0123456789-abcdefghijk";
+  const statements: string[] = [];
+  const gateway = { secrets: [secret], groupsFormat: ",", personHeader: "X-Forwarded-User", groupsHeader: "X-Forwarded-Groups", signOutUrl: null } as const;
+  const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin, gateway }, {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => fakeDatabase(statements, []),
+      createEngineRuntime: () => fakeEngine([]),
+      reportInternalFailure: () => undefined,
+    }),
+  });
+  const ask = async ({ method, path, body }: ChangingRoute, groups: string) => (await fetch(`${origin}${path}`, {
+    method, headers: { "Bpmn-Gateway-Secret": secret, "X-Forwarded-User": "Anna", "X-Forwarded-Groups": groups, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body }), signal: AbortSignal.timeout(2_000),
+  })).status;
+  try {
+    await runtime.listen();
+    statements.length = 0;
+    for (const route of changingRoutes) {
+      const isForOperators = route.mayUse === "operationsGroup";
+      if (isForOperators) {
+        assert.equal(await ask(route, "reviewers"), 403, `${route.method} ${route.path}`);
+        assert.deepEqual(statements, []);
+      }
+      assert.notEqual(await ask(route, isForOperators ? "operators" : "reviewers"), 403, `${route.method} ${route.path}`);
+      statements.length = 0;
+    }
+  } finally {
+    await runtime.close();
   }
 });
 

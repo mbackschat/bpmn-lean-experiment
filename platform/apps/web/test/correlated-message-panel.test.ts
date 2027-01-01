@@ -230,7 +230,7 @@ test("sending again takes the result of the sending before away, also where no a
   const definition = base.definition;
   const api = { getCapabilities: async () => ({ definition, messages: [base.correlatedMessage] }), publish: () => answers.shift()!() };
   const requests = new OpenRequests();
-  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition, requests }));
+  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition, requests, operator: { isOperator: true, askAgain: () => undefined } }));
   const told = () => renderToStaticMarkup(page.result);
   const send = async () => {
     formOf(page.result)!.props.onSubmit!({ preventDefault: () => undefined });
@@ -249,6 +249,23 @@ test("sending again takes the result of the sending before away, also where no a
   await send();
   assert.match(told(), /No answer came back\./u);
   assert.doesNotMatch(told(), /Delivered to one matching Process/u);
+  page.leave();
+});
+
+test("whoever is not in the operations group reads for which Messages the version waits, and who can send one", async () => {
+  let isOperator: boolean | null = false;
+  let asked = 0;
+  const api = { getCapabilities: async () => ({ definition: base.definition, messages: [base.correlatedMessage] }) };
+  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => ReactElement)({ api, definition: base.definition, requests: new OpenRequests(), operator: { isOperator, askAgain: () => { asked += 1; } } }));
+  await page.settle();
+  const others = renderToStaticMarkup(page.result);
+  assert.match(others, /Awaited at/u);
+  assert.match(others, /Only members of the operations group can send a Message to a waiting instance\. Ask one of them, or ask whoever runs the platform to add you to the group\./u);
+  assert.doesNotMatch(others, /<form|Publish correlated Message/u);
+  isOperator = true;
+  page.draw();
+  assert.match(renderToStaticMarkup(page.result), /<form.*Publish correlated Message/su);
+  assert.equal(asked, 0);
   page.leave();
 });
 

@@ -6,6 +6,7 @@ import {
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   isSameCorrelatedMessageAddress,
   messageCatchKey,
+  PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
@@ -21,9 +22,12 @@ import { CorrelatedMessageUnavailableError, requireSendable } from "./correlated
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import styles from "./correlated-message-panel.module.css";
 import { messageRefusalText } from "./correlated-message-refusal.ts";
+import { DefinitionApiError } from "./definitions-api.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { isTaken, nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
+import { OperatorOnly } from "./operator-only.tsx";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { typedEntries } from "./typed-entries.ts";
 
 const CorrelatedMessageFailureKind = {
@@ -41,6 +45,7 @@ export type CorrelatedMessagePanelProps = Readonly<{
   definition: DeployedDefinitionVersion;
   /** The page's requests without an outcome, which outlive this panel. */
   requests: OpenRequests;
+  operator: OperatorRight;
   onOpenInstance?: OpenInstance;
 }>;
 
@@ -51,6 +56,7 @@ export function CorrelatedMessagePanel({
   api,
   definition,
   requests,
+  operator,
   onOpenInstance,
 }: CorrelatedMessagePanelProps) {
   const [capabilities, setCapabilities] =
@@ -125,6 +131,7 @@ export function CorrelatedMessagePanel({
         else if (isTaken(cause)) sending.taken();
         else sending.unanswered();
       }
+      if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden) operator.askAgain();
       setFailure(failureOf(cause));
     } finally {
       setBusy(null);
@@ -187,6 +194,7 @@ export function CorrelatedMessagePanel({
               />
             ))}
           </div>
+          <OperatorOnly operator={operator} what="send a Message to a waiting instance" otherwise="Everybody reads here for which Messages this version waits.">
           <form className={styles.form} onSubmit={(event) => { void publish(event); }}>
             {capabilities.messages.length > 1 ? (
               <label>
@@ -249,13 +257,14 @@ export function CorrelatedMessagePanel({
                 New command
               </Button>
             </div>
-            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} onForgotten={(id) => {
-              // Under the ID that was sent, the engine would answer for the forgotten one.
-              if (id !== commandId) return;
-              setCommandId(globalThis.crypto.randomUUID());
-              setIdChosen(false);
-            }} />
           </form>
+          </OperatorOnly>
+          <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} {...(operator.isOperator === false ? { whyNotAgain } : {})} onForgotten={(id) => {
+            // Under the ID that was sent, the engine would answer for the forgotten one.
+            if (id !== commandId) return;
+            setCommandId(globalThis.crypto.randomUUID());
+            setIdChosen(false);
+          }} />
         </>
       )}
 
@@ -266,6 +275,9 @@ export function CorrelatedMessagePanel({
     </section>
   );
 }
+
+/** The form goes with the right, so the notice beside it cannot ask for the Message to be entered there again. */
+const whyNotAgain = "Only members of the operations group can ask what became of it. Once you are in the group again, publish the same Message with the same value here. Sent by somebody else, it may be delivered a second time.";
 
 /** Keeps a sent Message open unless the answer says what became of it, or that nothing did and nothing was sent before. */
 function settle(sending: Sending, { resolution }: DefinitionCorrelatedMessagePublication): void {

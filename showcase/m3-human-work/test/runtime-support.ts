@@ -86,6 +86,7 @@ export async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  fakeActorGroups: readonly string[] = ["reviewers", "operators"],
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -100,7 +101,7 @@ export async function startPlatform(
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups,
     maxWorkProcesses: 10,
     maxWorkTasks: 20,
     // The schedule alone starts the occurrence.

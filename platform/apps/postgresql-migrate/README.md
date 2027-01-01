@@ -490,10 +490,18 @@ An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM
 
 The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. Migration 0059 belongs to it. Stop all servers and recovery Workers, as always.
 
-- Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
+- Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them, so [check that somebody is in that group](#deploying-and-planning-need-the-operations-group).
 - A task that has a form field and no group was only a notice so far. The migration takes these notices out of the stored readings, as a server of this version would take the whole instance for unreadable. The task itself appears once the recovery Workers have read its instance anew, as they do with every open instance after an update. Until then an instance that had no other task and no other notice counts among those that the list says were not read yet. Of one that had others, these stay in the list, which neither names the missing task nor counts as old. The operators' new tasks are all there once the last line below the work list, "Every Process instance behind this list was checked by itself at … or later", names a time after the update. The list of claimed tasks has no such line. Nothing is lost and nothing has to be done.
 - That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
+
+### Deploying and planning need the operations group
+
+Only the operations group now [deploys a model, plans or cancels a start for a date and sends a Message to a waiting instance](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.
+
+- **An installation that sets `PLATFORM_OPERATIONS_GROUP_ID` or `PLATFORM_FAKE_ACTOR_GROUPS_JSON`, or both,** checks before the update that the group of the first stands in the list of the second. Neither follows the other: without a setting the group is `operators` and the list `["reviewers","operators"]`, so an installation that sets only the first one is concerned too. Where the group is missing, nobody can deploy any more: `POST /api/v1/definitions` answers 403 `forbidden`, and so do `PUT` and `DELETE` of a planned start and the `PUT` of a correlated Message. An instance that waits for such a Message then goes on waiting, nobody sees a task for which the model names no group, and nobody can free a task that somebody else has claimed. With neither setting there is nothing to do.
+- **After the update** `GET /api/v1/me` must answer `"isOperator": true`. A server whose person is outside the group says so at its start with the line `nobodyIsOperator` on standard error.
+- Starts that are planned already still run on their dates, whoever planned them.
 
 ## Tests
 

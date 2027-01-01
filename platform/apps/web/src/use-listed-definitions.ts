@@ -4,22 +4,24 @@ import { DefinitionDeployStatus, PublicApiErrorCode } from "@bpmn-lean/platform-
 import type { DefinitionDeployResult, DefinitionListResponse, DefinitionVersionListResponse, DeployedDefinitionVersion, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import { replaceEqualDeep } from "@tanstack/react-query";
 
-import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
+import { adviseUnlessRefused, lookBeforeDeployingAgain, lookForEarlierDeployment } from "./definition-submission-advice.ts";
 import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient, DefinitionDeploymentInput } from "./definitions-api.ts";
 import { LatestRequest } from "./latest-request.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { NotAdmittedError } from "./page-person.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 
 /**
  * The definitions, the versions of one of them and the chosen one, which the address names where there is a `navigation`. What is shown
  * stays when a reading fails, and is then read again by itself for as long as the page is seen (`isSeen`). It is never that of another
- * process or version than the asked one.
+ * process or version than the asked one. `onForbidden` is told of a deployment that was refused because the person is not in the operations group.
  */
 export function useListedDefinitions(
   api: Pick<DefinitionApiClient, "deploy" | "listDefinitions" | "listVersions">,
   navigation: WorkspaceNavigation<DefinitionSearch> | undefined,
   isSeen: boolean,
+  onForbidden: () => void,
 ) {
   const [{ definitions, unnamed: unnamedDefinitions }, setDefinitions] = useState<DefinitionListResponse>({ definitions: [] });
   const [{ versions, pending, unnamed: unnamedVersions }, setListed] = useState<Omit<DefinitionVersionListResponse, "processId">>({ versions: [] });
@@ -44,6 +46,8 @@ export function useListedDefinitions(
   const routeVersion = navigation?.search.version;
   const requests = useRef(new LatestRequest());
   const selectedDefinition = useRef<DeployedDefinitionVersion | null>(null);
+  /** Whether a deployment was sent whose outcome nobody told, and no later one brought an answer about the model. */
+  const mayBeStored = useRef(false);
 
   const selectDefinition = useCallback((definition: DeployedDefinitionVersion | null) => {
     selectedDefinition.current = definition;
@@ -168,9 +172,12 @@ export function useListedDefinitions(
     setLoading(true);
     setError(null);
     setDeployment(null);
+    const earlierMayBeStored = mayBeStored.current;
     try {
       const input = await read();
+      mayBeStored.current = true;
       const result = await adviseUnlessRefused(lookBeforeDeployingAgain, false, api.deploy(input));
+      mayBeStored.current = false;
       if (!requests.current.isCurrent(generation)) return false;
       setDeployment(result);
       setTimerChoice(input.timerStart ?? null);
@@ -185,11 +192,15 @@ export function useListedDefinitions(
           return assertNever(result);
       }
     } catch (cause: unknown) {
+      // A failure that leaves the outcome open comes with an advice, and so as another error.
+      if (cause instanceof DefinitionApiError || cause instanceof NotAdmittedError) mayBeStored.current = earlierMayBeStored;
+      const isForbidden = cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden;
+      if (isForbidden) onForbidden();
       if (!requests.current.isCurrent(generation)) return false;
       // The version is stored, so the form closes over it: nothing of it is to be sent again.
       const stored = cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.VersionPending;
       if (stored) await refresh();
-      setError(errorMessage(cause));
+      setError(isForbidden && earlierMayBeStored ? `${cause.message} ${lookForEarlierDeployment}` : errorMessage(cause));
       return stored;
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);

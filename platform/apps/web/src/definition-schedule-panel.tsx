@@ -9,6 +9,8 @@ import { holdsItsDate, plansByDate } from "./definition-schedule-dates.ts";
 import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
+import { OperatorOnly } from "./operator-only.tsx";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { typedEntries } from "./typed-entries.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
@@ -16,17 +18,19 @@ import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
   definition: DeployedDefinitionVersion;
+  operator: OperatorRight;
 }>;
 
 export function DefinitionSchedulePanel({
   api,
   definition,
+  operator,
 }: DefinitionSchedulePanelProps) {
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
     schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder, freed, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
-  } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
+  } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available && operator.isOperator === true, operator.askAgain);
   /** The start whose cancellation waits for the person's word. */
   const [asked, setAsked] = useState<DefinitionSchedule | null>(null);
   const plans = plansByDate(schedules);
@@ -68,6 +72,7 @@ export function DefinitionSchedulePanel({
       </div>
 
       {creation.kind === ScheduleCreationKind.Available ? (
+        <OperatorOnly operator={operator} what="plan a start for a date or cancel one" otherwise="What is planned already still starts on its date.">
         <form className={styles.form} onSubmit={(event) => {
           event.preventDefault();
           const sent = typedEntries.sending(event.currentTarget);
@@ -118,6 +123,7 @@ export function DefinitionSchedulePanel({
             )}
           </div>
         </form>
+        </OperatorOnly>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
       {[listError, error].map((told, index) => told === null ? null : <p key={index} className={styles.error} role="alert">{told}</p>)}
@@ -135,6 +141,7 @@ export function DefinitionSchedulePanel({
               key={schedule.scheduleId}
               schedule={schedule}
               place={place}
+              mayChange={operator.isOperator === true}
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}

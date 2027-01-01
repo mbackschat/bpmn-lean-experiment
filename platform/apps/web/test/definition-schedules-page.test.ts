@@ -20,11 +20,11 @@ const entry = (scheduleId: string, status: DefinitionSchedule["status"], more: o
 const away = async (): Promise<never> => { throw new TypeError("network unavailable"); };
 const idTaken = async (): Promise<never> => { throw new DefinitionApiError(409, PublicApiErrorCode.ScheduleIdTaken, "It is stored, but its ID is in use."); };
 
-async function opened(over: Partial<Record<keyof DefinitionScheduleApiClient, unknown>>) {
+async function opened(over: Partial<Record<keyof DefinitionScheduleApiClient, unknown>>, onForbidden: () => void = () => undefined) {
   const api = {
     list: async () => ({ definition, schedules: [] }), occurrences: async () => ({ occurrences: [{ dueAt: "2027-01-01T00:00:00.000Z" }] }), ...over,
   } as unknown as DefinitionScheduleApiClient;
-  const page = pageOf(() => useDefinitionSchedules(api, definition, true));
+  const page = pageOf(() => useDefinitionSchedules(api, definition, true, onForbidden));
   await page.settle();
   return page;
 }
@@ -79,6 +79,55 @@ test("a cancellation or a creation that is stored without standing in the engine
   await page.result.create();
   await page.settle();
   assert.notEqual(page.result.scheduleId, proposed, "the stored one keeps its ID");
+  page.leave();
+});
+
+test("a plan or a cancellation by somebody who left the operations group is told as refused, asks who they are now and shows what an earlier try did", async () => {
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const refused = async (): Promise<never> => { throw new DefinitionApiError(403, PublicApiErrorCode.Forbidden, "Only members can. This request changed nothing."); };
+  const lost = entry("evening", DefinitionScheduleStatus.Scheduled, { dueAt });
+  let asked = 0;
+  let stored: DefinitionSchedule[] = [];
+  const api = { create: away as () => Promise<unknown> };
+  const page = await opened({ list: async () => ({ definition, schedules: stored }), create: () => api.create(), cancel: refused }, () => { asked += 1; });
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual([page.result.error, asked], ["network unavailable", 0]);
+  // The answer was lost and not the request.
+  stored = [lost];
+  api.create = refused;
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual([page.result.schedules, page.result.error, page.result.isPlanned, asked], [[lost], "Only members can. This request changed nothing.", false, 1]);
+  await page.result.cancel(lost);
+  await page.settle();
+  assert.deepEqual([page.result.schedules, page.result.error, asked], [[lost], "Only members can. This request changed nothing.", 2]);
+  page.leave();
+});
+
+test("a refused plan stays told once the page knows that its person left the group, and the chosen date once they are back", async () => {
+  const [first, chosen] = ["2027-01-01T00:00:00.000Z", "2027-03-05T00:00:00.000Z"];
+  const [isOperator, asked] = [{ now: true }, [] as (string | undefined)[]];
+  const api = {
+    list: async () => ({ definition, schedules: [] }),
+    occurrences: async (_definition: unknown, { from }: { from?: string }) => { asked.push(from); return { occurrences: [{ dueAt: from === undefined ? first : chosen }] }; },
+    create: async () => { throw new DefinitionApiError(403, PublicApiErrorCode.Forbidden, "Only members can. This request changed nothing."); },
+  } as unknown as DefinitionScheduleApiClient;
+  // The page asks who the person is as soon as it is refused, and its parts hear the answer after that.
+  const page = pageOf(() => useDefinitionSchedules(api, definition, isOperator.now, () => { isOperator.now = false; }));
+  await page.settle();
+  await page.result.loadOccurrences("2027-03-01T00:00:00.000Z");
+  await page.settle();
+  await page.result.create();
+  page.draw();
+  await page.settle();
+  const held = () => [page.result.error, page.result.page?.selected, page.result.pageFrom, page.result.busy];
+  assert.deepEqual(held(), ["Only members can. This request changed nothing.", chosen, "2027-03-01T00:00:00.000Z", null]);
+  isOperator.now = true;
+  page.draw();
+  await page.settle();
+  assert.deepEqual(held().slice(1), [chosen, "2027-03-01T00:00:00.000Z", null]);
+  assert.deepEqual(asked, [undefined, "2027-03-01T00:00:00.000Z"]);
   page.leave();
 });
 
@@ -238,7 +287,7 @@ test("a click on an entry that has just moved up asks about it, and the second c
       return scheduleId === "a" ? gone : entry(scheduleId, DefinitionScheduleStatus.Cancelled, { dueAt, timerStart });
     },
   };
-  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed, operator: { isOperator: true, askAgain: () => undefined } }));
   await page.settle();
   /** A mouse click at this moment on the first entry that is shown. */
   const click = async (detail = 1): Promise<void> => {
@@ -270,7 +319,7 @@ test("a cancellation asks first, names the version and the date, and says that t
     list: async () => ({ definition, schedules: [entry("monday", DefinitionScheduleStatus.Scheduled, { dueAt, timerStart })] }), occurrences: async () => ({ occurrences: [] }),
     cancel: async (_definition: unknown, scheduleId: string) => { cancelled.push(scheduleId); return entry(scheduleId, DefinitionScheduleStatus.Cancelled, { dueAt, timerStart }); },
   };
-  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed, operator: { isOperator: true, askAgain: () => undefined } }));
   await page.settle();
   const key = { detail: 0, timeStamp: 0, nativeEvent: {} };
   const ask = async (): Promise<void> => {
@@ -301,11 +350,39 @@ test("the entries stand by date, the one that counts first and the cancelled pla
   const of = (scheduleId: string, day: string, status: DefinitionSchedule["status"]) => entry(scheduleId, status, { dueAt: `2027-01-${day}T08:00:00.000Z`, timerStart: { startEventId: "S" } });
   const { Cancelled, Scheduled, Started } = DefinitionScheduleStatus;
   const schedules = [of("a", "11", Cancelled), of("b", "04", Cancelled), of("c", "18", Cancelled), of("d", "04", Cancelled), of("e", "04", Scheduled), of("f", "01", Started), of("g", "18", Cancelled)];
-  const page = pageOf(() => DefinitionSchedulePanel({ api: { list: async () => ({ definition, schedules }), occurrences: async () => ({ occurrences: [] }) }, definition: timed }));
+  const page = pageOf(() => DefinitionSchedulePanel({ api: { list: async () => ({ definition, schedules }), occurrences: async () => ({ occurrences: [] }) }, definition: timed, operator: { isOperator: true, askAgain: () => undefined } }));
   await page.settle();
   const shown = (elementsOf(page.result) as ReadonlyArray<Entry & Readonly<{ place?: string }>>).flatMap(({ schedule, place }) => schedule === undefined ? [] : [[schedule.scheduleId, place]]);
   page.leave();
   assert.deepEqual(shown, [["f", "counts"], ["e", "counts"], ["b", "earlier"], ["d", "earlier"], ["a", "freed"], ["c", "freed"], ["g", "freed"]]);
+});
+
+test("whoever is not in the operations group reads the planned starts with who can plan, and gets the form once they are in it", async () => {
+  const DefinitionSchedulePanel = await loadPanel();
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const held = entry("evening", DefinitionScheduleStatus.Scheduled, { dueAt: "2027-01-01T00:00:00.000Z", timerStart: { startEventId: "S" } });
+  let pagesOfDates = 0;
+  const api = { list: async () => ({ definition, schedules: [held] }), occurrences: async () => { pagesOfDates += 1; return { occurrences: [] }; } };
+  let isOperator: boolean | null = null;
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed, operator: { isOperator, askAgain: () => undefined } }));
+  type Shown = Entry & Readonly<{ what?: string; operator?: object; mayChange?: boolean; type?: string }>;
+  const shown = () => {
+    const elements = elementsOf(page.result) as readonly Shown[];
+    const guarded = elements.find(({ what }) => what !== undefined)!;
+    return [guarded.operator, (elementsOf(guarded.children) as readonly Shown[]).some(({ type }) => type === "submit"), elements.find(({ schedule }) => schedule !== undefined)?.mayChange, pagesOfDates];
+  };
+  await page.settle();
+  const seen = [];
+  for (const next of [false, true, false]) {
+    isOperator = next;
+    page.draw();
+    await page.settle();
+    const [operator, ...rest] = shown();
+    assert.equal((operator as { isOperator: boolean }).isOperator, next);
+    seen.push(rest);
+  }
+  page.leave();
+  assert.deepEqual(seen, [[true, false, 0], [true, true, 1], [true, false, 1]], "what stands in the guarded part is drawn by it alone");
 });
 
 test("the page names the planned start that holds the chosen date, before anybody tries, and its button takes no press", async () => {
@@ -315,7 +392,7 @@ test("the page names the planned start that holds the chosen date, before anybod
   const shownWith = async (status: DefinitionSchedule["status"], more: object = {}) => {
     const held = entry("evening", status, { definition, dueAt, timerStart: { startEventId: "S" }, ...more });
     const api = { list: async () => ({ definition, schedules: [held] }), occurrences: async () => ({ occurrences: [{ dueAt }] }) };
-    const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+    const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed, operator: { isOperator: true, askAgain: () => undefined } }));
     await page.settle();
     const elements = elementsOf(page.result) as readonly Readonly<Record<string, unknown>>[];
     const button = elements.find(({ type }) => type === "submit")!;

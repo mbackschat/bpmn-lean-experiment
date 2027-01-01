@@ -7,6 +7,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { RefObject } from "react";
 
 import { LatestRequest } from "./latest-request.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import { changeNotice, inShownOrder, noticeOfReading } from "./timer-start-notices.ts";
 import type { TimerChange, TimerNotice } from "./timer-start-notices.ts";
 import {
@@ -27,11 +28,14 @@ type ReadTimers = Readonly<{ list: TimerStartListResponse; nowMs: number }>;
 
 type Outcome = Readonly<{ notice: TimerNotice; change: TimerChange | null }>;
 
+const notReadText = (cause: unknown): string => `The timers could not be read: ${failureSentence(cause)}`;
+
 const outcome = (tone: TimerNotice["tone"], message: string): Outcome => ({ notice: { tone, message }, change: null });
 
 /**
  * Reads the timers when the page opens and after everything done on it, and by itself for as long as the engine has not confirmed one of
- * them. What somebody did is told with the focus on it; a reading by itself takes neither the focus nor an open question away.
+ * them. What somebody did is told with the focus on it; a reading by itself takes neither the focus nor an open question away, unless the
+ * platform refuses it: then the timers go, and only the person reads again.
  */
 export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
   const [read, setRead] = useState<ReadTimers | null>(null);
@@ -43,7 +47,8 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
   const told = useRef<HTMLParagraphElement>(null);
   const owesFocus = useRef(false);
 
-  const act = useCallback(async (work: () => Promise<Outcome | null>): Promise<void> => {
+  /** Does `work` and reads the timers, which `toldOnceRead` tells where the work itself has nothing to tell. */
+  const act = useCallback(async (work: () => Promise<Outcome | null>, toldOnceRead: TimerNotice | null = null): Promise<void> => {
     const generation = requests.current.begin();
     setBusy(true);
     setNotice(null);
@@ -59,10 +64,12 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
       const list = await api.list();
       if (!requests.current.isCurrent(generation)) return;
       setRead({ list, nowMs: Date.now() });
+      next ??= toldOnceRead;
       pendingChange.current = done?.change?.timer.pending === true ? done.change : null;
     } catch (cause: unknown) {
       if (!requests.current.isCurrent(generation)) return;
-      next = { tone: "error", message: `${next === null ? "" : `${next.message} `}The timers could not be read: ${failureSentence(cause)}` };
+      if (isRefusedReading(cause)) setRead(null);
+      next = { tone: "error", message: `${next === null ? "" : `${next.message} `}${notReadText(cause)}` };
     }
     setUnread(null);
     owesFocus.current = next !== null;
@@ -101,7 +108,14 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
         setNotice((shown) => shown?.message === later.message ? shown : later);
         if (!list.timerStarts.some((timer) => timer.pending && timerName(timer) === timerName(change.timer))) pendingChange.current = null;
       } catch (cause: unknown) {
-        if (requests.current.isCurrent(generation)) setUnread(failureSentence(cause));
+        if (!requests.current.isCurrent(generation)) return;
+        if (!isRefusedReading(cause)) {
+          setUnread(failureSentence(cause));
+          return;
+        }
+        setRead(null);
+        setUnread(null);
+        setNotice({ tone: "error", message: notReadText(cause) });
       } finally {
         isReading = false;
       }
@@ -132,7 +146,7 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
           return outcome("success", `Marked as done for ${timerName(timer)}. The entry comes back at the next date without an instance.`);
         });
       }}
-      onReload={() => { void act(async () => outcome("status", "The timers were read again.")); }}
+      onReload={() => { void act(async () => null, { tone: "status", message: "The timers were read again." }); }}
     />
   );
 }
@@ -156,6 +170,8 @@ type MissedDates = Readonly<{ timer: PublicTimerStart; entry: PublicTimerStartNo
 
 export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInstance, onChange, onDone, onReload }: TimerStartsProps) {
   const [asked, setAsked] = useState<Readonly<{ timer: PublicTimerStart; wish: TimerStartWish }> | null>(null);
+  // Nobody is asked about a timer that the page may no longer show.
+  useEffect(() => { if (list === null) setAsked(null); }, [list]);
   const timers = list?.timerStarts ?? [];
   const missed = timers.flatMap((timer) => timer.notMade.filter((entry) => openNotMade(entry) > 0).map((entry): MissedDates => ({ timer, entry })));
   const question = asked === null ? null : changeQuestion(asked.timer, asked.wish);

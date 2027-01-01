@@ -4,6 +4,12 @@ import type { PublicApiErrorCode as PublicApiErrorCodeValue } from "@bpmn-lean/p
 export const deploymentMediaType = /^(?:application\/xml|text\/xml|application\/bpmn\+xml)(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]*=[ \t]*(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\\r\n]|\\[\t -~])*"))*[ \t]*$/iu;
 const contentLength = /^[0-9]+$/u;
 
+/**
+ * Who sends the request at hand, `null` where that person may not do what the route guards. Asked anew for each request and before anything
+ * of it is read, so a person who has left the group since an earlier sending gets no further with a repeat.
+ */
+export type RequestOperator = () => Readonly<{ actorId: string }> | null;
+
 export type DeploymentQuery = Readonly<{
   sourceId: string;
   semanticProfile: string;

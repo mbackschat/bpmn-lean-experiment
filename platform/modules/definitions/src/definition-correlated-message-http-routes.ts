@@ -37,18 +37,22 @@ import {
   readBoundedBody,
   requireEmptyRequestBody,
 } from "./http-request.js";
+import type { RequestOperator } from "./http-request.js";
 
 /** Fetch-compatible boundary for definition-scoped target-free Message publication. */
 export class DefinitionCorrelatedMessageHttpRoutes {
   readonly #operations: DefinitionCorrelatedMessageOperations;
   readonly #reportInternalFailure: InternalFailureReporter;
+  readonly #operator: RequestOperator;
 
   constructor(
     operations: DefinitionCorrelatedMessageOperations,
     reportInternalFailure: InternalFailureReporter,
+    operator: RequestOperator,
   ) {
     this.#operations = operations;
     this.#reportInternalFailure = reportInternalFailure;
+    this.#operator = operator;
   }
 
   async handle(request: Request): Promise<Response | null> {
@@ -83,6 +87,9 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     }
     if (publicationMatch === null) return null;
     if (request.method !== "PUT") return methodNotAllowed("PUT");
+    if (this.#operator() === null) {
+      return errorResponse(403, PublicApiErrorCode.Forbidden, "Only members of the operations group can send a Message to a waiting instance. This request sent nothing.");
+    }
     try {
       requireNoQuery(request, url);
       const input = await readPublicationRequest(request);

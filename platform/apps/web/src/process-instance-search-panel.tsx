@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
-import { decodeProcessInstanceSearchRequest, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { decodeProcessInstanceSearchRequest } from "@bpmn-lean/platform-contracts";
 import type {
   ListedInstanceBusinessKeys,
   ProcessInstanceSearchPage,
@@ -11,7 +11,6 @@ import type {
 import { Button, ButtonVariant, DataTable, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
-import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { businessKeySearchHelpText, listedBusinessKeyLines, nothingFound, typedBusinessKey } from "./business-key-search.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
@@ -35,6 +34,7 @@ import type { InstanceStarters } from "./instance-starter.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { readAgainWhileSeen } from "./read-again.ts";
+import { isRefusedReading } from "./refused-reading.ts";
 import { WhyMissing } from "./why-missing.ts";
 
 export type ProcessInstanceSearchPanelProps = Readonly<{
@@ -106,7 +106,8 @@ export function ProcessInstanceSearchPanel({
   const collectionRequests = useRef(new LatestRequest());
 
   const noteMarks = useCallback((page: ProcessInstanceSearchPage): void => {
-    if (page.startedBy !== undefined) setStarters((known) => new Map([...known, ...startersOf(page)]));
+    // An answer without them is one to somebody who may not see them, or no longer.
+    setStarters((known) => page.startedBy === undefined ? new Map() : new Map([...known, ...startersOf(page)]));
     if (page.released.length > 0) setReleased((known) => new Map([...known, ...page.released.map((release) => [release.processInstanceId, release] as const)]));
     if (page.takenUp.length > 0) setTakenUp((known) => new Set([...known, ...page.takenUp]));
   }, []);
@@ -116,6 +117,20 @@ export function ProcessInstanceSearchPanel({
     if (listed === "none") return;
     const added = (businessKeys ?? []).map((entry) => [entry.processInstanceId, entry] as const);
     setKeys((known) => new Map(listed === "more" ? [...known, ...added] : added));
+  }, []);
+
+  /** Tells why nothing came. What was listed before stays, unless the platform refuses it to this person. */
+  const noteFailure = useCallback((cause: unknown): void => {
+    setError(errorMessage(cause));
+    if (!isRefusedReading(cause)) return;
+    setSeesKeys(false);
+    setInstances([]);
+    setKeys(new Map());
+    setStarters(new Map());
+    setUnnamed(0);
+    setActiveRequest(null);
+    setNextCursor(null);
+    setSearched(false);
   }, []);
 
   useEffect(() => {
@@ -141,13 +156,11 @@ export function ProcessInstanceSearchPanel({
       setNextCursor(page.nextCursor);
       setSearched(true);
     } catch (cause: unknown) {
-      if (!collectionRequests.current.isCurrent(generation)) return;
-      if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden) setSeesKeys(false);
-      setError(errorMessage(cause));
+      if (collectionRequests.current.isCurrent(generation)) noteFailure(cause);
     } finally {
       if (collectionRequests.current.isCurrent(generation)) setBusy(null);
     }
-  }, [api, noteKeys, noteMarks]);
+  }, [api, noteFailure, noteKeys, noteMarks]);
 
   useEffect(() => {
     if (!isActive && !routed) detailLoader.current.clear(executionApi, setDetail);
@@ -353,7 +366,7 @@ export function ProcessInstanceSearchPanel({
       setUnnamed((known) => known + (page.unnamed ?? 0));
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {
-      if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
+      if (collectionRequests.current.isCurrent(generation)) noteFailure(cause);
     } finally {
       if (collectionRequests.current.isCurrent(generation)) setBusy(null);
     }

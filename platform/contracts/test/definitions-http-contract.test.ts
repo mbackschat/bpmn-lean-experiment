@@ -308,6 +308,7 @@ test("legacy Definition, Schedule, and Search sets reject every later route code
     PublicApiErrorCode.StartFailing,
     PublicApiErrorCode.StartUndecided,
     PublicApiErrorCode.OperatorNeeded,
+    PublicApiErrorCode.CompletionUnderway,
     PublicApiErrorCode.ScheduleIdTaken,
     PublicApiErrorCode.ScheduleNotInForce,
     PublicApiErrorCode.NoDiagram,
@@ -342,10 +343,18 @@ test("a start tells besides that its outcome is open, that the engine keeps fail
   const { StartFailing, StartUndecided, OperatorNeeded } = PublicApiErrorCode;
   assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, StartFailing, StartUndecided, OperatorNeeded]);
   assert.deepEqual(MessageStartApiErrorCodes, [...legacyErrorCodes, StartUndecided, OperatorNeeded]);
-  assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce]);
+  assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.Forbidden, OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce]);
   for (const code of [StartFailing, StartUndecided, OperatorNeeded]) {
     const answer = { error: { code, message: "The outcome is open." } };
     assert.deepEqual(decodePublicApiErrorResponse(answer, DefinitionStartApiErrorCodes), answer);
+  }
+});
+
+test("a deployment and a planned date can be refused to a person, and a start never is", () => {
+  const answer = { error: { code: PublicApiErrorCode.Forbidden, message: "Only members can." } };
+  for (const codes of [DefinitionDeployApiErrorCodes, DefinitionScheduleApiErrorCodes]) assert.deepEqual(decodePublicApiErrorResponse<PublicApiErrorCode>(answer, codes), answer);
+  for (const codes of [DefinitionStartApiErrorCodes, MessageStartApiErrorCodes]) {
+    assert.throws(() => decodePublicApiErrorResponse<PublicApiErrorCode>(answer, codes), /not allowed by this route/u);
   }
 });
 

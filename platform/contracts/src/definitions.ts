@@ -224,6 +224,8 @@ export const undecidedStartRetrySeconds = 5;
 export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[number];
 
 /**
+ * `forbidden`: only the operations group deploys. Nothing of the request was read, and it stored nothing; of an earlier one it says nothing.
+ *
  * A deployment tells besides that the engine has no such version of this very file to bring back, and that the engine did not tell
  * which versions it has. Neither stored anything. The third is that the engine takes no more deployments, for good.
  *
@@ -231,7 +233,7 @@ export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[nu
  * file again would only make one more version. It is a 409 and no 503, which a client may answer by such a repeat.
  */
 export const DefinitionDeployApiErrorCodes = [
-  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
   PublicApiErrorCode.EngineDeploymentsFull, PublicApiErrorCode.VersionPending,
 ] as const;
 

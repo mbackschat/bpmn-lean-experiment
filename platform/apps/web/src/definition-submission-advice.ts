@@ -5,6 +5,9 @@ import { refusesSubmission } from "./submission-refusal.ts";
 export const lookBeforeDeployingAgain =
   "The version may be stored all the same: look for it under Definitions before you deploy it again, which stores another version.";
 
+/** Beside a refusal of a repeat, which says nothing of the sending before it. */
+export const lookForEarlierDeployment = "An earlier try that got no answer may have stored the version all the same: look for it under Definitions.";
+
 /**
  * What `sent` answers. A failure that does not prove that nothing was done also says `advice`: what to do before sending it
  * again, which may depend on the failure. `submittedBefore` is that of `refusesSubmission`.

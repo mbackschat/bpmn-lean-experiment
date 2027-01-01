@@ -261,6 +261,8 @@ test("searches three confirmed Product 2 starts without discovering private Temp
       dataDirectory,
       environment.address,
       namespace,
+      // The operations group alone deploys and plans; what is checked from here on is what the others see.
+      ["reviewers"],
     );
 
     const secondPage = await searchProcessInstances(origin, {
@@ -589,6 +591,7 @@ async function startPlatform(
   dataDirectory: string,
   temporalAddress: string,
   temporalNamespace: string,
+  fakeActorGroups: readonly string[] = ["reviewers", "operators"],
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),
@@ -603,7 +606,7 @@ async function startPlatform(
     temporalTaskQueue: taskQueue,
     temporalConnectTimeoutMs: 5_000,
     fakeActorId: "demo-user",
-    fakeActorGroups: ["reviewers"],
+    fakeActorGroups,
     maxWorkProcesses: 100,
     maxWorkTasks: 1_000,
     // The schedule alone starts the occurrence.

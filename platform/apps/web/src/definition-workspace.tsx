@@ -29,8 +29,10 @@ import type { MessageStartPublicationApiClient } from "./message-start-publicati
 import { MessageStartPublicationPanel } from "./message-start-publication-panel";
 import { versionFormKey } from "./navigation/route-search.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { OperatorOnly } from "./operator-only.tsx";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import { choiceText, notStartedAsChosenText, sourceText, stateText, zonedDate } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
@@ -38,6 +40,7 @@ import styles from "./definition-workspace.module.css";
 export type DefinitionWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
+  operator: OperatorRight;
   correlatedMessageApi: CorrelatedMessageApi;
   definitions: ReadonlyArray<DeployedDefinitionVersion>;
   deployment: DefinitionDeployResult | null;
@@ -66,6 +69,7 @@ export type DefinitionWorkspaceProps = Readonly<{
 
 export function DefinitionWorkspace({
   api,
+  operator,
   navigation,
   correlatedMessageApi,
   definitions,
@@ -95,7 +99,7 @@ export function DefinitionWorkspace({
   useEffect(() => { if (isNothingSelected) startAttempts.requests.hide(); }, [isNothingSelected, startAttempts]);
   async function submitDeployment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (deploying) return;
+    if (deploying || operator.isOperator === false) return;
     setDeploying(true);
     try {
       if (await onDeploy(event)) setDeployOpen(false);
@@ -146,8 +150,11 @@ export function DefinitionWorkspace({
         </label>
       </section>
       <section className={styles.addDefinition} aria-label="Add a new definition">
-        <p>Or upload a new process model</p>
-        <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
+        <OperatorOnly operator={operator} what="deploy a process model" otherwise="You can start the processes that are deployed.">
+          <p>Or upload a new process model</p>
+          {/* Asked again, so that whoever has left the group since hears it before choosing anything. */}
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={() => { operator.askAgain(); setDeployOpen(true); }}>Add BPMN definition</Button>
+        </OperatorOnly>
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
         <form onSubmit={(event) => { void submitDeployment(event); }}>
@@ -185,12 +192,15 @@ export function DefinitionWorkspace({
             </div>
             <LostVersionsQuestion api={api} disabled={deploying} />
             {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
+            {operator.isOperator !== false ? null : (
+              <p className={styles.error} role="alert">You are not in the operations group now, and only its members can deploy a process model. What you chose stays here while this dialog is open. Ask one of them, or ask whoever runs the platform to add you to the group.</p>
+            )}
             {deployment?.status === DefinitionDeployStatus.Rejected ? <DeploymentResult result={deployment} timerChoice={timerChoice} /> : null}
             {deploying ? <p role="status">Deploying… Please wait for the result before closing this dialog.</p> : null}
           </div>
           <div className={styles.deployActions}>
             <Button everyPress variant={ButtonVariant.Secondary} isDisabled={deploying} onPress={() => setDeployOpen(false)}>Cancel</Button>
-            <Button everyPress type="submit" isPending={deploying}>Deploy definition</Button>
+            <Button everyPress type="submit" isPending={deploying} isDisabled={operator.isOperator === false}>Deploy definition</Button>
           </div>
         </form>
       </ModalDialog>
@@ -205,12 +215,13 @@ export function DefinitionWorkspace({
       {deployOpen ? null : <DeploymentResult result={deployment} timerChoice={timerChoice} />}
       {selected === null ? (
         <section className={styles.empty}>
-          <p>Select or deploy a definition to inspect it.</p>
+          <p>Select {operator.isOperator === true ? "or deploy " : null}a definition to inspect it.</p>
         </section>
       ) : (
         <DefinitionDetails
           key={selected.processId}
           api={api}
+          operator={operator}
           startAttempts={startAttempts}
           {...(navigation === undefined ? {} : { navigation })}
           correlatedMessageApi={correlatedMessageApi}
@@ -227,6 +238,7 @@ export function DefinitionWorkspace({
 
 function DefinitionDetails({
   api,
+  operator,
   startAttempts,
   navigation,
   correlatedMessageApi,
@@ -238,6 +250,7 @@ function DefinitionDetails({
 }: Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
+  operator: OperatorRight;
   startAttempts: DefinitionStartAttempts;
   correlatedMessageApi: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
@@ -279,9 +292,9 @@ function DefinitionDetails({
         }}>
           <div className={styles.triggerPanels}>
             <p>Start or continue processes through messages and schedules.</p>
-            <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
+            <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} requests={startAttempts.requests} operator={operator} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
             <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} names={{ reading: notices.read, readAgain: notices.readAgain }} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
-            <DefinitionSchedulePanel key={`schedule:${definition.processId}:${definition.version}`} api={scheduleApi} definition={definition} />
+            <DefinitionSchedulePanel key={`schedule:${definition.processId}:${definition.version}`} api={scheduleApi} definition={definition} operator={operator} />
           </div>
         </InlineDisclosure>
       </div>

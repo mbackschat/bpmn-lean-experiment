@@ -499,23 +499,25 @@ async function createLocalPlatformServer(
       artifacts,
       host: engineRuntime.correlatedMessageHost,
     });
+    const operatorFor = (surface: OperationsAuthorizationSurface) => () => {
+      const actor = actors.resolveActor();
+      return operationsAuthorization.decide(actor, surface) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
+    };
     const definitionRoutes = new DefinitionHttpRoutes(
       service,
       startService,
-      { maxSourceBytes: snapshot.maxSourceBytes, reportInternalFailure, actorId: () => actors.resolveActor().id },
+      { maxSourceBytes: snapshot.maxSourceBytes, reportInternalFailure, operator: operatorFor(OperationsAuthorizationSurface.DefinitionDeployment), actorId: () => actors.resolveActor().id },
       presentationService,
     );
     const scheduleRoutes = new DefinitionScheduleHttpRoutes(
       scheduleService,
       service,
       reportInternalFailure,
+      operatorFor(OperationsAuthorizationSurface.PlannedStarts),
     );
     const timerStartRoutes = new DefinitionTimerStartHttpRoutes({
       timers: timerStarts,
-      operator: () => {
-        const actor = actors.resolveActor();
-        return operationsAuthorization.decide(actor, OperationsAuthorizationSurface.Timers) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
-      },
+      operator: operatorFor(OperationsAuthorizationSurface.Timers),
       reportInternalFailure,
     });
     const publicationRoutes = new MessageStartPublicationHttpRoutes(
@@ -526,6 +528,7 @@ async function createLocalPlatformServer(
     const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
       correlatedMessageService,
       reportInternalFailure,
+      operatorFor(OperationsAuthorizationSurface.WaitingInstanceMessages),
     );
     const processInstanceRoutes = new ProcessInstanceHttpRoutes({
       actors,

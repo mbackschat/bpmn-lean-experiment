@@ -3,12 +3,13 @@ import { definitionVersionsPath } from "./definition-routes.js";
 import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js";
 
 /**
- * The error codes of the correlated Message routes: the ordinary set, `correlationUnavailable` (503) while the
+ * The error codes of the correlated Message routes: the ordinary set, `forbidden` (403) for a publication by somebody outside the operations group, `correlationUnavailable` (503) while the
  * engine cannot match a Message to an open wait by its correlation, or cannot be asked which Messages a version waits for, and `engineUnanswered` (503) for a publication that got no
  * answer in time and whose Message may still be delivered.
  */
 export const CorrelatedMessageApiErrorCodes = [
   ...LegacyPublicApiErrorCodes,
+  PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.CorrelationUnavailable,
   PublicApiErrorCode.EngineUnanswered,
 ] as const;

@@ -292,11 +292,11 @@ test("who is signed in is asked when the page opens and whenever the person come
   const page = pageOf(() => useSignedInPerson(origin));
   t.after(() => { page.leave(); });
   await settled();
-  assert.deepEqual([page.result, asked], [null, ["/api/v1/me"]]);
+  assert.deepEqual([page.result.me, asked], [null, ["/api/v1/me"]]);
   isAway = false;
   t.mock.timers.tick(30_000);
   await settled();
-  assert.deepEqual([page.result, asked.length, pagePerson.state().signIn], [me, 2, "gateway"]);
+  assert.deepEqual([page.result.me, asked.length, pagePerson.state().signIn], [me, 2, "gateway"]);
   t.mock.timers.tick(600_000);
   await settled();
   assert.equal(asked.length, 2);
@@ -304,4 +304,29 @@ test("who is signed in is asked when the page opens and whenever the person come
   look(true);
   await settled();
   assert.equal(asked.length, 3);
+});
+
+test("a part of the page can ask at once whether its person is still an operator, and an answer that comes late takes nothing back", async (t) => {
+  visibleBrowser(t);
+  const answers: PromiseWithResolvers<Response>[] = [];
+  t.mock.method(globalThis, "fetch", async () => {
+    const answer = Promise.withResolvers<Response>();
+    answers.push(answer);
+    return await answer.promise;
+  });
+  const page = pageOf(() => useSignedInPerson(origin));
+  t.after(() => { page.leave(); });
+  const tell = async (index: number, isOperator: boolean): Promise<boolean | undefined> => {
+    answers[index]!.resolve(json({ person: "Anna", groups: [], isOperator, signIn: { kind: "gateway" } }, 200, "Anna"));
+    await settled();
+    return page.result.me?.isOperator;
+  };
+  await settled();
+  assert.equal(await tell(0, true), true);
+  page.result.askAgain();
+  page.result.askAgain();
+  await settled();
+  assert.equal(answers.length, 3);
+  assert.equal(await tell(2, false), false);
+  assert.equal(await tell(1, true), false);
 });

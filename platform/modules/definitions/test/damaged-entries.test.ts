@@ -13,7 +13,7 @@ test("the lists of the processes, of the versions and of the timers go on withou
   const installation = await timerInstallation(context, clock);
   const platform = installation.open(installation.file, timerEngine(clock));
   for (const [name, id] of [["one", "A"], ["one", "B"], ["two", "B"], ["one", "C"]] as const) await platform.deploy(nightly(name, undefined, id));
-  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: (failure) => { assert.fail(String(failure.error)); } });
+  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: (failure) => { assert.fail(String(failure.error)); } });
   const read = async (path: string) => {
     const response = await routes.handle(new Request(`http://platform.example/api/v1/definitions${path}`));
     assert.equal(response?.status, 200);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
@@ -11,8 +11,11 @@ import { useSpentPress } from "./use-spent-press.ts";
 
 type SchedulesApi = Pick<DefinitionScheduleApiClient, "list" | "occurrences" | "create" | "get" | "cancel">;
 
-/** The schedules of one version and what may be done to them; the occurrences are read only where a schedule can be created. */
-export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDefinitionVersion, available: boolean) {
+/**
+ * The schedules of one version and what may be done to them; the occurrences are read only where a schedule can be created. `onForbidden` is
+ * told of a change that was refused because the person is not in the operations group.
+ */
+export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDefinitionVersion, available: boolean, onForbidden: () => void) {
   /** `null` until a list was answered: before that, nobody knows whether there are none. */
   const [listed, setListed] = useState<ReadonlyArray<DefinitionSchedule> | null>(null);
   const [unnamed, setUnnamed] = useState<number | undefined>(undefined);
@@ -72,17 +75,21 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     }
   }, [api, definition]);
 
-  useEffect(() => {
-    void refreshList().then(() => available ? loadOccurrences(null) : undefined);
-  }, [refreshList, loadOccurrences, available]);
+  const reading = useRef(Promise.resolve());
+  useEffect(() => { reading.current = refreshList(); }, [refreshList]);
+  // Who loses the right has just read why, and a list read anew would take that away. Who gets it back finds the form as it was.
+  const lacksDates = available && page === null;
+  useEffect(() => { if (lacksDates) void reading.current.then(() => loadOccurrences(null)); }, [loadOccurrences, lacksDates]);
 
   const replace = (schedule: DefinitionSchedule): void => { setListed((current) => replaceSchedule(current ?? [], schedule)); };
 
   /** Tells why `asked` failed. One that the engine does not have as stored is stored all the same, so its entry is read as it stands now; without that it stays as it was. */
   async function tellFailure(cause: unknown, asked: string): Promise<boolean> {
     setError(errorMessage(cause));
-    if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Conflict) {
-      // The entry that stands against it may be another person's, which this list lacks.
+    const isForbidden = cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Forbidden;
+    if (isForbidden) onForbidden();
+    if (isForbidden || (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Conflict)) {
+      // The entry that stands against it may be another person's, which this list lacks. And what an earlier try did, whose answer was lost, a refusal of its repeat does not say.
       try {
         const { schedules, unnamed: damaged } = await api.list(definition);
         setListed(schedules);

@@ -52,7 +52,7 @@ const runnablePanel = transformedPanel.code
   .replaceAll('"./business-key-search.ts"', JSON.stringify(new URL("../src/business-key-search.ts", import.meta.url).href))
   .replaceAll('"./instance-starter.ts"', JSON.stringify(new URL("../src/instance-starter.ts", import.meta.url).href))
   .replaceAll('"./why-missing.ts"', JSON.stringify(new URL("../src/why-missing.ts", import.meta.url).href))
-  .replaceAll('"./definitions-api.ts"', JSON.stringify(new URL("../src/definitions-api.ts", import.meta.url).href))
+  .replaceAll('"./refused-reading.ts"', JSON.stringify(new URL("../src/refused-reading.ts", import.meta.url).href))
   .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts")))
   .replaceAll('"./process-stop-label.ts"', JSON.stringify(new URL("../src/process-stop-label.ts", import.meta.url).href))
   .replaceAll('"./read-again.ts"', JSON.stringify(new URL("../src/read-again.ts", import.meta.url).href))

@@ -331,10 +331,13 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
     const origin = `http://127.0.0.1:${port}`;
     const reports: InternalFailureReport[] = [];
     const base = platformConfig(origin, port, dataDirectory);
-    const runtime = await createPlatformServer(
-      { ...base, fakeActorGroups, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } },
-      { engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }), reportInternalFailure: (report) => reports.push(report) },
+    const engineHostRuntime = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
+    const serverFor = async (groups: readonly string[]) => await createPlatformServer(
+      { ...base, fakeActorGroups: groups, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } },
+      { engineHostRuntime, reportInternalFailure: (report) => reports.push(report) },
     );
+    // Only the operations group deploys.
+    let runtime = await serverFor(["operators"]);
     const send = async (method: string, path: string, body?: string, contentType = "application/json") => {
       const response = await fetch(`${origin}${path}`, {
         method,
@@ -359,6 +362,9 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
       await runtime.listen();
       const assigned = await startWith("Assigned_Process", `camunda:assignee="mary"`);
       const readable = await startWith("Readable_Process", `camunda:candidateGroups="reviewers"`);
+      await runtime.close();
+      runtime = await serverFor(fakeActorGroups);
+      await runtime.listen();
 
       const listed = await send("GET", workTasksPath());
       assert.equal(listed.status, 200, JSON.stringify(listed.body));

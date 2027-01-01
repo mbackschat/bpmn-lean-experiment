@@ -10,6 +10,7 @@ import { candidateGroupText } from "./work-task-row.ts";
 import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { claimedSearchResult } from "./list-search.ts";
+import { answerOf } from "./kept-reading.ts";
 import { TaskInstance } from "./listed-step.tsx";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, awaitsReadings, LostRecords, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
@@ -25,7 +26,7 @@ export type ClaimedTasksPanelProps = Readonly<{
   onFind: (find: string | undefined) => void;
 }>;
 
-/** Who holds which task, for the operators, who free one whose holder is ill or has left. Nobody else gets the list. */
+/** Who holds which task, for the operators, who free one whose holder is ill or has left. Nobody else gets the list, nor keeps it from before. */
 export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypto.randomUUID(), find, onFind }: ClaimedTasksPanelProps) {
   const queryClient = useQueryClient();
   const [asked, setAsked] = useState<ClaimedTask | null>(null);
@@ -34,18 +35,22 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   const actionIds = useRef(new Map<string, string>());
   const tasks = useQuery({
     queryKey: ["work", "claimed-tasks", find ?? null],
-    queryFn: () => api.listClaimedTasks(find),
+    queryFn: async () => await answerOf(() => api.listClaimedTasks(find)),
     refetchOnWindowFocus: false,
     retry: false,
   });
+  const list = tasks.data !== undefined && "answer" in tasks.data ? tasks.data.answer : undefined;
+  const refusal = tasks.data !== undefined && "refusal" in tasks.data ? tasks.data.refusal : null;
+  const isRefused = refusal !== null;
   const { isFailing, isOld, isReadingOld, readNow } = useReadAgain({
-    isReading: tasks.isFetching, isOn: true, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    isReading: tasks.isFetching, isOn: true, readAtMs: list === undefined ? null : tasks.dataUpdatedAt,
     // The server orders every claimed task for each look, so an open page looks seldom unless more is to come soon.
-    afterMs: tasks.isError || awaitsReadings(tasks.data?.unread) || tasks.data?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(tasks.data?.age, readAgainAfterMs.quiet),
+    afterMs: isRefused ? null
+      : tasks.isError || awaitsReadings(list?.unread) || list?.aged !== undefined ? readAgainAfterMs.waiting : readAgainWhileFresh(list?.age, readAgainAfterMs.quiet),
     read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
   });
-  const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
-  const oldSinceEpochMs = useOldSince(tasks.data?.age);
+  const isTold = list !== undefined && (isFailing || (isOld && tasks.isError));
+  const oldSinceEpochMs = useOldSince(list?.age);
   const free = useMutation({
     mutationFn: (task: ClaimedTask) => {
       const request = { taskId: task.task.id, heldBy: task.claim.actorId, generation: task.claim.generation };
@@ -59,44 +64,51 @@ export function ClaimedTasksPanel({ api, createActionId = () => globalThis.crypt
   });
   // The button that asked goes with its row, so the focus comes to what is told.
   useEffect(() => { if (free.isSuccess || free.isError) told.current?.focus(); }, [free.isSuccess, free.isError]);
-  const rows = tasks.data === undefined ? [] : claimedTasksOf(tasks.data);
-  const result = find === undefined || tasks.data === undefined ? null : claimedSearchResult(find, tasks.data);
+  // Nobody is asked about a task that the page may no longer show.
+  useEffect(() => { if (isRefused) setAsked(null); }, [isRefused]);
+  const rows = list === undefined ? [] : claimedTasksOf(list);
+  const result = find === undefined || list === undefined ? null : claimedSearchResult(find, list);
   const question = asked === null ? null : freeQuestion(asked);
-  const isWhole = tasks.data?.unread === undefined && tasks.data?.unrecordedInstances === undefined && tasks.data?.lostRecords === undefined;
+  const failure = refusal ?? tasks.error;
+  const isWhole = list?.unread === undefined && list?.unrecordedInstances === undefined && list?.lostRecords === undefined;
   return (
     <section className={styles.panel} data-ui="claimed-tasks" aria-labelledby="claimed-tasks-heading">
       <div className={styles.heading}>
         <h2 id="claimed-tasks-heading">Claimed tasks</h2>
         <Button everyPress variant={ButtonVariant.Secondary} isPending={tasks.isFetching} onPress={readNow}>Refresh claimed tasks</Button>
       </div>
-      <p>Each of these tasks belongs to the person who claimed it, and nobody else can work on it. Free a task if its holder cannot go on with it.</p>
-      <FindEntries
-        label="Find a claimed task"
-        help="Enter words from the name of the holder, the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
-        find={find}
-        onFind={(next) => {
-          if (next === find) readNow();
-          else onFind(next);
-        }}
-      />
+      {isRefused ? null : (
+        <>
+          <p>Each of these tasks belongs to the person who claimed it, and nobody else can work on it. Free a task if its holder cannot go on with it.</p>
+          <FindEntries
+            label="Find a claimed task"
+            help="Enter words from the name of the holder, the task, its process, instance ID, group or business key. A part of a word is enough, and all words must match."
+            find={find}
+            onFind={(next) => {
+              if (next === find) readNow();
+              else onFind(next);
+            }}
+          />
+        </>
+      )}
       {free.isSuccess ? <p ref={told} tabIndex={-1} role="status" className={styles.success}>{freedText(free.variables)}</p> : null}
       {free.isError ? <p ref={told} tabIndex={-1} role="alert" className={styles.error}>{notFreedText(free.variables, free.error)}</p> : null}
-      {tasks.data === undefined && tasks.error !== null ? <p role="alert" className={styles.error}>{tasks.error.message}</p> : null}
-      {find === undefined
+      {list === undefined && failure !== null ? <p role="alert" className={styles.error}>{failure.message}</p> : null}
+      {isRefused ? null : find === undefined
         ? tasks.isPending ? <p role="status">Loading the claimed tasks…</p> : null
         : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
       {result === null ? null : <WhyMissing reasons={result.reasons} />}
       <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
       <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
-      <AgedReadings aged={tasks.data?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
-      <OmittedEntries entries={[{ name: find === undefined ? "claimed tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
+      <AgedReadings aged={list?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
+      <OmittedEntries entries={[{ name: find === undefined ? "claimed tasks" : "matching tasks", shown: list?.tasks.length, omitted: list?.omittedTasks }]}>
         They stand in the order of their holders' names. {find === undefined ? "The search above finds the others too." : "Add a word to see fewer."}
       </OmittedEntries>
-      {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
-      {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
-      <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">The Incidents page tells what can be done.</LostRecords>
-      {find === undefined && tasks.data !== undefined && rows.length === 0 && isWhole
-        ? <p>{tasks.data.aged === undefined && oldSinceEpochMs === null ? "Nobody has claimed a task." : "No task was claimed then."}</p>
+      {list?.unread === undefined ? null : <UnreadInstances unread={list.unread} entries="Tasks" />}
+      {list?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
+      <LostRecords count={list?.lostRecords} entries="tasks may be missing here">The Incidents page tells what can be done.</LostRecords>
+      {find === undefined && list !== undefined && rows.length === 0 && isWhole
+        ? <p>{list.aged === undefined && oldSinceEpochMs === null ? "Nobody has claimed a task." : "No task was claimed then."}</p>
         : null}
       {rows.length === 0 ? null : (
         <DataTable

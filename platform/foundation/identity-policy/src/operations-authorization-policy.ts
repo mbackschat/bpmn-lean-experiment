@@ -1,6 +1,12 @@
 import type { ActorContext } from "./actor-context.js";
 
 export enum OperationsAuthorizationSurface {
+  /** Deploying a process model with its decision files, also a lost version anew. */
+  DefinitionDeployment = "definitionDeployment",
+  /** Planning a start for a date, and cancelling or removing it. */
+  PlannedStarts = "plannedStarts",
+  /** Sending a Message to instances that wait for one; a Message that starts an instance is for everybody signed in. */
+  WaitingInstanceMessages = "waitingInstanceMessages",
   IncidentList = "incidentList",
   IncidentDetail = "incidentDetail",
   IncidentAction = "incidentAction",
@@ -49,6 +55,9 @@ export class OperationsAuthorizationPolicy {
     surface: OperationsAuthorizationSurface,
   ): OperationsAuthorizationDecision {
     switch (surface) {
+      case OperationsAuthorizationSurface.DefinitionDeployment:
+      case OperationsAuthorizationSurface.PlannedStarts:
+      case OperationsAuthorizationSurface.WaitingInstanceMessages:
       case OperationsAuthorizationSurface.IncidentList:
       case OperationsAuthorizationSurface.IncidentDetail:
       case OperationsAuthorizationSurface.IncidentAction:

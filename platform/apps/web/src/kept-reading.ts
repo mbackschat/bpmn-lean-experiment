@@ -67,9 +67,11 @@ export function useKeptReading<Answer extends object>(
   };
 }
 
-type Kept<Answer> = Readonly<{ answer: Answer } | { refusal: Error }>;
+/** What a reading found out: an answer, or that the platform refuses the person one. */
+export type Kept<Answer> = Readonly<{ answer: Answer } | { refusal: Error }>;
 
-async function answerOf<Answer>(read: () => Promise<Answer>): Promise<Kept<Answer>> {
+/** Reads, and gives a refusal as what was found out, so that it takes the place of the last answer. Any other failure stays one. */
+export async function answerOf<Answer>(read: () => Promise<Answer>): Promise<Kept<Answer>> {
   try {
     return { answer: await read() };
   } catch (cause: unknown) {

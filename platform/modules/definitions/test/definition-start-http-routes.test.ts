@@ -145,7 +145,7 @@ test("a start the engine fails to carry on is told as such, and the cause goes t
   const routes = withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     { start: refused } as unknown as DefinitionStartService,
-    { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
   ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
@@ -165,7 +165,7 @@ test("a start whose outcome is open has a code of its own, tells to repeat the s
   const routes = withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     { start: refused } as unknown as DefinitionStartService,
-    { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
   ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
@@ -564,7 +564,7 @@ function createFixture(
   const routes = withTakenErrors(new DefinitionHttpRoutes(
     deployment,
     start,
-    { maxSourceBytes: 128, reportInternalFailure },
+    { operator: () => ({ actorId: "olga" }), maxSourceBytes: 128, reportInternalFailure },
   ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
   return {
     get repositoryGets() {

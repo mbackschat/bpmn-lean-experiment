@@ -589,23 +589,25 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     incidentAuditRepository,
     reportInternalFailure,
   } = dependencies;
+  const operatorFor = (surface: OperationsAuthorizationSurface) => () => {
+    const actor = actors.resolveActor();
+    return operationsAuthorization.decide(actor, surface) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
+  };
   const definitionRoutes = new DefinitionHttpRoutes(
     dependencies.definitionService,
     dependencies.startService,
-    { maxSourceBytes: config.maxSourceBytes, reportInternalFailure, actorId: () => dependencies.actors.resolveActor().id },
+    { maxSourceBytes: config.maxSourceBytes, reportInternalFailure, operator: operatorFor(OperationsAuthorizationSurface.DefinitionDeployment), actorId: () => dependencies.actors.resolveActor().id },
     dependencies.presentationService,
   );
   const scheduleRoutes = new DefinitionScheduleHttpRoutes(
     dependencies.scheduleService,
     dependencies.definitionService,
     reportInternalFailure,
+    operatorFor(OperationsAuthorizationSurface.PlannedStarts),
   );
   const timerStartRoutes = new DefinitionTimerStartHttpRoutes({
     timers: dependencies.timerStarts,
-    operator: () => {
-      const actor = actors.resolveActor();
-      return operationsAuthorization.decide(actor, OperationsAuthorizationSurface.Timers) === OperationsAuthorizationDecision.Permitted ? { actorId: actor.id } : null;
-    },
+    operator: operatorFor(OperationsAuthorizationSurface.Timers),
     reportInternalFailure,
   });
   const messageStartRoutes = new MessageStartPublicationHttpRoutes(
@@ -616,6 +618,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const correlatedMessageRoutes = new DefinitionCorrelatedMessageHttpRoutes(
     dependencies.correlatedMessageService,
     reportInternalFailure,
+    operatorFor(OperationsAuthorizationSurface.WaitingInstanceMessages),
   );
   const processRoutes = new ProcessInstanceHttpRoutes({
     actors,

@@ -1,6 +1,6 @@
 import { decodePublicMe, mePath, SignInKind } from "@bpmn-lean/platform-contracts";
 import type { PublicMe } from "@bpmn-lean/platform-contracts";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { readWhoeverIsSignedIn } from "./browser-fetch.ts";
 import { pagePerson } from "./page-person.ts";
@@ -17,30 +17,36 @@ async function readSignedInPerson(origin: string): Promise<PublicMe> {
   return me;
 }
 
+/** Whether the page's person is in the operations group, `null` until the platform has said so, and how to ask it again at once. */
+export type OperatorRight = Readonly<{ isOperator: boolean | null; askAgain: () => void }>;
+
 /**
- * As whom the platform takes this page, `null` until it has said so.
+ * As whom the platform takes this page, `me`, `null` until it has said so, and `askAgain` for where a part of the page is about to rely on
+ * it or learns from an answer that it is no longer so, as when the person was taken out of the operations group meanwhile.
  *
  * It is asked again whenever the person comes back to the page, since they may have signed in, out or as somebody else in another tab
  * meanwhile. Of a page that another person's sign-in stopped, only this reading still goes, which takes it on once the first one is back.
  */
-export function useSignedInPerson(origin: string): PublicMe | null {
+export function useSignedInPerson(origin: string): Readonly<{ me: PublicMe | null; askAgain: () => void }> {
   const [me, setMe] = useState<PublicMe | null>(null);
   const isKnown = me !== null;
-  useEffect(() => {
-    let isOver = false;
+  const begun = useRef(0);
+  const read = useCallback(async (): Promise<void> => {
+    const own = begun.current += 1;
     // `pagePerson` learns from the answer why nobody can be told, and the parts of the page tell a server that is away.
-    const read = async (): Promise<void> => {
-      const told = await readSignedInPerson(origin).catch(() => null);
-      if (!isOver && told !== null) setMe(told);
-    };
+    const told = await readSignedInPerson(origin).catch(() => null);
+    // One that answers after a later one would take back what that told.
+    if (own === begun.current && told !== null) setMe(told);
+  }, [origin]);
+  useEffect(() => {
     if (!isKnown) void read();
     const end = readAgainWhileSeen(document, isKnown ? null : readAgainAfterMs.quiet, read);
     return () => {
-      isOver = true;
+      begun.current += 1;
       end();
     };
-  }, [isKnown, origin]);
-  return me;
+  }, [isKnown, read]);
+  return { me, askAgain: useCallback(() => { void read(); }, [read]) };
 }
 
 /** The page as the browser shows it, as far as it is asked here. */

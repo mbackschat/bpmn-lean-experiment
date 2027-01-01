@@ -630,7 +630,7 @@ async function startPlatform(
   temporalAddress: string,
   temporalNamespace: string,
   // The schedule alone starts the occurrence.
-  timers: Readonly<{ fakeActorGroups: readonly string[]; timerStartDefault: "active" | "held" }> = { fakeActorGroups: ["reviewers"], timerStartDefault: "held" },
+  timers: Readonly<{ fakeActorGroups: readonly string[]; timerStartDefault: "active" | "held" }> = { fakeActorGroups: ["reviewers", "operators"], timerStartDefault: "held" },
 ): Promise<PlatformServerRuntime> {
   const runtime = await createPlatformServer({
     ...readPlatformServerConfig(showcaseEngineDeploymentEnvironment()),

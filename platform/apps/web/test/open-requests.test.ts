@@ -349,7 +349,7 @@ test("a Message to waiting instances without an answer goes under its command ID
   const sent: string[] = [];
   const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async (commandId: string) => { sent.push(commandId); throw unanswered; } };
   const publish = async (value: string, newCommand = false) => {
-    const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(storage) });
+    const panel = mounted(CorrelatedMessagePanel!, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests: new OpenRequests(storage) });
     await panel.settle();
     await panel.enter("messageValue", value);
     if (newCommand) await panel.press("New command");
@@ -372,7 +372,7 @@ test("after a conflict a Message to waiting instances is told as used up by its 
   const storage = tab();
   const answers: Error[] = [unanswered, new AnswerOfCorrelated(409, "conflict", "The command identity conflicts with another correlated Message publication.")];
   const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async () => { throw answers.shift()!; } };
-  const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(storage) });
+  const panel = mounted(CorrelatedMessagePanel!, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests: new OpenRequests(storage) });
   await panel.settle();
   await panel.enter("messageValue", "Order-1");
   await panel.submit();
@@ -383,10 +383,32 @@ test("after a conflict a Message to waiting instances is told as used up by its 
   assert.doesNotMatch(panel.markup(), /asks what became of it/u);
 });
 
+test("whoever left the operations group reads why their Message was refused, and still what became of an earlier one is open", async () => {
+  const answers: Error[] = [unanswered, new AnswerOfCorrelated(403, "forbidden", "Only members can. This request sent nothing.")];
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async () => { throw answers.shift()!; } };
+  let isOperator = true;
+  const panel = mounted(CorrelatedMessagePanel!, { operator: { get isOperator() { return isOperator; }, askAgain: () => { isOperator = false; } }, api, definition, requests: new OpenRequests(tab()) });
+  await panel.settle();
+  await panel.enter("messageValue", "Order-1");
+  await panel.submit();
+  assert.match(panel.markup(), /<form/u);
+  await panel.submit();
+  const markup = panel.markup();
+  assert.doesNotMatch(markup, /<form/u);
+  assert.match(markup, /Only members of the operations group can send a Message to a waiting instance\./u);
+  assert.match(markup, /Only members can\. This request sent nothing\./u);
+  assert.match(markup, /This page has no final answer for the Message sent at <time[^>]*>[^<]*<\/time>\. Only members of the operations group can ask what became of it\./u);
+  assert.doesNotMatch(markup, /Choose the same Message/u, "there is no form to do it in");
+  isOperator = true;
+  panel.draw();
+  assert.match(panel.markup(), /Choose the same Message, enter the same value and publish again/u);
+  panel.leave();
+});
+
 test("an ID that the person chose is chosen for one sending: the next values get one by the same rules as ever", async () => {
   const sent: string[] = [];
   const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async (commandId: string) => { sent.push(commandId); throw unanswered; } };
-  const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(tab()) });
+  const panel = mounted(CorrelatedMessagePanel!, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests: new OpenRequests(tab()) });
   await panel.settle();
   await panel.press("New command");
   for (const value of ["Order-1", "Order-2", "Order-1"]) {
@@ -510,7 +532,7 @@ test("where the names of the Messages could not be read, the panel says so and r
 test("each panel gives the notice its own first field to go on to", async () => {
   const api = { getCapabilities: async () => ({ definition, messages: [capability] }) };
   for (const [panel, field] of [[MessageStartPublicationPanel!, "publicationId"], [CorrelatedMessagePanel!, "commandId"]] as const) {
-    const page = mounted(panel, { api, definition, requests: new OpenRequests(tab()) });
+    const page = mounted(panel, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests: new OpenRequests(tab()) });
     await page.settle();
     const afterwards = page.drawn().find((element) => element.afterwards !== undefined)!.afterwards;
     assert.equal(afterwards, page.drawn().find(({ name }) => name === field)!.ref, field);
@@ -523,7 +545,7 @@ test("a forgotten ID leaves the field, so that the further publication is a new 
     const sent: string[] = [];
     const requests = new OpenRequests(tab());
     const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async (id: string) => { sent.push(id); throw unanswered; } };
-    const page = mounted(panel, { api, definition, requests });
+    const page = mounted(panel, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests });
     await page.settle();
     await page.enter(field, "4711");
     await page.submit();
@@ -595,7 +617,7 @@ test("what the page itself refuses to send is not remembered as sent", async () 
     [MessageStartPublicationPanel!, OpenRequestKind.MessageStart, [["businessKey", "x".repeat(300)]]],
     [CorrelatedMessagePanel!, OpenRequestKind.CorrelatedMessage, [["commandId", "\ud800"], ["messageValue", "4711"]]],
   ] as const) {
-    const page = mounted(panel, { api, definition, requests });
+    const page = mounted(panel, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests });
     await page.settle();
     for (const [field, value] of entries) await page.enter(field, value);
     await page.submit();
@@ -655,7 +677,7 @@ test("of two Messages under way, the one that gets no answer stays open, whateve
     };
     const requests = new OpenRequests(storage);
     const send = async () => {
-      const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests });
+      const panel = mounted(CorrelatedMessagePanel!, { operator: { isOperator: true, askAgain: () => undefined }, api, definition, requests });
       await panel.settle();
       await panel.enter("messageValue", "4711");
       await panel.submit();

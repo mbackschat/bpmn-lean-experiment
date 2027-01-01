@@ -19,7 +19,9 @@ export type AppProps = Readonly<{ origin: string; productVersion: string }>;
 
 export function App({ origin, productVersion }: AppProps) {
   const router = useRouter();
-  const signedIn = useSignedInPerson(origin);
+  const { me: signedIn, askAgain } = useSignedInPerson(origin);
+  const isOperator = signedIn?.isOperator ?? null;
+  const operator = useMemo(() => ({ isOperator, askAgain }), [isOperator, askAgain]);
   const location = useRouterState({ select: (state) => state.location });
   const workspace = workspaceAt(location.pathname);
   const [initial, setInitial] = useState<Readonly<{ initialInstance: PublicProcessInstanceIdentity; initialFound: boolean }>>();
@@ -112,7 +114,7 @@ export function App({ origin, productVersion }: AppProps) {
         about={<LaterPart loading={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></LaterPart>}
         work={<WorkWorkspace origin={origin} navigation={workNavigation} />}
         operations={<LaterPart loading={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...initial} /></LaterPart>}
-        definitions={<LaterPart loading={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
+        definitions={<LaterPart loading={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} operator={operator} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
           setInitial({ initialInstance: instance, initialFound: found });
           void router.navigate({ to: "/operations", search: { instance: instance.processInstanceId } });
         }} /></LaterPart>}

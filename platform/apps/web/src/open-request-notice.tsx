@@ -33,12 +33,14 @@ const told = {
  * What this tab sent for one version and knows no outcome of, also after a reload, so that the person decides whether to ask after it
  * or to send anew.
  */
-export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten }: Readonly<{
+export function OpenRequestNotice({ requests, kind, definition, afterwards, whyNotAgain, onForgotten }: Readonly<{
   requests: OpenRequests;
   kind: OpenRequestKind;
   definition: DeployedDefinitionVersion;
   /** What the focus goes on to when no request is left: the first field of the panel's form. */
   afterwards: RefObject<HTMLElement | null>;
+  /** Said in the place of how to send it again, to a person who may not do that now. */
+  whyNotAgain?: string;
   /** Told which identity the person gave up, which a field may still hold. */
   onForgotten?: (id: string) => void;
 }>) {
@@ -59,7 +61,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
         <div key={`${digest}:${id}`}>
           <p id={`${entries}${index}`}>{taken === true
             ? <>The ID <code>{id}</code> of the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time> is used up. Sending the same again brings the same answer and {does} nothing.</>
-            : <>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</>}</p>
+            : <>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {whyNotAgain ?? again}</>}</p>
           <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => {
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);

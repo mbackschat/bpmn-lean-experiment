@@ -26,6 +26,9 @@ test("denies every Operations surface to an actor outside the exact group", () =
 test("grants every Operations surface to the exact operators group", () => {
   const actor = { id: "operator-1", groups: ["reviewers", "operators"] };
   assert.deepEqual(surfaces, [
+    "definitionDeployment",
+    "plannedStarts",
+    "waitingInstanceMessages",
     "incidentList",
     "incidentDetail",
     "incidentAction",
