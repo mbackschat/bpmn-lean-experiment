@@ -140,7 +140,10 @@ test("a Message without an answer stays open, and pressing again or asking does 
   assert.ok(sent.every(([each]) => each === id));
   found.message = message(id, payment, delivered);
   assert.equal(await ask(), "delivered");
-  assert.deepEqual(open(), []);
+  assert.deepEqual([open(), page.result.isSent], [[], true], "what it was told of is as sent as after a press");
+  const before = sent.length;
+  await press();
+  assert.equal(sent.length, before);
 });
 
 test("whoever is no operator can only begin a process, and one who was an operator is asked for again", async (t) => {

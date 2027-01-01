@@ -10,11 +10,15 @@ import { sendMessage } from "./message-sending.ts";
 import { OpenRequestKind, noVersion } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
 import type { SentMessagesApi } from "./sent-messages-api.ts";
+import { sha256 } from "./sha256.ts";
 import type { OperatorRight } from "./signed-in-person.ts";
 import { useSpentPress } from "./use-spent-press.ts";
 
 /** What stands below the form: what became of a Message, or why nobody can say so. */
 export type MessageTold = Readonly<{ message: SentMessage }> | Readonly<{ failure: string }>;
+
+/** Whether the Message did something or may have, which a further press must not do again unasked. */
+const mayHaveActed = ({ result: { kind } }: SentMessage): boolean => kind === "delivered" || kind === "started" || kind === "mayHaveBeenDelivered";
 
 /**
  * The form that sends a Message by its name. One press sends one Message: while it is under way no other is taken, and once it did something the
@@ -88,14 +92,15 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
       const message = await sendMessage({ api, requests, request: messageOf(entries), onOpen: () => { setStillAsking(true); }, ...wait === undefined ? {} : { wait } });
       const { kind } = message.result;
       if (kind === "delivered" || kind === "started") onDone();
-      // Each of these did something or may have, which the next press must not do again unasked.
-      if (pressed !== null && (kind === "delivered" || kind === "started" || kind === "mayHaveBeenDelivered")) sent.spend(pressed);
+      if (pressed !== null && mayHaveActed(message)) sent.spend(pressed);
       return { message };
     });
   }
 
   /** Asks what became of a Message that this tab sent and has no answer for. */
   async function ask(commandId: string): Promise<void> {
+    const shown = wanted();
+    const digest = requests.open(OpenRequestKind.SentMessage, noVersion).find(({ id }) => id === commandId)?.digest;
     await alone("ask", async () => {
       const isStillShown = requests.stillShown(OpenRequestKind.SentMessage);
       const message = await api.find(commandId).catch((cause: unknown): never => {
@@ -105,6 +110,8 @@ export function useMessageForm({ api, requests, operator, sendTo, onSendToTaken,
         return { failure: `The platform has no Message under the identifier ${commandId} that you may see. Either it never arrived, or it is still on its way. Enter the same again and send it: should the first one still arrive, it is not delivered twice.` };
       }
       if (isFinalMessageResult(message.result) && isStillShown()) requests.drop(OpenRequestKind.SentMessage, noVersion, commandId);
+      // The identifier goes with the answer, so the entries it stood for would be a new Message at the next press.
+      if (shown !== null && mayHaveActed(message) && await sha256(new TextEncoder().encode(shown)) === digest) sent.spend(shown);
       return { message };
     });
   }
