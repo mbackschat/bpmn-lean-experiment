@@ -60,7 +60,8 @@ export function toldWaiting({ view, holds, owes, timers, restsBehind, isOut, bac
     if (isHeldBack(key)) return [{ occurrence, dueMs: back.get(key)!, cause: WaitingCause.Calls }];
     const ending = restsBehind(key);
     const ends = ending === null ? null : awaited(view, { key: ending });
-    if (ends !== null && dueMs !== null) return [{ occurrence, dueMs, cause: WaitingCause.EarlierDates, follows: ends.id }];
+    const followsDueMs = ends === null ? null : hostWork(ends)?.dueMs ?? null;
+    if (ends !== null && followsDueMs !== null && dueMs !== null) return [{ occurrence, dueMs, cause: WaitingCause.FreePlace, follows: ends.id, followsDueMs }];
     const waitsFor = timers.waitsFor(view, holds, key);
     if (waitsFor === null || dueMs === null) return [];
     const taker = waitsFor.takenBy === null ? null : awaited(view, { key: waitsFor.takenBy });

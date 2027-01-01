@@ -90,7 +90,7 @@ function Told({ at }: Readonly<{ at: string }>) {
 /** Why `step` waits, as far as what it waits for is still open in the shown state. */
 function stillBorneOut(step: WaitingStep, reading: WaitingStepsReading, open: ReadonlyMap<string, StateOpenWait>): PublicWaitingCause | undefined {
   if (step.cause === WaitingCause.Calls) return publicWaitingCause(step, { ...reading, awaitedCalls: reading.awaitedCalls.filter((call) => open.has(key(call))) });
-  if (step.cause === WaitingCause.EarlierDates && !open.has(key(step.follows))) return undefined;
+  if ((step.cause === WaitingCause.EarlierDates || step.cause === WaitingCause.FreePlace) && !open.has(key(step.follows))) return undefined;
   return publicWaitingCause(step, reading);
 }
 

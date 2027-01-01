@@ -402,6 +402,7 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 - After an outage a deadline comes once the reminders due before it are made up for. With four reminders of each minute and a Timer of 20 seconds behind each that is about five minutes after an outage of three hours, and about 40 after one of a day. Before, the steps of those reminders were held after some seconds, which let the deadline pass and left them to be released by hand.
 - `GET /api/v1/incidents` has the new optional field `waitingSteps`, present while it names an instance with such steps, or one of which this cannot be told. A strict reader of the former answer refuses such an answer, and so does a page that was opened before the update until it is reloaded.
+- One of the causes is `freePlace`, with `follows` and `followsDueAt`. A strict reader that does not know it refuses the whole answer of `GET /api/v1/incidents` and of `GET /api/v1/process-instances/{processInstanceId}/waiting-steps`, as does a page that is still open. Servers and recovery Workers that do not know it say of an instance with such a step that its waiting steps are not known. So replace them before the engine Workers, or together with them.
 
 ### A look at the action history that cannot be answered
 

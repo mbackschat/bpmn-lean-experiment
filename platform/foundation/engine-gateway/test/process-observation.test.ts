@@ -165,6 +165,7 @@ test("the steps that wait are handed over in the contract's words, and what cann
   // No host of this process lets a step wait, so the answer of one that does stands in.
   const waiting = (dueMs: number) => [
     { occurrence: due, dueMs, cause: "calls" }, { occurrence: call, dueMs, cause: "earlierDates", follows: due }, { occurrence: due, dueMs, cause: "earlierSignals" },
+    { occurrence: due, dueMs, cause: "freePlace", follows: due, followsDueMs: 61_000 },
   ];
   const observedWith = async (dueMs: number, steps: object[] = waiting(dueMs)) => {
     const telling = { ...host, processes: {
@@ -179,6 +180,7 @@ test("the steps that wait are handed over in the contract's words, and what cann
   const at = "1970-01-01T00:00:01.000Z";
   assert.deepEqual(observed.waitingSteps, { steps: [
     { occurrence: due, dueAt: at, cause: "calls" }, { occurrence: call, dueAt: at, cause: "earlierDates", follows: due }, { occurrence: due, dueAt: at, cause: "earlierSignals" },
+    { occurrence: due, dueAt: at, cause: "freePlace", follows: due, followsDueAt: "1970-01-01T00:01:01.000Z" },
   ], moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 });
   assert.deepEqual(decodeWaitingStepsReading(observed.waitingSteps), observed.waitingSteps);
   assert.equal(observed.stepsFailure, undefined);

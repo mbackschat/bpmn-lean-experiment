@@ -34,6 +34,7 @@ const runs = (...elementIds: string[]) => elementIds.map((id, index) => run(id, 
 type Step = WaitingStepsReading["steps"][number];
 const waits = (elementId: string, minute: number): Step => ({ occurrence: run(elementId), dueAt: at(minute), cause: "calls" });
 const follows = (elementId: string, minute: number): Step => ({ occurrence: run(elementId), dueAt: at(minute), cause: "earlierDates", follows: run("Remind") });
+const places = (elementId: string, minute: number): Step => ({ occurrence: run(elementId), dueAt: at(minute), cause: "freePlace", follows: run("Remind"), followsDueAt: at(40) });
 const signals = (elementId: string, minute: number): Step => ({ occurrence: run(elementId), dueAt: at(minute), cause: "earlierSignals" });
 const reading = (over: Partial<WaitingStepsReading> = {}): WaitingStepsReading =>
   ({ steps: [waits("Remind", 12)], moreSteps: 0, awaitedCalls: runs("Book"), moreAwaitedCalls: 0, ...over });
@@ -58,13 +59,14 @@ test("a reading of one instance is read as it is written, and nothing beside it"
 });
 
 test("each step says why it waits, and no cause takes what belongs to another", () => {
-  const written = without({ steps: [follows("Close", 13), signals("Tell", 14)] });
+  const written = without({ steps: [follows("Close", 13), signals("Tell", 14), places("Ask", 15)] });
   assert.equal(JSON.stringify(decodeWaitingStepsReading(structuredClone(written))), JSON.stringify(written));
-  const [dates, told] = written.steps;
+  const [dates, told, place] = written.steps;
   const { cause: _cause, ...unsaid } = waits("Remind", 12);
   for (const wrong of [
     { ...waits("Remind", 12), follows: run("Remind") }, { ...told, follows: run("Remind") }, { ...dates, follows: undefined }, { ...dates, follows: { ...run("Remind"), elementId: "" } },
     { ...dates, cause: "earlierSignals" }, { ...told, cause: "earlierDates" }, { ...told, cause: "other" }, unsaid,
+    { ...place, cause: "earlierDates" }, { ...dates, cause: "freePlace" }, { ...place, followsDueAt: "2026-12-31T09:12:00Z" },
   ]) {
     assert.throws(() => decodeWaitingStepsReading(reading({ steps: [wrong as Step] })), JSON.stringify(wrong));
   }
@@ -75,14 +77,15 @@ test("each step says why it waits, and no cause takes what belongs to another", 
 });
 
 test("an entry tells why the step due first waits, and counts all others", () => {
-  for (const [step, why] of [[follows("Close", 12), { cause: "earlierDates", follows: { occurrence: run("Remind") } }], [signals("Close", 12), { cause: "earlierSignals" }]] as const) {
+  for (const [step, why] of [[follows("Close", 12), { cause: "earlierDates", follows: { occurrence: run("Remind") } }],
+    [places("Close", 12), { cause: "freePlace", follows: { occurrence: run("Remind") }, followsDueAt: at(40) }], [signals("Close", 12), { cause: "earlierSignals" }]] as const) {
     const told = publicWaitingSteps([{ hostingInstance: hosting("order-1"), reading: reading({ steps: [step, waits("Later", 20)], moreSteps: 2 }) }])!;
     assert.deepEqual(told.instances, [{ ...why, hostingInstance: hosting("order-1"), occurrence: run("Close"), dueAt: at(12), moreSteps: 3 }]);
     assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [], waitingSteps: structuredClone(told) }).waitingSteps, told);
     const [entry] = told.instances;
     for (const wrong of [
       { ...entry, awaitedSteps: [{ occurrence: run("Book") }] }, { ...entry, moreAwaitedCalls: 0 }, { ...entry, cause: "calls" }, { ...entry, cause: "other" },
-      why.cause === "earlierDates" ? { ...entry, follows: undefined } : { ...entry, follows: { occurrence: run("Remind") } },
+      why.cause !== "earlierSignals" ? { ...entry, follows: undefined } : { ...entry, follows: { occurrence: run("Remind") } },
     ]) {
       assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], waitingSteps: { ...told, instances: [wrong] } }), JSON.stringify(wrong).slice(0, 200));
     }

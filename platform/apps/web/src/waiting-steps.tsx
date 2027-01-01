@@ -10,12 +10,14 @@ import { zonedDate } from "./timer-start-texts.ts";
 import styles from "./waiting-steps.module.css";
 
 const heading = "Steps that are due and wait";
+/** How many Timers and automatic steps the engine lets one instance have open (`host.capacity.pendingTimers`). */
+const places = 64;
 
 type Opening = Readonly<{ openInstance?: (processInstanceId: string) => void }>;
 
 /**
- * The instances with due steps that wait: for steps of them that have not finished, after they have done very much, for dates due
- * before theirs, or for the Signals they sent earlier. That is no failure and there is no operation on it. The words for `calls`
+ * The instances with due steps that wait: for steps of them that have not finished, after they have done very much, for a free place, for
+ * dates due before theirs, or for the Signals they sent earlier. That is no failure and there is no operation on it. The words for `calls`
  * hold for every kind of step on both sides: a Script or a step that no Worker has taken may hold the others, and Timers, automatic
  * steps and repeats of failed steps wait alike.
  */
@@ -86,6 +88,13 @@ export function WhatItWaitsFor({ cause, own, hosting, standstillPage }: Readonly
         </>
       );
     }
+    case WaitingCause.FreePlace:
+      return (
+        <>
+          It waits for a free place, since this instance has nearly as many Timers and automatic steps open as it may have ({places}).
+          {" "}It is looked at again when <StepName step={cause.follows} /><Elsewhere own={own} followed={cause.follows.occurrence.processInstanceId} hosting={hosting} />, due on <time dateTime={cause.followsDueAt}>{zonedDate(cause.followsDueAt)}</time>, has ended.
+        </>
+      );
     case WaitingCause.EarlierDates:
       return (
         <>

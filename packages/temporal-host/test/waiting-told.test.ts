@@ -54,7 +54,7 @@ test("a step that an earlier one would take away is told with it, whatever the e
 test("a date that waits for a place is told with the step that is to end, whatever else it waited for, and no more once that is over", () => {
   const rests = { [keyOfTimer("Reminder", 10)]: keyOfTimer("Wait", 30) };
   assert.deepEqual(told([timer("Reminder", 10), timer("Wait", 30)], [["Reminder", 10, { settlement: true }]], { rests }).waitingSteps?.steps,
-    [{ occurrence: occurrence("Reminder"), dueMs: 10, cause: "earlierDates", follows: occurrence("Wait") }]);
+    [{ occurrence: occurrence("Reminder"), dueMs: 10, cause: "freePlace", follows: occurrence("Wait"), followsDueMs: 30 }]);
   assert.deepEqual(told([timer("Reminder", 10)], [], { rests }), {});
 });
 

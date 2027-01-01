@@ -141,6 +141,8 @@ function processWaitingStep(step: EngineWaitingStep): WaitingStep {
   switch (step.cause) {
     case EngineWaitingCause.Calls:
       return { ...told, cause: WaitingCause.Calls };
+    case EngineWaitingCause.FreePlace:
+      return { ...told, cause: WaitingCause.FreePlace, follows: occurrenceId(step.follows), followsDueAt: new Date(step.followsDueMs).toISOString() };
     case EngineWaitingCause.EarlierDates:
       return { ...told, cause: WaitingCause.EarlierDates, follows: occurrenceId(step.follows) };
     case EngineWaitingCause.EarlierSignals:

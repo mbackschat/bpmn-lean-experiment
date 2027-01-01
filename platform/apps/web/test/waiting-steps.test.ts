@@ -61,6 +61,14 @@ test("a step that waits for earlier dates names the step that it follows, by its
   assert.match(render({ instances: [dates()] }), /it follows <code>remind<\/code>\./u);
 });
 
+test("a step that waits for a free place is told so, with the step after whose end it is looked at again and the date of that", () => {
+  const endsAt = new Date(2020, 11, 31, 9, 40).toISOString();
+  const html = render({ instances: [{ ...dates("Remind"), cause: "freePlace", followsDueAt: endsAt }] });
+  assert.ok(words(html).includes(`“Close the case” was due on ${zonedDate(due)} and waits. It waits for a free place, since this instance has nearly as many Timers and automatic steps open as it may have (64). It is looked at again when “Remind”, due on ${zonedDate(endsAt)}, has ended.`), words(html));
+  assert.match(html, new RegExp(`<time dateTime="${endsAt}">`, "u"));
+  assert.doesNotMatch(words(html), /earlier dates|Cancel Process|temporal|workflow|activity|incident|answer/iu);
+});
+
 test("the step that is followed is told with its instance where that is another one than the waiting step's", () => {
   const followed = (own: string, follows: string): string => words(render({ instances: [{ ...dates(), occurrence: run("close", own), follows: { occurrence: run("remind", follows), stepName: "Remind" } }] }));
   assert.ok(followed("order-1", "called-7").includes("it follows “Remind” in called instance called-7."), followed("order-1", "called-7"));

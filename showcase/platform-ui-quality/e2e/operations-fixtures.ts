@@ -286,6 +286,9 @@ async function fulfillIncidentCollection(
         }, {
           cause: "earlierDates", hostingInstance: { ...hostingInstance, processInstanceId: "waits-for-its-dates" }, occurrence: effectId,
           stepName: "Close onboarding", dueAt: "2026-12-28T00:10:00.000Z", moreSteps: 0, follows: { occurrence: awaited, stepName: "Remind onboarding owner" },
+        }, {
+          cause: "freePlace", hostingInstance: { ...hostingInstance, processInstanceId: "waits-for-a-place" }, occurrence: effectId, stepName: "Escalate onboarding",
+          dueAt: "2026-12-28T00:15:00.000Z", moreSteps: 0, follows: { occurrence: awaited, stepName: "Remind onboarding owner" }, followsDueAt: "2026-12-28T01:00:00.000Z",
         }],
       } });
     }

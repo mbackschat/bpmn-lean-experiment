@@ -224,8 +224,9 @@ test("while dates wait for a place, the page tells what for, and a person beside
   await world.outage(3 * 3_600_000);
   await world.pass(20_000);
   const { waitingSteps, view } = world.snapshot()!;
-  assert.deepEqual(waitingSteps?.steps.map(({ occurrence, cause }) => [occurrence.elementId, cause]), [["Tick", "earlierDates"]]);
-  assert.equal(waitingSteps?.steps[0].cause === "earlierDates" ? waitingSteps.steps[0].follows.elementId : null, "Wait");
+  assert.deepEqual(waitingSteps?.steps.map(({ occurrence, cause }) => [occurrence.elementId, cause]), [["Tick", "freePlace"]]);
+  const [step] = waitingSteps!.steps;
+  assert.ok(step.cause === "freePlace" && step.follows.elementId === "Wait" && step.followsDueMs > world.temporal.now, JSON.stringify(step));
   const firings = world.judged.length;
   await world.pass(10_000);
   assert.equal(world.judged.length, firings, "nothing is asked again before one of the Timers ends");
