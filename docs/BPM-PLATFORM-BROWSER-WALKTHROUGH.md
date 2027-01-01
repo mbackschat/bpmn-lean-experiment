@@ -155,7 +155,7 @@ docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --reten
 ./scripts/pnpm.sh run evaluation:start
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Signed in as demo-user`.
+Open [http://localhost:3000](http://localhost:3000). The shell should show Work, Definitions, Operations, and About, plus `Everyone who opens this page acts as demo-user.`
 
 Before the first deployment, look at Operations → Incidents: its last section says whether the platform found [the engine of this environment](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment). Which one it is, by the Namespace and the Task Queue in which it was found, stands in the [line `engineRecorded`](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log) of the server's or the recovery Worker's log. With the first deployed version the platform's store belongs to that engine for good.
 
@@ -168,6 +168,8 @@ After an update, the page of an installation with the project's `compose.yaml` n
 An installation of your own that names a Temporal address stops at its next update until it also says whether the connection is secured. The engine Worker always needs `BPMN_TEMPORAL_TLS`; the platform server and the recovery Worker need `PLATFORM_TEMPORAL_TLS` where `PLATFORM_TEMPORAL_ADDRESS` is set. A program with handlers of your own gives `createHandlerWorker` its `tls`.
 
 An installation that sets its own `PLATFORM_ENGINE_DEPLOYMENT_JSON` takes the member `effectStartToCloseMs` out of it, or the platform server stops at its start, and leaves the option `--effect-start-to-close-ms` out of the Worker's commands. How long a call may take is now a setting of each handler ([the time of a handler](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-time-of-a-handler)).
+
+A platform server in shared storage mode that is not started by the project's `compose.yaml` stops at its next update until `PLATFORM_IDENTITY` says who the people are. Set `singleUser`: everybody who reaches the server then acts as one and the same person, as before. The recovery Worker does not need it.
 
 For TLS, set `off` to go on as before, or `on` with [the settings of a secured server](ARCHITECTURE.md#the-connection-to-temporal). The `compose.yaml` of the project says `off` already.
 

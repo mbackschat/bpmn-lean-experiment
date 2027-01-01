@@ -206,7 +206,7 @@ function reachableTokens(
             tokens.push({ base: path.dirname(runner), token: nested });
           }
           // A runner may carry its fan-out as data rather than as a command string: the PostgreSQL
-          // suite runner holds ten package names in a frozen array and spawns `--filter <name> run
+          // suite runner holds its package names in a frozen array and spawns `--filter <name> run
           // test:postgresql:built` for each. Pairing the string literals that name a workspace
           // package with those that name one of its scripts recovers those edges. It can admit a
           // pair the runner never actually spawns, which widens coverage rather than narrowing it;

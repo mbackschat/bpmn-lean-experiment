@@ -9,9 +9,9 @@ import {
   suiteBudgetWarning,
 } from "./run-platform-postgresql-suites.ts";
 
-test("isolates all ten reuse-only PostgreSQL package suites behind one bounded driver", () => {
+test("isolates all eleven reuse-only PostgreSQL suites behind one bounded driver", () => {
   assert.deepEqual(
-    platformPostgresqlSuites.map(({ packageName }) => packageName),
+    platformPostgresqlSuites.map(({ packageName, script }) => script === undefined ? packageName : `${packageName} ${script}`),
     [
       "@bpmn-lean/platform-postgresql-runtime",
       "@bpmn-lean/platform-artifact-store",
@@ -22,10 +22,11 @@ test("isolates all ten reuse-only PostgreSQL package suites behind one bounded d
       "@bpmn-lean/platform-recovery-runtime",
       "@bpmn-lean/platform-postgresql-migrate",
       "@bpmn-lean/platform-recovery-worker",
+      "@bpmn-lean/platform-recovery-worker test:postgresql:lists:built",
       "@bpmn-lean/platform-server",
     ],
   );
-  assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 10);
+  assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 11);
 });
 
 test("a suite past its 60 seconds is told as a missed time budget, and one past half again as much is ended", () => {

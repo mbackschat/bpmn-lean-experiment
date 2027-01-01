@@ -1,21 +1,24 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { AppShell, AppWorkspace } from "./app-shell";
-import { LaterPart, partFile } from "./later-part.ts";
+import { LaterPart, laterPart } from "./later-part.ts";
+import { useSignedInPerson } from "./signed-in-person.ts";
+import { mayLoseSomething } from "./typed-entries.ts";
 import { WorkWorkspace } from "./work-workspace";
 import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./navigation/route-search.ts";
 import type { DefinitionSearch, OperationsSearch, WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
-const DefinitionWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-definition-workspace"))).DeferredDefinitionWorkspace }));
-const OperationsWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-operations-workspace"))).DeferredOperationsWorkspace }));
-const CapabilitiesPanel = lazy(async () => ({ default: (await partFile(import("./capabilities-panel"))).CapabilitiesPanel }));
+const DefinitionWorkspace = laterPart(async () => (await import("./deferred-definition-workspace")).DeferredDefinitionWorkspace);
+const OperationsWorkspace = laterPart(async () => (await import("./deferred-operations-workspace")).DeferredOperationsWorkspace);
+const CapabilitiesPanel = laterPart(async () => (await import("./capabilities-panel")).CapabilitiesPanel);
 
 export type AppProps = Readonly<{ origin: string; productVersion: string }>;
 
 export function App({ origin, productVersion }: AppProps) {
   const router = useRouter();
+  const signedIn = useSignedInPerson(origin);
   const location = useRouterState({ select: (state) => state.location });
   const workspace = workspaceAt(location.pathname);
   const [initial, setInitial] = useState<Readonly<{ initialInstance: PublicProcessInstanceIdentity; initialFound: boolean }>>();
@@ -49,7 +52,8 @@ export function App({ origin, productVersion }: AppProps) {
     setRetained(next);
   }, []);
   useBlocker({
-    enableBeforeUnload: Object.keys(retained).length > 0,
+    // A page that hid itself is being replaced, and its person has answered the question already.
+    enableBeforeUnload: () => !document.body.hidden && mayLoseSomething(retainedRef.current),
     shouldBlockFn: ({ next }) => {
       const retained = retainedRef.current;
       let blocked = false;
@@ -103,6 +107,7 @@ export function App({ origin, productVersion }: AppProps) {
       {notice === null ? null : <p role="alert">{notice}</p>}
       <AppShell
         activeWorkspace={workspace}
+        signedIn={signedIn}
         homeHref={router.history.createHref(router.buildLocation({ to: "/work", search: {} }).href)}
         onHome={() => { void router.navigate({ to: "/work", search: {} }); }}
         navigationHref={(next) => router.history.createHref(router.buildLocation(destination(next)).href)}

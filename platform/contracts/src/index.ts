@@ -29,6 +29,7 @@ export {
   decodePublicMessageStartCapability,
   decodePublicOperationMessageChannel,
   decodePublicTimerStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
 export * from "./definitions.js";
 export * from "./diagnosed-failure.js";
@@ -84,6 +85,7 @@ export * from "./process-instance-search-routes.js";
 export * from "./process-instance-search.js";
 export * from "./process-instances.js";
 export * from "./projection-freshness.js";
+export * from "./signed-in-person.js";
 export * from "./web-build.js";
 export * from "./script-failures.js";
 export * from "./strict-json.js";

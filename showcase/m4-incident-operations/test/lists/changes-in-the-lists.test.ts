@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createEngineHostRuntime, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
+import { createEngineHostRuntime, engineProcessWorkflowId, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import {
   FailureDiagnosis, PublicApiErrorCode, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath,
@@ -23,6 +23,8 @@ import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 import type { EffectRegistration } from "../../src/host-worker.ts";
 import { migrate, startTemporal, withDatabase, withPlatform } from "../restore/restore-support.ts";
 import type { Platform, Temporal } from "../restore/restore-support.ts";
+import { lostFirstStep, workersWentOn } from "./lost-first-step.ts";
+import type { LostFirstStep } from "./lost-first-step.ts";
 import { againField, allOf, spreadOf, taskElement, WatchedSteps } from "./watched-steps.ts";
 import type { SeenSteps } from "./watched-steps.ts";
 
@@ -39,8 +41,17 @@ const [firstInstances, laterInstances] = [495, 5];
 const startsAtOnce = 20;
 /** How often a start without a known outcome is asked for again, as the web page does (`undecidedStartRepeats`). */
 const startRepeats = 3;
-/** Temporal can lose the first step of an instance while its database stands still, and hands it out again after 30 s (seen once among 495 starts on 2026-12-31). */
-const lateStartsAtMost = 1;
+/**
+ * So many starts Temporal may make late in one run by losing their first step (TD-011): three of 20 simultaneous ones are the most that
+ * were seen, on 2027-01-01. Each must show that cause, while the Workers went on with others; a step that we lose now and then would pass this count.
+ */
+const lateStartsAtMost = 3;
+/** The starts that were late for that, and when each question was asked that a Worker answered at once, by the clock that Temporal's Events go by. */
+const lateStarts: (LostFirstStep & Readonly<{ startId: string }>)[] = [];
+const askedMs: number[] = [];
+const [workerAskedEveryMs, workerAnswersWithinMs] = [1_000, 5_000];
+/** The instance that is asked for: any that has begun. */
+let begunInstance: string | null = null;
 /** From here on a time is worth a look, though it breaks nothing: about twice what is expected in the median, and three times in 95 %. */
 const slowFrom = { shownMedianMs: 10_000, shownP95Ms: 20_000, listedP95Ms: 3_000, firstFillingMs: 90_000 };
 /** By how much a list may claim to be newer than a step that it lacks. Temporal writes its list after the step: 871 ms at most when measured on 2026-12-31. */
@@ -96,12 +107,12 @@ test("among 500 open instances a new one, a step and an incident show in the lis
       if (result.status !== "deployed") throw new Error(JSON.stringify(result));
 
       const steps = new WatchedSteps(platform, runtime.host, taskQueue, result.definition);
-      const filled = await startAndFind(platform, "first", firstInstances, 0);
+      const filled = await startAndFind(platform, runtime.host, "first", firstInstances, 0);
       for (const id of filled.ids) steps.add(id);
       told("first filling", { instances: firstInstances, startedInMs: filled.startedInMs, firstInTheListAfterMs: filled.firstListedInMs, allInTheListAfterMs: filled.allListedInMs, eachInTheListAfterMs: spreadOf(filled.listedAfterMs) });
       warnFrom("the first filling of the lists", filled.allListedInMs, slowFrom.firstFillingMs);
 
-      const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, "later", laterInstances, 2_000)]);
+      const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, runtime.host, "later", laterInstances, 2_000)]);
       told("new instances at rest", { eachInTheListAfterMs: spreadOf(later.listedAfterMs) });
       check("steps at rest, 1 a second", quiet);
       check("20 steps a second", await steps.take(600, 50, seenWithinMs));
@@ -144,17 +155,18 @@ async function requireListLimit(host: EngineHost): Promise<void> {
 }
 
 /** Starts `count` instances, one after the other in each of up to `startsAtOnce` lanes with `pauseMs` between two, and waits until the list has the task of each. */
-async function startAndFind(platform: Platform, name: string, count: number, pauseMs: number) {
+async function startAndFind(platform: Platform, host: EngineHost, name: string, count: number, pauseMs: number) {
   const begunMs = performance.now();
   const startedMs = new Map<string, number>();
   const listedAfterMs = new Map<string, number>();
-  const late: string[] = [];
   let next = 0;
   let startedInMs = null as number | null;
   const lanes = allOf(Array.from({ length: pauseMs === 0 ? startsAtOnce : 1 }, async () => {
     while (next < count) {
       try {
-        startedMs.set(await startOne(platform, `${name}-${String(next++)}`, late), performance.now());
+        const id = await startOne(platform, `${name}-${String(next++)}`);
+        startedMs.set(id, performance.now());
+        begunInstance ??= id;
       } catch (error: unknown) {
         next = count;
         throw error;
@@ -171,6 +183,14 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   };
   const isFound = () => startedInMs !== null && [...startedMs.keys()].every((id) => listedAfterMs.has(id));
   const failed = lanes.then(() => null, (error: unknown) => ({ error }));
+  let isStarting = true;
+  const asking = failed.then(() => { isStarting = false; });
+  const askWorkers = async () => {
+    for (; isStarting; await Promise.race([asking, delay(workerAskedEveryMs)])) {
+      if (begunInstance !== null) await askWorker(host, begunInstance);
+    }
+  };
+  const workersAsked = askWorkers();
   try {
     for (let endsMs = performance.now() + 120_000; !isFound(); await delay(250)) {
       const settled = await Promise.race([failed, Promise.resolve(undefined)]);
@@ -182,15 +202,31 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   } finally {
     next = count;
     await failed;
+    await workersAsked;
   }
+  for (const late of lateStarts) assert.ok(workersWentOn(late, askedMs), `no Worker answered while ${late.startId} was late, so one may have hung`);
+  assert.ok(lateStarts.length <= lateStartsAtMost, `${String(lateStarts.length)} starts were late: ${lateStarts.map(({ startId }) => startId).join(", ")}`);
   return {
     ids: [...startedMs.keys()], startedInMs: startedInMs!, firstListedInMs: Math.round(Math.min(...listedAfterMs.values()) - begunMs), allListedInMs: Math.round(Math.max(...listedAfterMs.values()) - begunMs),
     listedAfterMs: [...startedMs].map(([id, ms]) => Math.max(0, listedAfterMs.get(id)! - ms)),
   };
 }
 
-/** Starts one instance and tells its ID. A start whose outcome the server does not know yet is noted in `late` and asked for again under the same ID, as every caller is told to. */
-async function startOne(platform: Platform, startId: string, late: string[]): Promise<string> {
+/**
+ * Asks the engine for the state of one instance, which shows that no Worker hangs, also where no other start is left: the question is a Query to
+ * the instance's Workflow, which only a Worker answers. The platform would answer from its own database.
+ */
+async function askWorker(host: EngineHost, processInstanceId: string): Promise<void> {
+  const [beganMs, begunMs] = [Date.now(), performance.now()];
+  const isAnswered = await host.processes.observation(engineProcessWorkflowId(taskQueue, processInstanceId)).then(() => true, () => false);
+  if (isAnswered && performance.now() - begunMs < workerAnswersWithinMs) askedMs.push(beganMs);
+}
+
+/**
+ * Starts one instance and tells its ID. A start whose outcome the server does not know yet is asked for again under the same ID, as every
+ * caller is told to. Only Temporal may have made it late, by a lost first step.
+ */
+async function startOne(platform: Platform, startId: string): Promise<string> {
   for (let repeats = 0; ; repeats += 1) {
     const { status, body } = await platform.ask("PUT", definitionVersionStartPath("Looked", 1, startId), { type: "application/json", content: '{"initialVariables":[]}' });
     // The ID of the start is of this test alone, so one that was there before the answer is its own, too, which took long.
@@ -200,25 +236,33 @@ async function startOne(platform: Platform, startId: string, late: string[]): Pr
       const { processInstanceId } = result.instance;
       if (repeats > 0) {
         warn(`the start ${startId} was told only when it was asked for again, ${String(repeats)} times; the Events of its instance are in the log`);
-        await tellEvents([processInstanceId]);
+        const [events] = await tellEvents([processInstanceId]);
+        const lost = lostFirstStep(events!);
+        assert.ok(lost !== null, `the start ${startId} was late, and its Events, which are in the log, do not show a first step that Temporal lost`);
+        lateStarts.push({ ...lost, startId });
       }
       return processInstanceId;
     }
     const isUndecided = status === 503 && (body as Readonly<{ error?: Readonly<{ code?: unknown }> }>).error?.code === PublicApiErrorCode.StartUndecided;
-    if (isUndecided && repeats === 0) late.push(startId);
-    if (!isUndecided || repeats === startRepeats || late.length > lateStartsAtMost) {
+    if (!isUndecided || repeats === startRepeats) {
       const open = await withDatabase(database, async (sql) => await sql(
         `SELECT encode(process_instance_id, 'escape') AS id FROM bpmn_platform.confirmed_process_instances WHERE state <> 'confirmed' LIMIT ${String(startsAtOnce)}`));
       await tellEvents(open.map(({ id }) => String(id)));
-      assert.fail(`the start ${startId} was answered ${String(status)} after ${String(repeats)} repeats, and the starts ${late.join(", ") || "none"} were late: ${JSON.stringify(body)}`);
+      assert.fail(`the start ${startId} was answered ${String(status)} after ${String(repeats)} repeats: ${JSON.stringify(body)}`);
     }
     await delay(undecidedStartRetrySeconds * 1_000);
   }
 }
 
 /** Prints when each Event of these instances was written and its type, which tells whether Temporal lost a step: `workflowTaskStarted` and 30 s later `workflowTaskTimedOut`. */
-async function tellEvents(processInstanceIds: readonly string[]): Promise<void> {
-  for (const id of processInstanceIds) told(`the Events of ${id}`, await temporal!.eventsOf(id).catch((error: unknown) => [`unknown: ${String(error)}`]));
+async function tellEvents(processInstanceIds: readonly string[]): Promise<readonly (readonly string[])[]> {
+  const all: (readonly string[])[] = [];
+  for (const id of processInstanceIds) {
+    const events = await temporal!.eventsOf(id).catch((error: unknown) => [`unknown: ${String(error)}`]);
+    told(`the Events of ${id}`, events);
+    all.push(events);
+  }
+  return all;
 }
 
 function check(name: string, { wanted, taken, failed, unseen, ...times }: SeenSteps): void {

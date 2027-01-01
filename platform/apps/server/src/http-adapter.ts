@@ -7,17 +7,16 @@ import type {
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isReadGivenUp, isRequestBrokenOff, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
-import type {
-  InternalFailureReporter,
-  PublicApiErrorCode as PublicApiErrorCodeValue,
-  PublicApiErrorResponse,
-} from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isReadGivenUp, isRequestBrokenOff, personHeaderName, personHeaderValue, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
+import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
+import type { RequestActors } from "@bpmn-lean/platform-identity-policy";
 
+import { errorResponse } from "./error-response.js";
 import {
   validatePublicOrigin,
 } from "./public-origin.js";
 import type { ValidatedPublicOrigin } from "./public-origin.js";
+import type { SignIn } from "./sign-in.js";
 
 /**
  * One family of entries, `null` for a request of another. A request has its answer limit whether its route reads the body or
@@ -37,28 +36,42 @@ export const defaultAnswerLimitMs = 30_000;
 /** What a request is told that got no answer in time, `null` for one of an entry that has no words of its own for that. */
 export type UnansweredReply = (request: Request) => Response | null;
 
+/** Told of each request that was refused before any route saw it, by the kind of fault alone, since its address is the sender's choice. */
+export type UnreadableRequestReporter = (error: DiagnosedFailure) => void;
+
 export type PlatformHttpServerOptions = Readonly<{
   publicOrigin: string;
   routes: ReadonlyArray<PlatformHttpRoute>;
   reportInternalFailure: InternalFailureReporter;
+  reportUnreadable?: UnreadableRequestReporter;
   answerLimitMs?: number;
   unanswered?: UnansweredReply;
   /** What names the web build the server serves, which every answer under `/api` then carries. */
   webBuild?: string | null;
 }>;
 
+/** The routes that work for a person, and what tells who that is. Every address that no open route answers belongs here, an unknown one too. */
+export type PersonalRoutes = Readonly<{
+  signIn: SignIn;
+  /** What the routes ask for the person, who is there while their work for the request lasts. */
+  actors: RequestActors;
+  routes: ReadonlyArray<PlatformHttpRoute>;
+}>;
+
 type StreamingRequestInit = RequestInit & Readonly<{
   duplex: "half";
 }>;
 
-/** Adapts Node HTTP transport to ordered Fetch routes without assigning request authority to Host. */
+/** Adapts Node HTTP transport to ordered Fetch routes without assigning request authority to Host. It knows no person, so all its routes are open. */
 export function createPlatformHttpServer(
   options: PlatformHttpServerOptions,
 ): Server {
   return createPlatformHttpServerFromValidatedOrigin({
     publicOrigin: validatePublicOrigin(options.publicOrigin),
-    routes: options.routes,
+    openRoutes: options.routes,
+    personal: null,
     reportInternalFailure: options.reportInternalFailure,
+    reportUnreadable: options.reportUnreadable ?? (() => undefined),
     answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
     ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
     webBuild: options.webBuild ?? null,
@@ -68,25 +81,31 @@ export function createPlatformHttpServer(
 export function createPlatformHttpServerFromValidatedOrigin(
   options: Readonly<{
     publicOrigin: ValidatedPublicOrigin;
-    routes: ReadonlyArray<PlatformHttpRoute>;
+    /** Tried first, for everybody and without a person. */
+    openRoutes: ReadonlyArray<PlatformHttpRoute>;
+    personal: PersonalRoutes | null;
     reportInternalFailure: InternalFailureReporter;
+    reportUnreadable: UnreadableRequestReporter;
     answerLimitMs: number;
     unanswered?: UnansweredReply;
     webBuild: string | null;
   }>,
 ): Server {
   const publicOrigin = options.publicOrigin;
-  const routes = snapshotRoutes(options.routes);
+  const openRoutes = snapshotRoutes(options.openRoutes);
+  const personal = options.personal === null ? null : { ...options.personal, routes: snapshotRoutes(options.personal.routes) };
   const reportInternalFailure = options.reportInternalFailure;
-  const { answerLimitMs, unanswered = () => null, webBuild } = options;
+  const { answerLimitMs, unanswered = () => null, webBuild, reportUnreadable } = options;
   const server = new PlatformHttpServer();
   server.on("request", (incoming, outgoing) => {
     // Set before anything is answered, so that every answer has it, a failure's too.
     if (webBuild !== null && /^\/api(?:[/?]|$)/u.test(incoming.url ?? "")) outgoing.setHeader(webBuildHeaderName, webBuild);
     void serveIncomingRequest(
       publicOrigin,
-      routes,
+      openRoutes,
+      personal,
       reportInternalFailure,
+      reportUnreadable,
       answerLimitMs,
       unanswered,
       incoming,
@@ -129,8 +148,10 @@ function isRead(method = "GET"): boolean {
 
 async function serveIncomingRequest(
   publicOrigin: string,
-  routes: ReadonlyArray<PlatformHttpRoute>,
+  openRoutes: ReadonlyArray<PlatformHttpRoute>,
+  personal: PersonalRoutes | null,
   reportInternalFailure: InternalFailureReporter,
+  reportUnreadable: UnreadableRequestReporter,
   answerLimitMs: number,
   unansweredReply: UnansweredReply,
   incoming: IncomingMessage,
@@ -149,8 +170,14 @@ async function serveIncomingRequest(
   };
   let request: Request | undefined;
   try {
-    request = createFetchRequest(publicOrigin, incoming, signal);
-    const response = await answerWithin(answerLimitMs, incoming, dispatch(routes, request), report)
+    const url = requestUrl(publicOrigin, incoming.url ?? "/");
+    if (url === null || incoming.method === "TRACE") {
+      reportUnreadable(new DiagnosedFailure(url === null ? FailureDiagnosis.RequestAddressUnreadable : FailureDiagnosis.RequestMethodUnsupported));
+      await writeFetchResponse(incoming.method ?? "GET", unreadableResponse(url === null), outgoing);
+      return;
+    }
+    request = createFetchRequest(url, incoming, signal, personal?.signIn.ownHeaders ?? noHeaders);
+    const response = await answerWithin(answerLimitMs, incoming, answerOf(openRoutes, personal, request, incoming, outgoing), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     await writeFetchResponse(request.method, response, outgoing);
   } catch (error: unknown) {
@@ -175,6 +202,23 @@ async function serveIncomingRequest(
       }
     }
   }
+}
+
+/** What the first route answers that knows the address of `request`. No personal one sees a request whose person is missing or may not change anything. */
+async function answerOf(
+  openRoutes: ReadonlyArray<PlatformHttpRoute>,
+  personal: PersonalRoutes | null,
+  request: Request,
+  incoming: IncomingMessage,
+  outgoing: ServerResponse,
+): Promise<Response | null> {
+  const open = await dispatch(openRoutes, request);
+  if (open !== null || personal === null) return open;
+  const { actor, refusal } = personal.signIn.admit(request.method, incoming.rawHeaders);
+  // Set here, so that a failure's answer has it too.
+  if (actor !== null) outgoing.setHeader(personHeaderName, personHeaderValue(actor.id));
+  if (refusal !== null) return refusal;
+  return await personal.actors.within(actor, async () => await dispatch(personal.routes, request));
 }
 
 /**
@@ -225,15 +269,18 @@ function requestTargetPath(target: string | undefined): string {
   return end === -1 ? raw : raw.slice(0, end);
 }
 
-/** `signal` is absent for a change, whose work goes on whether its client waits or not. */
+const noHeaders: ReadonlySet<string> = new Set();
+
+/** `signal` is absent for a change, whose work goes on whether its client waits or not. No route sees a header whose name, in lower case, is in `withheld`. */
 function createFetchRequest(
-  publicOrigin: string,
+  url: URL,
   incoming: IncomingMessage,
   signal: AbortSignal | null,
+  withheld: ReadonlySet<string>,
 ): Request {
   const method = incoming.method ?? "GET";
-  const url = requestUrl(publicOrigin, incoming.url ?? "/");
   const headers = requestHeaders(incoming.rawHeaders, incoming.headers);
+  for (const name of withheld) headers.delete(name);
   if (isRead(method)) {
     return new Request(url, { method, headers, signal });
   }
@@ -259,11 +306,19 @@ function requestBody(incoming: IncomingMessage): ReadableStream<Uint8Array> {
   }, { highWaterMark: 0 });
 }
 
-function requestUrl(publicOrigin: string, target: string): URL {
-  if (!target.startsWith("/") || target.startsWith("//")) {
-    throw new TypeError("incoming request target must use origin form");
-  }
-  return new URL(target, publicOrigin);
+/** The URL of `target` at this server, `null` where it is no path of it. The URL rules read `\` as `/`, so one can still lead to another host. */
+function requestUrl(publicOrigin: string, target: string): URL | null {
+  if (!target.startsWith("/") || target.startsWith("//")) return null;
+  const url = URL.parse(target, publicOrigin);
+  return url?.origin === publicOrigin ? url : null;
+}
+
+/** The answer to a request that no route can be given: the Fetch standard knows no `TRACE`, and no route an address that is no path. */
+function unreadableResponse(isAddress: boolean): Response {
+  if (isAddress) return errorResponse(400, PublicApiErrorCode.InvalidRequest, "The address of the request is no path of this server.");
+  const response = errorResponse(405, PublicApiErrorCode.MethodNotAllowed, "Method not allowed.");
+  response.headers.set("allow", "GET, HEAD, POST, PUT, DELETE");
+  return response;
 }
 
 function requestHeaders(
@@ -346,20 +401,6 @@ async function writeFetchResponse(
 /** Whether the client hung up within the answer. A body that fails has an error of its own. */
 function isHangUp(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ERR_STREAM_PREMATURE_CLOSE";
-}
-
-function errorResponse(
-  status: number,
-  code: PublicApiErrorCodeValue,
-  message: string,
-): Response {
-  const body = {
-    error: { code, message },
-  } as const satisfies PublicApiErrorResponse;
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
 }
 
 function snapshotRoutes(

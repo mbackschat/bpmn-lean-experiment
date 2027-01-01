@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 
 import { createPlatformServer } from "./composition.js";
-import { readPlatformServerConfig } from "./config.js";
+import { PlatformIdentity, readPlatformServerConfig } from "./config.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
 import { closeAfterFailure } from "./runtime.js";
 
@@ -32,6 +32,7 @@ export async function runPlatformServer(
   environment: NodeJS.ProcessEnv = process.env,
   overrides: PlatformServerMainOverrides = {},
 ): Promise<void> {
+  requireFinishedIdentity(environment);
   const runtime = await (overrides.createServer ?? createPlatformServer)(
     readPlatformServerConfig(environment),
   );
@@ -69,6 +70,15 @@ export async function runPlatformServer(
     lifecycle.off("SIGINT", stop);
     lifecycle.off("SIGTERM", stop);
   }
+}
+
+/**
+ * Ends a start with a gateway, which the server itself supports and an installation may not use yet: the page names no person with
+ * a change, so each one would be refused, and the rights of a signed-in person do not differ enough from those of an operator.
+ */
+function requireFinishedIdentity({ PLATFORM_IDENTITY }: NodeJS.ProcessEnv): void {
+  if (PLATFORM_IDENTITY !== PlatformIdentity.Gateway) return;
+  throw new PlatformConfigurationError("PLATFORM_IDENTITY gateway is not ready for use in this version: its web pages cannot make changes for a signed-in person, and everybody who is signed in could deploy processes and send Messages; only singleUser can be used");
 }
 
 /** Tells the operator once why the server ended: a wrong setting in its own words, anything else as the HTTP log does. */

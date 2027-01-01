@@ -9,6 +9,7 @@ import { holdsItsDate, plansByDate } from "./definition-schedule-dates.ts";
 import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
+import { typedEntries } from "./typed-entries.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 
@@ -67,7 +68,11 @@ export function DefinitionSchedulePanel({
       </div>
 
       {creation.kind === ScheduleCreationKind.Available ? (
-        <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void create(); }}>
+        <form className={styles.form} onSubmit={(event) => {
+          event.preventDefault();
+          const sent = typedEntries.sending(event.currentTarget);
+          void create().then((isPlanned) => { if (isPlanned) sent(); });
+        }}>
           <label>
             Schedule ID
             <input

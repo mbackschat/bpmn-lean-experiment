@@ -48,7 +48,8 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
     read("scripts/test-pipeline.ts"),
   ]);
 
-  assert.match(platformWorkflow, /test:pre-push:platform/u);
+  // Two jobs, since one took 435 of its 600 seconds on a slow runner (2027-01-01). A failure in one part hides nothing in the other.
+  assert.match(platformWorkflow, /fail-fast: false\n\s+matrix:\n\s+part: \[engine, product\]\n[\s\S]*PLATFORM_PART: \$\{\{ matrix\.part \}\}\n\s+run: \.\/scripts\/pnpm\.sh run test:pre-push:platform\n/u);
   assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:backup-guide:hosted:built\n[\s\S]*run test:calls:hosted:built\n/u);
   // A job of its own, since the times that it measures would push the job of the suites past its limit.
   assert.match(postgresqlWorkflow, /^  changes-in-the-lists:\n[\s\S]*?timeout-minutes: 10\n[\s\S]*?run build:platform-postgresql\n[\s\S]*?run test:lists:hosted:built\n/mu);
@@ -134,7 +135,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   for (const script of ["test:restore:hosted:built", "test:backup-guide:hosted:built", "test:calls:hosted:built", "test:lists:hosted:built"]) {
     assert.equal(root[script], `pnpm --filter @bpmn-lean/showcase-m4-incident-operations run ${script}`);
   }
-  assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 10);
+  assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 11);
   assert.equal(matches(postgresqlRunner, /"test:postgresql:built"/gu), 1);
   assert.match(postgresqlRunner, /platformPostgresqlSuiteBudgetMs = 60_000/u);
   assert.equal(root["test:pre-push:showcase"], 'pnpm check:clean-head && node scripts/run-every.ts "pnpm test:feedback-policy" "pnpm check:all-types"');
@@ -143,6 +144,16 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(root["test:platform-web:built"], "pnpm --filter @bpmn-lean/platform-ui-kit test:built && pnpm --filter @bpmn-lean/platform-web test:built");
   assert.equal(root["test:ui-quality:built"], "env PLAYWRIGHT_PREBUILT_WEB=true pnpm --filter @bpmn-lean/showcase-platform-ui-quality test:e2e:functional");
   assert.equal(root["test:platform-operations-checkpoint"], "pnpm build:platform-checkpoint && pnpm test:platform-operations-checkpoint:built");
+  // Each name stands in full, since test-selection-coverage.test.ts follows the names to the tests that a gate runs.
+  assert.equal(root["test:platform-operations-checkpoint:built"], 'case "${PLATFORM_PART:-both}" in engine) pnpm test:platform-part:engine:built ;; product) pnpm test:platform-part:product:built ;; both) pnpm test:platform-part:both:built ;; *) echo "PLATFORM_PART must be engine or product" >&2; exit 64 ;; esac');
+  assert.equal(root["test:platform-part:both:built"], 'node scripts/run-every.ts "pnpm test:platform-part:engine:built" "pnpm test:platform-part:product:built"');
+  const platformSuites = ["engine", "product"].flatMap((part) => {
+    const [runner, ...commands] = (root[`test:platform-part:${part}:built`] ?? "").split(/"\s*"?/u).filter((command) => command !== "");
+    assert.equal(runner, "node scripts/run-every.ts ");
+    return commands;
+  });
+  assert.ok(platformSuites.length >= 20, "the suites were read");
+  assert.equal(new Set(platformSuites).size, platformSuites.length, "no suite runs in both parts");
   assert.equal(root["build:showcase-runtime"], "pnpm --filter @bpmn-lean/platform-server... --filter @bpmn-lean/temporal-host... --filter @bpmn-lean/platform-ui-kit... --if-present run build");
   assert.equal(root["build:showcase-mue-preview-alpha"], "pnpm build:release-product2");
   assert.equal(root["build:release-product2"], "pnpm --filter @bpmn-lean/platform-server... --filter @bpmn-lean/temporal-host... --filter @bpmn-lean/platform-web... --if-present run build");
@@ -181,7 +192,8 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
     "test:platform-m1:built",
     "test:platform-process-search-checkpoint:built",
     "test:platform-work-checkpoint:built",
-    "test:platform-operations-checkpoint:built",
+    "test:platform-part:engine:built",
+    "test:platform-part:product:built",
     "test:showcase:m2:built",
     "test:showcase:m3-human-work:built",
     "test:showcase:m4-incident-operations:built",

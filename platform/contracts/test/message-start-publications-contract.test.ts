@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  decodeDefinitionNoticesResponse,
   decodeMessageStartPublication,
   decodePublicDefinitionStartCapabilities,
   decodePublicMessageStartCapability,
@@ -11,6 +12,7 @@ import {
   matchMessageStartPublicationPath,
   messageStartPublicationPath,
   MessageStartPublicationStatus,
+  sameMessageStart,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -110,6 +112,30 @@ test("decodes the complete operation-addressed Message Start capability", () => 
   );
 });
 
+test("a Message that its Start Event names without an Operation has a channel of its own, which is no other one's", () => {
+  const direct = { startEventId: messageStart.startEventId, channel: { kind: "directMessage", messageId: messageStart.channel.messageId } } as const;
+  assert.deepEqual(decodePutMessageStartPublicationRequest({ ...request, messageStart: direct }), { ...request, messageStart: direct });
+  const published = { ...definition, startCapabilities: { messageStarts: [direct], timerStarts: [] } };
+  const publication = { ...pending, definition: published, messageStart: direct };
+  assert.deepEqual(decodeMessageStartPublication(publication), publication);
+  for (const other of [messageStart, { ...direct, startEventId: "Other" }, { ...direct, channel: { ...direct.channel, messageId: "Other" } }]) {
+    assert.throws(() => decodeMessageStartPublication({ ...publication, messageStart: other }), /must be published exactly once by/u);
+    assert.equal(sameMessageStart(direct, other), false);
+    assert.equal(sameMessageStart(other, direct), false);
+  }
+  for (const channel of [{ kind: "directMessage", messageId: "" }, { kind: "directMessage" }, { ...messageStart.channel, kind: "directMessage" }, { kind: "unspecifiedMessage" }, { kind: "operationMessage", messageId: "M" }]) {
+    assert.throws(() => decodePublicMessageStartCapability({ ...direct, channel }), TypeError, JSON.stringify(channel));
+  }
+});
+
+test("the notices of a version name the Messages that start it, each with its identifier", () => {
+  const notices = { processId: "P", version: 1, notices: [], messageNames: [{ messageId: "M", name: "Order received" }] };
+  assert.deepEqual(decodeDefinitionNoticesResponse(notices), notices);
+  for (const messageNames of [undefined, null, {}, [{ messageId: "M" }], [{ messageId: "M", name: "" }], [{ messageId: "M", name: "N", channel: "C" }]]) {
+    assert.throws(() => decodeDefinitionNoticesResponse({ ...notices, messageNames }), TypeError, JSON.stringify(messageNames));
+  }
+});
+
 test("decodes a closed request and preserves Interface Operation identity", () => {
   const changedOperation = {
     ...request,
@@ -129,10 +155,8 @@ test("decodes a closed request and preserves Interface Operation identity", () =
   assert.notStrictEqual(decoded, request);
   assert.notStrictEqual(decoded.definition, request.definition);
   assert.notStrictEqual(decoded.messageStart, request.messageStart);
-  assert.equal(changed.messageStart.channel.messageId, decoded.messageStart.channel.messageId);
-  assert.equal(changed.messageStart.channel.interfaceId, decoded.messageStart.channel.interfaceId);
+  assert.deepEqual(changed, changedOperation);
   assert.notDeepEqual(changed, decoded);
-  assert.equal(changed.messageStart.channel.interfaceOperationId, "cancelOrder");
 });
 
 test("a request takes a business key of 1 to 255 characters as it is, and refuses any other in words", () => {

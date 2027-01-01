@@ -381,6 +381,20 @@ function directRow() {
   };
 }
 
+test("Message Start recovery reads a row without an Operation, and takes one with half of an Operation for damaged", async () => {
+  const startCapabilities = { messageStarts: [{ startEventId: "MessageStart", channel: { kind: "directMessage" as const, messageId: "Message" } }], timerStarts: [] };
+  const prepared = async (operation: object) => await new PostgresqlMessageStartRecoveryStep({
+    runtime: recoveryRows({ ...messageRow(), start_capabilities_json: JSON.stringify(startCapabilities), message_interface_id: null, ...operation, state: "indeterminate" }).runtime,
+    artifacts: {} as never,
+    identities: { processInstanceId: () => "message-instance", commandId: (id) => `command:${id}`, workflowId: () => "workflow:described-publication" },
+    definitions: { decisionFiles: async () => [], get: async () => ({ ...describedDefinition, startCapabilities }) },
+    host: { ready: async () => assert.fail("a dispatched start is described, never dispatched again"), describe: async () => ({ status: "missing" }) },
+    locators: { canonicalLocator: (id) => `message:${id}` },
+  }).prepare(new TextEncoder().encode(JSON.stringify(["described-publication"])));
+  assert.equal((await prepared({ message_interface_operation_id: null })).kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
+  assert.equal((await prepared({})).kind, PostgresqlDefinitionsRecoveryStepKind.Fail);
+});
+
 function messageRow() {
   return {
     publication_id: text("described-publication"),

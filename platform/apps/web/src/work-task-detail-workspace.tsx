@@ -3,7 +3,7 @@ import {
   Button,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
-import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
@@ -22,7 +22,7 @@ import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
-import { LaterPart, partFile } from "./later-part.ts";
+import { LaterPart, laterPart } from "./later-part.ts";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
 import {
@@ -38,16 +38,8 @@ import { MissingForm, MissingValues, TaskWithoutEntries } from "./work-task-with
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
-export { RejectedCompletion } from "./rejected-completion.tsx";
-
-const StructuredWorkForm = lazy(async () => {
-  const module = await partFile(import("./structured-work-form"));
-  return { default: module.StructuredWorkForm };
-});
-const DefinitionDiagram = lazy(async () => {
-  const module = await partFile(import("./definition-diagram"));
-  return { default: module.DefinitionDiagram };
-});
+const StructuredWorkForm = laterPart(async () => (await import("./structured-work-form")).StructuredWorkForm);
+const DefinitionDiagram = laterPart(async () => (await import("./definition-diagram")).DefinitionDiagram);
 
 export type WorkTaskDetailWorkspaceProps = Readonly<{
   completionView: WorkCompletionView;

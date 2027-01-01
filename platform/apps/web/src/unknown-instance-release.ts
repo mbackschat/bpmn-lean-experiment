@@ -2,6 +2,7 @@ import type { InstanceReleaseRefusal, InstanceReleaseRequest, PublicUnknownInsta
 
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { NotAdmittedError } from "./page-person.ts";
 
 export type InstanceReleaseNotice = Readonly<{
   message: string;
@@ -19,6 +20,7 @@ export async function submitInstanceRelease(
     if ("refused" in answer) return nothingReleased(refusalText(answer.refused));
     return { message: `${instances(answer.released)} released at ${moment(answer.recordedAt)}.`, tone: "success", resubmit: false };
   } catch (cause: unknown) {
+    if (cause instanceof NotAdmittedError && !repeated) return nothingReleased(cause.message);
     if (cause instanceof IncidentOperationsApiError && !repeated) {
       if (cause.status === 403) return nothingReleased("You may not release instances. Ask someone who may operate them.");
       if (cause.status >= 400 && cause.status < 500) return nothingReleased("The server refused the request. Reload the page before you try again.");

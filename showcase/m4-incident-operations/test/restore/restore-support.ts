@@ -164,7 +164,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   };
   const parts = [
     run("platform/apps/server/dist/main.js", {
-      ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
+      ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_IDENTITY: "singleUser", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
     }),
     run("platform/apps/recovery-worker/dist/main.js", { ...shared, PLATFORM_RECOVERY_WORKER_ID: "bpmn-restore-recovery", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000" }),
   ];

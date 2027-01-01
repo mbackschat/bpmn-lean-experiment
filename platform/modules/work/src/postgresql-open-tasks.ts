@@ -1,6 +1,6 @@
 import { decodeUnsupportedEntries, decodeUnsupportedTask, isFormOfTask, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 import { readHumanTaskDefinition } from "./human-task-catalog-reader.js";
@@ -61,10 +61,15 @@ export class PostgresqlOpenTasks {
   /** `isKnownEnd` says that the instance is known to be over without the engine, which an engine that does not know it can not tell. */
   async prepare(registration: WorkProcessRegistration, answer: OpenWorkAnswer, isKnownEnd: boolean): Promise<InstancePart> {
     const { prepared, cause } = await this.#prepared(registration, answer, isKnownEnd);
+    let hadPart = false;
     return {
       cause, isWhole: prepared.kind !== "unread" && cause === null,
-      lock: async (session, actionHeads) => await lockForReading(session, registration, prepared, actionHeads.work),
-      store: async (session, readAtEpochMs) => { await storeOpenTasks(session, registration, prepared, readAtEpochMs); },
+      lock: async (session, actionHeads) => {
+        const locked = await lockForReading(session, registration, prepared, actionHeads.work);
+        hadPart = locked?.has_part === true;
+        return locked !== null;
+      },
+      store: async (session, readAtEpochMs) => { await storeOpenTasks(session, registration, hadPart, prepared, readAtEpochMs); },
     };
   }
 
@@ -111,25 +116,27 @@ export class PostgresqlOpenTasks {
   }
 }
 
-/** Whether the answer may still be stored. One from before a commit that ended one of its tasks may not, so the instance is read again. */
-async function lockForReading(session: PostgresqlSession, registration: WorkProcessRegistration, prepared: PreparedTasks, actionHead: number): Promise<boolean> {
+/** The registration's row, or `null` where the answer may no longer be stored: one from before a commit that ended one of its tasks may not, so the instance is read again. */
+async function lockForReading(session: PostgresqlSession, registration: WorkProcessRegistration, prepared: PreparedTasks, actionHead: number): Promise<PostgresqlRow | null> {
   const { processInstanceId } = registration.instance;
   const { rows: [row] } = await session.query({
     text: "SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = $1 FOR UPDATE",
     values: [id(processInstanceId)],
   });
   if (row === undefined) throw new WorkRepositoryIntegrityError(`unknown Work registration ${processInstanceId}`);
-  if (!sameJson(decodePostgresqlRegistration(row), registration)) return false;
-  return prepared.kind !== "open" ||
-    !await wasFinishedSince(session, actionHead, prepared.tasks.map(({ task }) => ({ hostingProcessInstanceId: processInstanceId, taskId: task.id })));
+  if (!sameJson(decodePostgresqlRegistration(row), registration)) return null;
+  return prepared.kind === "open" &&
+    await wasFinishedSince(session, actionHead, prepared.tasks.map(({ task }) => ({ hostingProcessInstanceId: processInstanceId, taskId: task.id }))) ? null : row;
 }
 
-/** Replaces what was stored of the instance. Closed is final, and a part that could not be used leaves the registration as it was. */
-async function storeOpenTasks(session: PostgresqlSession, { instance, observation }: WorkProcessRegistration, prepared: PreparedTasks, readAtEpochMs: number): Promise<void> {
+/** Replaces what was stored of the instance. Closed is final, and a part that could not be used leaves the registration as it was, but for the note that it has a part. */
+async function storeOpenTasks(
+  session: PostgresqlSession, { instance, observation }: WorkProcessRegistration, hadPart: boolean, prepared: PreparedTasks, readAtEpochMs: number,
+): Promise<void> {
   const processInstanceId = id(instance.processInstanceId);
   const next = prepared.kind === "unread" ? observation : prepared.kind === "closed" ? "closed" : "active";
-  if (next !== observation) {
-    await session.query({ text: "UPDATE bpmn_platform.work_processes SET observation = $2 WHERE process_instance_id = $1", values: [processInstanceId, next] });
+  if (next !== observation || (next !== "closed" && !hadPart)) {
+    await session.query({ text: "UPDATE bpmn_platform.work_processes SET observation = $2, has_part = true WHERE process_instance_id = $1", values: [processInstanceId, next] });
   }
   if (prepared.kind === "closed") return;
   const { tasks, unsupportedTasks } = prepared.kind === "open" ? prepared : { tasks: [], unsupportedTasks: [] };

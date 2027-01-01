@@ -86,7 +86,7 @@ function request(port: number, method: string, path: string, body?: string | Uin
 }
 
 /** What of a population its ingress answers or is asked for first, so that it fails without one. */
-const ingressCalls: ReadonlySet<string | symbol> = new Set(["registerDeployment", "deployment", "deployments", "deploymentIds", "newestVersions", "command", "result"]);
+const ingressCalls: ReadonlySet<string | symbol> = new Set(["registerDeployment", "deployment", "deployments", "deploymentIds", "newestVersions", "messageStarters", "command", "result"]);
 
 /** What the engine is asked while it is silent waits until it answers again. */
 function silenceable() {

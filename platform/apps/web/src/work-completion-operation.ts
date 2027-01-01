@@ -12,6 +12,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import { characters } from "./character-count.ts";
+import { NotAdmittedError } from "./page-person.ts";
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
@@ -75,11 +76,13 @@ export type WorkCompletionResolution = Readonly<{
   view: WorkCompletionView;
   /** Whether the released action was sent before without an answer, and so may still complete the task. */
   earlierMayComplete?: true;
+  /** Whether the platform took nothing because of who is signed in, which says nothing of the task: its form goes as it stands, once more. */
+  isUntouched?: true;
 }>;
 
 /** Whether the completion ended without success, for whatever reason: the task's shown details may no longer tell it. */
-export function outdatesTaskDetail({ operation, closeDetail }: WorkCompletionResolution): boolean {
-  return operation === null && !closeDetail;
+export function outdatesTaskDetail({ operation, closeDetail, isUntouched }: WorkCompletionResolution): boolean {
+  return operation === null && !closeDetail && isUntouched !== true;
 }
 
 type CompletionApi = Readonly<{
@@ -223,6 +226,9 @@ export function resolveCompletionError(
   operation: RetainedCompletionOperation,
   error: unknown,
 ): WorkCompletionResolution {
+  if (error instanceof NotAdmittedError && !operation.submittedBefore) {
+    return { operation: null, closeDetail: false, view: { kind: WorkCompletionViewKind.NotAccepted, message: error.message, submitAgain: true }, isUntouched: true };
+  }
   if (error instanceof WorkApiError && operation.submittedBefore && !operation.isHeld) {
     const view: WorkCompletionView | null = stopsForChanges(error)
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }

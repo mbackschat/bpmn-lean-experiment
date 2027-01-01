@@ -24,6 +24,7 @@ import { messageRefusalText } from "./correlated-message-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
+import { typedEntries } from "./typed-entries.ts";
 
 const CorrelatedMessageFailureKind = {
   Unavailable: "unavailable",
@@ -98,6 +99,7 @@ export function CorrelatedMessagePanel({
     setBusy("publish");
     setFailure(null);
     setPublication(null);
+    const sent = typedEntries.sending(commandIdField.current);
     const payload = { kind: "string", value: messageValue } as const;
     let sending: Sending | undefined;
     try {
@@ -114,6 +116,7 @@ export function CorrelatedMessagePanel({
       setIdChosen(false);
       const answer = await api.publish(sending.id, capabilities, selected, payload);
       settle(sending, answer);
+      if (answer.resolution.kind === DefinitionCorrelatedMessageResolutionKind.Semantic) sent();
       setPublication(answer);
     } catch (cause: unknown) {
       if (sending !== undefined) {

@@ -23,7 +23,7 @@ import type {
 import { LayoutLimit, LayoutUnsupportedError } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DefinitionDrawingUnusableError } from "./definition-presentation-contracts.js";
 import {
-  definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, engineDeploymentCapacity,
+  definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, definitionStoredFileUnfitCodes, engineDeploymentCapacity,
 } from "@bpmn-lean/platform-engine-gateway";
 
 import {
@@ -261,6 +261,12 @@ export class DefinitionHttpRoutes {
       if (error instanceof DefinitionEngineRegistrationError && error.code === versionReplacedCode) {
         return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error));
       }
+      if (error instanceof DefinitionEngineRegistrationError && definitionStoredFileUnfitCodes.has(error.code)) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, unfitStoredFile(error));
+      }
+      if (error instanceof DefinitionEngineRegistrationError) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, refusedVersion(error));
+      }
       if (error instanceof DefinitionVersionPendingError) {
         return pendingVersion(error);
       }
@@ -487,7 +493,7 @@ export class DefinitionHttpRoutes {
     const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
     const told = await this.#deploymentService.getNotices(reference);
     if (told === null) return errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.");
-    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}) } satisfies DefinitionNoticesResponse);
+    return jsonResponse(200, { ...reference, notices: told.notices?.map(toPublicNotice) ?? null, ...(told.isRegisteredOtherwise === true ? { isRegisteredOtherwise: true } : {}), ...(told.messageNames === undefined ? {} : { messageNames: told.messageNames }) } satisfies DefinitionNoticesResponse);
   }
 
   async #getCalls(rawProcessId: string, rawVersion: string, request: Request, url: URL): Promise<Response> {
@@ -685,6 +691,18 @@ function noMoreDeployments({ processId, version }: DefinitionReference): string 
 function replacedVersion({ definition: { processId, version }, evidence }: DefinitionEngineRegistrationError): string {
   return `Version ${version} of ${processId} cannot come into use any more and is not listed. ${evidence ?? `Another file of ${processId} was deployed before the engine took it.`} ` +
     "Look at the current version first; if yours is to be the current one, send the file again.";
+}
+
+/** Every limit that a model can pass is told before its version is stored; this is for a refusal that only the registration can find. */
+function refusedVersion({ definition: { processId, version }, code }: DefinitionEngineRegistrationError): string {
+  return `The engine refused version ${version} of ${processId} for good (${code}). That version cannot be started and is not listed. ` +
+    "Sending the same file again does not help: change what the code names and deploy the changed file.";
+}
+
+function unfitStoredFile({ definition: { processId, version }, code }: DefinitionEngineRegistrationError): string {
+  return `The engine refused version ${version} of ${processId} for good (${code}), because it no longer reads the stored file as the platform did. ` +
+    "That version cannot be started and is not listed. Send the file again: it becomes a new version, or the answer says what to change in it. " +
+    "If this message comes again, tell whoever operates this platform.";
 }
 
 function noDiagram({ processId, version }: DefinitionReference, limit: LayoutLimit): string {

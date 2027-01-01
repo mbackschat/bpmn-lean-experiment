@@ -201,7 +201,8 @@ function elementsOf(node: ReactNode): readonly Drawn[] {
 
 /** One load of a panel, or one mounting of it after another version was shown, over `requests`. */
 function mounted(panel: ComponentType<object>, own: object) {
-  const page = pageOf(() => (panel as (props: object) => ReactElement)(own));
+  const given = { names: { reading: { answer: {} }, readAgain: () => undefined }, ...own };
+  const page = pageOf(() => (panel as (props: object) => ReactElement)(given));
   return {
     drawn: () => elementsOf(page.result),
     markup: () => renderToStaticMarkup(page.result),
@@ -269,6 +270,43 @@ test("an ID that the person wrote is sent, whatever is open", async () => {
   await second.submit();
   second.leave();
   assert.equal(sent[1], "mine");
+});
+
+test("where several Messages start a process the person chooses one by its name, and another one is another publication", async () => {
+  const direct = (number: number) => ({ startEventId: `Start_${number}`, channel: { kind: "directMessage", messageId: `Message_${number}` } }) as const;
+  const several = { ...definition, startCapabilities: { messageStarts: [direct(1), direct(2)], timerStarts: [] } } as const satisfies DeployedDefinitionVersion;
+  const sent: unknown[][] = [];
+  const page = mounted(MessageStartPublicationPanel!, {
+    api: { publish: async (id: string, _definition: unknown, messageStart: unknown) => { sent.push([id, messageStart]); throw unanswered; } },
+    names: { reading: { answer: { messageNames: [{ messageId: "Message_1", name: "Order received" }] } }, readAgain: () => undefined },
+    definition: several, requests: new OpenRequests(tab()),
+  });
+  await page.settle();
+  assert.match(page.markup(), />Order received \(Start Event Start_1\)<[\s\S]*>Message_2 \(Start Event Start_2\)</u);
+  await page.submit();
+  await page.enter("messageStart", "1");
+  await page.submit();
+  await page.enter("messageStart", "0");
+  await page.submit();
+  page.leave();
+  assert.deepEqual(sent.map(([, messageStart]) => messageStart), [direct(1), direct(2), direct(1)]);
+  assert.notEqual(sent[1]![0], sent[0]![0]);
+  assert.equal(sent[2]![0], sent[0]![0], "the first one again asks what became of it");
+});
+
+test("the page tells by which Message an accepted publication started the process, by its identifier where the name cannot be read", async () => {
+  for (const [reading, told] of [
+    [{ answer: { messageNames: [{ messageId: "Order", name: "Order received" }] } }, "Order received"], [{ error: "no answer" }, "<code>Order</code>"],
+  ] as const) {
+    const page = mounted(MessageStartPublicationPanel!, {
+      api: { publish: async (publicationId: string, _definition: unknown, messageStart: unknown) => ({ publicationId, definition, messageStart, status: "accepted", instance: { processInstanceId: "I", definition } }) },
+      names: { reading, readAgain: () => undefined }, definition, requests: new OpenRequests(tab()),
+    });
+    await page.settle();
+    await page.submit();
+    assert.ok(page.markup().split("Publication accepted")[1]!.includes(`<dd>${told}</dd>`), page.markup());
+    page.leave();
+  }
 });
 
 const capability = { catches: [{ elementId: "Catch" }], channel: { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "receive", messageId: "M" }, correlationKeyId: "K" } as const;
@@ -345,6 +383,80 @@ test("a double click on “Forget it” forgets one open request, the next singl
   await notice.press(forget);
   assert.deepEqual([openStarts(), focused.at(-1)], [0, "form"]);
   notice.leave();
+});
+
+const begun = (publicationId: string, messageStart: unknown, status: string) =>
+  ({ publicationId, definition, messageStart, status, instance: status === "accepted" ? { processInstanceId: `instance of ${publicationId}`, definition } : null });
+
+test("after an accepted publication its instance can be opened, and one press more leads to a further publication under a new ID", async () => {
+  const direct = (number: number) => ({ startEventId: `Start_${number}`, channel: { kind: "directMessage", messageId: `Message_${number}` } }) as const;
+  const several = { ...definition, startCapabilities: { messageStarts: [direct(1), direct(2)], timerStarts: [] } } as const satisfies DeployedDefinitionVersion;
+  const sent: [string, unknown, unknown][] = [];
+  const opened: unknown[] = [];
+  const requests = new OpenRequests(tab());
+  const page = mounted(MessageStartPublicationPanel!, {
+    api: { publish: async (id: string, _definition: unknown, messageStart: unknown, key: unknown) => { sent.push([id, messageStart, key]); return begun(id, messageStart, "accepted"); } },
+    definition: several, requests, onOpenInstance: (instance: { processInstanceId: string }, found: boolean) => { opened.push([instance.processInstanceId, found]); },
+  });
+  await page.enter("businessKey", "4711");
+  await page.submit();
+  assert.ok(!page.drawn().some(({ onSubmit }) => onSubmit !== undefined), "no form is left that a second press could send again");
+  await page.press("View instance in Operations");
+  assert.deepEqual(opened, [[`instance of ${sent[0]![0]}`, false]]);
+  await page.press("Publish another Message");
+  assert.match(page.markup(), /name="businessKey"[^>]*value=""/u, "the next one is another order");
+  assert.doesNotMatch(page.markup(), /Publication accepted/u);
+  assert.equal(sent.length, 1);
+  await page.enter("messageStart", "1");
+  await page.submit();
+  page.leave();
+  assert.deepEqual(sent.map(([, messageStart, key]) => [messageStart, key]), [[direct(1), { businessKey: "4711" }], [direct(2), {}]]);
+  assert.notEqual(sent[1]![0], sent[0]![0]);
+  assert.equal(requests.open(OpenRequestKind.MessageStart, several).length, 0);
+});
+
+test("while the outcome of a publication is not known, a further form keeps it open and asks after it under its own ID", async () => {
+  const sent: string[] = [];
+  const requests = new OpenRequests(tab());
+  const page = mounted(MessageStartPublicationPanel!, {
+    api: { publish: async (id: string, _definition: unknown, messageStart: unknown) => { sent.push(id); return begun(id, messageStart, "indeterminate"); } }, definition, requests,
+  });
+  await page.enter("businessKey", "4711");
+  await page.submit();
+  await page.press("Publish another Message");
+  assert.match(page.markup(), /no final answer for the publication sent at/u);
+  assert.equal(requests.open(OpenRequestKind.MessageStart, definition).length, 1);
+  await page.enter("businessKey", "4711");
+  await page.submit();
+  await page.press("Publish another Message");
+  await page.enter("businessKey", "4712");
+  await page.submit();
+  page.leave();
+  assert.equal(sent[1], sent[0], "the same Message and key ask after the first one");
+  assert.notEqual(sent[2], sent[0]);
+  assert.equal(requests.open(OpenRequestKind.MessageStart, definition).length, 2);
+});
+
+test("two presses that come before the page is drawn again send one publication", async () => {
+  const sent: string[] = [];
+  const page = mounted(MessageStartPublicationPanel!, {
+    api: { publish: async (id: string, _definition: unknown, messageStart: unknown) => { sent.push(id); return begun(id, messageStart, "accepted"); } }, definition, requests: new OpenRequests(tab()),
+  });
+  const submit = page.drawn().find(({ onSubmit }) => onSubmit !== undefined)!.onSubmit!;
+  submit({ preventDefault: () => undefined });
+  submit({ preventDefault: () => undefined });
+  await page.settle();
+  page.leave();
+  assert.equal(sent.length, 1);
+});
+
+test("where the names of the Messages could not be read, the panel says so and reads them again when asked", async () => {
+  let tries = 0;
+  const page = mounted(MessageStartPublicationPanel!, { api: {}, definition, requests: new OpenRequests(tab()), names: { reading: { error: "no answer" }, readAgain: () => { tries += 1; } } });
+  assert.match(page.markup(), /role="alert">What the model calls its Messages could not be read, so only their IDs stand here: no answer</u);
+  await page.press("Read the names again");
+  page.leave();
+  assert.equal(tries, 1);
 });
 
 test("each panel gives the notice its own first field to go on to", async () => {

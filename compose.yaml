@@ -122,6 +122,8 @@ services:
       PLATFORM_ENGINE_DEPLOYMENT_JSON: *engine-deployment
       PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]'
       PLATFORM_HOST: 0.0.0.0
+      # Everybody who reaches the page acts as the same person: there is no sign-in yet.
+      PLATFORM_IDENTITY: singleUser
       PLATFORM_PORT: "3000"
       PLATFORM_POSTGRESQL_RUNTIME_URL: postgresql://bpmn_runtime:bpmn-runtime-evaluation@postgresql:5432/bpmn_platform
       PLATFORM_PROJECTION_MAX_AGE_MS: ${BPMN_EVALUATION_PROJECTION_MAX_AGE_MS:-30000}

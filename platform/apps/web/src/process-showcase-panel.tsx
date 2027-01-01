@@ -6,6 +6,7 @@ import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-
 
 import { CibCapabilityEvidenceKind, mvpBpmnCapabilities } from "../../../../model-corpus/mvp-capabilities.ts";
 import type { ProcessShowcaseEntry } from "../../../../model-corpus/rc-showcases.ts";
+import { browserFetch } from "./browser-fetch.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -54,7 +55,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
   }, [selected]);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/rc-showcase-runtime.json", { signal: controller.signal, cache: "no-store" })
+    void browserFetch("/rc-showcase-runtime.json", { signal: controller.signal, cache: "no-store" })
       .then(async (response) => response.ok ? await response.json() as unknown : null)
       .then((value) => {
         if (controller.signal.aborted) return;
@@ -129,7 +130,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
           <p>BPMN defines the model. Lean supplies the profile's reference account and its declared proved or checked assurance; it is not executing the browser instance. The TypeScript semantic core executes the admitted model, and Temporal hosts durable execution. CIB Seven is a compatibility oracle for selected profiles, not the runtime behind this UI.</p>
           <p>A passing example establishes its bounded path. It does not prove every BPMN combination, general CIB compatibility, or production capacity. About lists exact element variants and restrictions.</p>
         </InlineDisclosure>
-        <div className={styles.filters}>
+        <div data-only-shows className={styles.filters}>
           <label>Find a process or BPMN element<input type="search" value={query} onChange={(event) => setQuery(event.currentTarget.value)} /></label>
           <label><input type="checkbox" checked={allModels} onChange={(event) => setAllModels(event.currentTarget.checked)} />Include automated examples and engine models</label>
         </div>

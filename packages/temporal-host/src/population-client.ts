@@ -81,7 +81,7 @@ import { nextRunCode } from "./population.js";
 import { identifierRefusal, requestRefusal, type DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
 import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./population-silent.js";
-import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
+import { askByShard, keyShardOf, type DeploymentRequestRecord, type NameRecord } from "./population-keys.js";
 import { decodedPayload, runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
 import { asksInstances, silentIn } from "./silent-places.js";
@@ -94,6 +94,7 @@ import {
   deploymentProgramQuery,
   deploymentVersionsQuery,
   keyShardNewestQuery,
+  keyShardReadQuery,
   keyShardRequestQuery,
   populationBacklogQuery,
   populationCommandUpdate,
@@ -372,6 +373,13 @@ export class PopulationClient implements PopulationHost {
     const found = await Promise.all(askByShard({ keys, names: [] }, keyShardOf)
       .map(([shard, asked]) => this.atKeyShard(shard, (handle) => handle.query(keyShardNewestQuery, asked.keys))));
     return { ordinals, newest: found.flatMap((newest) => newest ?? []) };
+  }
+
+  async messageStarters(names: readonly string[]): Promise<readonly NameRecord[]> {
+    await this.requireIngress();
+    const found = await Promise.all(askByShard({ keys: [], names }, keyShardOf)
+      .map(([shard, asked]) => this.atKeyShard(shard, (handle) => handle.query(keyShardReadQuery, asked))));
+    return found.flatMap((records) => records?.names ?? []);
   }
 
   /**

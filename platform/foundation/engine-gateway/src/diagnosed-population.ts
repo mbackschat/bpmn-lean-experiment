@@ -59,6 +59,7 @@ export function diagnosedPopulation(population: Population, reportFailure: (erro
     registered: (deploymentId) => diagnosed(() => population.registered(deploymentId)),
     registeredVersions: (deploymentId) => diagnosed(() => population.registeredVersions(deploymentId)),
     newestVersions: (keys) => diagnosed(() => population.newestVersions(keys)),
+    messageStarters: (names) => diagnosed(() => population.messageStarters(names)),
     deploymentIds: () => diagnosed(() => population.deploymentIds()),
     labelled: (deploymentId) => diagnosed(() => population.labelled(deploymentId)),
     command: (kind, command) => diagnosed(() => population.command(kind, command)),

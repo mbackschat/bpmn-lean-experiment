@@ -14,6 +14,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogV1,
+  PublicMessageStartCapability,
   PublicSourceOverlayIdentity,
   PublicTimerStart,
   EngineRefusal,
@@ -63,17 +64,7 @@ export type DefinitionScheduledTimerStart = Readonly<{
   durationMs: number | null;
 }>;
 
-export type DefinitionOperationMessageChannel = Readonly<{
-  kind: "operationMessage";
-  interfaceId: string;
-  interfaceOperationId: string;
-  messageId: string;
-}>;
-
-export type DefinitionMessageStartCapability = Readonly<{
-  startEventId: string;
-  channel: DefinitionOperationMessageChannel;
-}>;
+export type DefinitionMessageStartCapability = PublicMessageStartCapability;
 
 export type DefinitionStartCapabilities = Readonly<{
   messageStarts: ReadonlyArray<DefinitionMessageStartCapability>;
@@ -543,12 +534,15 @@ export class DefinitionRegistrationNotTakenError extends Error {
 export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
   readonly definition: DefinitionReference;
   readonly code: string;
+  /** What the engine says of a Message name that no further process may begin with, where that is the cause: whoever deploys ends it, and not the operator. */
+  readonly startersFull: string | null;
 
-  constructor(definition: DefinitionReference, code: string, diagnosis: FailureDiagnosis) {
+  constructor(definition: DefinitionReference, code: string, diagnosis: FailureDiagnosis, startersFull: string | null = null) {
     super(diagnosis);
     this.name = "DefinitionRegistrationUndecidedError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
+    this.startersFull = startersFull;
   }
 }
 
