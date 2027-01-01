@@ -218,13 +218,13 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     p.engine.isListed = false;
     await p.pass(maxAgeMs / 4 * 3);
     assert.deepEqual(await pageOf(p, "opened"), { head: 1, isAged: true });
-    // SQLite answers JSON as its text.
-    const query = async (asked: PostgresqlQuery) => {
-      const { rows, ...answer } = await runtime.query(asked);
-      return { ...answer, rows: rows.map((row) => ({ ...row, step_totals: typeof row.step_totals === "string" ? JSON.parse(row.step_totals) : row.step_totals })) };
+    const query = async <Row extends PostgresqlRow>(asked: PostgresqlQuery) => {
+      const { rows, ...answer } = await runtime.query<Row>(asked);
+      // SQLite answers JSON as its text.
+      return { ...answer, rows: rows.map((row) => typeof row.step_totals === "string" ? { ...row, step_totals: JSON.parse(row.step_totals) } : row) };
     };
     const metrics = async () => {
-      const read = await new PostgresqlFlowNodeMetricsReader({ runtime: { query } as PostgresqlRuntime, maxAgeMs }).read(processPublication("opened").instance.definition);
+      const read = await new PostgresqlFlowNodeMetricsReader({ runtime: { ...runtime, query }, maxAgeMs }).read(processPublication("opened").instance.definition);
       if (read.kind === "unavailable" && read.cause !== undefined) throw read.cause;
       return read.kind === "available" && read.read.value.kind === "available" ? read.read.value.snapshot.aged : read.kind;
     };
