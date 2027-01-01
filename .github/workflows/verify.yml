@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [looks-3000, looks-few, line]
+        part: [looks-3000, looks-few, looks-default-cache, line]
         # Each has a machine of its own; GitHub's machines differ in speed.
         machine: [1, 2]
     steps:

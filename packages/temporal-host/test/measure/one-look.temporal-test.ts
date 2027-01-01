@@ -15,11 +15,26 @@
  * more than it would in the ingress, and the history does not show the longer question. The single looks carry Messages
  * along that nobody sent; they are compared by their time alone.
  *
+ * Expected of a Worker whose cache holds fewer Workflows than a look asks, written before the first run. The engine sets no
+ * cache, so the SDK's default holds: (heap in MiB - 200) * 600 / 1024 Workflows, 1,082 with a heap of 2 GiB and 2,282 with 4 GiB. A look
+ * at 3,000 waiting instances asks about 3,260 Workflows, the registry's shards included, always in the same order, and the cache drops
+ * the one that was used longest ago. So each has gone when its turn comes again:
+ *   1. with 1,082 every look rebuilds them all and takes about 130 s (3,000 at 43 ms), the second as long as the first, the
+ *      one for 32 Messages as long as the one for a single Message;
+ *   2. with 2,282 the same, as the cache is still too small for one round;
+ *   3. with 3,500 the first look after the restart takes about 130 s and every further one about 7 s;
+ *   4. the process of this test holds about 1.0 GiB and 0.7 MiB more for each Workflow held (from the peaks of 27 December
+ *      2026): about 1.7 GiB with 1,082 and 3.2 GiB with 3,500.
+ * The caches follow each other in one process, 1,082, then 3,500, then 2,282 if time is left. What the process once took from the
+ * system it may keep, so the resident memory of 2,282 tells nothing; the heap in use does.
+ *
  * Each line of a result begins with READING. A wrong answer fails the test; a slow one is a reading.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { availableParallelism, totalmem } from "node:os";
+import type { Worker as Thread } from "node:worker_threads";
+import { getHeapStatistics } from "node:v8";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
@@ -74,7 +89,7 @@ before(async () => {
   // Built as the engine's own bundle is, so that an answer costs what it costs there.
   workflowBundle = bindBuiltIns(await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/shared-look-workflows.ts", import.meta.url)),
     workflowInterceptorModules: [...workflowInterceptorModules], logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules }));
-  reading("machine", { processors: availableParallelism(), memoryMiB: Math.round(totalmem() / 1_048_576), node: process.version });
+  reading("machine", { processors: availableParallelism(), memoryMiB: mebibytes(totalmem()), heapLimitMiB: mebibytes(getHeapStatistics().heap_size_limit), node: process.version });
 }, { timeout: 120_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
@@ -114,14 +129,28 @@ interface Waiting {
   readonly key: string;
 }
 
-/** A population in which `waiting` instances wait for the Message and five for another one, served by a Worker that holds `cache` Workflows. */
-async function populated({ waiting: count, cache }: Readonly<{ waiting: number; cache: number }>, work: (world: World) => Promise<void>): Promise<void> {
+/** The threads that Node runs in this process: the SDK keeps the Workflows in one of them, whose heap is not the main thread's. */
+const threads = new Set<Thread>();
+process.on("worker", (thread) => {
+  threads.add(thread);
+  thread.once("exit", () => { threads.delete(thread); });
+});
+const mebibytes = (bytes: number): number => Math.round(bytes / 1_048_576);
+async function memory() {
+  const heaps = await Promise.all([...threads].map((thread) => thread.getHeapStatistics().then(({ used_heap_size: used }) => used, () => 0)));
+  const { rss, heapUsed } = process.memoryUsage();
+  return { residentMiB: mebibytes(rss), heapUsedMiB: mebibytes(heapUsed), threadsHeapUsedMiB: mebibytes(heaps.reduce((sum, used) => sum + used, 0)) };
+}
+
+/** A new population in which nobody waits yet. */
+async function emptyWorld(): Promise<World> {
   const name = `one-look-${randomUUID()}`;
-  const { client, nativeConnection: connection } = environment;
-  const population = await createdPopulation(client, name, name, config);
-  const look = new SharedLook();
-  const attempts: Attempt[] = [];
-  const questions = { asked: 0, failed: {} as Record<string, number>, slowestMs: 0 };
+  return new World(name, await createdPopulation(environment.client, name, name, config), new SharedLook(), [], { asked: 0, failed: {}, slowestMs: 0 });
+}
+
+/** A Worker of its own that holds `cache` Workflows serves `world` while `work` goes on; it begins with none of them. */
+async function served({ name, look, attempts, questions }: World, cache: number, work: (cached: () => number) => Promise<void>): Promise<void> {
+  const { nativeConnection: connection } = environment;
   let open: WorkflowClient | undefined;
   const { engine, waiting: waitingPart } = workerParts({ taskQueue: name, effects: [], scriptTimeoutMs: 1_000 });
   const activities = look.around(engine.activities as Parameters<SharedLook["around"]>[0], {
@@ -171,21 +200,28 @@ async function populated({ waiting: count, cache }: Readonly<{ waiting: number; 
       }] },
     } });
   const answering = await Worker.create({ connection, ...waitingPart });
-  await serving.runUntil(answering.runUntil(async () => {
+  await serving.runUntil(answering.runUntil(() => work(() => serving.getStatus().numCachedWorkflows)));
+}
+
+/** A population in which `waiting` instances wait for the Message and five for another one, served by a Worker that holds `cache` Workflows. */
+async function populated({ waiting: count, cache }: Readonly<{ waiting: number; cache: number }>, work: (world: World, cached: () => number) => Promise<void>): Promise<World> {
+  const world = await emptyWorld();
+  const { population } = world;
+  await served(world, cache, async (cached) => {
     for (const [index, { program }] of [model, otherModel].entries()) {
       const deployed = await population.registerDeployment({ deploymentRequestId: String(index), label: null, digest: String(index), program });
       assert.equal("deploymentId" in deployed && deployed.deploymentId, index + 1, JSON.stringify(deployed));
     }
-    const world = new World(name, population, look, attempts, questions);
     const began = Date.now();
     await world.fill(count);
     for (let at = 0; at < 5; at += 1) world.others.push(await world.opened(otherModel, 2));
     await until("the waits of all in the registry", () => population.standing(), ({ waiting }) => waiting?.instances.held === count + 5);
-    reading("set up", { waiting: count, cache, seconds: round((Date.now() - began) / 1_000), cached: serving.getStatus().numCachedWorkflows });
+    reading("set up", { waiting: count, cache, seconds: round((Date.now() - began) / 1_000), cached: cached() });
     await sleep(5_000);
-    await work(world);
-    reading("worker at the end", { cached: serving.getStatus().numCachedWorkflows, memoryMiB: Math.round(process.memoryUsage().rss / 1_048_576) });
-  }));
+    await work(world, cached);
+    reading("worker at the end", { cached: cached(), ...await memory() });
+  });
+  return world;
 }
 
 type Answer = Awaited<ReturnType<PopulationClient["command"]>>;
@@ -198,6 +234,8 @@ interface Sent {
 }
 
 class World {
+  /** The Messages whose look was given up and that the ingress still goes on with. */
+  readonly late: Readonly<{ what: string; answer: Promise<Sent> }>[] = [];
   readonly waiting: Waiting[] = [];
   readonly others: Waiting[] = [];
   readonly #processes: ProcessClient;
@@ -381,6 +419,71 @@ async function line(world: World, what: string, atMost: number, count: number, o
   if (count === 600) reading("stop rule 2: 600 Messages within 7 minutes", { seconds, answered: answered.length, kept: answered.length === 600 && seconds <= 420 });
   world.look.atMost = 0;
 }
+
+/** How many Workflows the Worker had in memory when they were asked, how many it had to rebuild, and how many it dropped. */
+const caching = (): Promise<Counters> => counters(workerMetrics, /sticky_cache_(hit|miss|total_forced_eviction)(_total)?$/u);
+
+/**
+ * One look after another by a Worker that holds `cache` Workflows, each told when it ends, with the memory after it, and every 30 s
+ * while it goes on. None begins after 400 s. One that takes longer than `longestMs` is given up, and no further one begins with this cache: the
+ * ingress goes on with it, and its answer is told under the next Worker, which waits for it.
+ */
+async function rebuilding(world: World, cache: number, cached: () => number, ways: readonly ("today" | 32)[], longestMs: number): Promise<void> {
+  const late = world.late.splice(0);
+  for (const { what, answer } of late) {
+    // Between two Workers nobody answers its client, which may have given up as well.
+    const told = await answer.then(({ tookMs }) => ({ tookMs }), (error: unknown) => ({ unread: error instanceof Error ? error.name : String(error) }));
+    reading(`${what}: under the next Worker`, { cache, ...told });
+  }
+  const noMoreMs = Date.now() + 400_000;
+  for (const [index, way] of ways.entries()) {
+    const what = `cache ${String(cache)}, look ${String(index + 1)}, ${way === "today" ? "today" : "shared by 32"}`;
+    if (Date.now() > noMoreMs) {
+      reading(`${what}: not begun, so that time is left for the other caches`, {});
+      continue;
+    }
+    const to = world.waiting.shift()!;
+    world.look.atMost = way === "today" ? 0 : way;
+    if (way !== "today") world.pretend(way - 1, to.key);
+    const [askedBefore, before, beganMs] = [world.questions.asked, await caching(), Date.now()];
+    let peakMiB = 0;
+    const told = async () => ({ seconds: round((Date.now() - beganMs) / 1_000), instancesAsked: world.questions.asked - askedBefore, cached: cached(),
+      caching: grown(before, await caching()), peakResidentMiB: peakMiB, ...await memory() });
+    const answer = world.send(to);
+    // Nobody may wait for it any more when it fails.
+    answer.catch(() => undefined);
+    const watch = setInterval(() => { peakMiB = Math.max(peakMiB, mebibytes(process.memoryUsage().rss)); }, 1_000);
+    let sent: Sent | null = null;
+    try {
+      while (sent === null && Date.now() - beganMs < longestMs) {
+        let pause: ReturnType<typeof setTimeout> | undefined;
+        sent = await Promise.race([answer, new Promise<null>((resolve) => { pause = setTimeout(() => { resolve(null); }, 30_000); })]);
+        clearTimeout(pause);
+        if (sent === null) reading(`${what}: on the way`, await told());
+      }
+      if (sent === null) {
+        reading(`${what}: given up`, await told());
+        world.late.push({ what, answer });
+        return;
+      }
+      reading(what, { lookMs: world.lookOf(sent.commandId).ms, answerMs: sent.tookMs, attempts: world.lookOf(sent.commandId).attempts, ...await told() });
+    } finally {
+      clearInterval(watch);
+      world.look.line.clear();
+      world.look.atMost = 0;
+    }
+    expectDelivery(sent, to);
+    await sleep(pauseMs);
+  }
+}
+
+test("looks by a Worker whose cache holds fewer Workflows than wait", { skip: part !== "looks-default-cache", timeout: 1_140_000 }, async () => {
+  const turns = ["today", 32, "today", 32] as const;
+  // Eleven more than 3,000, one for each look.
+  const world = await populated({ waiting: 3_011, cache: 1_082 }, (filled, cached) => rebuilding(filled, 1_082, cached, turns, 240_000));
+  await served(world, 3_500, (cached) => rebuilding(world, 3_500, cached, ["today", ...turns], 300_000));
+  await served(world, 2_282, (cached) => rebuilding(world, 2_282, cached, ["today", 32], 240_000));
+});
 
 test("single looks at 3,000 waiting instances, and the engine's own way in a stream", { skip: part !== "looks-3000", timeout: 1_140_000 }, async () => {
   await populated({ waiting: 3_000, cache: everybody }, async (world) => {
