@@ -1,19 +1,20 @@
 name: Verify
-# A branch that is never merged: whether Temporal's list answers by ranges of the Workflow ID, and what one range costs beside the pages of today. Read the lines that begin with READING.
+# A branch that is never merged: whether Temporal's list answers every 5 seconds what stepped and what ended lately, beside 450,000 open instances.
+# Read the lines that begin with READING and with BAR. Each large job starts only if the small one of its kind was measured to its end.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: measure-list-by-ranges-${{ github.ref }}
+  group: measure-near-look-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  small:
-    name: 5000 open
+  small_open:
+    name: 5000 open, none closed
     outputs:
       whole: ${{ steps.measure.outputs.whole }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,41 +42,24 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Start PostgreSQL and Temporal
-        continue-on-error: true
-        run: timeout 300 bash .github/servers.sh
-
       - name: Measure
         id: measure
         continue-on-error: true
-        env:
-          OPEN: 5000
-          CLOSED: 0
         run: |
           set -o pipefail
-          status=0
-          df -h / | tail -1
-          timeout 420 node .github/ranges.mjs "$OPEN" "$CLOSED" 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
-          echo "READING $OPEN open, $CLOSED closed: exit $status (124: cut off after 420 s)" | tee -a "$RUNNER_TEMP/out.log"
-          df -h / | tail -1
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
-          test "$status" -eq 0 || docker logs --tail 40 temporal 2>&1 | cut -c1-600
-          exit "$status"
+          bash .github/near-look.sh 5000 0 660 2>&1 | tee "$RUNNER_TEMP/out.log"
+          echo "whole=true" >> "$GITHUB_OUTPUT"
 
       - name: Read the results
         if: always()
-        run: grep -aE 'READING|Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
+        run: grep -aE '^(READING|BAR) |Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
 
-  large:
-    name: 450000 open, ${{ matrix.closed }} closed
-    needs: small
-    if: needs.small.outputs.whole == 'true'
+  small_closed:
+    name: 5000 open, 50000 closed
+    outputs:
+      whole: ${{ steps.measure.outputs.whole }}
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        closed: [0, 2000000]
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,27 +87,112 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Start PostgreSQL and Temporal
+      - name: Measure
+        id: measure
         continue-on-error: true
-        run: timeout 300 bash .github/servers.sh
+        run: |
+          set -o pipefail
+          bash .github/near-look.sh 5000 50000 660 2>&1 | tee "$RUNNER_TEMP/out.log"
+          echo "whole=true" >> "$GITHUB_OUTPUT"
+
+      - name: Read the results
+        if: always()
+        run: grep -aE '^(READING|BAR) |Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
+
+  large_open:
+    name: 450000 open, none closed, price of a step
+    needs: small_open
+    if: needs.small_open.outputs.whole == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Measure
         id: measure
         continue-on-error: true
-        env:
-          OPEN: 450000
-          CLOSED: ${{ matrix.closed }}
         run: |
           set -o pipefail
-          status=0
-          df -h / | tail -1
-          timeout 2700 node .github/ranges.mjs "$OPEN" "$CLOSED" 2>&1 | tee "$RUNNER_TEMP/out.log" || status=$?
-          echo "READING $OPEN open, $CLOSED closed: exit $status (124: cut off after 2700 s)" | tee -a "$RUNNER_TEMP/out.log"
-          df -h / | tail -1
-          test "$status" -ne 0 || echo "whole=true" >> "$GITHUB_OUTPUT"
-          test "$status" -eq 0 || docker logs --tail 40 temporal 2>&1 | cut -c1-600
-          exit "$status"
+          bash .github/near-look.sh 450000 0 2280 2>&1 | tee "$RUNNER_TEMP/out.log"
+          echo "whole=true" >> "$GITHUB_OUTPUT"
 
       - name: Read the results
         if: always()
-        run: grep -aE 'READING|Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
+        run: grep -aE '^(READING|BAR) |Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
+
+  large_closed:
+    name: 450000 open, up to 10000000 closed
+    needs: small_closed
+    if: needs.small_closed.outputs.whole == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The machine brings tools that this trial does not use; the closed entries need their place.
+      - name: Make room on the disk
+        continue-on-error: true
+        run: |
+          df -h /
+          timeout 240 sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Measure
+        id: measure
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          bash .github/near-look.sh 450000 10000000 2100 2>&1 | tee "$RUNNER_TEMP/out.log"
+          echo "whole=true" >> "$GITHUB_OUTPUT"
+
+      - name: Read the results
+        if: always()
+        run: grep -aE '^(READING|BAR) |Error( \[|:)' "$RUNNER_TEMP/out.log" || echo "READING nothing was written"
