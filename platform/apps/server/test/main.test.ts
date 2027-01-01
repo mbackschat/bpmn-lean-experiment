@@ -57,6 +57,21 @@ test("closes once and unregisters both signal listeners", async () => {
   assert.equal(lifecycle.listenerCount("SIGTERM"), 0);
 });
 
+test("a server whose one person is outside the operations group says at its start that nobody can deploy, with both settings", async () => {
+  const startedWith = async (settings: NodeJS.ProcessEnv): Promise<readonly object[]> => {
+    const lines: string[] = [];
+    await assert.rejects(runPlatformServer({ ...environment, ...settings }, {
+      createServer: async () => { throw new Error("as far as this test goes"); }, lifecycle: new EventEmitter() as PlatformServerLifecycle, writeLine: (line) => { lines.push(line); },
+    }), /as far as this test goes/u);
+    return lines.map((line) => JSON.parse(line) as object);
+  };
+  assert.deepEqual(await startedWith({}), []);
+  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","it"]' }), []);
+  const told = { event: "nobodyIsOperator", message: "Nobody can deploy a process model, plan a start for a date or repair an incident: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON." };
+  assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it" }), [told]);
+  assert.deepEqual(await startedWith({ PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers"]' }), [told]);
+});
+
 test("closes once when listen fails", async () => {
   const lifecycle = new EventEmitter();
   let closeCalls = 0;
