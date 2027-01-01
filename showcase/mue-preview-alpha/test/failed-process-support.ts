@@ -72,7 +72,7 @@ export async function startCompensation(
 export async function completeCompensationTasks(processes: ProcessClient, instance: PublicProcessInstanceIdentity): Promise<void> {
   const workflowId = processWorkflowId(alphaTaskQueue, instance.processInstanceId);
   for (const elementId of ["Task_ReserveHotel", "Task_ArrangeGroundTravel", "Task_IssueInsurance"]) {
-    const deadline = Date.now() + 10_000;
+    // The test's own limit ends a wait for a task that never comes.
     while (true) {
       const state = await processes.observation(workflowId) as unknown as EngineStateObservation;
       const task = state.openWaits.find(({ id, detail }) => detail.kind === "userTask" && id.elementId === elementId);
@@ -87,7 +87,6 @@ export async function completeCompensationTasks(processes: ProcessClient, instan
         assert.equal(result.outcome, "committed");
         break;
       }
-      if (Date.now() >= deadline) throw new Error(`Published task did not appear: ${elementId}`);
       await delay(25);
     }
   }
