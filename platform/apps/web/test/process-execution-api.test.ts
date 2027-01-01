@@ -246,7 +246,7 @@ test("treats a gapped 503 as one fail-closed unavailable outcome", async () => {
 });
 
 test("tells the reason that the server gives for an unavailable publication", async () => {
-  const message = "The state of this Process instance was last confirmed 75 seconds ago, and none older than 30 seconds is shown.";
+  const message = "The platform has not read the whole history of this Process instance yet.";
   const api = new ProcessExecutionApiClient("https://platform.test", async () => jsonResponse({ error: { code: "executionPublicationUnavailable", message } }, 503));
   for (const read of [api.getComplete(instance), api.getExport(instance)]) {
     await assert.rejects(read, (error: unknown) => error instanceof ProcessExecutionUnavailableError && error.message === message);
