@@ -92,7 +92,7 @@ A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT 
 
 1. **Give each Message an identifier of its own** and send the same one again when no answer comes, or a `503` with `Retry-After`. The Message is then delivered once. CIB Seven has nothing like it, and a repeat there can arrive twice. The number of the payment or of the document is a good one.
 2. **Send a business key or the identifier of the instance with it,** whenever more than one instance can wait for the same name. Here as there, a Message that fits several instances is refused.
-3. **Say whom it may reach** with `receivers`: `waitingOrStart` is what CIB Seven does.
+3. **Say whom it may reach** with `receivers`: `waitingOrStart` is what CIB Seven does. Where no instance agrees with your `match` or `businessKey`, it begins a new process, here as there, so take `waiting` for a payment that belongs to one order.
 4. **Read the [status](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names) of the answer:** `200` alone means delivered or started. Nobody or several is `409`, where CIB answers `400`, and that answer stands for the identifier.
 5. **Sign the program in as a person of the operations group,** unless it only begins processes.
 
@@ -106,7 +106,7 @@ A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT 
 | `processVariables` | `variables`, such a list. The kinds are `string`, `integer`, `boolean`, `stringList` and `null`: send a decimal number or a date as a text |
 | `processVariablesLocal`, `processVariablesToTriggeredScope` | Nothing: leave them out and use `variables` |
 | `all` | Nothing: a Message reaches one receiver, so send one for each |
-| `tenantId`, `withoutTenantId`, `resultEnabled` | Nothing: leave them out. Every answer tells the instance |
+| `tenantId`, `withoutTenantId`, `resultEnabled`, `variablesInResultEnabled` | Nothing: leave them out. Every answer tells the instance, and its page shows the variables |
 
 One of CIB's own names is refused with a sentence that says this.
 
