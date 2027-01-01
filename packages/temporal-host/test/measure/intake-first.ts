@@ -69,16 +69,20 @@ async function looks(piece: string): Promise<void> {
   }
 }
 
-/** Parts, keys and commands in a process of their own. */
+/** Parts, keys and commands in a process of their own, and everything that the book of a load counts. */
 async function ownProcess(piece: string): Promise<void> {
-  const world = await World.open("first", kind, 3, share, { ...patient, isCured: true, ownWorkers: 1 });
+  const world = await World.open("first", "message", 3, share, { ...patient, isCured: true, ownWorkers: 1 });
   let isOver = false;
   try {
     const current = world.load("o");
-    void steadily(current, 60, () => isOver);
-    const from = await world.sample();
-    await sleep(35_000);
+    void paced(current, () => 60, () => isOver);
+    const [from, fromMs] = [await world.sample(), Date.now()];
+    await sleep(40_000);
     const use = useOf(from, await world.sample(), share);
+    for (const [what, value] of Object.entries(doneOf(current, fromMs, Date.now()))) read(piece, `${what} a minute`, value);
+    for (const way of ["key", "variable"] as const) read(piece, `Messages by ${way}`, current.book.efforts.filter((effort) => effort.way === way && effort.outcome.kind === "committed").length);
+    read(piece, "looks of the people", current.book.looks);
+    read(piece, "Messages that found nobody", foundNobody(current), (value) => value === 0);
     isOver = true;
     for (const [at, seconds] of use.workerSeconds.entries()) read(piece, `processor seconds of worker-${String(at + 1)}`, seconds);
     read(piece, "instances finished", current.book.journeys.filter(({ finishedMs }) => finishedMs !== null).length);
@@ -92,12 +96,12 @@ async function ownProcess(piece: string): Promise<void> {
   }
 }
 
-/** U, a climb in short steps, the plain comparison and the verdict's code, all on real numbers. */
+/** U, a climb in short steps that leaves 260 s for what follows, the plain comparison and the verdict's code, all on real numbers. */
 async function service(piece: string): Promise<void> {
   const told: Told[] = [];
   const one = await unit("first", kind, share, {}, { settleMs: 10_000, seconds: 30 });
   read(piece, "U", one);
-  const climbed: Climbed = await climb("first", kind, 1, share, one, 0, {}, short, told);
+  const climbed: Climbed = await climb("first", kind, 1, share, one, 260, {}, short, told);
   read(piece, "steps tried", told.length, (value) => value >= 1);
   for (const [at, { window, use, times }] of told.entries()) {
     read(piece, `Messages of step ${String(at + 1)}`, times.length);
@@ -123,6 +127,8 @@ async function service(piece: string): Promise<void> {
   reading(`FIRST ${piece}: the verdict's code, NOT A RESULT`, growthVerdict(climbed, { ...climbed, workers: 4 }, { before: one, after: one }, null));
 }
 
+interface Searched { readonly kind?: string; readonly effort?: { readonly questions: number; readonly refused: number; readonly unanswered: number } }
+
 /** The state that the server holds of the silent instance, and what its history says. */
 async function heldTask(world: World, workflowId: string) {
   const { pendingWorkflowTask } = await world.client.workflowService.describeWorkflowExecution({ namespace, execution: { workflowId } });
@@ -143,26 +149,32 @@ async function silentInstance(piece: string): Promise<void> {
     await sleep(1_500);
     let answered = 0;
     for (let at = 0; at < 150; at += 1) void world.send(publicationOf(`asks-${String(at)}`, paid, "nobody")).then(() => { answered += 1; }, () => undefined);
-    await sleep(30_000);
+    // What a search did stands in the command's own history, where it ended without an answer.
+    const ids = Array.from({ length: 150 }, (_, at) => `intake-command:${world.name}:asks-${String(at)}`);
+    const [asked, begunAnew] = [new Set<string>(), new Set<string>()];
+    const readAll = async (): Promise<boolean> => {
+      const left = ids.filter((id) => !asked.has(id) || !begunAnew.has(id));
+      for (let from = 0; from < left.length; from += 15) {
+        await Promise.all(left.slice(from, from + 15).map(async (id) => {
+          const events = (await world.client.workflow.getHandle(id).fetchHistory()).events ?? [];
+          const ended = events.flatMap(({ activityTaskCompletedEventAttributes: done }) => done?.result?.payloads?.[0]?.data == null ? [] : [JSON.parse(Buffer.from(done.result.payloads[0].data).toString("utf8")) as Searched | null])
+            .filter((each) => each?.kind === "later");
+          // A question counts only to an instance, and it stands in the way of the search that the server refused it or nobody answered.
+          if (ended.some((each) => each?.effort !== undefined && each.effort.questions > 0 && each.effort.refused + each.effort.unanswered > 0)) asked.add(id);
+          if (ended.length >= 2) begunAnew.add(id);
+        }));
+      }
+      return asked.size === ids.length && begunAnew.size > 0;
+    };
+    await sleep(15_000);
+    await until(35, async () => { const isDone = await readAll(); if (!isDone) await sleep(3_000); return isDone; });
     const held = await heldTask(world, `silent-${world.name}`);
     read(piece, "its Workflow Task is begun, by the server's own state", held.isStarted ? 1 : 0);
     named(piece, "who took it, by the server's history", held.by, /^a Worker that hangs$/u);
     read(piece, "Workflow Tasks it ever completed", held.completed, (value) => value === 0);
     read(piece, "commands still open, of 150", 150 - answered, (value) => value === 150);
-    // What a search did stands in the command's own history, where it ended without an answer.
-    const ids = Array.from({ length: 150 }, (_, at) => `intake-command:${world.name}:asks-${String(at)}`);
-    let [asked, begunAnew] = [0, 0];
-    for (let from = 0; from < ids.length; from += 15) {
-      await Promise.all(ids.slice(from, from + 15).map(async (id) => {
-        const events = (await world.client.workflow.getHandle(id).fetchHistory()).events ?? [];
-        const ended = events.flatMap(({ activityTaskCompletedEventAttributes: done }) => done?.result?.payloads?.[0]?.data == null ? [] : [JSON.parse(Buffer.from(done.result.payloads[0].data).toString("utf8")) as { readonly kind?: string; readonly effort?: { readonly refused: number; readonly unanswered: number } }]);
-        // The part answers at once, so what was refused or not answered is the question to the silent one.
-        if (ended.some(({ kind: told, effort }) => told === "later" && effort !== undefined && effort.refused + effort.unanswered > 0)) asked += 1;
-        if (ended.filter(({ kind: told }) => told === "later").length >= 2) begunAnew += 1;
-      }));
-    }
-    read(piece, "commands whose question reached the server, of 150", asked, (value) => value >= 135);
-    read(piece, "commands that looked anew", begunAnew);
+    read(piece, "commands whose question to it reached the server, of 150", asked.size, (value) => value === 150);
+    read(piece, "commands that looked anew", begunAnew.size);
     read(piece, "Messages of the others", current.book.efforts.length);
     read(piece, "Messages of the others that found nobody", foundNobody(current), (value) => value === 0);
   } finally {
@@ -212,28 +224,9 @@ async function overloadCode(piece: string): Promise<void> {
   reading(`FIRST ${piece}: no verdict uses them, told only`, { writesOfAWorkflow: of("_count UpdateWorkflowExecution"), locksNotGot: of("acquire_lock_failed"), tasksOutOfTime: of("to_close_timeout"), signalsRefused: refusedOf(counted, "SignalWorkflowExecution") });
 }
 
-/** What a book of a load counts, so that a renamed step does not read as nothing. */
-async function counts(piece: string): Promise<void> {
-  const world = await World.open("first", "message", 2, share, { ...patient, isCured: true });
-  let isOver = false;
-  try {
-    const current = world.load("m");
-    const from = Date.now();
-    void paced(current, () => 60, () => isOver);
-    await sleep(30_000);
-    for (const [what, value] of Object.entries(doneOf(current, from, Date.now()))) read(piece, `${what} a minute`, value);
-    for (const way of ["key", "variable"] as const) read(piece, `Messages by ${way}`, current.book.efforts.filter((effort) => effort.way === way && effort.outcome.kind === "committed").length);
-    read(piece, "looks of the people", current.book.looks);
-    read(piece, "Messages that found nobody", foundNobody(current), (value) => value === 0);
-  } finally {
-    isOver = true;
-    await world.close();
-  }
-}
-
 /** About how long each takes, in seconds. */
 const pieces: readonly (readonly [name: string, seconds: number, run: (piece: string) => Promise<void>])[] = [
-  ["shared look", 45, looks], ["silent instance", 70, silentInstance], ["64 names", 70, manyNames], ["own process", 55, ownProcess], ["one step", 200, service], ["counts", 45, counts], ["overload", 150, overloadCode]];
+  ["shared look", 45, looks], ["silent instance", 90, silentInstance], ["64 names", 70, manyNames], ["own process", 65, ownProcess], ["one step", 250, service], ["overload", 150, overloadCode]];
 
 export async function first(): Promise<void> {
   for (const [name, seconds, run] of pieces) {
