@@ -456,7 +456,7 @@ If you [go on all the same](#if-you-go-on-all-the-same), such an instance that b
 
 With migration 0056 the recovery Workers find the open instances that have to be read by indexes, where they went through all of them before, and a whole look at Temporal's list can be stored with more than about 150,000 open instances, where the last statement of a look took longer than 2 minutes at 450,000, far above its limit. No answer, page or setting changes, and local mode has no part in it.
 
-Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds eight small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, which took 1 second with 50,000 open instances and 4.3 with 450,000 on a small machine (measured on 2027-01-01). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
+Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds nine small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, which took 1 second with 50,000 open instances and 4.3 with 450,000 on a small machine (measured on 2027-01-01). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
 
 If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
 

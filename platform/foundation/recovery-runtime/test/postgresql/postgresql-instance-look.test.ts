@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
-import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 
 import { untilOneWaits } from "../../../postgresql-runtime/test/support/lock-waits.ts";
@@ -105,7 +105,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a look at five thousand instances takes as few statements as one at a single instance, and writes the rows of those alone that moved", async () => {
+  test("a look at five thousand instances takes a few statements for all of them, and writes the rows of those alone that moved", async () => {
     const ids = Array.from({ length: 5_000 }, (_, index) => `instance-${String(index)}`);
     await register(...ids);
     await runtime.query({
@@ -120,10 +120,13 @@ if (baseUrl === undefined) {
       const result = await runtime.query(query);
       changed.push(result.rowCount);
       return result;
-    } } as typeof runtime;
+    } } as Parameters<typeof recordPage>[0];
+    const over = { ...counting, transaction: async (run) => await run(counting as PostgresqlSession) } as typeof runtime;
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
-    assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
-    assert.deepEqual(changed, [1, 1, 50, 0, 0, 0]);
+    assert.equal(await recordLook(over, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
+    // Both slices of the readings, of which the second has none, with the row of the look and the news between them; then the row of the look,
+    // the instances that are behind and their lacking steps, and the row again; and what is owed for ended ones, in either module.
+    assert.deepEqual(changed, [5_000, 1, 50, 0, 1, 50, 1, 1, 0, 0]);
 
     // The first page of the next look: only what moved is written until the last whole one, of 5,000, is older than 17 seconds
     // (`confirmedAnewAfterMs`), and then every instance of the page, once.
@@ -145,10 +148,8 @@ if (baseUrl === undefined) {
     await Promise.all(Array.from({ length: 24 }, async (_, index) => {
       const at = 2_000 + index;
       const told = { beganAtEpochMs: at, endedAtEpochMs: at, listed: listedAt(at) };
-      await runtime.transaction(async (session) => {
-        if (index % 3 === 0) await recordLook(session, null, { ...told, restsUntilEpochMs: at });
-        else await recordPage(session, null, told);
-      });
+      if (index % 3 === 0) await recordLook(runtime, null, { ...told, restsUntilEpochMs: at });
+      else await runtime.transaction(async (session) => { await recordPage(session, null, told); });
     }));
     const { rows } = await runtime.query({ text: "SELECT DISTINCT listed_mark, listed_at_epoch_ms::integer AS at FROM bpmn_platform.instance_readings" });
     assert.deepEqual(rows, [{ listed_mark: "run:2023", at: 2_023 }], "the newest page stands, whoever wrote last");

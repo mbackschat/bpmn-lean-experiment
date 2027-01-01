@@ -269,7 +269,9 @@ The page of due instances goes on by key where the last one ended, since an inst
 
 **A reading is stored whole or not at all.** Its transaction locks the two registrations and stores nothing where somebody completed a task or repaired an incident that the answer still has. The instance then stays due. Two Workers never read one instance at the same time, since it is leased, and a reading ends its lease in its own transaction. So the readings come in the order of the leases and not of a clock.
 
-**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more, at most 20,000 at once, so that the look itself always ends; the next one goes on. It also ends what was owed to an action on an instance that is open no more, as no reading will.
+**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more. It also ends what was owed to an action on an instance that is open no more, as no reading will, for 20,000 events at once; the next look goes on.
+
+**A whole look is stored in slices.** PostgreSQL ends a statement after 5 seconds, so none may grow with the open instances, or from some number on no look would ever be stored and every list would grow old. A Worker goes through the stored readings by key, 5,000 at once, compares them with the list itself and writes only what is new, each slice in a transaction of its own. So whoever waits for a look, as a page of another Worker or a reading, waits for one slice. At the end one more transaction says when the look began and since when the list lacks a step. It asks that of the instances whose readings are behind, which an index names, and takes longer only where very many are, as after a restore of Temporal. A look that fails before that has told its news and counts as none.
 
 #### The history in a reading
 

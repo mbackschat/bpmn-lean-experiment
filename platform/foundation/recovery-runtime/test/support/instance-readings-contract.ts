@@ -1,11 +1,11 @@
 /** Which instances are read after which looks at the engine's list, for the statements over SQLite and over the real database. */
 import assert from "node:assert/strict";
 
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordLook, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
 
 export type InstanceReadingsStore = Readonly<{
-  session: Pick<PostgresqlSession, "query">;
+  session: Pick<PostgresqlRuntime, "query" | "transaction">;
   /** Makes an open registration of the instance. */
   register: (processInstanceId: string) => Promise<void>;
   /** The instances to be read at `nowEpochMs`, in order. */

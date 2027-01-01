@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
-import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { recordLook, recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
@@ -166,14 +166,14 @@ if (baseUrl === undefined) {
     const at = { beganAtEpochMs: began + 1_000, endedAtEpochMs: began + 2_000 };
     const sent: PostgresqlQuery[] = [];
     await runtime.withDedicatedSession(async (session) => {
-      const over = { query: async (query: PostgresqlQuery) => { sent.push(query); return await session.query(query); } } as unknown as Parameters<typeof recordPage>[0];
+      const over = { query: async (query: PostgresqlQuery) => { sent.push(query); return await session.query(query); } } as unknown as PostgresqlSession;
       await session.query({ text: "BEGIN" });
       try {
         for (const table of ["operate_process_instances", "work_processes"]) {
           await session.query({ text: `UPDATE bpmn_platform.${table} SET observation = 'closed' WHERE process_instance_id = ANY ($1::bytea[])`, values: [Array.from({ length: ended }, (_, number) => Buffer.from(`open-${String(number)}`))] });
         }
         await recordPage(over, began, { ...at, listed: listed.slice(0, 500) });
-        assert.equal(await recordLook(over, began, { ...at, restsUntilEpochMs: began + 3_000, listed }), true);
+        assert.equal(await recordLook({ query: over.query, transaction: async (run) => await run(over) } as typeof runtime, began, { ...at, restsUntilEpochMs: began + 3_000, listed }), true);
       } finally {
         await session.query({ text: "ROLLBACK" });
       }
