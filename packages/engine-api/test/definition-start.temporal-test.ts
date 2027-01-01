@@ -1,18 +1,29 @@
 /**
  * Hosted witness that a start description reads the retained start's own verdict over a Temporal server: a committed
  * start is `matching`, while a start the kernel refuses leaves a chain that retains the intent, ends `NotStarted` and is
- * described `notCommitted`, and a retried dispatch of it answers that refusal (#141).
+ * described `notCommitted`, and a retried dispatch of it answers that refusal (#141). And that two Schedules of one date, of which
+ * Temporal lets one begin the date's firing Workflow, are both told by that Workflow.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  EngineDefinitionCompilationStatus,
+  EngineDefinitionScheduleStatus,
   EngineDefinitionStartStatus,
   EngineStartDescriptionStatus,
+  EngineTimerStartOccurrencesStatus,
+  compileBpmnDefinition,
+  createBpmnDefinitionSchedule,
   createEngineHostRuntime,
+  deleteBpmnDefinitionSchedule,
   describeBpmnDefinitionVersionStart,
+  engineDefinitionScheduleId,
+  inspectBpmnDefinitionSchedule,
+  listEngineTimerStartOccurrences,
   prepareBpmnDefinitionVersionStart,
   startPreparedBpmnDefinitionVersion,
   type EngineDefinitionStartRequest,
@@ -32,11 +43,7 @@ let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let runtime: EngineHostRuntime;
 
-before(async () => {
-  environment = await createCachedLocalEnvironment({
-    identity: "bpmn-lean-engine-api-start",
-    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)),
-  });
+async function startWorker(): Promise<void> {
   worker = await createHostWorker({
     connection: environment.nativeConnection,
     taskQueue,
@@ -44,6 +51,14 @@ before(async () => {
     effects: [],
   });
   running = worker.run();
+}
+
+before(async () => {
+  environment = await createCachedLocalEnvironment({
+    identity: "bpmn-lean-engine-api-start",
+    downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)),
+  });
+  await startWorker();
   await setUpEnginePopulation(environment.client, taskQueue);
   runtime = createEngineHostRuntime({
     address: environment.address, tls: null, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
@@ -99,5 +114,68 @@ test("a start the kernel refuses is described notCommitted and its retry answers
   if (retried.status === EngineDefinitionStartStatus.Rejected && started.status === EngineDefinitionStartStatus.Rejected) {
     assert.equal(retried.failure.code, "startNotCommitted");
     assert.deepEqual(retried.verdict, started.verdict, "the chain keeps the verdict");
+  }
+});
+
+/** A process that starts by itself this long after its deployment: time enough to plan the date twice and to stop the Worker. */
+async function planned(afterSeconds: number) {
+  const text = new TextDecoder().decode(await scenarioBytes("timer-start-event/process.bpmn"));
+  const bytes = new TextEncoder().encode(text.replace(">PT1S<", `>PT${String(afterSeconds)}S<`));
+  const compiled = await compileBpmnDefinition({ bytes, sourceId: "planned", profile: standardProfile, limits });
+  if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) throw new Error("not admitted");
+  const { definition: { ref: { definitionKey } }, capabilities: { starts } } = compiled;
+  const [start] = starts;
+  if (start?.schedule == null) throw new Error("no Timer start");
+  const definition = await deployed({
+    host: runtime.host, bytes, sourceId: "planned", expectedSha256: await sha256(bytes), expectedByteLength: bytes.byteLength, profile: standardProfile,
+    expectedProcessId: definitionKey, version: 1, expectedStarts: starts, limits,
+    timerStart: { startEventId: start.startEventId, schedule: start.schedule },
+  });
+  const listed = await listEngineTimerStartOccurrences({ ...definition, fromEpochMs: 0, limit: 1 });
+  const [date] = listed.status === EngineTimerStartOccurrencesStatus.Listed ? listed.occurrences : [];
+  assert.ok(date !== undefined, JSON.stringify(listed));
+  const scheduleId = (name: string) => engineDefinitionScheduleId({ processId: definitionKey, version: 1, scheduleId: `${name}-${randomUUID()}` });
+  return { ...date, both: ["one", "two"].map((name) => ({ ...definition, ...date, scheduleId: scheduleId(name) })) };
+}
+
+test("two live Schedules of one date, whose firing had to wait for a Worker, both end as started with its one instance", async (t) => {
+  const { dueAtEpochMs, processInstanceId, both } = await planned(20);
+  const { host } = runtime;
+  // Read as ten minutes later, when a Schedule that recorded no Workflow never will.
+  const schedules = Object.assign(Object.create(host.schedules), {
+    describe: async (id: string) => {
+      const stored = await host.schedules.describe(id);
+      return stored === null ? null : { ...stored, observedAtEpochMs: stored.observedAtEpochMs + 600_000 };
+    },
+  }) as typeof host.schedules;
+  // And without the instance, so that the date's firing alone can tell.
+  const processes = Object.assign(Object.create(host.processes), { describe: async () => null }) as typeof host.processes;
+  const until = async <T>(what: string, read: (schedule: typeof both[number]) => Promise<T>, done: (answers: readonly T[]) => boolean) => {
+    for (const endsAt = Date.now() + 60_000;; await delay(250)) {
+      const answers = await Promise.all(both.map(read));
+      if (done(answers)) return answers;
+      assert.ok(Date.now() < endsAt, `not ${what}: ${JSON.stringify(answers)}`);
+    }
+  };
+  try {
+    for (const schedule of both) assert.equal((await createBpmnDefinitionSchedule(schedule)).status, EngineDefinitionScheduleStatus.Pending);
+    // The firing Workflow then still runs when the second action comes, and nobody but Temporal answers meanwhile.
+    worker.shutdown();
+    await running;
+    assert.ok(Date.now() < dueAtEpochMs, "the Worker ended before the date");
+    const taken = await until("taken up", ({ scheduleId }) => host.schedules.describe(scheduleId),
+      (read) => read.every((stored) => stored?.remainingActions === 0) && read.some((stored) => stored?.actionsTaken === 1));
+    t.diagnostic(`READING actions counted by the two Schedules: ${taken.map((stored) => stored?.actionsTaken).join(", ")}`);
+    assert.deepEqual(taken.map((stored) => stored?.actionsTaken).sort(), [0, 1], "one began the firing Workflow, and the other never counts its action");
+    const [firing] = taken.flatMap((stored) => stored === null ? [] : [...stored.runningWorkflowIds, ...stored.recentWorkflowIds]);
+    assert.ok(firing !== undefined);
+    assert.deepEqual(await host.schedules.firing(firing), { kind: "running" });
+
+    await startWorker();
+    const started = await until("started", (schedule) => inspectBpmnDefinitionSchedule({ ...schedule, host: { ...host, schedules, processes } }),
+      (answers) => answers.every((answer) => answer.status === EngineDefinitionScheduleStatus.Started));
+    assert.deepEqual(started.map((answer) => "processInstanceId" in answer && answer.processInstanceId), [processInstanceId, processInstanceId]);
+  } finally {
+    for (const { scheduleId } of both) await deleteBpmnDefinitionSchedule({ host, scheduleId });
   }
 });

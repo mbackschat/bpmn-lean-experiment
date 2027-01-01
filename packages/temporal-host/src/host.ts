@@ -77,6 +77,7 @@ export {
   type TimerDriverView, type TimerName, type TimerNotMade, type TimerOrder, type TimerOrderState, type TimerStarted,
 } from "./timer-driver.js";
 export type { TimerHost, TimerOrdered } from "./timer-host.js";
+export { timerCommandId } from "./timer-dates.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {
   ScheduleCreation,

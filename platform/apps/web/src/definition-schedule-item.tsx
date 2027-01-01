@@ -80,6 +80,11 @@ export function DefinitionScheduleItem({ schedule, place, busy, working, onRefre
           Its date has passed, and the engine has not said yet whether an instance started. Refresh to ask again. If it is still so after some minutes, tell whoever runs the platform.
         </p>
       ) : null}
+      {schedule.status === DefinitionScheduleStatus.Missed ? (
+        <p className={styles.hint}>
+          Before you start the process by hand, look in the list of Process instances: if the timer of the process is active, it can still start an instance for this date.
+        </p>
+      ) : null}
       {outcomeUnknown ? (
         <p className={styles.hint}>
           Its date has passed, and the engine no longer holds anything that tells whether it started an instance.

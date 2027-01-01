@@ -97,7 +97,7 @@ test("a requested start is not told as an instance", () => {
 
 test("each reason of a date without an instance says what became of it, and who is done with how many", () => {
   assert.equal(notMadeText(skipped, "UTC"),
-    "No instance started at 3 dates, from 29 December 2026, 02:00 UTC to 29 December 2026, 23:30 UTC, because another date was late or its start still under way. These dates are not made up.");
+    "The timer started no instance at 3 dates, from 29 December 2026, 02:00 UTC to 29 December 2026, 23:30 UTC, because another date was late or its start still under way. These dates are not made up.");
   assert.match(notMadeText({ ...skipped, reason: "refused", refusal: "some-code", count: 1, atLeast: true }, "UTC"), /^The engine refused to start the process at 1 date or more, on 29 December 2026, 23:30 UTC\. Tell whoever maintains the process model, with the code some-code\.$/u);
   assert.doesNotMatch(notMadeText({ ...skipped, reason: "refused", refusal: "timer-start-superseded" }, "UTC"), /Plan a date/u);
   assert.match(notMadeText({ ...skipped, reason: "refused", refusal: "host.capacity.pendingTimers", refusalReason: CompletionRefusalReason.TooManyTimers }, "UTC"),

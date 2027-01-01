@@ -193,7 +193,7 @@ export function notMadeText(entry: PublicTimerStartNotMade, timeZone?: string): 
     case TimerStartNotMadeReason.Refused:
       return `The engine refused to start the process at ${dates}, ${when}. ${refusedDateMessage(String(refusal), "timer", refusalReason)}`;
     case TimerStartNotMadeReason.Skipped:
-      return `No instance started at ${dates}, ${when}, because another date was late or its start still under way. These dates are not made up.`;
+      return `The timer started no instance at ${dates}, ${when}, because another date was late or its start still under way. These dates are not made up.`;
     case TimerStartNotMadeReason.AnswerLost:
       return `Whether an instance started at ${dates}, ${when}, is not known, because the answer was lost. Look for it under Process instances before you start one by hand.`;
   }

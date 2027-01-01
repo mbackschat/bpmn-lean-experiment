@@ -43,6 +43,10 @@ test("a date that started nothing says what helps at a planned date and at the T
   assert.match(refusedDateMessage("timer-start-occurrence-consumed", "planned"), /as by the timer of the process itself/u);
   assert.match(refusedDateMessage("timer-start-occurrence-consumed", "timer"), /as at a planned date/u);
   for (const date of ["planned", "timer"] as const) {
+    const early = refusedDateMessage("timer-not-due", date);
+    assert.match(early, /^The engine's clock was still before this date/u);
+    assert.match(early, / Before you start the process by hand, look in the list of Process instances: if the timer of the process is active, it asks again and can still start an instance for this date\.$/u);
+    assert.doesNotMatch(early, /maintains the process model/u);
     const lost = refusedDateMessage("host.population.deploymentLost", date);
     assert.match(lost, /The engine no longer has this version.*Tell whoever runs the platform, with the code host\.population\.deploymentLost\.$/u);
     assert.doesNotMatch(lost, /maintains the process model/u);

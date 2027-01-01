@@ -5,6 +5,7 @@
 import {
   ScheduleAlreadyRunning,
   ScheduleOverlapPolicy,
+  ValueError,
   type Client,
   type ScheduleDescription,
 } from "@temporalio/client";
@@ -78,20 +79,19 @@ export class ScheduleClient implements ScheduleHost {
 
   async firing(workflowId: string): Promise<TimerFiringOutcome | null> {
     const handle = this.client.workflow.getHandle<(args: TimerFiringArgs) => Promise<CommandAnswer>>(workflowId);
-    let status: string;
     try {
-      status = (await handle.describe()).status.name;
+      const status = (await handle.describe()).status.name;
+      switch (status) {
+        case "RUNNING":
+          return { kind: "running" };
+        case "COMPLETED":
+          return await handle.result().then((answer): TimerFiringOutcome => ({ kind: "answered", answer }), unreadable);
+        default:
+          return { kind: "failed", evidence: `The firing Workflow closed as ${status}.` };
+      }
     } catch (error) {
       if (await isAbsent(this.client, workflowId, error)) return null;
       throw error;
-    }
-    switch (status) {
-      case "RUNNING":
-        return { kind: "running" };
-      case "COMPLETED":
-        return { kind: "answered", answer: await handle.result() };
-      default:
-        return { kind: "failed", evidence: `The firing Workflow closed as ${status}.` };
     }
   }
 
@@ -107,6 +107,12 @@ export class ScheduleClient implements ScheduleHost {
       throw error;
     }
   }
+}
+
+/** An answer that the payload converter cannot decode: the server handed it out, and reading it again reads the same. Every other failure is thrown. */
+function unreadable(error: unknown): TimerFiringOutcome {
+  if (error instanceof ValueError || error instanceof SyntaxError) return { kind: "failed", evidence: "The firing Workflow's answer cannot be read." };
+  throw error;
 }
 
 const monthNames = [

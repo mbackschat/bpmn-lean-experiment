@@ -13,11 +13,13 @@ export type StartDate = "planned" | "timer";
 const superseded = "A newer version of the process was deployed before this date, and only the newest one starts at its dates.";
 const consumed = (by: string): string => `An instance was already started for this date, as ${by}, so this one started no second one.`;
 const lost = "The engine no longer has this version of the process, so it starts nothing at its dates. Tell whoever runs the platform, with the code host.population.deploymentLost.";
+const early = "The engine's clock was still before this date, so it did not start the process. Before you start the process by hand, look in the list of Process instances: if the timer of the process is active, it asks again and can still start an instance for this date.";
 
 /** The engine's codes that say more of a date than of its start. */
 const dateTexts: Readonly<Record<string, Readonly<Record<StartDate, string>>>> = {
   "timer-start-superseded": { planned: `${superseded} Plan a date of that version.`, timer: superseded },
   "timer-start-occurrence-consumed": { planned: consumed("by the timer of the process itself"), timer: consumed("at a planned date") },
+  "timer-not-due": { planned: early, timer: early },
   "host.population.deploymentLost": { planned: lost, timer: lost },
 };
 
