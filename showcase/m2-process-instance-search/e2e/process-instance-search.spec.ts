@@ -202,8 +202,10 @@ async function assertRenderedIdentity(
     .getByRole("row")
     .filter({ hasText: expected.processInstanceId });
   await expect(row, `Process-instance row ${expected.processInstanceId}`).toHaveCount(1);
-  await expect(row.locator('[data-label="Instance ID"]'), "Process-instance ID rendering")
-    .toHaveText(expected.processInstanceId);
+  await expect(row.locator('[data-label="Instance ID"]').getByText(expected.processInstanceId, { exact: true }), "Process-instance ID rendering")
+    .toHaveCount(1);
+  await expect(row.locator('[data-label="Instance ID"]').getByText("Started by · demo-user", { exact: true }), "who started it")
+    .toHaveCount(1);
   await expect(row.locator('[data-label="Process"]'), "BPMN Process ID rendering")
     .toHaveText(expected.definition.processId);
   await expect(row.locator('[data-label="Definition version"]'), "exact deployed version rendering")
