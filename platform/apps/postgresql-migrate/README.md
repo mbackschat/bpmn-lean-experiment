@@ -452,6 +452,13 @@ Migration 0055 frees the date of every planned start that was cancelled, those o
 
 If you [go on all the same](#if-you-go-on-all-the-same), such an instance that began within about the last two days gets into the lists within a day. For older ones [begin the search for instances anew](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-the-search-for-instances-anew). Old tasks can appear in the inbox then. If somebody started the process by hand because the instance seemed to be missing, there are two: compare them before anybody works on their tasks, and use **Cancel Process** for the one too many.
 
+### Tasks that an operator frees
+
+An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it). No migration belongs to it.
+
+- **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
+- The action `release` in the audit can have the new member `heldBy`, and a refused release or freeing the code `completionUnderway`. A strict reader of the former answers refuses them.
+
 ## Tests
 
 The ordinary package loop is database-free:
