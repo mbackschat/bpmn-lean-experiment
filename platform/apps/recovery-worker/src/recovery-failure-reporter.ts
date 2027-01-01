@@ -18,7 +18,7 @@ const event = "recoveryFailure";
 /**
  * Tells failures as `createFailureReporter` does, but every item that is given up for good, and every instance that cannot be read, in a
  * line of its own. Each is told only once, so a line held back would never be told, and there are no more lines than such items. So is an
- * item that was left behind and waits, each time, since its pause is about a lease long at least and grows.
+ * item that was left behind and waits, each time, since its pause is long and grows.
  */
 export function createRecoveryFailureReporter(options: FailureReporterOptions = {}): FailureReporter<RecoveryFailureFamily> {
   const report = createFailureReporter<RecoveryFailureFamily>(event, options);

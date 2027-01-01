@@ -361,9 +361,10 @@ export class RecoveryLoop {
   /**
    * Gives an item that was left behind its pause before the attempt and not after it, since a Worker that ends in the attempt pauses for
    * nobody. Otherwise the next Worker would take the item at once and end as well, and with it the work of every family. The attempt
-   * after the pause is made. The pause is about as long as a lease at least, in a family with short pauses too, so that the others get time as well;
-   * only a moment by which the item is needed ends it before (`neededBy`). Up to a lease of it is left to chance: whatever was lost in one
-   * hang counts the same and would come back together each time, and with the item that hangs one that only needs longer than that one.
+   * after the pause is made. The pause is at least as long as a lease, or as half of the longest pause where that is shorter, in a family with short pauses
+   * too, so that the others get time as well; only a moment by which the item is needed ends it before (`neededBy`). As much again is left to
+   * chance, up to the longest pause: whatever was lost in one hang counts the same and would come back together each time, and with the item
+   * that hangs one that only needs longer than that one.
    * How many attempts in a row were left behind is not stored, so an item that failed in other ways before waits as after one more failure.
    */
   async #putOff(leased: Leased, batch: Batch): Promise<void> {
@@ -372,8 +373,9 @@ export class RecoveryLoop {
     reportFailure(new RecoveryItemLeftBehindError(itemKey, attempt - 1));
     const byChanceMs = Math.min(leaseDurationMs, longestBackoffMs / 2);
     const growingMs = Math.max(byChanceMs, recoveryBackoffMs(retryDelayMs, attempt, longestItemPauseMs));
-    const pauseMs = Math.min(growingMs, longestBackoffMs - byChanceMs) + Math.floor(random() * byChanceMs);
-    await this.#applyRetry(leased, { retryDelayMs: await this.#beforeItIsNeeded(leased, pauseMs, true) }, batch);
+    const chance = random();
+    const pauseMs = Math.min(growingMs, longestBackoffMs - byChanceMs) + Math.floor(chance * byChanceMs);
+    await this.#applyRetry(leased, { retryDelayMs: await this.#beforeItIsNeeded(leased, pauseMs, chance) }, batch);
   }
 
   /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */
@@ -386,14 +388,19 @@ export class RecoveryLoop {
     return await this.#beforeItIsNeeded(leased, recoveryBackoffMs(retryDelayMs, leased.lease.attempt, longestItemPauseMs));
   }
 
-  /** `pauseMs`, or less where the item is needed before. */
-  async #beforeItIsNeeded({ lease, endsEpochMs }: Leased, pauseMs: number, isLeftBehind = false): Promise<number> {
-    const { itemDeadlineMs, neededBy, reportFailure, retryDelayMs } = this.#options;
+  /**
+   * `pauseMs`, or less where the item is needed before. For one that was left behind, `chance` is what was drawn for it and ends the pause
+   * earlier still, as many items can have one date: by so much at most that the lease of the next attempt lasts beyond the date, or the
+   * item could end one more Worker before it.
+   */
+  async #beforeItIsNeeded({ lease, endsEpochMs }: Leased, pauseMs: number, chance?: number): Promise<number> {
+    const { itemDeadlineMs, leaseDurationMs, neededBy, reportFailure, retryDelayMs } = this.#options;
     if (neededBy === undefined || pauseMs <= retryDelayMs) return pauseMs;
     try {
-      const neededByEpochMs = await withDeadline(Math.min(Date.now() + itemDeadlineMs, endsEpochMs), async () => await neededBy(lease.itemKey.slice(), isLeftBehind));
+      const neededByEpochMs = await withDeadline(Math.min(Date.now() + itemDeadlineMs, endsEpochMs), async () => await neededBy(lease.itemKey.slice(), chance !== undefined));
       const leftMs = neededByEpochMs === null ? 0 : neededByEpochMs - Date.now();
-      return leftMs <= 0 ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, leftMs - itemDeadlineMs));
+      const earlierMs = itemDeadlineMs + Math.floor((chance ?? 0) * (leaseDurationMs - itemDeadlineMs));
+      return leftMs <= 0 ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, leftMs - earlierMs));
     } catch (error: unknown) {
       reportFailure(error);
       return pauseMs;

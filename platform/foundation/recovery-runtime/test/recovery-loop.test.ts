@@ -189,8 +189,14 @@ test("items lost in one hang come back at different moments, each after five min
   assert.deepEqual(await pauses(8, [0, 0.5]), [128_000, 143_000]);
   assert.deepEqual(await pauses(20, [0, 0.5]), [270_000, 285_000], "also where the pause grows no more");
   assert.deepEqual(await pauses(3, [0, 0.5], { leaseDurationMs: 600_000 }), [150_000, 225_000], "a lease longer than the longest pause makes none longer");
-  const [pauseMs] = await pauses(8, [0.5], { neededBy: async () => Date.now() + 10_020 });
-  assert.ok(pauseMs! <= 10_000, `the date comes first: ${pauseMs}`);
+  const date = Date.now() + 40_020;
+  const byDate = { neededBy: async () => date };
+  const [first, second] = await pauses(8, [0, 0.5], byDate);
+  assert.ok(first! > 38_000 && first! <= 40_000, `the date comes first: ${first}`);
+  // Half of what the lease is longer than an attempt, so that the lease of an attempt that ends its worker as well lasts beyond the date.
+  assert.ok(second! > 23_000 && second! <= 25_010, `and the other item with the same date earlier: ${second}`);
+  const soon = { neededBy: async () => Date.now() + 5_000 };
+  assert.deepEqual(await pauses(8, [0.5], soon), [1_000], "never shorter than the family's own delay");
 });
 
 test("the question for an item's date ends with the lease, so that no other worker has the item while its pause is written", async () => {
