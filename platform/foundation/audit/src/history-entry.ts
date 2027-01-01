@@ -1,12 +1,12 @@
-import { HistoryMarkKind } from "@bpmn-lean/platform-contracts";
-import type { AuditOrder, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, HistoryMarkKind, isHistoryWhole } from "@bpmn-lean/platform-contracts";
+import type { AuditOrder, EventMarkKind, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
 import type { AuditFilter } from "./audit-filter.js";
 
 /** One place of a history in its order, with what can be shown there. */
 export type HistoryEntry<Event> = Readonly<{ ordinal: number }> & Readonly<
   | { kind: "whole"; event: Event }
-  | { kind: typeof HistoryMarkKind.OneRecord; event: Event }
+  | { kind: EventMarkKind; event: Event }
   | { kind: typeof HistoryMarkKind.InDoubt; versions: readonly Event[] }
   | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing }
 >;
@@ -19,7 +19,7 @@ export type HistoryReading<Event> = Readonly<{
 /** Above it, a record is not damaged here and there but lost as a whole. */
 export const maximumDifferingEntries = 1_000;
 
-/** Tells what a look found that none before it had found; `completeness` is that of the whole history. */
+/** Tells that a look found the history otherwise than the one before, unless it is whole and copied now; `completeness` is that of the whole history. */
 export type HistoryDamageReport = (completeness: HistoryCompleteness) => void;
 
 /** What one record holds of an entry: the event if it is whole, null if it is damaged, undefined if it is gone. */
@@ -64,7 +64,7 @@ export function selectedEntry<Event>(entry: HistoryEntry<Event>, selection: Hist
   const { ordinal } = entry;
   const { afterOrdinal, order } = selection;
   if (afterOrdinal !== undefined && (order === "newestFirst" ? ordinal >= afterOrdinal : ordinal <= afterOrdinal)) return null;
-  if (entry.kind === HistoryMarkKind.Unreadable || entry.kind === HistoryMarkKind.Missing) return entry;
+  if (!("event" in entry || "versions" in entry)) return entry;
   const selects = (event: Event) => {
     const text = JSON.stringify(event);
     return selection.filters.every(({ eventText }) => text.includes(eventText));
@@ -84,10 +84,10 @@ export function mergedEntries<Event>(
   return [...left, ...right].toSorted((one, other) => direction * (one.ordinal - other.ordinal)).slice(0, limit);
 }
 
-/** How many of `entries` are damaged and how many missing. */
-export function damageOf(entries: readonly HistoryEntry<unknown>[]): Readonly<{ damaged: number; missing: number }> {
-  const missing = entries.filter(({ kind }) => kind === HistoryMarkKind.Missing).length;
-  return { damaged: entries.filter(({ kind }) => kind !== "whole").length - missing, missing };
+/** How many of `entries` are damaged, missing and not copied yet. */
+export function damageOf(entries: readonly HistoryEntry<unknown>[]): Omit<HistoryCompleteness, "comparison"> {
+  const [missing, notCopied, whole] = [HistoryMarkKind.Missing, HistoryMarkKind.NotCopied, "whole"].map((kind) => entries.filter((entry) => entry.kind === kind).length) as [number, number, number];
+  return { damaged: entries.length - missing - notCopied - whole, missing, notCopied };
 }
 
 /** `entries` in the form of an answer: the events, and the marks beside them, of which neighbours that say the same are one. */
@@ -101,6 +101,7 @@ export function markedEvents<Event>(entries: readonly HistoryEntry<Event>[]): Re
         events.push(entry.event);
         break;
       case HistoryMarkKind.OneRecord:
+      case HistoryMarkKind.NotCopied:
         marks.push({ kind: entry.kind, position });
         events.push(entry.event);
         break;
@@ -117,4 +118,9 @@ export function markedEvents<Event>(entries: readonly HistoryEntry<Event>[]): Re
     }
   }
   return { events, marks };
+}
+
+/** What the log says of a history that is not whole, or not copied as far as it goes. */
+export function historyFailure(completeness: HistoryCompleteness): DiagnosedFailure {
+  return new DiagnosedFailure(isHistoryWhole(completeness) ? FailureDiagnosis.ActionHistoryUndelivered : FailureDiagnosis.ActionHistoryDamaged);
 }

@@ -6,7 +6,7 @@ import {
   installExecutionPublicationFixtures,
 } from "./execution-publication-fixtures.ts";
 
-const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } } as const;
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
 
 export enum OperatorAuditFixtureState {
   Available = "available",
@@ -170,7 +170,7 @@ const availableExport = {
 
 const damagedExport = {
   ...availableExport,
-  work: { ...availableExport.work, marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2 } },
+  work: { ...availableExport.work, marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2, notCopied: 0 } },
 } as const;
 
 const emptyExport = {

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { DiagnosedFailure, FailureDiagnosis, incidentsPath, isUnreadableAuditEvent, LocalStoreFile, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { incidentsPath, isUnreadableAuditEvent, LocalStoreFile, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -17,8 +17,10 @@ import {
   SqliteAuditRepository,
   SqliteIncidentAuditRepository,
   incidentAuditSqliteStore,
+  historyFailure,
   workAuditSqliteStore,
 } from "@bpmn-lean/platform-audit";
+import type { HistoryDamageReport } from "@bpmn-lean/platform-audit";
 import {
   FakeActorResolver,
   OperationsAuthorizationDecision,
@@ -298,7 +300,7 @@ async function createLocalPlatformServer(
     });
     const incidentActions = open(LocalStoreFile.ProcessInstances, (file) => new SqliteIncidentActionRepository(file));
     const work = open(LocalStoreFile.Work, (file) => new SqliteWorkRepository(file));
-    const reportHistoryDamage = () => { reportServiceFailure(ServiceFailureFamily.ActionHistory, new DiagnosedFailure(FailureDiagnosis.ActionHistoryDamaged)); };
+    const reportHistoryDamage: HistoryDamageReport = (completeness) => { reportServiceFailure(ServiceFailureFamily.ActionHistory, historyFailure(completeness)); };
     const auditRepository = open(LocalStoreFile.Audit, (file) => new SqliteAuditRepository(file, undefined, reportHistoryDamage));
     const auditSearch = new AuditSearchService(auditRepository);
     const incidentAuditRepository = open(LocalStoreFile.IncidentAudit, (file) => new SqliteIncidentAuditRepository(file, undefined, reportHistoryDamage));

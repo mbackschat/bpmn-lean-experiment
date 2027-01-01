@@ -84,7 +84,7 @@ test("stores equivalent retries once and survives reopen", async () => {
       events: [event()],
       nextCursor: null,
       marks: [],
-      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     reopened.close();
   } finally {
@@ -189,7 +189,7 @@ test("takes one bounded hosting-instance snapshot in source-local order", async 
       headEventId: "event-2",
       events: [event(), later],
       marks: [],
-      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     await repository.record({ ordinal: 4, event: event({
       eventId: "event-3",
@@ -377,7 +377,7 @@ test("marks an entry whose column contradicts its event, which the filter would 
       try {
         const { entries, completeness } = await reopened.search({ ...filter, limit: 50 });
         assert.deepEqual(entries.map(({ ordinal, kind }) => [ordinal, kind]), [[1, "inDoubt"], [2, "whole"]], column);
-        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0 });
+        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0, notCopied: 0 });
         assert.deepEqual(await reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), { entries: entries.slice(1), completeness }, column);
         const snapshot = await reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 });
         assert.deepEqual([snapshot.events.length, snapshot.marks, snapshot.completeness], [1, [{ kind: "inDoubt", position: 0, versions: [event()] }], completeness], `${column}, export`);

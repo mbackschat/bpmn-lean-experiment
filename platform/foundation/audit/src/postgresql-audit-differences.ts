@@ -3,9 +3,9 @@ import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postg
 import { contradictsFiltersSql } from "./audit-filter.js";
 import type { AuditFilter } from "./audit-filter.js";
 import { maximumDifferingEntries } from "./history-entry.js";
-import { contentHashesSql, numberedParameters } from "./postgresql-audit-stream.js";
-import type { PostgresqlAuditStream } from "./postgresql-audit-stream.js";
-import { requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { contentHashesSql } from "./postgresql-audit-stream.js";
+import type { PostgresqlAuditTables } from "./postgresql-audit-stream.js";
+import { numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
 
 const blockBits = 10;
 const blockLength = 2 ** blockBits;
@@ -22,7 +22,7 @@ const namedBlocks = 8;
  * 2027-01-01), so a look forms them only where it has to. `signal` ends the search between two statements.
  */
 export async function differingOrdinals(
-  database: Pick<PostgresqlRuntime, "query">, stream: PostgresqlAuditStream, filters: readonly AuditFilter[],
+  database: Pick<PostgresqlRuntime, "query">, stream: PostgresqlAuditTables, filters: readonly AuditFilter[],
   first: number, last: number, signal: AbortSignal | undefined,
 ): Promise<readonly number[] | null> {
   const found: number[] = [];
@@ -45,7 +45,7 @@ export async function differingOrdinals(
 type Statement = Readonly<{ text: string; values: readonly unknown[] }>;
 
 /** A block is named by its number plus one, so that the first is no zero. */
-function differingBlocksSql(stream: PostgresqlAuditStream, filters: readonly AuditFilter[], from: number, to: number): Statement {
+function differingBlocksSql(stream: PostgresqlAuditTables, filters: readonly AuditFilter[], from: number, to: number): Statement {
   const values: unknown[] = [from, to];
   const contradicts = contradictsFiltersSql(filters, numberedParameters(values), "strpos");
   const inBlock = "ordinal BETWEEN listed.first_ordinal AND listed.last_ordinal";
@@ -70,7 +70,7 @@ function differingBlocksSql(stream: PostgresqlAuditStream, filters: readonly Aud
 }
 
 /** `blocks` are named as `differingBlocksSql` names them. */
-function differingEntriesSql(stream: PostgresqlAuditStream, filters: readonly AuditFilter[], blocks: readonly number[], from: number, to: number): Statement {
+function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly AuditFilter[], blocks: readonly number[], from: number, to: number): Statement {
   const values: unknown[] = [blocks, from, to];
   const contradicts = contradictsFiltersSql(filters, numberedParameters(values), "strpos");
   const ofBlock = `ordinal >= ((listed.named - 1) << ${String(blockBits)}) AND ordinal < (listed.named << ${String(blockBits)}) AND ordinal BETWEEN $2::bigint AND $3::bigint`;

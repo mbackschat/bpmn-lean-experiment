@@ -129,7 +129,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
       events: [],
       nextCursor: null,
       marks: [],
-      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     const tasks = await fetch(
       `${origin}/api/v1/work-tasks`,
@@ -146,7 +146,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
       events: [],
       nextCursor: null,
       marks: [],
-      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     const schedules = await fetch(
       `${origin}/api/v1/definitions/missing/versions/1/schedules`,

@@ -1,4 +1,5 @@
 import {
+  ActionHistoryUnusableMessage,
   AuditDeliveryStandsStillMessage,
   CallerIdentifierTooLongError,
   FindTextError,
@@ -15,7 +16,7 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
-  isHistoryStandingStill,
+  isHistoryUnusable,
   isUnreadableAuditEvent,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
@@ -151,9 +152,12 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
-      if (isHistoryStandingStill(error)) this.#report(request, error);
+      if (isHistoryUnusable(error)) {
+        this.#report(request, error);
+        return operatorNeeded(ActionHistoryUnusableMessage);
+      }
       // Who delivers tells of the event, so it is no internal failure of this request.
-      if (isHistoryStandingStill(error) || isUnreadableAuditEvent(error)) return operatorNeeded();
+      if (isUnreadableAuditEvent(error)) return operatorNeeded(AuditDeliveryStandsStillMessage);
       return this.#internalFailure(request, error);
     }
   }
@@ -414,8 +418,8 @@ function snapshotUnavailable(message: string): Response {
   return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, message);
 }
 
-function operatorNeeded(): Response {
-  return errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage);
+function operatorNeeded(message: string): Response {
+  return errorResponse(503, PublicApiErrorCode.OperatorNeeded, message);
 }
 
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {

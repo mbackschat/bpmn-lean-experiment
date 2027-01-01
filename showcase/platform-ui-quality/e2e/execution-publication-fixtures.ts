@@ -8,7 +8,7 @@ import {
   muePreviewAlphaExecutionPage,
 } from "./mue-preview-alpha-fixtures.ts";
 
-const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } } as const;
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
 
 export enum ExecutionPublicationFixtureState {
   Available = "available",

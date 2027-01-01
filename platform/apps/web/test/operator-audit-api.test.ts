@@ -131,7 +131,7 @@ test("a later request prevents the delayed response of the one before from becom
 });
 
 test("accepts an export with gaps under the name that says so, and under no other", async () => {
-  const gaps = { ...exportValue, work: { ...exportValue.work, marks: [{ kind: "missing", position: 1, count: 1 }], completeness: { comparison: "compared", damaged: 0, missing: 1 } } } as const;
+  const gaps = { ...exportValue, work: { ...exportValue.work, marks: [{ kind: "missing", position: 1, count: 1 }], completeness: { comparison: "compared", damaged: 0, missing: 1, notCopied: 0 } } } as const;
   const [whole, incomplete] = ["operator-audit-Instance__2F.json", "operator-audit-INCOMPLETE-Instance__2F.json"];
   const get = async (value: OperatorAuditExport, name: string) =>
     await new OperatorAuditApiClient("https://platform.test", async () => attachment(serializeOperatorAuditExport(value, instance), name)).get(instance);

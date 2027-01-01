@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { DiagnosedFailure, FailureDiagnosis, HistoryComparison } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, HistoryComparison, HistoryMarkKind } from "@bpmn-lean/platform-contracts";
+import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
@@ -9,10 +10,11 @@ import { auditPageSql, contradictsFiltersSql, selectsByFiltersSql } from "./audi
 import { damageOf, judgedEntry, readableCopy, mergedEntries, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, HistorySelection } from "./history-entry.js";
 import { differingOrdinals } from "./postgresql-audit-differences.js";
-import { decodeAuditInteger, encodeAuditText, equalAuditBytes, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { isPrefix, isUnreadableRecord, PostgresqlAuditRecord } from "./postgresql-audit-record.js";
+import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
 
 /** One stream: where its producer stores the events, where they are delivered to, and how its reads fail. */
-export type PostgresqlAuditStream<Event = unknown, Row extends PostgresqlRow = PostgresqlRow> = Readonly<{
+export type PostgresqlAuditTables = Readonly<{
   name: string;
   source: string;
   sourceHead: string;
@@ -22,13 +24,16 @@ export type PostgresqlAuditStream<Event = unknown, Row extends PostgresqlRow = P
   outcomeColumn: "action_outcome" | "outcome";
   /** What a read returns of an event beside its ordinal. */
   columnsSql: string;
+  unavailable: (cause?: unknown) => Error;
+}>;
+
+export type PostgresqlAuditStream<Event, Row extends PostgresqlRow> = PostgresqlAuditTables & Readonly<{
   /** Throws for a text that is no event. */
   decodeEvent: (value: unknown) => Event;
   /** What the source stores of an event beside its text. */
   identityOf: (event: Event) => Readonly<{ eventId: string; actionId: string; outcome: string }>;
   /** Throws for a row of the sink that is damaged, or of which a column disagrees with its event. */
   decodeRow: (row: Row) => Readonly<{ event: Event }>;
-  unavailable: (cause?: unknown) => Error;
 }>;
 
 /** How long a read waits for the delivery of what was stored before it began, and how often it looks. */
@@ -64,46 +69,79 @@ type Page<Row> = Readonly<{ heads: Heads; status: Status; rows: readonly (Row & 
  * A whole history takes one statement. If its totals differ, the entries that do are searched for and judged one by one, and the same
  * statement then compares everything but them, which has to agree. So whatever the search or a stale hint gives, no entry is left out
  * unnoticed. No connection is held between two statements, and since no entry ever changes, they tell of one and the same history.
+ *
+ * What the recovery Worker has not copied after the wait is shown from the source. Where the two differ beyond single entries, and exactly
+ * one of them holds every entry up to its own head, that one is shown alone. Where both do, nobody decides, and the look is refused.
  */
 export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
   readonly #database: Pick<PostgresqlRuntime, "query">;
   readonly #stream: PostgresqlAuditStream<Event, Row>;
   readonly #wait: AuditDeliveryWait;
   readonly #reportDamage: HistoryDamageReport;
+  readonly #first: PostgresqlAuditRecord<Event>;
+  readonly #second: PostgresqlAuditRecord<Event>;
   /** What earlier looks found damaged, so that the next one does not search the whole history for it again. It is a hint and never believed. */
   #known: readonly number[] = [];
+  #told = soundState;
 
   constructor(database: Pick<PostgresqlRuntime, "query">, stream: PostgresqlAuditStream<Event, Row>, wait: AuditDeliveryWait, reportDamage: HistoryDamageReport) {
     this.#database = database;
     this.#stream = stream;
     this.#wait = wait;
     this.#reportDamage = reportDamage;
+    const { name, source, sourceHead, sink, sinkHead, columnsSql, decodeRow } = stream;
+    this.#first = new PostgresqlAuditRecord(database, {
+      name: `${name} source`, table: source, headTable: sourceHead, columnsSql: sourceColumnsSql, copyOf: (row) => this.#sourceCopy(row as SourceRow),
+    });
+    this.#second = new PostgresqlAuditRecord(database, {
+      name: `${name} sink`, table: sink, headTable: sinkHead, columnsSql, copyOf: (row) => readableCopy(() => decodeRow(row as Row).event),
+    });
   }
 
   /** `signal` ends the wait for the delivery and the search, and no statement. */
   async read(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
-    let suspects = this.#known;
-    let page = await this.#delivered(selection, suspects, signal);
-    if (!isWhole(this.#stream, page, suspects)) {
-      if (page.heads.sink > page.heads.source) throw this.#stream.unavailable(historyDisagrees(new TypeError(`the ${this.#stream.name} holds more than its source`)));
-      suspects = await this.#differing(selection, page.heads, suspects, signal);
-      page = await this.#page(selection, suspects, page.heads.sink);
-      if (!isWhole(this.#stream, page, suspects)) throw this.#stream.unavailable(historyDisagrees(new TypeError(`the two records of the ${this.#stream.name} differ beyond single entries`)));
+    try {
+      return await this.#compared(selection, signal);
+    } catch (error: unknown) {
+      const alone = isUnreadableRecord(error) || standsAtOdds(error) ? await this.#alone(selection, signal) : null;
+      if (alone === null) throw error;
+      return alone;
     }
-    requireEverySelected(this.#stream, page.status, page.rows);
-    return await this.#judged(selection, page, suspects);
   }
 
-  /** The first statement that finds everything delivered that was stored when the first one ran. */
-  async #delivered(selection: HistorySelection, suspects: readonly number[], signal: AbortSignal | undefined): Promise<Page<Row>> {
+  async #compared(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event>> {
+    const delivered = await this.#delivered(selection, this.#known, signal);
+    const { heads } = delivered.page;
+    // Where the source lost its last entries with its head, they stand in the sink alone and belong to the history all the same.
+    const copied = heads.sink > heads.source ? heads.sink : delivered.copied;
+    const isBehind = delivered.throughHead > copied;
+    const lost = isBehind ? await this.#first.lost(copied, delivered.throughHead) : [];
+    if (lost === null) throw this.#disagrees("holds too many damaged entries that are not copied yet");
+    let [page, suspects] = [delivered.page, this.#known];
+    if (copied !== delivered.copied || !isWhole(this.#stream, page, suspects)) {
+      suspects = inOrder([...suspects, ...lost, ...await this.#differing(selection, heads, signal)]);
+      page = await this.#page(selection, suspects, copied);
+      if (!isWhole(this.#stream, page, suspects)) throw this.#disagrees("has two records that differ beyond single entries");
+    }
+    requireEverySelected(this.#stream, page.status, page.rows);
+    const asked = inOrder([...suspects, ...lost]);
+    const uncopied = isBehind ? await this.#first.entries(selection, copied, delivered.throughHead, asked) : [];
+    return await this.#judged(selection, page, uncopied, asked, { copied, throughHead: delivered.throughHead });
+  }
+
+  /** The first statement that finds everything copied that was stored when the first one ran; after the wait, one of what is copied by then. */
+  async #delivered(
+    selection: HistorySelection, suspects: readonly number[], signal: AbortSignal | undefined,
+  ): Promise<Readonly<{ page: Page<Row>; copied: number; throughHead: number }>> {
     const endsAtMs = performance.now() + this.#wait.limitMs;
     let throughHead: number | null = null;
     for (;;) {
       const page = await this.#page(selection, suspects, throughHead);
       throughHead ??= page.heads.source;
-      if (page.heads.sink >= throughHead) return page;
+      if (page.heads.sink >= throughHead) return { page, copied: throughHead, throughHead };
       const leftMs = endsAtMs - performance.now();
-      if (leftMs <= 0) throw this.#stream.unavailable(new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered));
+      const copied = page.heads.sink;
+      if (leftMs <= 0) return { page: await this.#page(selection, suspects, copied), copied, throughHead };
       if (!await pausedFor(Math.min(leftMs, this.#wait.intervalMs), signal)) throw this.#stream.unavailable(signal?.reason);
     }
   }
@@ -111,42 +149,84 @@ export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
   async #page(selection: HistorySelection, suspects: readonly number[], throughHead: number | null): Promise<Page<Row>> {
     const { rows } = await this.#database.query<Row & Status & Readonly<{ ordinal: unknown }>>(readSql(this.#stream, selection, suspects, throughHead));
     const status = rows[0];
-    if (status === undefined) throw this.#stream.unavailable(historyDisagrees(new TypeError(`a head of the ${this.#stream.name} is absent`)));
+    if (status === undefined) throw this.#disagrees("lacks a head");
     return { heads: decodeHeads(this.#stream, status), status, rows: status.ordinal === null ? [] : rows };
   }
 
-  async #differing({ filters }: HistorySelection, heads: Heads, known: readonly number[], signal: AbortSignal | undefined): Promise<readonly number[]> {
+  async #differing({ filters }: HistorySelection, heads: Heads, signal: AbortSignal | undefined): Promise<readonly number[]> {
     let found: readonly number[] | null;
     try {
       found = await differingOrdinals(this.#database, this.#stream, filters, 1, heads.sink, signal);
     } catch (error: unknown) {
       throw signal?.aborted === true ? this.#stream.unavailable(signal.reason) : error;
     }
-    if (found === null) throw this.#stream.unavailable(historyDisagrees(new TypeError(`too many entries of the ${this.#stream.name} differ`)));
-    return [...new Set([...known, ...found])].toSorted((left, right) => left - right);
+    if (found === null) throw this.#disagrees("has two records that differ in too many entries");
+    return found;
   }
 
-  async #judged(selection: HistorySelection, page: Page<Row>, suspects: readonly number[]): Promise<HistoryReading<Event>> {
+  async #judged(
+    selection: HistorySelection, page: Page<Row>, uncopied: readonly Readonly<{ ordinal: number; event: Event | null }>[], suspects: readonly number[],
+    { copied, throughHead }: Readonly<{ copied: number; throughHead: number }>,
+  ): Promise<HistoryReading<Event>> {
     const { decodeRow } = this.#stream;
-    const whole: HistoryEntry<Event>[] = [];
+    const shown: HistoryEntry<Event>[] = [];
     // Both records can be alike and damaged alike, or a column that no filter compares.
     const unsound: number[] = [];
     for (const row of page.rows) {
       const ordinal = requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#stream.name}`);
       const event = readableCopy(() => decodeRow(row).event);
-      if (event) whole.push({ ordinal, kind: "whole", event });
+      if (event) shown.push({ ordinal, kind: "whole", event });
+      else unsound.push(ordinal);
+    }
+    for (const { ordinal, event } of uncopied) {
+      if (event) shown.push({ ordinal, kind: HistoryMarkKind.NotCopied, event });
       else unsound.push(ordinal);
     }
     const asked = [...suspects, ...unsound];
-    if (asked.length === 0) return { entries: whole, completeness: { comparison: HistoryComparison.Compared, damaged: 0, missing: 0 } };
-    const judged = await this.#entries(selection, asked);
+    const judged = asked.length === 0 ? [] : (await this.#entries(selection, asked)).map(({ entry, isSelectedByColumns }) => ({
+      // A hint can name an entry that is whole again and only waits for its copy.
+      entry: entry.ordinal > copied && entry.kind === HistoryMarkKind.OneRecord ? { ...entry, kind: HistoryMarkKind.NotCopied } : entry,
+      isSelectedByColumns,
+    }));
     const entries = judged.flatMap(({ entry, isSelectedByColumns }) => selectedEntry(entry, selection, isSelectedByColumns) ?? []);
-    const completeness = { comparison: HistoryComparison.Compared, ...damageOf(judged.map(({ entry }) => entry)) };
-    const damaged = judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry.ordinal]);
-    const isNew = JSON.stringify(damaged) !== JSON.stringify(this.#known);
-    this.#known = damaged;
-    if (isNew && damaged.length > 0) this.#reportDamage(completeness);
-    return { entries: mergedEntries(whole, entries, selection), completeness };
+    const { damaged, missing } = damageOf(judged.map(({ entry }) => entry));
+    const lost = judged.filter(({ entry }) => entry.ordinal > copied && entry.kind !== HistoryMarkKind.NotCopied).length;
+    const completeness = { comparison: HistoryComparison.Compared, damaged, missing, notCopied: Math.max(0, throughHead - copied) - lost };
+    this.#known = judged.flatMap(({ entry }) => entry.kind === "whole" || entry.kind === HistoryMarkKind.NotCopied ? [] : [entry.ordinal]);
+    this.#tell(completeness);
+    return { entries: mergedEntries(shown, entries, selection), completeness };
+  }
+
+  /** The one record that can be used, where that is exactly one; otherwise null. */
+  async #alone(selection: HistorySelection, signal: AbortSignal | undefined): Promise<HistoryReading<Event> | null> {
+    const heads = [await readOr(null, this.#first.head()), await readOr(null, this.#second.head())] as const;
+    const isComplete = [this.#first, this.#second].map(async (record, index) => heads[index] !== null && await readOr(false, record.isComplete(heads[index]!)));
+    const [isFirstComplete, isSecondComplete] = [await isComplete[0]!, await isComplete[1]!];
+    if (isFirstComplete === isSecondComplete) return null;
+    if (signal?.aborted === true) throw this.#stream.unavailable(signal.reason);
+    const [record, head] = isFirstComplete ? [this.#first, heads[0]!] : [this.#second, heads[1]!];
+    const damaged = await readOr(null, record.unreadable());
+    const entries = damaged === null ? null : await readOr(null, record.entries(selection, 0, head, damaged));
+    if (damaged === null || entries === null) return null;
+    const shown = entries.map(({ ordinal, event }): HistoryEntry<Event> => event ? { ordinal, kind: "whole", event } : { ordinal, kind: HistoryMarkKind.Unreadable });
+    const marked = damaged.flatMap((ordinal) => selectedEntry<Event>({ ordinal, kind: HistoryMarkKind.Unreadable }, selection, false) ?? []);
+    const completeness = {
+      comparison: HistoryComparison.OneRecordUsable, damaged: damaged.length + shown.filter(({ kind }) => kind !== "whole").length, missing: 0,
+      notCopied: isFirstComplete ? 0 : Math.max(0, (heads[0] ?? 0) - head),
+    };
+    this.#tell(completeness);
+    return { entries: mergedEntries(shown, marked, selection), completeness };
+  }
+
+  #tell(completeness: HistoryCompleteness): void {
+    const state = JSON.stringify([completeness.comparison, this.#known, completeness.notCopied > 0]);
+    if (state === this.#told) return;
+    this.#told = state;
+    if (state !== soundState) this.#reportDamage(completeness);
+  }
+
+  #disagrees(how: string): Error {
+    return this.#stream.unavailable(historyDisagrees(new TypeError(`the ${this.#stream.name} ${how}`)));
   }
 
   async #entries(
@@ -154,7 +234,7 @@ export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
   ): Promise<readonly Readonly<{ entry: HistoryEntry<Event>; isSelectedByColumns: boolean }>[]> {
     const { source, sink, columnsSql, decodeRow } = this.#stream;
     const sources = await this.#database.query<SourceRow>({
-      text: `SELECT ordinal::text AS ordinal, event_id, action_id, action_outcome, event_json FROM ${source} WHERE ordinal = ANY ($1::bigint[])`,
+      text: `SELECT ordinal::text AS ordinal, ${sourceColumnsSql} FROM ${source} WHERE ordinal = ANY ($1::bigint[])`,
       values: [ordinals],
     });
     const values: unknown[] = [ordinals];
@@ -187,6 +267,27 @@ export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
   }
 }
 
+const sourceColumnsSql = "event_id, action_id, action_outcome, event_json";
+const soundState = JSON.stringify([HistoryComparison.Compared, [], false]);
+
+/** `read`, or `instead` where the database cannot read what is stored, or what it read is of no use. */
+async function readOr<Value>(instead: Value, read: Promise<Value>): Promise<Value> {
+  try {
+    return await read;
+  } catch (error: unknown) {
+    if (isUnreadableRecord(error) || error instanceof TypeError) return instead;
+    throw error;
+  }
+}
+
+function standsAtOdds(error: unknown): boolean {
+  return error instanceof Error && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
+}
+
+function inOrder(ordinals: readonly number[]): readonly number[] {
+  return [...new Set(ordinals)].toSorted((left, right) => left - right);
+}
+
 type SourceRow = PostgresqlRow & Readonly<{ ordinal: unknown; event_id: unknown; action_id: unknown; action_outcome: unknown; event_json: unknown }>;
 
 /** The hashes of one stored event, for a sum over many. `contentHashesSql` of source and sink are equal exactly where their contents are. */
@@ -212,7 +313,7 @@ export function contentHashesSql(outcomeColumn: string): Readonly<{ events: stri
  * The first value is the head to read through, null for the source head of this statement. The entries `but` are left out of everything.
  */
 function readSql(
-  stream: PostgresqlAuditStream, { filters, limit, order, afterOrdinal }: HistorySelection, but: readonly number[], throughHead: number | null,
+  stream: PostgresqlAuditTables, { filters, limit, order, afterOrdinal }: HistorySelection, but: readonly number[], throughHead: number | null,
 ): Readonly<{ text: string; values: readonly unknown[] }> {
   const values: unknown[] = [throughHead, ...(but.length === 0 ? [] : [but])];
   const parameter = numberedParameters(values);
@@ -221,7 +322,7 @@ function readSql(
   const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
   const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
   const pageLimit = parameter(limit, "limit");
-  const isDelivered = "(SELECT sink_head BETWEEN through_head AND source_head FROM heads)";
+  const isDelivered = "(SELECT sink_head >= through_head FROM heads)";
   const totals = (side: "source" | "sink", outcomeColumn: string) => {
     const { events, identities } = contentHashesSql(outcomeColumn);
     return `count(*)::text AS ${side}_count, min(ordinal)::text AS ${side}_first,
@@ -270,7 +371,7 @@ function readSql(
 
 type Heads = Readonly<{ source: number; sink: number }>;
 
-function decodeHeads(stream: PostgresqlAuditStream, status: Status): Heads {
+function decodeHeads(stream: PostgresqlAuditTables, status: Status): Heads {
   try {
     return { source: decodeAuditInteger(status.source_head, `${stream.name} source head`), sink: decodeAuditInteger(status.sink_head, `${stream.name} sink head`) };
   } catch (error: unknown) {
@@ -279,9 +380,9 @@ function decodeHeads(stream: PostgresqlAuditStream, status: Status): Heads {
 }
 
 /** Whether both records hold every entry up to their heads but those of `but`, once and alike, and no column contradicts its event. */
-function isWhole(stream: PostgresqlAuditStream, { heads, status }: Page<unknown>, but: readonly number[]): boolean {
+function isWhole(stream: PostgresqlAuditTables, { heads, status }: Page<unknown>, but: readonly number[]): boolean {
   try {
-    return status.exact_coverage === true && status.filter_contradicted === false && heads.sink <= heads.source &&
+    return status.exact_coverage === true && status.filter_contradicted === false &&
       isPrefix(heads.source, but, status.source_count, status.source_first, status.source_last, status.source_sum) &&
       isPrefix(heads.sink, but, status.sink_count, status.sink_first, status.sink_last, status.sink_sum);
   } catch (error: unknown) {
@@ -289,20 +390,8 @@ function isWhole(stream: PostgresqlAuditStream, { heads, status }: Page<unknown>
   }
 }
 
-/** The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
-function isPrefix(head: number, but: readonly number[], count: unknown, first: unknown, last: unknown, sum: unknown): boolean {
-  const left = new Set(but.filter((ordinal) => ordinal <= head));
-  if (decodeAuditInteger(count, "audit event count") !== head - left.size) return false;
-  if (head === left.size) return first === null && last === null && sum === null;
-  let [from, to] = [1, head];
-  while (left.has(from)) from += 1;
-  while (left.has(to)) to -= 1;
-  const total = [...left].reduce((rest, ordinal) => rest - BigInt(ordinal), BigInt(head) * (BigInt(head) + 1n) / 2n);
-  return requireAuditOrdinal(first, "audit first ordinal") === from && requireAuditOrdinal(last, "audit last ordinal") === to && sum === String(total);
-}
-
 /** A damaged index of the key can miss an event, or lead to another one than the one asked for. */
-function requireEverySelected(stream: PostgresqlAuditStream, status: Status, selected: readonly Readonly<{ ordinal: unknown }>[]): void {
+function requireEverySelected(stream: PostgresqlAuditTables, status: Status, selected: readonly Readonly<{ ordinal: unknown }>[]): void {
   const ordinals = JSON.stringify(selected.map(({ ordinal }) => Number(ordinal)));
   if (status.page_ordinals !== createHash("sha256").update(ordinals).digest("hex")) {
     throw stream.unavailable(historyDisagrees(new TypeError(`the key of the ${stream.name} does not lead to each event it was asked for`)));
@@ -318,12 +407,4 @@ async function pausedFor(ms: number, signal: AbortSignal | undefined): Promise<b
     if (signal?.aborted === true) return false;
     throw error;
   }
-}
-
-/** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
-export function numberedParameters(values: unknown[]): (value: string | number, column: string | null) => string {
-  return (value, column) => {
-    values.push(typeof value === "string" && column !== null && column !== "action_kind" ? encodeAuditText(value, column) : value);
-    return `$${values.length}`;
-  };
 }

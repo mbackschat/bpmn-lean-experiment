@@ -73,9 +73,9 @@ if (baseUrl === undefined) {
       assert.deepEqual(places(seen[0]), [1], why);
       assert.deepEqual(places(seen[1]), [1, [2, entry.kind], 3], why);
       assert.deepEqual(seen[1].entries[1], entry, why);
-      for (const { completeness } of seen) assert.deepEqual(completeness, { comparison: "compared", ...counts }, why);
+      for (const { completeness } of seen) assert.deepEqual(completeness, { comparison: "compared", ...counts, notCopied: 0 }, why);
       const { events, marks, completeness } = await instance(harness);
-      assert.deepEqual(completeness, { comparison: "compared", ...counts }, why);
+      assert.deepEqual(completeness, { comparison: "compared", ...counts, notCopied: 0 }, why);
       assert.equal(events.length, entry.kind === "oneRecord" ? 3 : 2, why);
       assert.deepEqual(marks.map(({ kind, position }) => [kind, position]), [[entry.kind, 1]], why);
     };
@@ -118,13 +118,42 @@ if (baseUrl === undefined) {
       assert.deepEqual(ofText.entries, [{ ordinal: 2, kind: "oneRecord", event }]);
     });
 
-    test(`${name}: the last entry missing in one table is shown from the other, and a head set back closes the history`, async () => {
-      for (const [table, head] of [[source, sourceHead], [sink, sinkHead]] as const) {
+    test(`${name}: the last entry missing in one table is shown from the other, with the head of that table or without`, async () => {
+      for (const [table, head, kind] of [[source, sourceHead, "oneRecord"], [sink, sinkHead, "notCopied"]] as const) {
         const older = `DELETE FROM ${table} WHERE ordinal = 3`;
         assert.deepEqual(places(await all(await damagedBy([older]))), [1, 2, [3, "oneRecord"]], table);
         const harness = await damagedBy([older, `UPDATE ${head} SET head = 2`]);
-        for (const look of [first, all]) await assert.rejects(look(harness), unavailable, head);
+        const seen = await all(harness);
+        assert.deepEqual(places(seen), [1, 2, [3, kind]], head);
+        assert.deepEqual(seen.entries[2], { ordinal: 3, kind, event: item(3).event });
+        const { events, marks } = await instance(harness);
+        assert.deepEqual([events.length, marks], [3, [{ kind, position: 2 }]]);
+        assert.deepEqual(places(await first(harness)), [1]);
       }
+    });
+
+    test(`${name}: entries that are not copied yet are shown under every filter, and damaged ones among them marked`, async () => {
+      const harness = await damagedBy([`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`]);
+      const counts = { comparison: "compared", damaged: 0, missing: 0 } as const;
+      const seen = await all(harness);
+      assert.deepEqual([places(seen), seen.completeness], [[1, [2, "notCopied"], [3, "notCopied"]], { ...counts, notCopied: 2 }]);
+      assert.deepEqual(places(await all(harness, "nobody")), []);
+      await run(`UPDATE ${source} SET event_json = '{' WHERE ordinal = 2`);
+      assert.deepEqual(places(await all(harness, "nobody")), [[2, "unreadable"]]);
+      await run(`DELETE FROM ${source} WHERE ordinal = 2`);
+      const gone = await all(harness);
+      assert.deepEqual([places(gone), gone.completeness], [[1, [2, "missing"], [3, "notCopied"]], { ...counts, missing: 1, notCopied: 1 }]);
+    });
+
+    test(`${name}: a record whose head alone is set back is of no use, the other is shown by itself, and without one the history is closed`, async () => {
+      for (const head of [sourceHead, sinkHead]) {
+        const harness = await damagedBy([`UPDATE ${head} SET head = 1`]);
+        const seen = await all(harness);
+        assert.deepEqual([places(seen), seen.completeness], [[1, 2, 3], { comparison: "oneRecordUsable", damaged: 0, missing: 0, notCopied: 0 }], head);
+        assert.deepEqual(places(await all(harness, "nobody")), []);
+        assert.equal((await instance(harness)).events.length, 3);
+      }
+      await assert.rejects(all(await damagedBy([sourceHead, sinkHead].map((head) => `UPDATE ${head} SET head = 1`))), unavailable);
     });
   }
 
@@ -147,6 +176,7 @@ if (baseUrl === undefined) {
     }
     for (const head of [sourceHead, sinkHead]) await run(`UPDATE ${head} SET head = ${last}`);
     const sent: string[] = [];
+    const statements = (): number => sent.length;
     const watched = {
       query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query.text); return await database.runtime.query<Row>(query); },
     } as unknown as PostgresqlRuntime;
@@ -156,17 +186,17 @@ if (baseUrl === undefined) {
       return await repository.search({ actorId: "actor", order: "newestFirst", limit: 20 });
     };
     assert.equal((await wholeEvents(look())).length, 20);
-    assert.equal(sent.length, 1);
+    assert.equal(statements(), 1);
 
     const damaged = [1_023, 1_024, 65_535, 65_536, 131_071, 131_072, last];
     await run(`DELETE FROM ${source} WHERE ordinal = ANY ('{${damaged}}')`);
     const found = await look();
-    assert.deepEqual(found.completeness, { comparison: "compared", damaged: damaged.length, missing: 0 });
+    assert.deepEqual(found.completeness, { comparison: "compared", damaged: damaged.length, missing: 0, notCopied: 0 });
     assert.deepEqual(places(found).slice(0, 2), [[last, "oneRecord"], last - 1]);
-    const searched = sent.length;
+    const searched = statements();
     await run(`DELETE FROM ${sink} WHERE ordinal = ANY ('{${damaged}}')`);
-    assert.deepEqual((await look()).completeness, { comparison: "compared", damaged: 0, missing: damaged.length });
-    assert.ok(searched > 3 && sent.length === 3, `${searched} statements, then ${sent.length}`);
+    assert.deepEqual((await look()).completeness, { comparison: "compared", damaged: 0, missing: damaged.length, notCopied: 0 });
+    assert.ok(searched > 3 && statements() === 3, `${searched} statements, then ${statements()}`);
 
     await run(`DELETE FROM ${source} WHERE ordinal BETWEEN 2000 AND 3000`);
     await assert.rejects(look(), AuditStreamUnavailableError);
@@ -178,8 +208,8 @@ if (baseUrl === undefined) {
     for (const { source, sink, first, all } of streams) {
       const isMarked = async (state: string) => {
         for (const look of [first, all]) {
-          const seen = await look(harness).then(({ completeness: { damaged, missing } }) => damaged + missing, () => "refused");
-          assert.ok(seen === "refused" || seen > 0, `${sink}: ${state}`);
+          const seen = await look(harness).then(({ completeness: { damaged, missing } }) => damaged + missing, () => null);
+          assert.ok(seen === null || seen > 0, `${sink}: ${state}`);
         }
       };
       const double = async (table: string) => { await run(`INSERT INTO ${table} SELECT * FROM ${table} WHERE ordinal = 1`); };

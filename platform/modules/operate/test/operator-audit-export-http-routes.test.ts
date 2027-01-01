@@ -48,7 +48,7 @@ test("serves exact canonical attachment bytes after authorization and confirmed 
 
 test("names an export with gaps INCOMPLETE, whichever of its two lists has them", async () => {
   const whole = operatorAuditExport();
-  const gap = { marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2 } } as const;
+  const gap = { marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2, notCopied: 0 } } as const;
   for (const list of ["work", "incidentActions"] as const) {
     const exportBytes = serializeOperatorAuditExport({ ...whole, [list]: { ...whole[list], ...gap } }, operatorAuditInstance);
     const response = await createRoutes(counters(), { exportBytes }).handle(request(operatorAuditExportPath(operatorAuditInstance.processInstanceId)));

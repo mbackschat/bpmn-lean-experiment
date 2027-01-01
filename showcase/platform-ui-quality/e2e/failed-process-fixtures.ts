@@ -3,7 +3,7 @@ import type { Page, Route } from "@playwright/test";
 import { followingPage } from "./execution-publication-fixtures.ts";
 import { installPublicApiFixtures } from "./fixtures.ts";
 
-const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } } as const;
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } } as const;
 
 export enum FailedProcessFixtureStatus {
   Failed = "failed",

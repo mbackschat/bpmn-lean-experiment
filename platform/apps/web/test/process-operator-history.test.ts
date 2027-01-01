@@ -151,7 +151,7 @@ test("states an independent empty stream and its null head exactly", () => {
 test("marks each gap in its place and says on top of each list whether it is whole", () => {
   const damaged = {
     ...value,
-    work: { ...value.work, marks: [{ kind: "oneRecord", position: 0 }, { kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 1, missing: 2 } },
+    work: { ...value.work, marks: [{ kind: "oneRecord", position: 0 }, { kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 1, missing: 2, notCopied: 0 } },
   } as const satisfies OperatorAuditExport;
   const html = renderToStaticMarkup(createElement(module.OperatorAuditCollections, { value: damaged }));
   const places = ["This history is incomplete: 1 entry is damaged and 2 entries are missing.", "damaged in one of its two records", "<code>work-1</code>", "2 entries are missing here.", "<code>work-2</code></td>",

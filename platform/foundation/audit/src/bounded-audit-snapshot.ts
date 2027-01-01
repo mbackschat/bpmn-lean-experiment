@@ -1,3 +1,4 @@
+import { HistoryComparison } from "@bpmn-lean/platform-contracts";
 import type { HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
 import { damageOf, markedEvents } from "./history-entry.js";
@@ -29,7 +30,10 @@ export function boundedSnapshot<Event extends Readonly<{ eventId: string }>>(
 ): AuditStreamSnapshot<Event> {
   const { events, marks } = markedEvents(entries);
   const shown = entries.flatMap((entry) => "event" in entry ? [entry.event] : "versions" in entry ? entry.versions : []);
+  const { notCopied, ...damage } = damageOf(entries);
+  // With one usable record the newer entries are in the other alone, and nobody knows whom they concern.
+  const counted = completeness.comparison === HistoryComparison.OneRecordUsable ? damage : { ...damage, notCopied };
   const storedBytes = shown.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)), 0);
   if (entries.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) throw new AuditSnapshotLimitError();
-  return { headEventId: events.at(-1)?.eventId ?? null, events, marks, completeness: { ...completeness, ...damageOf(entries) } };
+  return { headEventId: events.at(-1)?.eventId ?? null, events, marks, completeness: { ...completeness, ...counted } };
 }

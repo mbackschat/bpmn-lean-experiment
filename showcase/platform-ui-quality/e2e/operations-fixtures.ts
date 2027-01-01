@@ -396,7 +396,7 @@ async function fulfillIncidentAudit(
   }
 }
 
-const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } };
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } };
 
 function auditPage(url: URL) {
   const secondPage = url.searchParams.has("cursor");

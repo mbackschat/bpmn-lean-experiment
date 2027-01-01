@@ -60,7 +60,7 @@ test("a stored SQLite value never reaches the answer or the log of the history t
         }).handle(new Request("http://platform.test/api/v1/work-audit"));
         assert.deepEqual([response?.status, await response!.json()], [200, {
           events: [], marks: [{ kind: "unreadable", position: 0, count: 1 }], nextCursor: null,
-          completeness: { comparison: "oneRecordRead", damaged: 1, missing: 0 },
+          completeness: { comparison: "oneRecordRead", damaged: 1, missing: 0, notCopied: 0 },
         }]);
       });
       assert.deepEqual([lines, told], [[], 1], "the composition writes one line, which takes nothing from the entry");

@@ -21,7 +21,7 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
-  AuditDeliveryStandsStillMessage, DiagnosedFailure, FailureDiagnosis,
+  ActionHistoryUnusableMessage, DiagnosedFailure, FailureDiagnosis,
   decodeIncidentActionApiResponse, decodeIncidentAuditApiResponse, decodeIncidentDetailApiResponse, decodeIncidentListApiResponse,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -288,12 +288,12 @@ test("a delivery that fails suppresses the audit, and neither the list nor an in
   assert.deepEqual([calls.outbox, recorded.reports.length], [1, 1]);
 });
 
-for (const [why, diagnosis] of [["waited in vain for the delivery", FailureDiagnosis.ActionHistoryUndelivered], ["found the history at odds with the actions", FailureDiagnosis.ActionHistoryDisagrees]] as const) test(`a look that ${why} is told as the history standing still, and names its reason in the log`, async () => {
+test("a look at a history whose records contradict each other tells what a person can do, and names its reason in the log", async () => {
   const recorded = recordingInternalFailures();
-  const failure = new Error("unavailable", { cause: new DiagnosedFailure(diagnosis) });
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees) });
   const response = await createRoutes({ calls: counters(), outboxFailure: failure, reportInternalFailure: recorded.reporter }).handle(request("/api/v1/incident-audit"));
   assert.equal(response?.status, 503);
-  await assertError(response, "operatorNeeded", AuditDeliveryStandsStillMessage);
+  await assertError(response, "operatorNeeded", ActionHistoryUnusableMessage);
   assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
 });
 

@@ -49,7 +49,7 @@ test("stores equivalent retries once and survives reopen", async () => {
     assert.deepEqual(await new AuditSearchService(reopened).search({
       actorId: "demo-user",
       limit: 50,
-    }), { events: [event()], nextCursor: null, marks: [], completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 } });
+    }), { events: [event()], nextCursor: null, marks: [], completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 } });
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -121,7 +121,7 @@ test("takes one bounded hosting-instance snapshot in source-local order", async 
       headEventId: "event-2",
       events: [event(), later],
       marks: [],
-      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 },
     });
     await repository.record({ ordinal: 4, event: event({
       eventId: "event-3",
@@ -201,7 +201,7 @@ test("marks an entry whose column contradicts its event, which the filter would 
         const look = { actorId: "demo-user", ...filter, limit: 50 };
         const { entries, completeness } = await reopened.search(look);
         assert.deepEqual(entries, [{ ordinal: 1, kind: "inDoubt", versions: [event()] }, { ordinal: 2, kind: "whole", event: second }], column);
-        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0 });
+        assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0, notCopied: 0 });
         assert.deepEqual(await reopened.search({ ...look, afterOrdinal: 1 }), { entries: entries.slice(1), completeness }, column);
         assert.deepEqual(told, [completeness], "the same damage is told once");
         const limits = { maxEvents: 10, maxStoredBytes: 10_000 };
@@ -265,7 +265,7 @@ test("marks missing and unreadable entries in their places, on every page and un
     const reopened = new SqliteAuditRepository(databaseFile);
     try {
       const service = new AuditSearchService(reopened);
-      const completeness = { comparison: "oneRecordRead", damaged: 2, missing: 2 } as const;
+      const completeness = { comparison: "oneRecordRead", damaged: 2, missing: 2, notCopied: 0 } as const;
       assert.deepEqual(await service.search({ actorId: "demo-user", limit: 50 }), {
         events: [events[0], events[3]], nextCursor: null, completeness,
         marks: [{ kind: "missing", position: 1, count: 2 }, { kind: "unreadable", position: 2, count: 1 }, { kind: "inDoubt", position: 2, versions: [] }],

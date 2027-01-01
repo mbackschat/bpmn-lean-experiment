@@ -241,12 +241,20 @@ test("publishes the exact v1 resource ceilings", () => {
 test("tells the gaps of each stream inside, and refuses a statement that differs from them", () => {
   const value = exportValue();
   const marks = [{ kind: "oneRecord", position: 0 }, { kind: "missing", position: 1, count: 2 }, { kind: "inDoubt", position: 1, versions: [workEvent, { ...workEvent, actorId: "another" }] }] as const;
-  const completeness = { comparison: "compared", damaged: 2, missing: 2 } as const;
+  const completeness = { comparison: "compared", damaged: 2, missing: 2, notCopied: 0 } as const;
   const damaged = { ...value, work: { ...value.work, marks, completeness } };
   assert.deepEqual(decodeOperatorAuditExport(damaged, instance), damaged);
   assert.deepEqual([value, damaged].map((one) => isOperatorAuditWhole(decodeOperatorAuditExport(one, instance))), [true, false]);
   for (const wrong of [
     { marks: [], completeness }, { marks, completeness: { ...completeness, missing: 1 } }, { marks, completeness: { ...completeness, damaged: 3 } },
-    { marks, completeness: wholeHistory.completeness }, { marks: undefined, completeness }, { marks, completeness: undefined },
+    { marks, completeness: wholeHistory.completeness }, { marks: undefined, completeness }, { marks, completeness: { ...completeness, notCopied: 1 } }, { marks, completeness: undefined },
   ]) assert.throws(() => decodeOperatorAuditExport({ ...value, work: { ...value.work, ...wrong } }, instance), TypeError, JSON.stringify(wrong));
+});
+
+test("an export is whole with entries that are not copied yet, and not where only one record could be used", () => {
+  const value = exportValue();
+  const isWhole = (work: object) => isOperatorAuditWhole(decodeOperatorAuditExport({ ...value, work: { ...value.work, ...work } }, instance));
+  assert.equal(isWhole({ marks: [{ kind: "notCopied", position: 0 }], completeness: { ...wholeHistory.completeness, notCopied: 1 } }), true);
+  assert.equal(isWhole({ completeness: { ...wholeHistory.completeness, comparison: "oneRecordUsable" } }), false);
+  assert.equal(isWhole({ completeness: { ...wholeHistory.completeness, comparison: "oneRecordUsable", notCopied: 2 } }), false, "its newer entries stand in the other record alone");
 });

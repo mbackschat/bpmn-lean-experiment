@@ -24,5 +24,5 @@ export function recordingInternalFailures(): Readonly<{
 
 /** What an answer of the action history says beside its events where both records of every entry are whole. */
 export const wholeHistory = {
-  marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 },
+  marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 },
 } as const;

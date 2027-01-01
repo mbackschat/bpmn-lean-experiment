@@ -1,0 +1,83 @@
+/** What a look shows where the second record does not reach as far as the first, or where only one of the two can be used. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+
+import { damage, event, history } from "./support/two-records.ts";
+
+const compared = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } as const;
+const alone = { ...compared, comparison: "oneRecordUsable" } as const;
+const standsAtOdds = (error: Error) => error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
+
+/** A history of which the last `count` entries wait for their delivery. */
+function undelivered(head: number, count: number) {
+  const made = history(head);
+  for (let ordinal = head - count + 1; ordinal <= head; ordinal += 1) damage(made.records.second, ordinal, null);
+  made.heads.second = head - count;
+  return made;
+}
+
+test("entries that are not copied yet are shown from the first record in their order, and are not damaged", async () => {
+  const { look, told } = undelivered(4, 2);
+  const marks = [{ kind: "notCopied", position: 2 }, { kind: "notCopied", position: 3 }];
+  assert.deepEqual(await look(), { events: [1, 2, 3, 4].map(event), marks, nextCursor: null, completeness: { ...compared, notCopied: 2 } });
+  const newest = await look({ order: "newestFirst" });
+  assert.deepEqual([newest.events, newest.marks.map(({ position }) => position)], [[4, 3, 2, 1].map(event), [0, 1]]);
+  assert.deepEqual(told, [{ ...compared, notCopied: 2 }], "told once");
+});
+
+test("an entry that is damaged before it was copied, and one that is gone, are marked as such among those not copied", async () => {
+  const { records, look } = undelivered(5, 3);
+  damage(records.first, 3, "{");
+  damage(records.first, 4, null);
+  assert.deepEqual(await look(), {
+    events: [1, 2, 5].map(event), nextCursor: null, completeness: { ...compared, damaged: 1, missing: 1, notCopied: 1 },
+    marks: [{ kind: "unreadable", position: 2, count: 1 }, { kind: "missing", position: 2, count: 1 }, { kind: "notCopied", position: 2 }],
+  });
+});
+
+test("the last entries that the first record lost with its head are shown from the second and marked", async () => {
+  const { records, heads, look } = history(3);
+  damage(records.first, 3, null);
+  heads.first = 2;
+  const { events, marks, completeness } = await look();
+  assert.deepEqual([events, marks, completeness], [[1, 2, 3].map(event), [{ kind: "oneRecord", position: 2 }], { ...compared, damaged: 1 }]);
+});
+
+test("where one record cannot be used, the other is shown alone, and the answer says so", async () => {
+  for (const [lost, kept] of [["first", "second"], ["second", "first"]] as const) {
+    const damages: readonly (readonly [string, (made: ReturnType<typeof history>) => void])[] = [
+      ["its head set back alone", ({ heads }) => { heads[lost] = 1; }],
+      ["more than a thousand entries gone", ({ records }) => { for (let ordinal = 1; ordinal <= 1_001; ordinal += 1) records[lost].delete(ordinal); }],
+      ["a page of it that the database cannot read", ({ records, unreadable }) => { unreadable.add(records[lost]); }],
+    ];
+    for (const [why, apply] of damages) {
+      const made = history(1_010);
+      apply(made);
+      damage(made.records[kept], 5, "{");
+      const seen = await made.look();
+      assert.deepEqual([seen.events.length, seen.marks, seen.completeness], [49, [{ kind: "unreadable", position: 4, count: 1 }], { ...alone, damaged: 1 }], `${lost}: ${why}`);
+      assert.deepEqual(seen.events[48], event(50));
+      await made.look();
+      assert.equal(made.told.length, 1, "told once");
+    }
+  }
+});
+
+test("newer entries that stand in the unusable record alone are counted", async () => {
+  const { records, unreadable, look } = undelivered(4, 2);
+  unreadable.add(records.first);
+  const { events, marks, completeness } = await look();
+  assert.deepEqual([events, marks, completeness], [[1, 2].map(event), [], { ...alone, notCopied: 2 }]);
+});
+
+test("a history stays closed where both records are complete and differ in more than a thousand entries, and where neither is complete", async () => {
+  const many = history(1_010);
+  for (let ordinal = 1; ordinal <= 1_001; ordinal += 1) damage(many.records.second, ordinal, JSON.stringify({ ...event(ordinal), recordedAt: "2001-01-01T00:00:00.000Z" }));
+  await assert.rejects(many.look(), standsAtOdds);
+  const neither = history(3);
+  neither.heads.first = 1;
+  neither.heads.second = 1;
+  await assert.rejects(neither.look(), standsAtOdds);
+});

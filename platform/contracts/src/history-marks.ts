@@ -13,19 +13,28 @@ export const HistoryMarkKind = {
   Unreadable: "unreadable",
   /** Neither record has the entry any more. */
   Missing: "missing",
+  /** The entry is whole and shown, and the recovery Worker has not copied it into the second record yet. */
+  NotCopied: "notCopied",
 } as const;
 export type HistoryMarkKind = typeof HistoryMarkKind[keyof typeof HistoryMarkKind];
 
 /**
- * A mark beside the `events` of a history. `position` is the index of the event that it is about with `oneRecord`, otherwise the index of
- * the event before which it stands, and their number behind the last.
+ * A mark beside the `events` of a history. `position` is the index of the event that it is about with `oneRecord` and `notCopied`, otherwise
+ * the index of the event before which it stands, and their number behind the last.
  */
 export type HistoryMark<Event> = DeepReadonly<
-  | { kind: typeof HistoryMarkKind.OneRecord; position: number }
+  | { kind: EventMarkKind; position: number }
   /** `versions` is empty where the reader may not see whom they name. */
   | { kind: typeof HistoryMarkKind.InDoubt; position: number; versions: Event[] }
   | { kind: typeof HistoryMarkKind.Unreadable | typeof HistoryMarkKind.Missing; position: number; count: number }
 >;
+
+/** The marks of an event that is shown. */
+export type EventMarkKind = typeof HistoryMarkKind.OneRecord | typeof HistoryMarkKind.NotCopied;
+
+export function isEventMark<Event>(mark: HistoryMark<Event>): mark is Extract<HistoryMark<Event>, Readonly<{ kind: EventMarkKind }>> {
+  return mark.kind === HistoryMarkKind.OneRecord || mark.kind === HistoryMarkKind.NotCopied;
+}
 
 /** What an answer was made from. */
 export const HistoryComparison = {
@@ -33,6 +42,8 @@ export const HistoryComparison = {
   Compared: "compared",
   /** The local mode reads one record, and checks it by itself. */
   OneRecordRead: "oneRecordRead",
+  /** One of the two records is lost or cannot be read, and the other, which holds every entry by its own count, was not compared. */
+  OneRecordUsable: "oneRecordUsable",
 } as const;
 export type HistoryComparison = typeof HistoryComparison[keyof typeof HistoryComparison];
 
@@ -42,19 +53,23 @@ export type HistoryCompleteness = DeepReadonly<{
   /** Entries of which at least one record is damaged or differs, those whose place no record can read included. */
   damaged: number;
   missing: number;
+  /** Entries that the second record does not hold yet. They are marked and shown, but with `oneRecordUsable` they are only counted. */
+  notCopied: number;
 }>;
 
-export function isHistoryWhole({ damaged, missing }: HistoryCompleteness): boolean {
-  return damaged === 0 && missing === 0;
+/** An entry that is not copied yet is no damage. */
+export function isHistoryWhole({ comparison, damaged, missing }: HistoryCompleteness): boolean {
+  return damaged === 0 && missing === 0 && comparison !== HistoryComparison.OneRecordUsable;
 }
 
 function decodeHistoryCompleteness(value: unknown, label: string): HistoryCompleteness {
   requireObject(value, label);
-  requireExactKeys(value, label, ["comparison", "damaged", "missing"]);
+  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied"]);
   return {
     comparison: memberOf(HistoryComparison, readOwn(value, "comparison"), `${label}.comparison`),
     damaged: requireNonnegativeSafeInteger(readOwn(value, "damaged"), `${label}.damaged`),
     missing: requireNonnegativeSafeInteger(readOwn(value, "missing"), `${label}.missing`),
+    notCopied: requireNonnegativeSafeInteger(readOwn(value, "notCopied"), `${label}.notCopied`),
   };
 }
 
@@ -64,7 +79,8 @@ export function decodeMarkedHistory<Event>(
 ): Readonly<{ marks: readonly HistoryMark<Event>[]; completeness: HistoryCompleteness }> {
   const marks = decodeHistoryMarks(readOwn(value, "marks"), `${label}.marks`, eventCount, decodeEvent);
   const completeness = decodeHistoryCompleteness(readOwn(value, "completeness"), `${label}.completeness`);
-  if (marks.length > 0 && isHistoryWhole(completeness)) throw new UndecodableValueError(`${label}.completeness contradicts its marks`);
+  const isDamageMarked = marks.some(({ kind }) => kind !== HistoryMarkKind.NotCopied);
+  if ((isDamageMarked && isHistoryWhole(completeness)) || (marks.length > 0 && !isDamageMarked && completeness.notCopied === 0)) throw new UndecodableValueError(`${label}.completeness contradicts its marks`);
   return { marks, completeness };
 }
 
@@ -76,19 +92,20 @@ function decodeHistoryMarks<Event>(
   let last = 0;
   return value.map((mark: unknown, index) => {
     const decoded = decodeHistoryMark(mark, `${label}[${index}]`, decodeEvent);
-    const limit = decoded.kind === HistoryMarkKind.OneRecord ? eventCount - 1 : eventCount;
+    const limit = isEventMark(decoded) ? eventCount - 1 : eventCount;
     if (decoded.position < last || decoded.position > limit) throw new UndecodableValueError(`${label}[${index}].position is out of place`);
     last = decoded.position;
     return decoded as HistoryMark<Event>;
   });
 }
 
-function decodeHistoryMark<Event>(value: unknown, label: string, decodeEvent: (value: unknown, label: string) => Event) {
+function decodeHistoryMark<Event>(value: unknown, label: string, decodeEvent: (value: unknown, label: string) => Event): HistoryMark<unknown> {
   requireObject(value, label);
   const kind = memberOf(HistoryMarkKind, readOwn(value, "kind"), `${label}.kind`);
   const position = requireNonnegativeSafeInteger(readOwn(value, "position"), `${label}.position`);
   switch (kind) {
     case HistoryMarkKind.OneRecord:
+    case HistoryMarkKind.NotCopied:
       requireExactKeys(value, label, ["kind", "position"]);
       return { kind, position };
     case HistoryMarkKind.InDoubt: {

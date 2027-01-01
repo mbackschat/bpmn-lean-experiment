@@ -4,7 +4,7 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
-import { decodeMarkedHistory, HistoryMarkKind } from "./history-marks.js";
+import { decodeMarkedHistory, HistoryComparison, HistoryMarkKind } from "./history-marks.js";
 import { decodeIncidentAuditEvent } from "./incident-audit-decoders.js";
 import {
   OperatorAuditMaximumEventsPerStream,
@@ -123,12 +123,23 @@ function decodeStream<Event>(
     throw new TypeError(`${label}.headEventId must equal the last event identity`);
   }
   const { marks, completeness } = decodeMarkedHistory(value, label, events.length, decodeEvent);
-  const marked = { damaged: 0, missing: 0 };
-  for (const mark of marks) marked[mark.kind === HistoryMarkKind.Missing ? "missing" : "damaged"] += "count" in mark ? mark.count : 1;
-  if (completeness.missing !== marked.missing || completeness.damaged !== marked.damaged) {
+  const marked = { damaged: 0, missing: 0, notCopied: 0 };
+  for (const mark of marks) marked[countedAs(mark.kind)] += "count" in mark ? mark.count : 1;
+  const hidden = completeness.comparison === HistoryComparison.OneRecordUsable ? completeness.notCopied : 0;
+  if (completeness.missing !== marked.missing || completeness.damaged !== marked.damaged || completeness.notCopied !== marked.notCopied + hidden) {
     throw new TypeError(`${label}.completeness contradicts its marks`);
   }
   return { headEventId, events, marks, completeness } as OperatorAuditStream<Event>;
+}
+
+function countedAs(kind: HistoryMarkKind): "damaged" | "missing" | "notCopied" {
+  switch (kind) {
+    case HistoryMarkKind.OneRecord:
+    case HistoryMarkKind.InDoubt:
+    case HistoryMarkKind.Unreadable: return "damaged";
+    case HistoryMarkKind.Missing: return "missing";
+    case HistoryMarkKind.NotCopied: return "notCopied";
+  }
 }
 
 function requireEventId(value: unknown, label: string): string {

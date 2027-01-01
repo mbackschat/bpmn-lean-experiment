@@ -16,7 +16,7 @@ const incidents = [{ eventId: "incident-1", actorId: "operator", recordedAt: "20
   incidentId: { effectId: { processInstanceId: "service-instance-002", elementId: "RecordOrder", activation: 1 }, generation: 1 },
   actionId: "retry-1", actionKind: "retryIncident", outcome: "committed" }];
 
-const whole = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } };
+const whole = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } };
 
 async function fixtures(page: Page, options: { empty?: boolean; failWork?: boolean } = {}) {
   await installPublicApiFixtures(page);
@@ -60,7 +60,7 @@ test("Action history includes task and operator actions with independent paging 
 test("a damaged history shows every whole action, its marks in their places and a sentence on top @responsive", async ({ page }) => {
   await fixtures(page);
   await page.route("**/api/v1/work-audit?**", async (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({
-    events: work, nextCursor: null, completeness: { comparison: "compared", damaged: 1, missing: 2 },
+    events: work, nextCursor: null, completeness: { comparison: "compared", damaged: 1, missing: 2, notCopied: 0 },
     marks: [{ kind: "missing", position: 1, count: 2 }, { kind: "oneRecord", position: 1 }],
   }) }));
   await page.goto("/#/operations?tab=audit");

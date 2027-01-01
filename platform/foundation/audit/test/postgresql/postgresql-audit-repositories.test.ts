@@ -410,7 +410,7 @@ if (baseUrl === undefined) {
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${column} = $1 WHERE ordinal = 1`, values: [value] });
         const shown = await Promise.all(reads(harness).map(async (read) => await read()));
         assert.deepEqual(shown.map(({ entries }) => entries.map(({ ordinal, kind }) => [ordinal, kind])), [[[1, "oneRecord"], [2, "whole"]], [[2, "whole"]]], `${table}.${column}`);
-        for (const { completeness } of shown) assert.deepEqual(completeness, { comparison: "compared", damaged: 1, missing: 0 });
+        for (const { completeness } of shown) assert.deepEqual(completeness, { comparison: "compared", damaged: 1, missing: 0, notCopied: 0 });
       } finally {
         await harness.dispose();
       }

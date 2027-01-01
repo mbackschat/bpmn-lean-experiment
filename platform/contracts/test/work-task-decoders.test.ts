@@ -471,7 +471,7 @@ test("decodes the marks of a history in their order, and refuses an answer that 
     { kind: "missing", position: 0, count: 2 }, { kind: "oneRecord", position: 1 }, { kind: "inDoubt", position: 2, versions: [first, second] },
     { kind: "inDoubt", position: 2, versions: [] }, { kind: "unreadable", position: 2, count: 1 },
   ];
-  const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2 } };
+  const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2, notCopied: 0 } };
   assert.deepEqual(decodeWorkAuditPage(page), page);
   for (const wrong of [
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
