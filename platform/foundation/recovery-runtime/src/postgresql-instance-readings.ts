@@ -3,7 +3,7 @@ import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, ListedPage, WholeLook } from "./instance-look.js";
-import { actionHeadsSql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
+import { actionHeadsSql, anyKeySql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
 
@@ -15,7 +15,8 @@ const registrationTables = ["bpmn_platform.operate_process_instances", "bpmn_pla
 /** The last time that the tables take, as they take no number that JavaScript would round. */
 const latest = String(Number.MAX_SAFE_INTEGER);
 
-const between = (value: string, from: string, to: string): string => `${value} BETWEEN ${from} AND ${to}`;
+/** A range whose ends PostgreSQL learns only while it runs, for the reason of `anyKeySql`. */
+const between = (value: string, from: string, to: string): string => `${value} BETWEEN (SELECT ${from}) AND (SELECT ${to})`;
 
 /** What stands for a mark in `listed_mark` where there is none, as `severalMarks` does. Every mark of an instance has a colon in it. */
 const Listed = { WithoutMark: "none", Missing: "missing" } as const;
@@ -195,7 +196,7 @@ export async function recordPage(session: Pick<PostgresqlSession, "query">, afte
 }
 
 /**
- * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: eight statements at most, however
+ * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: ten statements at most, however
  * many instances there are, and one row for each instance of which the list shows something new. The last ones delete the readings of the
  * instances that ended and that the list shows no more, with all that was stored of them. They stay until then, so that whoever holds a
  * copy of the readings can ask which of them have ended, and for as long as something of their histories has still to be read.
@@ -231,9 +232,15 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
   });
   await tellReadings(session, after, look, true);
   await deleteEnded(session, look);
-  await dropOwedReadingsOfEnded(session, isOpenSql);
+  await dropOwedReadingsOfEnded(session, isOpenSql, endedAtOnce);
   return true;
 }
+
+/**
+ * So many ended instances one look clears away at most; the next ones go on with the rest. PostgreSQL deleted 20,000 readings with all that
+ * belongs to them in 0.6 seconds (2027-01-01) and ends a statement after 5. A look that failed for that would find even more the next time.
+ */
+const endedAtOnce = 20_000;
 
 /**
  * Nothing here is a join, since PostgreSQL may carry out each one by comparing every row with every other wherever it expects few: without
@@ -247,7 +254,7 @@ async function deleteEnded(session: Pick<PostgresqlSession, "query">, { listed }
   });
   if (rows.length === 0) return;
   const shown = new Set(listed.map(({ processInstanceId }) => processInstanceId));
-  const gone = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array)).filter((id) => !shown.has(id.toString("utf8")));
+  const gone = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array)).filter((id) => !shown.has(id.toString("utf8"))).slice(0, endedAtOnce);
   if (gone.length === 0) return;
   const { rowCount: deleted } = await session.query({
     text: `
@@ -482,8 +489,7 @@ export function historyConfirmedAtSql(instance: string): string {
  * counts as over as soon as its reading is one of a time to come.
  *
  * Without the OFFSET, PostgreSQL may walk all instances in the order of the page that is made of this, to spare the sorting: that reads
- * everything just when nothing is due. Both ends of each range are given for a similar reason: of a range with one end it expects a third of
- * the table while it knows nothing of the values, and reads the whole table then.
+ * everything just when nothing is due. Each index has a range, and both ends of each range are given and told late, for a similar reason (`anyKeySql`).
  */
 export function dueReadingsSql(now: string = nowSql): string {
   const ofReading = (column: string, from: string, to: string): string =>
@@ -491,7 +497,7 @@ export function dueReadingsSql(now: string = nowSql): string {
   const before = (since: string): string => ofReading("read_at_epoch_ms", "0", `(SELECT ${since} - 1 WHERE ${since} <= ${latestTimeSql(now)})`);
   const reasons = [
     ofReading("due_at_epoch_ms", "0", now),
-    ...registrationTables.map((table) => `SELECT process_instance_id AS candidate_key FROM ${table} WHERE NOT has_part AND observation IN ('active', 'indeterminate')`),
+    ...registrationTables.map((table) => `SELECT process_instance_id AS candidate_key FROM ${table} WHERE NOT has_part AND observation IN ('active', 'indeterminate') AND ${anyKeySql("process_instance_id")}`),
     ...owedReadingsSql,
     ofReading("read_at_epoch_ms", `${latestTimeSql(now)} + 1`, latest),
     before("(SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)"),

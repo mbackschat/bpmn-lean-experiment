@@ -1,6 +1,6 @@
 import type { ExecutionPublicationResult, FlowNodeOccurrencePublicationResult } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { isHistoryDueSql } from "@bpmn-lean/platform-recovery-runtime";
+import { anyKeySql, isHistoryDueSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
@@ -63,9 +63,9 @@ export function historyBacklogSql(): string {
     UNION
     SELECT unsettled.process_instance_id AS candidate_key
     FROM (
-      SELECT process_instance_id FROM ${processes} WHERE NOT counted AND observation = 'closed'
-      UNION SELECT process_instance_id FROM ${executions} WHERE status NOT IN ('healthy', 'released')
-      UNION SELECT process_instance_id FROM ${occurrences} WHERE status NOT IN ('healthy', 'lost')
+      SELECT process_instance_id FROM ${processes} WHERE NOT counted AND observation = 'closed' AND ${anyKeySql("process_instance_id")}
+      UNION SELECT process_instance_id FROM ${executions} WHERE status NOT IN ('healthy', 'released') AND ${anyKeySql("process_instance_id")}
+      UNION SELECT process_instance_id FROM ${occurrences} WHERE status NOT IN ('healthy', 'lost') AND ${anyKeySql("process_instance_id")}
     ) AS unsettled
     WHERE (SELECT reading.process_instance_id FROM bpmn_platform.instance_readings AS reading WHERE reading.process_instance_id = unsettled.process_instance_id) IS NULL
       AND (SELECT process.observation = 'closed' AND NOT ${isSettled} FROM ${histories} WHERE process.process_instance_id = unsettled.process_instance_id)
