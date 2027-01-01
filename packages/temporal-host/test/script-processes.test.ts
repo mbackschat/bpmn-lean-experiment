@@ -174,20 +174,25 @@ test("where no process can be started, the Worker is told why and says so until 
 test("a further process that cannot be started is told while another one goes on, and is tried again without a Script that waits", async () => {
   const processes = own({ places: 2, startAgainMs: 50 }, standIn);
   await processes.begin();
-  const busy = processes.evaluate(scripted("silent"), { ...patient, timeoutMs: 1_500, overrunMs: 0 });
+  const held = new AbortController();
+  const busy = processes.evaluate(scripted("silent"), { ...patient, signal: held.signal });
+  let over = false;
+  const ended = failing(busy).finally(() => { over = true; });
   await withoutStarts(async () => {
     assert.ok(await failing(processes.evaluate(scripted("tell"), { ...patient, beginWithinMs: 100 })) instanceof ScriptNotBegun);
     assert.throws(() => { processes.assertStarts(); }, /ENOENT/u);
   });
-  for (const until = performance.now() + 1_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+  for (;; await new Promise((resolve) => setTimeout(resolve, 20))) {
     try {
       processes.assertStarts();
       break;
     } catch (error) {
-      assert.ok(performance.now() < until, String(error));
+      assert.ok(!over, `only the end of the busy one brought a new process: ${String(error)}`);
     }
   }
-  assert.ok(await failing(busy) instanceof ScriptBroken);
+  assert.ok(!over, "the other one goes on all the while");
+  held.abort(new Error("enough"));
+  assert.equal((await ended).message, "enough");
 });
 
 const { execPath } = process;
