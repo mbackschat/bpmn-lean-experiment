@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  InvalidSendMessageRequestError, decodeSendMessageRequest, decodeSentMessage, isFinalMessageResult, matchSentMessagePath, sentMessageAnswer, sentMessagePath,
+  InvalidSendMessageRequestError, decodePublicSentMessages, decodeSendMessageRequest, decodeSentMessage, isFinalMessageResult, matchSentMessagePath, matchSentMessagesPath, sentMessageAnswer, sentMessagePath, sentMessagesPath,
   type MessageResult,
 } from "@bpmn-lean/platform-contracts";
 
@@ -115,4 +115,23 @@ test("an identifier of 1 to 255 characters has an address of its own", () => {
   assert.equal(matchSentMessagePath("/api/v1/messages/a/b"), null);
   for (const path of ["/api/v1/messages/", "/api/v1/messages/%ff", "/api/v1/messages/%00payment", "/api/v1/messages/payment%00", `/api/v1/messages/${"x".repeat(256)}`]) assert.throws(() => matchSentMessagePath(path), TypeError);
   assert.throws(() => sentMessagePath("x".repeat(256)), TypeError);
+});
+
+test("the address of the list keeps any place, and its answer is a page in order", () => {
+  const place = { sentAt: "2027-01-01T10:00:00.000Z", commandId: "a,b&c/%\u{1F4B6}\u00e9" };
+  const address = new URL(`https://platform.test${sentMessagesPath(place)}`);
+  assert.deepEqual(matchSentMessagesPath(address.pathname, address.search), { before: place });
+  assert.deepEqual(matchSentMessagesPath("/api/v1/messages", ""), { before: null });
+  assert.equal(matchSentMessagesPath("/api/v1/messages/a", ""), null);
+  assert.throws(() => matchSentMessagesPath("/api/v1/messages", "?after=a"), InvalidSendMessageRequestError);
+
+  const one = (sentAt: string, over: object = {}) => ({ commandId: "a", sentAt, sentBy: "shop", name: "paid", receivers: "waiting", businessKey: "", result: { kind: "undecided" }, ...over });
+  const [late, early] = [one("2027-01-01T10:00:00.001Z"), one("2027-01-01T10:00:00.000Z", { businessKey: null })];
+  const page = { messages: [late, early], unnamed: 1, next: place };
+  assert.deepEqual(decodePublicSentMessages(page), page);
+  assert.deepEqual(decodePublicSentMessages({ messages: [], next: null }), { messages: [], next: null });
+  for (const wrong of [
+    { ...page, messages: [early, late] }, { ...page, messages: Array.from({ length: 50 }, () => late) }, { ...page, unnamed: 0 }, { messages: [], next: "" },
+    { messages: [{ ...late, sentBy: "" }], next: null }, { messages: [{ ...late, content: "secret" }], next: null },
+  ]) assert.throws(() => decodePublicSentMessages(wrong));
 });

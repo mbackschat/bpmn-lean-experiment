@@ -1,6 +1,7 @@
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
-import { readOwn, requireExactKeys, requireNonemptyString, requireNullableNonemptyString, requireObject } from "./decoder-primitives.js";
+import { readOwn, requireArray, requireExactKeys, requireListKeys, requireNonemptyString, requireNullableNonemptyString, requireObject, requireString } from "./decoder-primitives.js";
+import type { UnnamedEntries } from "./decoder-primitives.js";
 import { InvalidBusinessKeyError, requireBusinessKey, requireVariableBindings } from "./definition-start-command.js";
 import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js";
 import { decodeEngineRefusal } from "./engine-refusals.js";
@@ -75,6 +76,18 @@ export type SentMessage = Readonly<{
   receivers: MessageReceivers;
   result: MessageResult;
 }>;
+
+/** A Message's place among those sent last, which the next page goes on from. */
+export type SentMessagePlace = Readonly<Pick<SentMessage, "sentAt" | "commandId">>;
+
+/** One of the Messages sent last, with the person who sent it. Of a name that is longer than `listedMessageNameLength` characters only these are given, and "\u2026". One without an answer is `undecided`. */
+export type ListedMessage = SentMessage & Readonly<{ sentBy: string; businessKey: string | null }>;
+
+/** The Messages sent last, the last one first. `unnamed` counts those of this page whose record cannot be read, and `next` is `null` where no older ones are. */
+export type PublicSentMessages = Readonly<{ messages: readonly ListedMessage[]; next: SentMessagePlace | null }> & UnnamedEntries;
+
+export const sentMessagesPageSize = 50;
+export const listedMessageNameLength = 200;
 
 /** Besides the ordinary codes: `conflict` for an identifier that belongs to another Message or person, `forbidden` for a person who may not send this. */
 export const SentMessageApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.Forbidden] as const;
@@ -177,7 +190,30 @@ export function serializeSendMessageRequest(request: SendMessageRequest): Uint8A
 export function decodeSentMessage(value: unknown): SentMessage {
   const label = "a sent Message";
   requireObject(value, label);
-  requireExactKeys(value, label, ["commandId", "name", "receivers", "result", "sentAt"]);
+  requireExactKeys(value, label, messageMembers);
+  return readMessage(value, label);
+}
+
+export function decodePublicSentMessages(value: unknown): PublicSentMessages {
+  const label = "the sent Messages";
+  requireObject(value, label);
+  const unnamed = requireListKeys(value, label, ["messages", "next"]);
+  const messages = requireArray(readOwn(value, "messages"), `${label}.messages`).map((each, index): ListedMessage => {
+    const one = `${label}.messages[${index}]`;
+    requireObject(each, one);
+    requireExactKeys(each, one, [...messageMembers, "businessKey", "sentBy"]);
+    const businessKey = readOwn(each, "businessKey");
+    return { ...readMessage(each, one), sentBy: requireNonemptyString(readOwn(each, "sentBy"), `${one}.sentBy`), businessKey: businessKey === null ? null : requireString(businessKey, `${one}.businessKey`) };
+  });
+  if (messages.length + (unnamed.unnamed ?? 0) > sentMessagesPageSize) throw new UndecodableValueError(`${label} are more than a page holds`);
+  if (messages.some(({ sentAt }, index) => index > 0 && messages[index - 1]!.sentAt < sentAt)) throw new UndecodableValueError(`${label} must begin with the one sent last`);
+  const next = readOwn(value, "next");
+  return { messages, ...unnamed, next: next === null ? null : decodePlace(next, `${label}.next`) };
+}
+
+const messageMembers = ["commandId", "name", "receivers", "result", "sentAt"];
+
+function readMessage(value: object, label: string): SentMessage {
   const receivers = readOwn(value, "receivers");
   if (!isReceivers(receivers)) throw new UndecodableValueError(`${label}.receivers is not public`);
   return {
@@ -227,6 +263,31 @@ export function decodeMessageResult(value: unknown): MessageResult {
       return { kind, code: requireNonemptyString(readOwn(value, "code"), `${label}.code`) };
     default:
       throw new UndecodableValueError(`${label}.kind is not public`);
+  }
+}
+
+function decodePlace(value: unknown, label: string): SentMessagePlace {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["commandId", "sentAt"]);
+  return { sentAt: decodeCanonicalUtcInstant(readOwn(value, "sentAt"), `${label}.sentAt`), commandId: requireNonemptyString(readOwn(value, "commandId"), `${label}.commandId`) };
+}
+
+const sentMessagesRoute = "/api/v1/messages";
+
+/** The address of the Messages sent last, or of those before the place that a page named as its `next`. */
+export function sentMessagesPath(before?: SentMessagePlace): string {
+  return before === undefined ? sentMessagesRoute : `${sentMessagesRoute}?before=${encodeURIComponent(before.sentAt)},${encodeURIComponent(before.commandId)}`;
+}
+
+/** `null` for another address. Any query but one place is an `InvalidSendMessageRequestError`. */
+export function matchSentMessagesPath(pathname: string, search: string): Readonly<{ before: SentMessagePlace | null }> | null {
+  if (pathname !== sentMessagesRoute) return null;
+  if (search === "") return { before: null };
+  const [, sentAt, commandId] = /^\?before=([^,&]*),([^,&]*)$/u.exec(search) ?? [];
+  try {
+    return { before: { sentAt: decodeCanonicalUtcInstant(decodeURIComponent(sentAt ?? ""), "before"), commandId: requireCommandId(decodeURIComponent(commandId ?? "")) } };
+  } catch {
+    throw refusedRequest('The list takes "before" alone, with the time and the identifier that a page named as its "next".');
   }
 }
 

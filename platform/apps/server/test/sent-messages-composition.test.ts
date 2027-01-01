@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
-import { decodeSentMessage, definitionVersionStartPath, sentMessagePath } from "@bpmn-lean/platform-contracts";
+import { decodePublicSentMessages, decodeSentMessage, definitionVersionStartPath, sentMessagePath, sentMessagesPath } from "@bpmn-lean/platform-contracts";
 import type { SendMessageRequest } from "@bpmn-lean/platform-contracts";
 
 import { withSilenceableServer } from "./support/silenceable-server.ts";
@@ -70,6 +70,11 @@ test("a payment reaches the order that waits for it, a complaint begins its proc
     assert.deepEqual(await put("paid 4712", payment("4712")), delivered(second));
     assert.deepEqual(await get("none"), [409, { kind: "noReceiver" }]);
     assert.equal((await send("GET", sentMessagePath("unknown"))).status, 404);
+    const { messages } = decodePublicSentMessages((await send("GET", sentMessagesPath())).body);
+    assert.deepEqual(messages.map(({ commandId, businessKey, result: { kind } }) => [commandId, businessKey, kind]), [
+      ["complaint", "4711", "started"], ["none", "4713", "noReceiver"], ["paid 4711", "4711", "delivered"], ["paid 4711 again", "4711", "noReceiver"],
+      ["paid 4712", "4712", "delivered"], ["several", null, "severalReceivers"],
+    ], "all in the one moment at which the clock of this server stands");
     assert.deepEqual(failures.reports.map(({ error }) => error), []);
   });
 });
@@ -104,6 +109,7 @@ test("a person outside the operations group begins a process, reaches no instanc
     assert.equal((await send("GET", sentMessagePath("m"))).status, 404, "nothing was kept");
     assert.equal((await put("m", "start")).status, 200);
     assert.equal((await send("GET", sentMessagePath("m"))).status, 200);
+    assert.equal((await send("GET", sentMessagesPath())).status, 403);
     assert.equal((await send("GET", sentMessagePath("an operator's"))).status, 404);
   });
 });

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { FinalMessageResult } from "@bpmn-lean/platform-contracts";
 import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
-import { askedAgainSql, readOpenSentMessage, readResult, readSentMessage } from "./sent-message-storage.js";
+import { askedAgainSql, readNewest, readOpenSentMessage, readResult, readSentMessage } from "./sent-message-storage.js";
 import { openAskedAfterMs } from "./sent-messages.js";
 import type { OpenSentMessage, SentMessageRepository, SentMessageToStore, StoredSentMessage } from "./sent-messages.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -42,6 +42,15 @@ export class SqliteSentMessageRepository implements SentMessageRepository {
   async find(commandId: string): Promise<StoredSentMessage | null> {
     const [row] = exactRows(this.#database.prepare("SELECT *, ? AS now_epoch_ms FROM sent_commands WHERE kind = 'message' AND command_id = ?"), this.now(), commandId);
     return row === undefined ? null : readSentMessage(row);
+  }
+
+  async newest(limit: number, before: Parameters<SentMessageRepository["newest"]>[1]): ReturnType<SentMessageRepository["newest"]> {
+    const after = before === null ? "" : "AND sent_at_epoch_ms <= ? AND (sent_at_epoch_ms < ? OR command_id > ?)";
+    const place = before === null ? [] : [before.sentAtEpochMs, before.sentAtEpochMs, before.commandId];
+    // Left to choose, SQLite searches by the kind and sorts every row for one page.
+    return readNewest(exactRows(this.#database.prepare(`
+      SELECT *, ? AS now_epoch_ms FROM sent_commands INDEXED BY sent_commands_newest WHERE kind = 'message' ${after} ORDER BY sent_at_epoch_ms DESC, kind, command_id LIMIT ?
+    `), this.now(), ...place, limit + 1), limit);
   }
 
   async answer(commandId: string, contentSha256: string, result: FinalMessageResult): Promise<FinalMessageResult | null> {

@@ -75,6 +75,38 @@ export async function exerciseTurns({ repository, age, turnIn }: SentMessageStor
   near(await turnIn("new"), 30 * second);
 }
 
+/** The Messages sent last come first, in pages that neither repeat nor miss one while others are sent, and a row that cannot be read hides no other. */
+export async function exerciseNewest({ repository, age, damage }: SentMessageStore): Promise<void> {
+  assert.deepEqual(await repository.newest(2, null), { messages: [], next: null });
+  const agesInSeconds = [["at once/\u{1F4B6}", 50], ["at once/a", 50], ["at once/b", 50], ["at once/c", 50], ["older", 100], ["oldest", 200]] as const;
+  for (const [id, seconds] of agesInSeconds) {
+    await repository.take(message(id, { businessKey: id === "older" ? null : "4711" }));
+    await age(id, seconds * second);
+  }
+  await repository.answer("older", "ab".repeat(32), delivered);
+  await repository.answer("at once/b", "ab".repeat(32), nobody);
+  await damage("at once/b");
+  const first = await repository.newest(4, null);
+  // Those of one moment stand in the order of their identifiers, whatever the store; in PostgreSQL they were taken one after the other.
+  assert.equal(first.messages.length, 4);
+  assert.equal(first.messages.filter((each) => each === null).length, 1, "the damaged one is counted and not told");
+  assert.deepEqual(first.messages.flatMap((each) => each === null ? [] : [each.commandId]).sort(), ["at once/a", "at once/c", "at once/\u{1F4B6}"]);
+  await repository.take(message("sent while somebody reads"));
+  const { messages, next } = await repository.newest(4, first.next);
+  assert.deepEqual(messages.map((each) => each === null ? null : [each.commandId, each.actorId, each.name, each.receivers, each.businessKey, each.result]), [
+    ["older", "shop\u0000", "payment received \u{1F4B6}", "waitingOrStart", null, delivered],
+    ["oldest", "shop\u0000", "payment received \u{1F4B6}", "waitingOrStart", "4711", null],
+  ]);
+  assert.equal(next, null);
+  assert.equal((await repository.newest(1, null)).messages[0]?.commandId, "sent while somebody reads");
+  const single: string[] = [];
+  for (let page = await repository.newest(1, null); ; page = await repository.newest(1, page.next)) {
+    single.push(...page.messages.map((each) => each?.commandId ?? "damaged"));
+    if (page.next === null) break;
+  }
+  assert.deepEqual([single.length, new Set(single).size], [7, 7], "each once, one page each");
+}
+
 /** What a request can carry at most is taken, and nothing longer, however it came there. */
 export async function exerciseBounds({ repository }: SentMessageStore): Promise<void> {
   const longest = { name: "n".repeat(65_536), businessKey: "\u{1F4B6}".repeat(255), processInstanceId: "i".repeat(65_536) };

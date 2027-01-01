@@ -2,7 +2,7 @@ import { UndecodableValueError, decodeMessageResult, isFinalMessageResult, messa
 import type { FinalMessageResult } from "@bpmn-lean/platform-contracts";
 
 import { openAskedAfterMs, openAskedAtLeastEveryMs } from "./sent-messages.js";
-import type { OpenSentMessage, StoredSentMessage } from "./sent-messages.js";
+import type { ListedSentMessage, OpenSentMessage, SentMessageRepository, StoredSentMessage } from "./sent-messages.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -17,6 +17,33 @@ export function readSentMessage(row: Row): StoredSentMessage {
   if (!isText(commandId) || !isText(actorId) || !isText(contentSha256) || !isText(engineSha256) || !isText(name) || receivers === undefined) throw damaged();
   const sentAtEpochMs = whole(row.sent_at_epoch_ms);
   return { commandId, actorId, contentSha256, engineSha256, name, receivers, sentAtEpochMs, ageMs: Math.max(0, whole(row.now_epoch_ms) - sentAtEpochMs), result: result === null ? null : readResult(result) };
+}
+
+/** The page of a list from `rows`, of which one more than `limit` was asked for to know whether others follow. `withTexts` decodes the texts of one. */
+export function readNewest(rows: readonly Row[], limit: number, withTexts: (row: Row) => Row = (row) => row): Awaited<ReturnType<SentMessageRepository["newest"]>> {
+  const shown = rows.slice(0, limit);
+  const last = rows.length > limit ? shown.at(-1) : undefined;
+  return {
+    messages: shown.map((row) => readListed(row, withTexts)),
+    next: last === undefined ? null : { sentAtEpochMs: whole(last.sent_at_epoch_ms), commandId: textOf(withTexts(last).command_id) },
+  };
+}
+
+/** `null` whatever it is that cannot be read, since nothing but the row is asked here. */
+function readListed(row: Row, withTexts: (row: Row) => Row): ListedSentMessage | null {
+  try {
+    const texts = withTexts(row);
+    const { business_key: businessKey } = texts;
+    if (businessKey !== null && typeof businessKey !== "string") throw damaged();
+    return { ...readSentMessage(texts), businessKey };
+  } catch {
+    return null;
+  }
+}
+
+function textOf(value: unknown): string {
+  if (!isText(value)) throw damaged();
+  return value;
 }
 
 export function readOpenSentMessage({ command_id: commandId, content_sha256: contentSha256, engine_sha256: engineSha256, age_ms: ageMs }: Row): OpenSentMessage {

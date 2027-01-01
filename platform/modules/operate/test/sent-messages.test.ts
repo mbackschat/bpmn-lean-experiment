@@ -302,3 +302,25 @@ test("one step of the recovery asks for so many at most, and while the engine do
   assert.deepEqual([again, failure?.error], [false, silence]);
   assert.ok(engine.asked.length < 10, `five in a row tell that the engine is silent, and four more were under way: ${String(engine.asked.length)}`);
 });
+
+test("the operations group reads what was sent last, by whom and with which result, and nobody else does", async (context) => {
+  const { at, engine, server } = platform(context);
+  await server("shop").service.send("first", starts);
+  at.now += second;
+  engine.send = async () => answered(undecided);
+  await server().service.send("open", { ...waits, name: `${"n".repeat(199)}\u{1F4B6}x` });
+  const { service } = server("operator 2");
+  assert.deepEqual(await service.list(null), {
+    messages: [
+      { commandId: "open", sentAt: new Date(at.now).toISOString(), sentBy: "operator", name: `${"n".repeat(199)}\u{1F4B6}\u2026`, receivers: "waitingOrStart", businessKey: "4711", result: undecided },
+      { commandId: "first", sentAt: new Date(at.now - second).toISOString(), sentBy: "shop", name: "order", receivers: "start", businessKey: null, result: delivered },
+    ],
+    next: null,
+  });
+  assert.equal(await server("shop").service.list(null), null);
+  for (let index = 0; index < 60; index += 1) await server().service.send(`more ${String(index)}`, waits);
+  const newest = await service.list(null);
+  assert.equal(newest?.messages.length, 50);
+  const rest = await service.list(newest!.next);
+  assert.deepEqual([rest?.messages.length, rest?.next], [12, null]);
+});

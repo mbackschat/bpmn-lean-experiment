@@ -3,7 +3,7 @@ import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postg
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { encodePostgresqlByteText } from "./process-instance-values.js";
-import { askedAgainSql, readOpenSentMessage, readResult, readSentMessage } from "./sent-message-storage.js";
+import { askedAgainSql, readNewest, readOpenSentMessage, readResult, readSentMessage } from "./sent-message-storage.js";
 import { openAskedAfterMs } from "./sent-messages.js";
 import type { OpenSentMessage, SentMessageRepository, SentMessageToStore, StoredSentMessage } from "./sent-messages.js";
 
@@ -49,6 +49,18 @@ export class PostgresqlSentMessageRepository implements SentMessageRepository {
       values: [encodePostgresqlByteText(commandId)],
     });
     return row === undefined ? null : readSentMessage(withTexts(row));
+  }
+
+  async newest(limit: number, before: Parameters<SentMessageRepository["newest"]>[1]): ReturnType<SentMessageRepository["newest"]> {
+    const { rows } = await this.runtime.query({
+      text: `
+        SELECT ${columns}, business_key, ${nowSql}::text AS now_epoch_ms FROM ${table}
+        WHERE kind = 'message' ${before === null ? "" : "AND sent_at_epoch_ms <= $2::bigint AND (sent_at_epoch_ms < $2::bigint OR command_id > $3)"}
+        ORDER BY sent_at_epoch_ms DESC, kind, command_id LIMIT $1
+      `,
+      values: [limit + 1, ...before === null ? [] : [before.sentAtEpochMs, encodePostgresqlByteText(before.commandId)]],
+    });
+    return readNewest(rows, limit, (row) => ({ ...withTexts(row as PostgresqlRow), business_key: row.business_key === null ? null : textOf(row.business_key) }));
   }
 
   async answer(commandId: string, contentSha256: string, result: FinalMessageResult): Promise<FinalMessageResult | null> {

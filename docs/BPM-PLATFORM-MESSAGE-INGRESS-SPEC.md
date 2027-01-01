@@ -142,6 +142,7 @@ This is the way for a program that sent its Messages to CIB Seven's `/message`: 
 |---|---|---|
 | `PUT` | `/api/v1/messages/{commandId}` | Sends the Message, or answers what became of it where it was sent before |
 | `GET` | `/api/v1/messages/{commandId}` | Tells what became of it, and sends nothing |
+| `GET` | `/api/v1/messages` | Lists the Messages sent last, for the operations group |
 
 `commandId` is an identifier of 1 to 255 characters that the sender chooses, one for each Message, such as the payment's own number. The body is one JSON object of at most 64 KiB:
 
@@ -162,7 +163,7 @@ type SendMessageRequest = Readonly<{
 - `variables` go to the receiver. A process that begins has the `businessKey` as its own.
 - The names in each list ascend strictly, as in a start. A member that the platform does not know is refused with a sentence that says what to write instead, for each of CIB's names too. One ignored in silence could bring a payment to the wrong order.
 
-The answer to both requests is the whole Message, `{ commandId, sentAt, name, receivers, result }`, under the status of its `result.kind`:
+The answer to the first two requests is the whole Message, `{ commandId, sentAt, name, receivers, result }`, under the status of its `result.kind`:
 
 | Status | `result.kind` | What it means | What a sender does |
 |---|---|---|---|
@@ -180,7 +181,9 @@ Only a Message that did something is answered with a status of success, so that 
 
 **An answer stands.** The first answer of the first three statuses is kept with the identifier and is given to every repeat, also once somebody waits: yesterday's Message that is repeated late never reaches today's order. Two requests are the same where the members they give are equal; the order and the spaces of the JSON do not count, and a member left out differs from an empty one. Another content, or another person, under a known identifier is `409/conflict`, also while the first sending is open. So whoever may only begin processes can learn that an identifier is taken, and nothing else of its Message.
 
-**Who may.** Everybody who is signed in may begin a process (`start`). Reaching an instance that waits takes the operations group, and so does asking for a Message that another person sent; anybody else is told `404`. The person is stored with the Message and is not told to the engine.
+**Who may.** Everybody who is signed in may begin a process (`start`). Reaching an instance that waits takes the operations group, and so do the list and asking for a Message that another person sent; anybody else is told `403` and `404`. The person is stored with the Message and is not told to the engine.
+
+**The list** answers `{ messages, next }` with at most 50 Messages, the one sent last first, each as above and with `sentBy`, its person, and `businessKey`. One without an answer is `undecided`. `next` is the place at which the page ends, `null` where no older ones are, and `GET /api/v1/messages?before={sentAt},{commandId}` goes on from there, each part encoded for an address; what is sent meanwhile moves nothing. Of a name that is longer than 200 characters the list gives these and `…`. `unnamed` counts the records of this page that cannot be read. Each page is read through an index, however many Messages there are.
 
 ### How a sent Message is kept
 

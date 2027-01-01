@@ -1,26 +1,28 @@
 import {
   InvalidSendMessageRequestError,
   PublicApiErrorCode,
+  decodePublicSentMessages,
   decodeSendMessageRequest,
   decodeSentMessage,
   matchSentMessagePath,
+  matchSentMessagesPath,
   parseWireJson,
   reportInternalFailure,
   sendMessageRequestByteLimit,
   sentMessageAnswer,
 } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter, SendMessageRequest, SentMessage, SentMessageApiErrorCodes } from "@bpmn-lean/platform-contracts";
+import type { InternalFailureReporter, SendMessageRequest, SentMessage, SentMessageApiErrorCodes, SentMessagePlace } from "@bpmn-lean/platform-contracts";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 import { readBoundedBody } from "./bounded-body.js";
 import type { SentMessageService } from "./sent-messages.js";
 
 type SentMessageHttpRoutesOptions = Readonly<{
-  messages: Pick<SentMessageService, "send" | "find">;
+  messages: Pick<SentMessageService, "send" | "find" | "list">;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
-/** Sends a Message by its name, and tells what became of one. */
+/** Sends a Message by its name, and tells what became of one and which were sent last. */
 export class SentMessageHttpRoutes {
   constructor(private readonly options: SentMessageHttpRoutesOptions) {}
 
@@ -28,6 +30,8 @@ export class SentMessageHttpRoutes {
     const url = new URL(request.url);
     let path: ReturnType<typeof matchSentMessagePath>;
     try {
+      const list = matchSentMessagesPath(url.pathname, url.search);
+      if (list !== null) return await this.#list(request, list.before);
       path = matchSentMessagePath(url.pathname);
     } catch (error: unknown) {
       if (error instanceof InvalidSendMessageRequestError) return invalidRequest(error.message);
@@ -77,14 +81,24 @@ export class SentMessageHttpRoutes {
     }
   }
 
-  async #find(request: Request, commandId: string): Promise<Response> {
-    try {
-      await requireBodylessGet(request, (_method, length) => {
-        if (length !== 0) throw new TypeError("the request has no body");
-      });
-    } catch {
-      return invalidRequest("The question for a Message has no body.");
+  async #list(request: Request, before: SentMessagePlace | null): Promise<Response> {
+    if (request.method !== "GET") {
+      const response = errorResponse(405, PublicApiErrorCode.MethodNotAllowed, "The Messages sent last are read with GET. Send one with PUT, under an identifier of its own.");
+      response.headers.set("allow", "GET");
+      return response;
     }
+    if (await hasBody(request)) return invalidRequest("The question for the Messages has no body.");
+    try {
+      const page = await this.options.messages.list(before);
+      return page === null ? errorResponse(403, PublicApiErrorCode.Forbidden, "Only the operations group sees which Messages were sent.") : jsonResponse(200, decodePublicSentMessages(page));
+    } catch (error: unknown) {
+      this.#report(request, error);
+      return errorResponse(500, PublicApiErrorCode.InternalFailure, "The Messages sent last could not be read.");
+    }
+  }
+
+  async #find(request: Request, commandId: string): Promise<Response> {
+    if (await hasBody(request)) return invalidRequest("The question for a Message has no body.");
     try {
       const message = await this.options.messages.find(commandId);
       return message === null ? errorResponse(404, PublicApiErrorCode.NotFound, "No Message that you may see has this identifier.") : messageResponse(message);
@@ -96,6 +110,17 @@ export class SentMessageHttpRoutes {
 
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "SentMessageHttpRoutes", request, error);
+  }
+}
+
+async function hasBody(request: Request): Promise<boolean> {
+  try {
+    await requireBodylessGet(request, (_method, length) => {
+      if (length !== 0) throw new TypeError("the request has no body");
+    });
+    return false;
+  } catch {
+    return true;
   }
 }
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeSentMessage, sendMessageRequestByteLimit, sentMessagePath } from "@bpmn-lean/platform-contracts";
-import type { MessageResult, SentMessage } from "@bpmn-lean/platform-contracts";
+import { decodePublicSentMessages, decodeSentMessage, sendMessageRequestByteLimit, sentMessagePath, sentMessagesPath } from "@bpmn-lean/platform-contracts";
+import type { MessageResult, PublicSentMessages, SentMessage } from "@bpmn-lean/platform-contracts";
 import { SentMessageHttpRoutes } from "@bpmn-lean/platform-operate";
 import type { SendMessageAnswer } from "@bpmn-lean/platform-operate";
 
@@ -10,13 +10,15 @@ const instance = { processInstanceId: "waiting", hostingProcessInstanceId: "wait
 const message = (result: MessageResult): SentMessage => ({ commandId: "order 1", sentAt: "2027-01-01T10:00:00.000Z", name: "paid", receivers: "waiting", result });
 const body = JSON.stringify({ name: "paid", receivers: "waiting" });
 
-function routes(answer: SendMessageAnswer | Error, found: SentMessage | null | Error = null) {
+function routes(answer: SendMessageAnswer | Error, found: SentMessage | null | Error = null, listed: PublicSentMessages | null | Error = null) {
+  const asked: unknown[] = [];
   const sent: unknown[] = [];
   const reports: unknown[] = [];
   const handler = new SentMessageHttpRoutes({
     messages: {
       send: async (...given) => { sent.push(given); if (answer instanceof Error) throw answer; return answer; },
       find: async () => { if (found instanceof Error) throw found; return found; },
+      list: async (before) => { asked.push(before); if (listed instanceof Error) throw listed; return listed; },
     },
     reportInternalFailure: ({ error }) => { reports.push(error); },
   });
@@ -27,7 +29,7 @@ function routes(answer: SendMessageAnswer | Error, found: SentMessage | null | E
       body: await response.json() as { error: { code: string; message: string } },
     };
   };
-  return { ask, sent, reports };
+  return { ask, sent, reports, asked };
 }
 
 test("each answer of a PUT has its status with the whole message as its body, and a GET has the same", async () => {
@@ -71,7 +73,7 @@ test("a request that nothing is sent for says so, and what would be another", as
   const other = await ask("DELETE");
   assert.deepEqual([other?.status, other?.allow], [405, "GET, PUT"]);
   assert.deepEqual(sent, []);
-  for (const path of ["/api/v1/messages", "/api/v1/message", "/api/v1/messages/a/b"]) assert.equal(await ask("PUT", body, path), null);
+  for (const path of ["/api/v1/message", "/api/v1/messages/a/b"]) assert.equal(await ask("PUT", body, path), null);
 
   const conflict = await routes({ kind: "conflict" }).ask("PUT");
   assert.deepEqual([conflict?.status, conflict?.body.error.code], [409, "conflict"]);
@@ -90,4 +92,28 @@ test("a store that fails is told to whoever runs the platform, and the sender ma
   assert.doesNotMatch(JSON.stringify(sending), /gone/u);
   assert.equal((await ask("GET"))?.status, 500);
   assert.deepEqual(reports, [failure, failure]);
+});
+
+test("the list of the Messages sent last is the operations group's, and is read on from the place that it names", async () => {
+  const place = { sentAt: "2027-01-01T10:00:00.000Z", commandId: "order 1/,\u00fc&" };
+  const page: PublicSentMessages = { messages: [{ ...message({ kind: "noReceiver" }), sentBy: "shop", businessKey: null }], unnamed: 2, next: place };
+  const { ask, asked } = routes({ kind: "conflict" }, null, page);
+  const first = await ask("GET", undefined, sentMessagesPath());
+  assert.deepEqual([first?.status, decodePublicSentMessages(first?.body)], [200, page]);
+  assert.equal((await ask("GET", undefined, sentMessagesPath(place)))?.status, 200);
+  assert.deepEqual(asked, [null, place]);
+
+  for (const path of ["?before=", "?before=x", "?before=2027-01-01T10:00:00.000Z", "?before=2027-01-01T10:00:00.000Z,", "?before=2027-01-01,a", "?before=2027-01-01T10:00:00.000Z,a&before=2027-01-01T10:00:00.000Z,a", "?all=true", "?before=%"]) {
+    const answer = await ask("GET", undefined, `/api/v1/messages${path}`);
+    assert.deepEqual([answer?.status, answer?.body.error.code], [400, "invalidRequest"], path);
+  }
+  const put = await ask("PUT", body, sentMessagesPath());
+  assert.deepEqual([put?.status, put?.allow], [405, "GET"]);
+  assert.equal(asked.length, 2);
+
+  const other = await routes({ kind: "conflict" }).ask("GET", undefined, sentMessagesPath());
+  assert.deepEqual([other?.status, other?.body.error.code], [403, "forbidden"]);
+  const broken = routes({ kind: "conflict" }, null, new Error("the store is away"));
+  assert.equal((await broken.ask("GET", undefined, sentMessagesPath()))?.status, 500);
+  assert.equal(broken.reports.length, 1);
 });

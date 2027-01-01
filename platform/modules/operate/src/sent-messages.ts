@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { isFinalMessageResult, serializeSendMessageRequest } from "@bpmn-lean/platform-contracts";
-import type { FinalMessageResult, MessageReceivers, MessageResult, SendMessageRequest, SentMessage } from "@bpmn-lean/platform-contracts";
+import { isFinalMessageResult, listedMessageNameLength, sentMessagesPageSize, serializeSendMessageRequest } from "@bpmn-lean/platform-contracts";
+import type { FinalMessageResult, MessageReceivers, MessageResult, PublicSentMessages, SendMessageRequest, SentMessage, SentMessagePlace } from "@bpmn-lean/platform-contracts";
 import type { ActorContext, ActorResolver } from "@bpmn-lean/platform-identity-policy";
 
 import type { EngineRetention } from "./engine-retention.js";
@@ -32,11 +32,20 @@ export type StoredSentMessage = Readonly<Pick<SentMessageToStore, "commandId" | 
 
 export type OpenSentMessage = Pick<StoredSentMessage, "commandId" | "contentSha256" | "engineSha256" | "ageMs">;
 
+export type ListedSentMessage = StoredSentMessage & Pick<SentMessageToStore, "businessKey">;
+
+type StoredPlace = Pick<StoredSentMessage, "sentAtEpochMs" | "commandId">;
+
 /** Every sent Message has one row, written before it is sent and completed by its first answer, which no later one replaces. */
 export interface SentMessageRepository {
   /** Keeps `message` where its identifier is free, and returns what is kept under it. */
   take(message: SentMessageToStore): Promise<StoredSentMessage>;
   find(commandId: string): Promise<StoredSentMessage | null>;
+  /**
+   * At most `limit` Messages, the one sent last first, of which those of one moment stand in the order of their identifiers, and only those after
+   * `before` where it is given. A row that cannot be read is `null`. `next` names the last one where others follow.
+   */
+  newest(limit: number, before: StoredPlace | null): Promise<Readonly<{ messages: readonly (ListedSentMessage | null)[]; next: StoredPlace | null }>>;
   /** Completes the row with that content where it has no answer yet, and returns the answer that stands, `null` without such a row. */
   answer(commandId: string, contentSha256: string, result: FinalMessageResult): Promise<FinalMessageResult | null>;
   /** Removes a row without an answer, whose Message the engine never took since its identifier belongs to another. */
@@ -120,6 +129,21 @@ export class SentMessageService {
     const stored = await this.options.repository.find(commandId);
     if (stored === null || (stored.actorId !== actor.id && !this.options.mayOperate(actor))) return null;
     return told(stored, stored.result ?? { kind: "undecided" }).message;
+  }
+
+  /** The Messages sent last, or those before the place that a page named, `null` for a person who is no operator. */
+  async list(before: SentMessagePlace | null): Promise<PublicSentMessages | null> {
+    if (!this.options.mayOperate(this.options.actors.resolveActor())) return null;
+    const { messages, next } = await this.options.repository.newest(sentMessagesPageSize, before === null ? null : { sentAtEpochMs: Date.parse(before.sentAt), commandId: before.commandId });
+    const named = messages.filter((message) => message !== null);
+    const unnamed = messages.length - named.length;
+    return {
+      messages: named.map((message) => ({
+        ...told(message, message.result ?? { kind: "undecided" }).message, name: shortened(message.name), sentBy: message.actorId, businessKey: message.businessKey,
+      })),
+      ...unnamed === 0 ? {} : { unnamed },
+      next: next === null ? null : { sentAt: new Date(next.sentAtEpochMs).toISOString(), commandId: next.commandId },
+    };
   }
 
   #begin(commandId: string, work: Promise<MessageResult | "conflict">): Promise<MessageResult | "conflict"> {
@@ -251,4 +275,9 @@ function sentMessage(commandId: string, actorId: string, request: SendMessageReq
 
 function told({ commandId, sentAtEpochMs, name, receivers }: StoredSentMessage, result: MessageResult): Extract<SendMessageAnswer, { kind: "sent" }> {
   return { kind: "sent", message: { commandId, sentAt: new Date(sentAtEpochMs).toISOString(), name, receivers, result } };
+}
+
+function shortened(name: string): string {
+  const characters = [...name];
+  return characters.length <= listedMessageNameLength ? name : `${characters.slice(0, listedMessageNameLength).join("")}\u2026`;
 }
