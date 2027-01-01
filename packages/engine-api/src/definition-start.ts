@@ -306,10 +306,12 @@ async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineInt
   if ("code" in runnable) {
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: runnable };
   }
+  // Of an unnamed start the kernel takes the only None start, and refuses it where there are several.
+  const begunAt = startEventId ?? compiled.compilation.capabilities.starts.find(({ trigger }) => trigger.kind === "none")!.startEventId;
   const rejected = (failure: EngineFailure): EngineDefinitionStartRefusal =>
     ({ status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure });
   return asStored((starter) => {
-    const variables = startedBy(runnable, snapshot.initialVariables, starter);
+    const variables = startedBy(runnable, begunAt, snapshot.initialVariables, starter);
     if ("code" in variables) return rejected(variables);
     const stimulus: JsonValue = {
       kind: "start",

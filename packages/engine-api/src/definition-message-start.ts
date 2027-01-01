@@ -261,7 +261,7 @@ async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineInt
   const runnable = await runnableProgram(host, compiled);
   if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };
   return asStored((starter): PreparedStart | Refusal => {
-    const variables = startedBy(runnable, [], starter);
+    const variables = startedBy(runnable, snapshot.messageStart.startEventId, [], starter);
     if ("code" in variables) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: variables };
     const stimulus: JsonValue = {
       kind: "start",

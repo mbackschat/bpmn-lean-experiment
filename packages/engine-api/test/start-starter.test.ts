@@ -37,6 +37,9 @@ const definitions = (starter: string, beside = "", message = ""): Uint8Array => 
 </bpmn:process></bpmn:definitions>`);
 const named = ' camunda:initiator="starter"';
 
+const messageStart = { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } };
+const expectedStarts = [{ startEventId: "Start", trigger: { kind: "message" as const, channel: messageStart.channel, messageName: "Order" }, schedule: null }];
+
 /** An Event Sub-Process `Notice` with one User Task, which begins on a condition that is true from the start. */
 const notice = (filters: string, isInterrupting: boolean): string => `<bpmn:subProcess id="Notice" triggeredByEvent="true">
   <bpmn:startEvent id="NoticeStart" isInterrupting="${String(isInterrupting)}"><bpmn:conditionalEventDefinition${filters}>
@@ -120,6 +123,12 @@ test("a stored start whose intent lacks the name of its starter is sent without 
     assert.equal((await ready.send()).status, EngineDefinitionStartStatus.Started);
     assert.deepEqual((await begun(host)).variables, initialVariables.length === 0 ? [{ name: "starter", value: { kind: "null" } }] : initialVariables);
   }
+  // An intent that fits neither is no start that was accepted here, whatever value the caller gave.
+  const neither = { ...await start(testHost(), definitions(named), { initialVariables: [text("starter", "carl")] }), starter: "anna", deployment: null,
+    expectedIntent: { protocol: "bpmn-direct-start-v1", intentSha256: "0".repeat(64) } };
+  const unready = await readyBpmnDefinitionVersionStart(neither);
+  assert.ok(unready.status === EngineStartReadinessStatus.IntegrityFailure, JSON.stringify(unready));
+  assert.equal(unready.failure.code, "directStartConstructorDrift");
   const host = testHost();
   const request = await messageRequest(host);
   const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts });
@@ -159,7 +168,7 @@ for (const [filters, isInterrupting, keeps] of [
   });
 }
 
-test("where the start waits for its job the changes of the start begin nothing, so the name stands, unless another start of the process has none", async () => {
+test("where the start waits for its job the changes of the start begin nothing, so the name stands, whatever the process's other starts do", async () => {
   const begin = async (model: Uint8Array, change: Partial<EngineDefinitionStartRequest>) => {
     const host = testHost();
     const answer = await startBpmnDefinitionVersion(await start(host, model, { initialVariables: [text("amount", "large")], ...change }));
@@ -176,7 +185,14 @@ test("where the start waits for its job the changes of the start begin nothing, 
   assert.deepEqual(await begin(model, { starter: "anna" }), { waits: without.waits, variables: [text("amount", "large"), anna] });
   const atOnce = `<bpmn:startEvent id="Ordered"><bpmn:messageEventDefinition messageRef="Order"/></bpmn:startEvent><bpmn:sequenceFlow id="f4" sourceRef="Ordered" targetRef="Check"/>`;
   const both = definitions(waiting, `${atOnce}${notice("", false)}`);
-  assert.deepEqual(await begin(both, { starter: "anna" }), await begin(both, {}));
+  assert.deepEqual((await begin(both, { starter: "anna" })).variables, [text("amount", "large"), anna]);
+  // The same version, begun by the Message: its start has no job, so the change would count.
+  const ordered = { startEventId: "Ordered", channel: messageStart.channel };
+  const request = { ...await start(testHost(), both), expectedByteLength: both.byteLength, messageStart: ordered, commandId: "send", workflowId,
+    expectedStarts: [{ startEventId: "Start", trigger: { kind: "none" as const }, schedule: null }, { ...expectedStarts[0]!, startEventId: "Ordered" }] };
+  const unnamed = await prepareBpmnDefinitionMessageStart(request);
+  assert.equal(unnamed.status, EngineDefinitionMessageStartStatus.Admitted, JSON.stringify(unnamed));
+  assert.deepEqual(await prepareBpmnDefinitionMessageStart({ ...request, starter: "anna" }), unnamed);
 });
 
 test("such a start inside a Sub-Process sees nothing of the start, so the name stands", async () => {
@@ -186,8 +202,6 @@ test("such a start inside a Sub-Process sees nothing of the start, so the name s
   assert.deepEqual((await started(definitions(named, inside), { initialVariables: [text("amount", "large")], starter: "anna" })).variables, [text("amount", "large"), anna]);
 });
 
-const messageStart = { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } };
-const expectedStarts = [{ startEventId: "Start", trigger: { kind: "message" as const, channel: messageStart.channel, messageName: "Order" }, schedule: null }];
 const messageRequest = async (host: EngineHost) => {
   const bytes = definitions(named, "", '<bpmn:messageEventDefinition messageRef="Order"/>');
   return { ...await start(host, bytes), expectedByteLength: bytes.byteLength, messageStart, commandId: "send", workflowId };
