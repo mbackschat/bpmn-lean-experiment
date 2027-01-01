@@ -75,6 +75,9 @@ const expectedMigrationNames = [
   "0057_message-starts-without-an-operation__553c7144dfdbd08b2c46bac3348e1581da49f3f90c4c3bf3f4ea15fbd97ff2bc",
   "0058_who-started-an-instance__7f7ce258bbaaf6c9989778e1319a8cfa0646ab8ce5e034c1f432c2aeaccd7fc9",
   "0059_tasks-without-a-group__d5f60c20b30bb0808f5d6c18bd4eec6a09eb68a714f40d83309acca5e32bb989",
+  "0060_measuring-filler__431486bb289732bc31392682d96ce61483587434947b9d181a00db0ff212c3ff",
+  "0061_measuring-filler__a7ad548cafb041073a752e7e166deeea8a9b0a20d3507fa47181f0bcf96366d4",
+  "0062_measuring-filler__41d45dbecfac04dc3e985e776a95f9caeb85f6ab2c85513eff8806116a33a888",
   "0063_starts-that-hold-their-starter__a006b2d72862613ec6587b21e7c3d7c79ce9a46d0c91873d74091bdcf0bc383a",
 ] as const;
 const requiredRelations = [
