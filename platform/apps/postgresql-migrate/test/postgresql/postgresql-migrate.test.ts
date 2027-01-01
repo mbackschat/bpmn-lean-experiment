@@ -73,7 +73,7 @@ const expectedMigrationNames = [
   "0055_free-cancelled-dates__348db713257dcd08ec39e67cb3862232eb820029c38c9803af1e217a67e30f63",
   "0056_due-readings__893730c7483771860339be15ce7638c79e10b737ebecc6c0b97fe3e4b1510816",
   "0057_message-starts-without-an-operation__553c7144dfdbd08b2c46bac3348e1581da49f3f90c4c3bf3f4ea15fbd97ff2bc",
-  "0059_tasks-without-a-group__d5f60c20b30bb0808f5d6c18bd4eec6a09eb68a714f40d83309acca5e32bb989",
+  "0058_tasks-without-a-group__522cb25ef33b7184182d2576e15b83c88fad308ee5e103e450a054454c6ab8c9",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",

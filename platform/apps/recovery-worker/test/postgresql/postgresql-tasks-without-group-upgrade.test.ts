@@ -1,4 +1,4 @@
-/** Migration 0059 over a database that holds the notice of a task with a form field and no group, which the lists now show as a task. */
+/** Migration 0058 over a database that holds the notice of a task with a form field and no group, which the lists now show as a task. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
@@ -14,7 +14,7 @@ if (baseUrl === undefined) {
   const { runtime } = database;
   before(async () => {
     await database.create();
-    await database.migrate(58);
+    await database.migrate(57);
   });
   after(async () => { await database.drop(); });
 
@@ -36,7 +36,7 @@ if (baseUrl === undefined) {
     await store("alone", JSON.stringify([notice("alone", "First", "formWithoutGroup"), notice("alone", "Second", "formWithoutGroup")]));
     await store("other", JSON.stringify([assignee]));
     await store("damaged", '[{"reason":"formWithoutGroup"');
-    await runtime.query({ text: "UPDATE bpmn_platform.instance_readings SET schema_epoch = 58" });
+    await runtime.query({ text: "UPDATE bpmn_platform.instance_readings SET schema_epoch = 57" });
     const told = async () => {
       const [, work] = p.lists();
       const { told: tasks, unread } = await work.read();
