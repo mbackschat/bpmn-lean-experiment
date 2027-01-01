@@ -125,6 +125,50 @@ test("shared composition reports an unexpected request failure through its repor
   }
 });
 
+test("the health address says with its status alone whether the database answers, and the log says why it does not", async () => {
+  const reports: InternalFailureReport[] = [];
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const statements: string[] = [];
+  const database = fakeDatabase(statements, []);
+  const refusal = new Error("the database refused the question");
+  let isAnswering = true;
+  const webAssetDirectory = await mkdtemp(join(tmpdir(), "bpmn-platform-shared-web-"));
+  await writeFile(join(webAssetDirectory, "index.html"), "<head></head>");
+  const runtime = await createPlatformServer({ ...sharedConfig(), port, publicOrigin: origin, webAssetDirectory }, {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => ({
+        ...database,
+        query: async (asked) => {
+          if (!isAnswering) throw refusal;
+          return await database.query(asked);
+        },
+      }),
+      createEngineRuntime: () => fakeEngine([]),
+      reportInternalFailure: (report) => reports.push(report),
+    }),
+  });
+  const ask = async (method: string, path: string) => {
+    const response = await fetch(`${origin}${path}`, { method, signal: AbortSignal.timeout(2_000) });
+    return [response.status, await response.text(), response.headers.get("cache-control")];
+  };
+  try {
+    await runtime.listen();
+    statements.length = 0;
+    assert.deepEqual(await ask("GET", "/readyz"), [200, "", "no-store"]);
+    assert.deepEqual(await ask("HEAD", "/readyz"), [200, "", "no-store"]);
+    assert.equal(statements.length, 2);
+    assert.deepEqual(reports, []);
+    isAnswering = false;
+    assert.deepEqual(await ask("GET", "/readyz"), [503, "", "no-store"]);
+    assert.deepEqual(reports, [{ route: "readiness", method: "GET", path: "/readyz", error: refusal }]);
+    assert.equal((await ask("POST", "/readyz"))[0], 404);
+  } finally {
+    await runtime.close();
+    await rm(webAssetDirectory, { recursive: true, force: true });
+  }
+});
+
 test("shared composition tells the instances the engine keeps failing at, and asks the shared store whose they are", async () => {
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
