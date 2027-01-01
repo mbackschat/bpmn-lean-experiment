@@ -91,7 +91,7 @@ test("a Message whose result is open is no failure, is asked after under its one
   await page.goto("/#/operations?tab=messages");
   const panel = messages(page);
   await panel.getByLabel("Name of the Message", { exact: true }).fill(name);
-  await panel.getByRole("radio", { name: "An instance that waits for it, or a new one if none waits", exact: true }).check();
+  await panel.getByRole("radio", { name: "An instance that waits for it, or a new one if none waits", exact: true }).press("Space");
   await panel.getByLabel("Business key (optional)", { exact: true }).fill("4711");
   await send(page).click();
   await expect(panel.getByText("It is not known yet what became of the Message, which is no failure. The page is asking again.")).toBeVisible();
