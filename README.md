@@ -25,6 +25,18 @@ docker compose up --no-build --wait
 
 If `docker compose ps` shows `bpmn-worker` as `unhealthy` for more than a few minutes while `temporal` is `healthy`, run `docker compose restart bpmn-worker`. One that [hangs](docs/ARCHITECTURE.md#an-engine-worker-that-hangs) ends itself after a minute and is started again.
 
+### Open the page to other computers
+
+**Only the computer that runs the stack reaches the page.** Product 2 has no sign-in yet: whoever opens the page can complete every task, cancel every instance and read every history, and the action history names the same person for all. So open it only to people who may do all of that, and choose the way on purpose:
+
+- **One person, through SSH.** Nothing changes on the computer of the stack. The person runs `ssh -N -L 3000:127.0.0.1:3000 <user>@<computer>` on their own computer and opens `http://localhost:3000/` there.
+- **Several people, through a web server with HTTPS on the same computer.** It asks who they are and hands their requests on to `http://127.0.0.1:3000`. Tell the stack its public address: `BPMN_EVALUATION_ORIGIN=https://<name> docker compose up --no-build --wait`.
+- **Several people, and that web server runs on another computer.** Then the port itself has to be open to it. Besides the public address, set `BPMN_EVALUATION_ADDRESS` to the address of this computer at which the port shall be reached, or to `0.0.0.0` for all of them. Whoever reaches the port passes by the sign-in of the web server, so let a firewall in front of this computer admit that web server alone.
+
+Set the variables at every `docker compose up`: one without them closes the port again. `docker compose port platform-api 3000` shows where it is open, `127.0.0.1:3000` if only here.
+
+**Plain `http://` with the address of this computer is not enough for other computers.** The page opens there, but nobody can start a process or complete a task, because browsers give a page [what it needs for that](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID) only over HTTPS or from `localhost`.
+
 ## Try the release candidate with Docker or Rancher Desktop
 
 The [v0.2.0-rc.1 evaluation bundle](https://github.com/mbackschat/bpmn-lean-experiment/releases/download/v0.2.0-rc.1/mue-evaluation-v0.2.0-rc.1.tar.gz) runs the browser app and its engine from published Docker images. It packages release candidate `v0.2.0-rc.1` (commit `16c5b9f6`), built on the engine generation that preceded the current kernel. You need Docker Compose `2.24.4` or later, a browser, `curl`, and `shasum`. No repository checkout, Node, pnpm, Lean, Temporal installation, or image build is needed.
@@ -42,7 +54,7 @@ tar -xzf demo.tar.gz
 ./deploy/evaluation/demo prepare
 ```
 
-The last command downloads the published images, starts the stack, and prepares three interactive processes. You complete their human tasks yourself.
+**This release candidate opens its page to every computer that reaches yours,** and it has no sign-in either, so start it only in a network whose people may use it. The last command downloads the published images, starts the stack, and prepares three interactive processes. You complete their human tasks yourself.
 
 **🌐 3. Try a process.** Open the printed `LIVE_DEMO_READY` address. Choose **Definitions → Explore process showcases**, start a prepared process, then complete its task under **Work**.
 

@@ -150,7 +150,13 @@ test("evaluation distribution has the closed healthy topology", async () => {
   );
   assert.match(
     serviceBlock(compose, "platform-api"),
-    /"\$\{BPMN_EVALUATION_PORT:-3000\}:3000"/u,
+    /^ {4}ports:\n(?: {6}#[^\n]*\n)*? {6}- "\$\{BPMN_EVALUATION_ADDRESS:-127\.0\.0\.1\}:\$\{BPMN_EVALUATION_PORT:-3000\}:3000"\n {4}[a-z]/mu,
+    "without a sign-in only this computer reaches the page, unless somebody opens it on purpose",
+  );
+  assert.equal(compose.match(/^\s+ports:/gmu)?.length, 1, "no other service is published");
+  assert.match(
+    serviceBlock(compose, "platform-api"),
+    /test: \["CMD", "node", "-e", "fetch\('http:\/\/127\.0\.0\.1:3000\/readyz'\)/u,
   );
   assert.match(
     serviceBlock(compose, "platform-api"),
