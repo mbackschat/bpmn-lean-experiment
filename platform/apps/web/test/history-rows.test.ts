@@ -65,6 +65,10 @@ test("of a long history the sentence says what was compared now and when the res
     [{ state: "none", isLate: true }, "alarm"], [{ state: "notComparable", beganAt, isLate: false }, "alarm"], [{ ...older.lastCheck, isLate: true }, "alarm"], [{ ...older.lastCheck, unmarked: 1 }, "alarm"],
   ] as const;
   for (const [lastCheck, tone] of tones) assert.equal(historyTone({ ...whole, older: { ...older, lastCheck } }), tone, JSON.stringify(lastCheck));
+  const lacking = "Entries can be missing here without a mark, because an index of the database lacks some. Tell whoever runs the platform.";
+  assert.equal(completenessText({ ...whole, incompleteIndexes: 1 }, true), lacking);
+  assert.equal(historyTone({ ...whole, incompleteIndexes: 1 }), "alarm");
+  assert.ok(completenessText({ ...whole, damaged: 1, incompleteIndexes: 2 }, true).endsWith("entries are shown. Entries can be missing here without a mark, because 2 indexes of the database lack some. Tell whoever runs the platform."));
   const counted = (unmarked: number, damaged = 0) => completenessText({ ...whole, damaged, older: { ...older, lastCheck: { ...older.lastCheck, unmarked } } }, false);
   assert.ok(counted(1).startsWith("This history is incomplete: the last check found 1 damaged or missing entry, which is marked only where a page reaches it. Tell whoever runs the platform. "), counted(1));
   assert.ok(counted(1_200, 1).startsWith("This history is incomplete: 1 entry is damaged. Each is marked in its place, also where only some entries are shown. Besides, the last check found 1,200 more damaged or missing entries, which are marked only where a page reaches them. Tell"), counted(1_200, 1));

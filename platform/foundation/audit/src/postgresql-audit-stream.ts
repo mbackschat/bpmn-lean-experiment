@@ -14,6 +14,7 @@ import type { RecordReading } from "./postgresql-audit-record.js";
 import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readKnownDamage } from "./postgresql-history-damage.js";
 import type { HistoryName } from "./postgresql-history-damage.js";
+import { incompleteIndexes } from "./postgresql-history-indexes.js";
 
 /** One stream: where its producer stores the events, where they are delivered to, and how its reads fail. */
 export type PostgresqlAuditTables = Readonly<{
@@ -121,8 +122,10 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const isAsked = new Set(asked);
     const [otherDamaged, otherMissing] = [known.damaged, known.missing].map((ordinals) => ordinals.filter((ordinal) => !isAsked.has(ordinal))) as [number[], number[]];
     const { damaged, missing } = damageOf([...judged.map(({ entry }) => entry), ...waiting.notWhole]);
+    const lacking = incompleteIndexes(this.#stream.history, known.indexLosses, selection.filters);
     const completeness = {
       comparison: HistoryComparison.Compared, damaged: damaged + otherDamaged.length, missing: missing + otherMissing.length, notCopied: Math.max(0, throughHead - copied) - waiting.notWhole.length,
+      ...(lacking === 0 ? {} : { incompleteIndexes: lacking }),
       ...(newestFrom === 1 ? {} : { older: { newestCompared: newestLength, upTo: newestFrom - 1, lastCheck: known.lastCheck } }),
     };
     const soundNow = new Set(judged.flatMap(({ entry }) => entry.kind === "whole" ? [entry.ordinal] : []));

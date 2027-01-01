@@ -218,6 +218,28 @@ if (baseUrl === undefined) {
     }
   });
 
+  test("the daily check counts a long history through each index a part at a time, and goes on where it was", async () => {
+    const { events } = streams.work;
+    // Every entry is compared already.
+    await run(`INSERT INTO bpmn_platform.action_history_checks (history, began_at_epoch_ms, through_ordinal, checked_ordinal, found_damaged, found_missing, counting)
+      VALUES ('work', 1, $1, $1, 0, 0, '{"counted":{},"under":null}')`, [events]);
+    const check = new ActionHistoryCheck(database.runtime);
+    const counting = async () => (await run("SELECT counting FROM bpmn_platform.action_history_checks WHERE history = 'work'"))[0]!.counting as Readonly<{ counted: Readonly<Record<string, number>> }> | null;
+    let [attempts, last]: [number, Awaited<ReturnType<typeof counting>>] = [0, null];
+    for (let now = await counting(); now !== null; now = await counting()) {
+      last = now;
+      const { apply, damage } = await check.step(Buffer.from("work"), { deadlineEpochMs: Date.now(), signal: new AbortController().signal });
+      assert.equal(damage, null);
+      await database.runtime.transaction(apply);
+      attempts += 1;
+    }
+    // All but the key that was under way in the last attempt: four of the sink and its key, and one of the outbox.
+    assert.deepEqual(Object.values(last!.counted), Array.from({ length: 6 }, () => events));
+    assert.ok(attempts >= 7 * events / 25_000, String(attempts));
+    assert.deepEqual(await run("SELECT result_index_losses FROM bpmn_platform.action_history_checks WHERE history = 'work'"), [{ result_index_losses: [] }]);
+    await run("DELETE FROM bpmn_platform.action_history_checks");
+  });
+
   test("a look shows the newest events of a long history", async () => {
     const { work, incident } = streams;
     const shown = [

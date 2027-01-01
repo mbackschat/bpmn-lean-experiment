@@ -35,7 +35,7 @@ if (baseUrl === undefined) {
       const result = await readActionHistoryCheck(runtime);
       return result.checkedAtEpochMs === null ? [result.isLate] : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate, result.unmarked];
     };
-    return { ask, due, step, found, drop, runtime };
+    return { ask, due, step, found, drop, runtime, harness };
   };
 
   test("each history is due once a day, and a result is told once both have one", async () => {
@@ -113,12 +113,54 @@ if (baseUrl === undefined) {
         return await runtime.query(asked);
       };
       for (const history of ["work", "incident"]) {
-        const { apply } = await new ActionHistoryCheck({ query }).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 60_000, signal: new AbortController().signal });
+        const { apply } = await new ActionHistoryCheck({ query, transaction: async (run) => await runtime.transaction(run) }).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 60_000, signal: new AbortController().signal });
         await runtime.transaction(apply);
       }
       assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 4]]);
       assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, kind FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
         ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, kind: "unreadable" }))));
+    } finally {
+      await drop();
+    }
+  });
+
+  test("entries that an index lacks are counted and named with it until it is built anew, however small the tables are", async () => {
+    const { ask, step, drop, runtime, harness } = await histories(3);
+    try {
+      // An index is not written to until it is ready for it, so it lacks what is stored meanwhile, as one does that lost an entry.
+      const lossy = {
+        work: [["audit_work_actor_kind_ordinal_idx", "audit_work_events"], ["audit_work_task_process_ordinal_idx", "audit_work_events"], ["work_audit_outbox_host_ordinal_idx", "work_audit_outbox"]],
+        incident: [["audit_incident_kind_ordinal_idx", "audit_incident_events"]],
+      } as const;
+      const setReady = async (isReady: boolean) => {
+        for (const [index] of Object.values(lossy).flat()) await ask(`UPDATE pg_index SET indisready = ${String(isReady)} WHERE indexrelid = 'bpmn_platform.${index}'::regclass`);
+      };
+      await setReady(false);
+      for (const ordinal of [4, 5]) {
+        await harness.publishWork(workItem(ordinal));
+        await harness.work.record(workItem(ordinal));
+        await harness.publishIncident(incidentItem(ordinal));
+        await harness.incident.record(incidentItem(ordinal));
+      }
+      await setReady(true);
+      // An event from before the outbox had the column names no instance there, and its index holds it all the same.
+      assert.equal((await runtime.query({ text: "UPDATE bpmn_platform.work_audit_outbox SET hosting_process_instance_id = NULL WHERE ordinal = 1" })).rowCount, 1);
+      const losses = async () => {
+        for (const history of ["work", "incident"]) await step(history);
+        const result = await readActionHistoryCheck(runtime);
+        assert.ok(result.checkedAtEpochMs !== null);
+        assert.deepEqual([result.damaged, result.missing], [0, 0]);
+        return result.indexLosses;
+      };
+      const named = [...lossy.incident, ...lossy.work].map(([index, table]) => ({ index: `bpmn_platform.${index}`, table: `bpmn_platform.${table}`, entries: 2 }));
+      assert.deepEqual(await losses(), named);
+      const ofPerson = (await harness.work.search({ actorId: "actor", limit: 5 })).completeness;
+      const ofInstance = (await harness.work.snapshotHostingProcessInstance(workItem(1).event.hostingProcessInstanceId, { maxEvents: 50, maxStoredBytes: 100_000 })).completeness;
+      assert.deepEqual([ofPerson.incompleteIndexes, ofInstance.incompleteIndexes], [undefined, 1], "only a look that can ask the index says so");
+      for (const table of new Set(named.map((loss) => loss.table))) await ask(`REINDEX TABLE ${table}`);
+      assert.deepEqual(await losses(), []);
+      await ask("DROP INDEX bpmn_platform.audit_work_host_ordinal_idx");
+      assert.deepEqual(await losses(), [{ index: "bpmn_platform.audit_work_host_ordinal_idx", table: "bpmn_platform.audit_work_events", entries: null }]);
     } finally {
       await drop();
     }
@@ -157,7 +199,7 @@ if (baseUrl === undefined) {
       }
       const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
       assert.ok(checkedAtEpochMs! > 1);
-      assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true });
+      assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [] });
     } finally {
       await drop();
     }

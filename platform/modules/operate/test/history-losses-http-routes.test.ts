@@ -40,12 +40,12 @@ const { instance } = registration;
 test("a history is at risk from half the retention period on", async () => {
   const { ask, asked } = platform(async () => 7 * day, async () => ({
     withGap: { count: 1, first: [instance] }, recovery: { ...recovery, givenUp: { count: 1, first: [instance] }, atRisk: { instances: 3, oldestReadAtEpochMs: 1_000 },
-      actionHistory: { checkedAtEpochMs: 2_000, isLate: false, isCompared: true, entries: 9, damaged: 1, missing: 0, unmarked: 1 } },
+      actionHistory: { checkedAtEpochMs: 2_000, isLate: false, isCompared: true, entries: 9, damaged: 1, missing: 0, unmarked: 1, indexLosses: [] } },
   }));
   assert.deepEqual(await ask(), { status: 200, body: {
     withGap: { count: 1, first: [instance] }, retentionMs: 7 * day,
     recovery: { atRisk: { instances: 3, oldestReadAt: "1970-01-01T00:00:01.000Z" }, givenUp: { count: 1, first: [instance] },
-      actionHistory: { checkedAt: "1970-01-01T00:00:02.000Z", isLate: false, isCompared: true, entries: 9, damaged: 1, missing: 0, unmarked: 1 } },
+      actionHistory: { checkedAt: "1970-01-01T00:00:02.000Z", isLate: false, isCompared: true, entries: 9, damaged: 1, missing: 0, unmarked: 1, indexLosses: [] } },
   } });
   assert.deepEqual(asked, [3.5 * day]);
 });

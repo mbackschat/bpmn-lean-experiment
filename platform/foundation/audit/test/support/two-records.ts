@@ -22,6 +22,8 @@ export function history(head: number) {
   const unreadableEntries = new Map<Stored, number>();
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
+  /** How many entries of a record an index lacks, by the columns of the index; null where the database cannot read it. */
+  const lacking = new Map<Stored, Readonly<Record<string, number | null>>>();
   /** The kinds of statement that take too long. */
   const late = new Set<string>();
   /** What happens once, right behind the first answer to a statement of this kind. */
@@ -60,7 +62,7 @@ export function history(head: number) {
       return answers("known", [{
         entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
         unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named("unreadable").length),
-        known_damaged: upTo("damaged"), known_missing: upTo("missing"),
+        known_damaged: upTo("damaged"), known_missing: upTo("missing"), index_losses: JSON.parse(String(check?.result_index_losses ?? "null")),
       }]);
     }
     if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
@@ -74,14 +76,21 @@ export function history(head: number) {
     }
     if (text.includes("bpmn_platform.action_history_checks")) {
       if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
-      return answers("check", [{ ...check, now_epoch_ms: "1" }]);
+      return answers("check", [{ ...check, counting: check?.counting == null ? null : JSON.parse(String(check.counting)), now_epoch_ms: "1" }]);
     }
+    if (text.includes("set_config(")) return answers("settings", [{ is_usable: true }]);
     if (text.includes("AS exceeds")) {
       const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
     }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
     const record = ofFirst ? first : second;
+    const counted = text.includes("AS counted") ? /ORDER BY ([^)]+) LIMIT/u.exec(text)?.[1] : undefined;
+    if (counted !== undefined) {
+      const lacks = lacking.get(record)?.[counted];
+      if (lacks === null) throw Object.assign(new Error("invalid page in block 1"), { code: "XX002" });
+      return answers("count", [{ counted: String(text.includes("IS NULL") ? 0 : [...record.keys()].filter((ordinal) => ordinal <= (values[0] as number)).length - (lacks ?? 0)), last: null }]);
+    }
     const refuse = () => { refusals += 1; throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
     // A statement about one record alone names the rows that it reads, and a page is read from an index. Any other names a range or its entries.
     const readsRows = /AS stored\b/u.test(text);
@@ -148,7 +157,7 @@ export function history(head: number) {
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, twice, late, following, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, twice, lacking, late, following, told,
     sent: () => statements,
     refusals: () => refusals,
     passDays: () => { isLate = true; },
@@ -157,10 +166,10 @@ export function history(head: number) {
     unreadableToTheCheck: () => named("unreadable"),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
-      const session = { query } as unknown as PostgresqlRuntime;
+      const session = { query, transaction: async <Result>(run: (own: Readonly<{ query: typeof query }>) => Promise<Result>) => await run({ query }) } as unknown as PostgresqlRuntime;
       const { apply, damage } = await new ActionHistoryCheck(session).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
       await apply(session);
-      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, isTold: damage !== null };
+      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, indexLosses: JSON.parse(String(check!.result_index_losses ?? "[]")) as unknown, isTold: damage !== null };
     },
     look: async (query: Readonly<{ order?: "newestFirst" }> = {}, signal?: AbortSignal) => {
       statements = [];

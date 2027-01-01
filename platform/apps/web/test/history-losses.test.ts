@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
+import type { ActionHistoryIndexLoss, PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -85,7 +85,7 @@ test("local mode says that it does not warn", () => {
 });
 
 test("the daily check of the action history tells what it found, and nothing where it found nothing in time", () => {
-  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0 };
+  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [] as readonly ActionHistoryIndexLoss[] };
   const text = (over: Partial<typeof check>) => render(losses({ actionHistory: { ...check, ...over } })).replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
   assert.match(text({}), /The last check of the action history, at .*, found 2 damaged entries and 1 missing among 1,200\. The history marks them in their place and shows all others/u);
   assert.match(text({ damaged: 1, missing: 0 }), /found 1 damaged entry among 1,200\./u);
@@ -94,6 +94,14 @@ test("the daily check of the action history tells what it found, and nothing whe
   assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action: how far one of them goes is lost or cannot be read/u);
   assert.match(text({ isLate: true, damaged: 0, missing: 0 }), /was last checked at .*, which should happen every day\. Check that a recovery Worker of the platform is running/u);
   assert.equal(text({ damaged: 0, missing: 0 }), "");
+  const sink = "bpmn_platform.audit_work_events";
+  const ofIndexes = text({ damaged: 0, missing: 0, indexLosses: [
+    { index: "bpmn_platform.audit_work_actor_ordinal_idx", table: sink, entries: 4_960 }, { index: "bpmn_platform.audit_work_host_ordinal_idx", table: sink, entries: null },
+    { index: "bpmn_platform.work_audit_outbox_host_ordinal_idx", table: "bpmn_platform.work_audit_outbox", entries: 1 },
+  ] });
+  assert.ok(ofIndexes.includes("counted the entries through each index. bpmn_platform.audit_work_actor_ordinal_idx lacks 4,960 entries. bpmn_platform.audit_work_host_ordinal_idx cannot be used or read. bpmn_platform.work_audit_outbox_host_ordinal_idx lacks 1 entry. A history that shows a selection, as of one person or one instance, can lack entries without a mark."), ofIndexes);
+  assert.ok(ofIndexes.includes("stand still: REINDEX TABLE bpmn_platform.audit_work_events; REINDEX TABLE bpmn_platform.work_audit_outbox;"), ofIndexes);
+  assert.ok(ofIndexes.includes("Have the disk of the database checked"), ofIndexes);
   const before = (isLate: boolean) => render(losses({ actionHistory: { checkedAt: null, isLate } })).replaceAll(/\s+/gu, " ");
   assert.equal(before(false), "");
   assert.match(before(true), /A check of the action history began more than two days ago, and none has ended yet, which should happen every day\. Check that a recovery Worker/u);

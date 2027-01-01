@@ -83,6 +83,8 @@ export type HistoryCompleteness = DeepReadonly<{
   missing: number;
   /** Entries that the second record does not hold yet. They are marked and shown, but with `oneRecordUsable` they are only counted. */
   notCopied: number;
+  /** How many of the indexes by which the answer can have found its entries lacked some at the last daily check, so that entries can be missing here without a mark; absent without any. */
+  incompleteIndexes?: number;
   /** Absent where the look compared every entry. */
   older?: {
     /** How many of the newest entries it compared, whomever they concern. Of the others it read those that it shows and those known to be damaged. */
@@ -100,19 +102,20 @@ export function unmarkedEntries({ older }: HistoryCompleteness): number {
 
 /** An entry that is not copied yet is no damage. */
 export function isHistoryWhole(completeness: HistoryCompleteness): boolean {
-  const { comparison, damaged, missing } = completeness;
-  return damaged + missing + unmarkedEntries(completeness) === 0 && comparison !== HistoryComparison.OneRecordUsable;
+  const { comparison, damaged, missing, incompleteIndexes } = completeness;
+  return damaged + missing + unmarkedEntries(completeness) === 0 && incompleteIndexes === undefined && comparison !== HistoryComparison.OneRecordUsable;
 }
 
 function decodeHistoryCompleteness(value: unknown, label: string): HistoryCompleteness {
   requireObject(value, label);
-  const hasOlder = Object.hasOwn(value, "older");
-  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied", ...(hasOlder ? ["older"] : [])]);
+  const [hasOlder, hasIncompleteIndexes] = [Object.hasOwn(value, "older"), Object.hasOwn(value, "incompleteIndexes")];
+  requireExactKeys(value, label, ["comparison", "damaged", "missing", "notCopied", ...(hasOlder ? ["older"] : []), ...(hasIncompleteIndexes ? ["incompleteIndexes"] : [])]);
   return {
     comparison: memberOf(HistoryComparison, readOwn(value, "comparison"), `${label}.comparison`),
     damaged: requireNonnegativeSafeInteger(readOwn(value, "damaged"), `${label}.damaged`),
     missing: requireNonnegativeSafeInteger(readOwn(value, "missing"), `${label}.missing`),
     notCopied: requireNonnegativeSafeInteger(readOwn(value, "notCopied"), `${label}.notCopied`),
+    ...(hasIncompleteIndexes ? { incompleteIndexes: requirePositiveSafeInteger(readOwn(value, "incompleteIndexes"), `${label}.incompleteIndexes`) } : {}),
     ...(hasOlder ? { older: decodeOlderEntries(readOwn(value, "older"), `${label}.older`) } : {}),
   };
 }

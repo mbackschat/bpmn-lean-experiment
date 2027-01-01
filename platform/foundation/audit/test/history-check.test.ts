@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
+
 import { damage, event, history } from "./support/two-records.ts";
 
-const whole = (entries: number) => ({ isOver: true, entries, damaged: 0, missing: 0, isCompared: true, isTold: false });
+const whole = (entries: number) => ({ isOver: true, entries, damaged: 0, missing: 0, isCompared: true, indexLosses: [], isTold: false });
 
 test("a whole history is checked to its end without a word, also an empty one and one that is not copied yet, as far as it is copied", async () => {
   assert.deepEqual(await history(0).check(), whole(0));
@@ -120,6 +122,35 @@ test("where the database cannot read an entry, the check narrows it down, notes 
   lost.unreadable.add(lost.records.second);
   assert.deepEqual(await lost.check(), { ...whole(3_000), damaged: 3_000, isTold: true });
   assert.ok(lost.refusals() <= 210, `${String(lost.refusals())} statements to narrow it down`);
+});
+
+test("an index that lacks entries or cannot be read is named with their number and its table, and told every day", async () => {
+  const seen = history(1_200);
+  const [outbox, sink] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"];
+  seen.lacking.set(seen.records.first, { "hosting_process_instance_id, ordinal": 2 });
+  seen.lacking.set(seen.records.second, { "actor_id, ordinal": 1, "actor_id, action_kind, ordinal": 7, "task_process_instance_id, ordinal": null });
+  const found = { ...whole(1_200), isTold: true, indexLosses: [
+    { index: "bpmn_platform.audit_work_actor_ordinal_idx", table: sink, entries: 1 },
+    { index: "bpmn_platform.audit_work_actor_kind_ordinal_idx", table: sink, entries: 7 },
+    { index: "bpmn_platform.audit_work_task_process_ordinal_idx", table: sink, entries: null },
+    { index: "bpmn_platform.work_audit_outbox_host_ordinal_idx", table: outbox, entries: 2 },
+  ] };
+  for (let day = 1; day <= 2; day += 1) assert.deepEqual(await seen.check(), found);
+  const { completeness } = await seen.look();
+  assert.deepEqual([completeness.damaged, completeness.incompleteIndexes, isHistoryWhole(completeness)], [0, 1, false], "only one of them serves a look at a person");
+  assert.equal((await seen.lookAtInstance("nobody's")).completeness.incompleteIndexes, 1);
+  seen.lacking.clear();
+  assert.deepEqual(await seen.check(), whole(1_200));
+  assert.equal("incompleteIndexes" in (await seen.look()).completeness, false);
+});
+
+test("an entry that a record lost is no loss of its indexes, and where the key of a table cannot be read nothing is said of them", async () => {
+  const seen = history(1_200);
+  for (const ordinal of [3, 4]) damage(seen.records.second, ordinal, null);
+  assert.deepEqual(await seen.check(), { ...whole(1_200), damaged: 2, isTold: true });
+  const unreadable = history(9);
+  unreadable.lacking.set(unreadable.records.second, { ordinal: null, "actor_id, ordinal": 2 });
+  assert.deepEqual(await unreadable.check(), whole(9));
 });
 
 test("where a head is lost or an entry stands behind one, the two records cannot be compared", async () => {

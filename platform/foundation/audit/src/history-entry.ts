@@ -99,7 +99,7 @@ export function mergedEntries<Event>(
 }
 
 /** How many of `entries` are damaged, missing and not copied yet. */
-export function damageOf(entries: readonly HistoryEntry<unknown>[]): Omit<HistoryCompleteness, "comparison" | "older"> {
+export function damageOf(entries: readonly HistoryEntry<unknown>[]): Pick<HistoryCompleteness, "damaged" | "missing" | "notCopied"> {
   const [missing, notCopied, whole] = [HistoryMarkKind.Missing, HistoryMarkKind.NotCopied, "whole"].map((kind) => entries.filter((entry) => entry.kind === kind).length) as [number, number, number];
   return { damaged: entries.length - missing - notCopied - whole, missing, notCopied };
 }

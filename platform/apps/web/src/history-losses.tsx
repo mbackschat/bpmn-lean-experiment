@@ -40,7 +40,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
   const { givenUp, actionHistory } = recovery ?? withoutRecovery;
-  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing > 0));
+  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing + actionHistory.indexLosses.length > 0));
   if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0 && !isHistoryDamaged) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
@@ -85,7 +85,7 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
       </p>
     );
   }
-  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked } = check;
+  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked, indexLosses } = check;
   const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>
@@ -109,7 +109,19 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
           action goes on.
         </p>
       ) : null}
-      {isCompared && damaged + missing === 0 ? null : (
+      {indexLosses.length === 0 ? null : (
+        <p role="status">
+          The last check of the action history, at {at}, counted the entries through each index. {indexLosses.map(({ index, entries }, position) => (
+            <span key={index}>
+              {position === 0 ? null : " "}<code>{index}</code> {entries === null ? "cannot be used or read." : <>lacks {entries.toLocaleString("en")} {entries === 1 ? "entry" : "entries"}.</>}
+            </span>
+          ))} A history that shows a selection, as of one person or one instance, can lack entries without a mark. No entry is lost by that. Build the
+          indexes anew while all servers and recovery Workers stand still: {[...new Set(indexLosses.map(({ table }) => table))].map((table, position) => (
+            <span key={table}>{position === 0 ? null : " "}<code>REINDEX TABLE {table};</code></span>
+          ))}
+        </p>
+      )}
+      {isCompared && damaged + missing + indexLosses.length === 0 ? null : (
         <p>That does not pass by itself. Have the disk of the database checked, and keep the backups from before the damage.</p>
       )}
     </>

@@ -65,14 +65,17 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
 
 /** Whether a history is whole, in sentences of its own. `isFiltered` says that it shows a selection other than an instance, which the platform takes from the second record alone. */
 export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
-  const { comparison, damaged, missing, notCopied, older } = completeness;
+  const { comparison, damaged, missing, notCopied, incompleteIndexes, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);
   const unmarked = unmarkedEntries(completeness);
   const found = unmarked === 0 ? null
     : `the last check found ${unmarked.toLocaleString("en")}${counts.length === 0 ? "" : " more"} damaged or missing ${unmarked === 1 ? "entry, which is" : "entries, which are"} marked only where a page reaches ${unmarked === 1 ? "it" : "them"}`;
   const marked = counts.length === 0 ? null
     : `This history is incomplete: ${counts.reduce((all, text) => `${all} and ${text}`)}. Each is marked in its place, also where only some entries are shown.`;
-  const damage = found === null ? marked : marked === null ? `This history is incomplete: ${found}.` : `${marked} Besides, ${found}.`;
+  const known = found === null ? marked : marked === null ? `This history is incomplete: ${found}.` : `${marked} Besides, ${found}.`;
+  const hidden = incompleteIndexes === undefined ? null
+    : `Entries can be missing here without a mark, because ${incompleteIndexes === 1 ? "an index of the database lacks" : `${incompleteIndexes} indexes of the database lack`} some.`;
+  const damage = known === null || hidden === null ? known ?? hidden : `${known} ${hidden}`;
   const toldTo = "Tell whoever runs the platform.";
   switch (comparison) {
     case HistoryComparison.Compared: {

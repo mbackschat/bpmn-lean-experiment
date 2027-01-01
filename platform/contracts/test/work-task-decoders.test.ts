@@ -475,11 +475,13 @@ test("decodes the marks of a history in their order, and refuses an answer that 
   assert.deepEqual(decodeWorkAuditPage(page), page);
   const older = { newestCompared: 10_000, upTo: 15_000, lastCheck: { state: "compared", through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false, unmarked: 0 } };
   for (const told of [older, { ...older, lastCheck: { state: "none", isLate: true } }, { ...older, lastCheck: { state: "notComparable", beganAt: older.lastCheck.beganAt, isLate: false } }]) assert.deepEqual(decodeWorkAuditPage({ ...page, completeness: { ...page.completeness, older: told } }).completeness.older, told);
+  const lacking = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, incompleteIndexes: 1 } };
+  assert.deepEqual(decodeWorkAuditPage({ ...page, ...lacking }), { ...page, ...lacking });
   const unmarked = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, older: { ...older, lastCheck: { ...older.lastCheck, unmarked: 1 } } };
   for (const told of [{ marks: [], completeness: unmarked }, { marks: [marks[1]], completeness: unmarked }]) assert.deepEqual(decodeWorkAuditPage({ ...page, ...told }), { ...page, ...told }, "what the check counted makes no history whole");
   for (const wrong of [
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
-    { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } },
+    { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } }, { completeness: { ...page.completeness, incompleteIndexes: 0 } },
     ...[{}, { ...older, newestCompared: 0 }, { ...older, upTo: 0 }, { ...older, lastCheck: null }, { newestCompared: 1, upTo: 1 }, { ...older, lastCheck: { state: "none" } }, { ...older, lastCheck: { ...older.lastCheck, state: "notComparable" } },
       { ...older, lastCheck: { ...older.lastCheck, state: "begun" } }, { ...older, lastCheck: { ...older.lastCheck, beganAt: "yesterday" } }, { ...older, lastCheck: { ...older.lastCheck, damaged: 1 } }]
       .map((told) => ({ completeness: { ...page.completeness, older: told } })), { marks: [marks[1], marks[0]] }, { marks: [{ kind: "oneRecord", position: 2 }] },
