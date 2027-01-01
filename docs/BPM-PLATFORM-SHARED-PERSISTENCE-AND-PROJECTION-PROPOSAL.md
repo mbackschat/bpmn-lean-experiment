@@ -242,6 +242,17 @@ The recovery Workers read an open instance again when something new is told of i
 | in turn, [the longest unread first](#the-turn-through-all-instances) | Temporal's list may lack a step of it without a sign, and nobody would notice an engine without a Worker |
 | after another release read it, Temporal was restored from a backup, or the clock of the database was put back | what is stored may be in another form, newer than the engine, or of an unknown age |
 
+**What is due is found by indexes.** A recovery Worker asks for it with each batch, and an instance at rest costs that question nothing, however many there are; neither does one whose end was read. Nobody has to say that an instance is due. Each reason of the table shows in the row that is written for it anyway, and migration 0056 gives each an index that holds little besides what is due:
+
+| What shows it | Where |
+|---|---|
+| another mark than was read, no answer yet, a part that could not be used, a time to look again | `due_at_epoch_ms` in `instance_readings`, which PostgreSQL calculates from the row at each write |
+| a registration whose part no reading has stored yet | `has_part` in each of the two registrations. A reading marks those alone that it found and locked, so one that comes meanwhile stays due, whoever writes last |
+| an action that no reading knew yet | `reading_owed` in the audit event of either module. The first reading that knew the event clears it, however many events came since. The audit itself does not look at it |
+| a restored Temporal, a clock that was put back, another release | the time and the schema of the reading |
+
+The page of due instances goes on by key where the last one ended, since an instance may stay due for good and must hold up no other.
+
 **The look** at Temporal's list asks no Worker of the engine: 500 instances a page, all pages, then a pause. The pause is four times as long as Temporal took for the pages, so that looks fill a fifth of the time. Where a look and its pause would then take more than 15 seconds, half of the shipped maximum age, the pause ends there, but it is never shorter than the pages took, so that looks fill half of the time at most, nor than `PLATFORM_PROJECTION_REFRESH_AFTER_MS`. An instance whose mark did not change is as fresh as the last look, without a question to the engine. One that the list shows twice with different marks, as in two Runs, is read, since nothing tells which mark is the newer. The list is written after the instance. The longest delay measured for a single step is 871 ms, but Temporal promises no limit. So an instance whose reading the list has not caught up with is not read again at once but after 5 seconds, then after twice as long each time, up to 5 minutes; every other mark has it read at the next poll. Proven is this on Temporal's SQLite visibility store only.
 
 **Each page counts by itself.** It is stored as soon as it is there: an instance with another mark is read at the next poll, and an unchanged one is as fresh as its page. While looks are quick, the one row of the whole look tells that of all, so the row of an instance at rest is written only where it would else count as older than 17 seconds. A page that fails is asked for again. It takes nothing from the pages before it, but those behind it wait, since Temporal tells the place of a page only with the one before. Only a whole look tells that an instance is no longer in the list, and that the list lacks no step any more. An older page never overwrites what a newer one showed, whichever recovery Worker asked for it.
@@ -256,7 +267,7 @@ The recovery Workers read an open instance again when something new is told of i
 
 **A reading is stored whole or not at all.** Its transaction locks the two registrations and stores nothing where somebody completed a task or repaired an incident that the answer still has. The instance then stays due. Two Workers never read one instance at the same time, since it is leased, and a reading ends its lease in its own transaction. So the readings come in the order of the leases and not of a clock.
 
-**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more.
+**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more. It also ends what was owed to an action on an instance that is open no more, as no reading will.
 
 #### The history in a reading
 

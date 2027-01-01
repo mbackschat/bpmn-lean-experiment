@@ -452,6 +452,14 @@ Migration 0055 frees the date of every planned start that was cancelled, those o
 
 If you [go on all the same](#if-you-go-on-all-the-same), such an instance that began within about the last two days gets into the lists within a day. For older ones [begin the search for instances anew](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-the-search-for-instances-anew). Old tasks can appear in the inbox then. If somebody started the process by hand because the instance seemed to be missing, there are two: compare them before anybody works on their tasks, and use **Cancel Process** for the one too many.
 
+### Finding what has to be read
+
+With migration 0056 the recovery Workers find the open instances that have to be read by indexes, where they went through all of them before, and a whole look at Temporal's list can be stored with more than about 150,000 open instances, where by calculation it would have run into the time limit of a statement. No answer, page or setting changes, and local mode has no part in it.
+
+Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds eight small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, in a large installation for some seconds to a minute (estimated). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
+
+If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
+
 ## Tests
 
 The ordinary package loop is database-free:

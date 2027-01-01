@@ -58,12 +58,12 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
         processInstanceId, readAtEpochMs: at * second, mark, listedMark: (before ?? await found(processInstanceId)).listedMark,
         lookAgainAtEpochMs: lookAgainAt === undefined ? null : lookAgainAt * second, incomplete, actionHeads: { work, operate },
       });
-      // What the one module that has a registration here stores of its list. Without it the instance stays due.
-      await session.query({
-        text: `INSERT INTO bpmn_platform.operate_instance_readings (process_instance_id, unsupported_incidents_json, held_steps_json, untaken_steps_json)
+      // What the one module that has a registration here stores of its list. Without the note of it the instance stays due.
+      for (const text of [
+        `INSERT INTO bpmn_platform.operate_instance_readings (process_instance_id, unsupported_incidents_json, held_steps_json, untaken_steps_json)
           VALUES ($1, '[]', '[]', '{}') ON CONFLICT DO NOTHING`,
-        values: [Buffer.from(processInstanceId)],
-      });
+        "UPDATE bpmn_platform.operate_process_instances SET has_part = true WHERE process_instance_id = $1",
+      ]) await session.query({ text, values: [Buffer.from(processInstanceId)] });
     },
     /** Since when the stored reading is behind, in seconds. */
     behindSince: async (processInstanceId: string) => {
@@ -435,10 +435,11 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     const { register, dueAt, look, read } = driver(store);
     const ids = ["a", "b", "c", "d"];
     await register(...ids);
-    for (const id of ids) await read(id, 0, "run:1", { work: 3, operate: 3, ...(id === "c" ? { lookAgainAt: 60 } : {}) });
-    await look(10, { a: "run:1", b: "run:1", c: "run:1", d: "run:1" });
+    // An event gets its number and is there in one transaction, so a reading that knows a number knows its event.
     await store.act("work", "a", 3);
     await store.act("operate", "b", 2);
+    for (const id of ids) await read(id, 0, "run:1", { work: 3, operate: 3, ...(id === "c" ? { lookAgainAt: 60 } : {}) });
+    await look(10, { a: "run:1", b: "run:1", c: "run:1", d: "run:1" });
     assert.deepEqual([await dueAt(59), await dueAt(60)], [[], ["c"]], "the readings know these actions");
     await store.act("work", "a", 4);
     await store.act("operate", "b", 5);

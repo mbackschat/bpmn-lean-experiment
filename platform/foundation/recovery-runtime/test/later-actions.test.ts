@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
+import { owedReadingsSql } from "@bpmn-lean/platform-recovery-runtime";
+
 const platform = new URL("../../../", import.meta.url);
 
 /** The action kinds under which a command to one instance is stored, by the engine's function that sends it. */
@@ -59,4 +61,13 @@ test("both views read every table of audit events that say what became of an act
     const read = [...viewOf(view).matchAll(/FROM bpmn_platform\.(\w+)/gu)].map(([, name]) => name!);
     assert.deepEqual(read.toSorted(), tables.toSorted(), view);
   }
+});
+
+test("an instance is read again after just those events that may have changed it, each found by an index of their own", () => {
+  const spaced = (text: string) => text.replaceAll(/\s+/gu, " ").trim();
+  const changing = [...viewOf("possible_instance_changes").matchAll(/FROM (bpmn_platform\.\w+)\s+WHERE ([^;]*?)(?=\s*UNION|;)/gu)].map(([, table, are]) => [table, `reading_owed AND ${spaced(are!)}`]);
+  assert.equal(changing.length, 2);
+  const indexed = [...sql.matchAll(/CREATE INDEX \w+_owed_idx ON (bpmn_platform\.\w+) \(hosting_process_instance_id\)\s+WHERE ([^;]*);/gu)].map(([, table, are]) => [table, spaced(are!)]);
+  assert.deepEqual(indexed.toSorted(), changing.toSorted());
+  assert.deepEqual(owedReadingsSql.toSorted(), changing.map(([table, are]) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table!} WHERE ${are!}`).toSorted());
 });

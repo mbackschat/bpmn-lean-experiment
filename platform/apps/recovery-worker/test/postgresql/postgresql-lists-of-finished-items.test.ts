@@ -85,13 +85,14 @@ if (baseUrl === undefined) {
     work_completions: `(action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation,
         binding_json, state, result_json, submission_started_at)
       SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'x', 'committed', 'x', clock_timestamp()`,
-    work_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
-      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}`,
+    // Each was read after its action, or the look that deleted its reading ended what was owed for it.
+    work_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}, false`,
     operate_incident_actions: `(action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
         incident_activation, incident_generation, action_kind, binding_json, state, result_json)
       SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'retryIncident', 'x', 'committed', 'x'`,
-    operate_incident_action_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
-      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}`,
+    operate_incident_action_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}, false`,
   };
   const finish = async (first: number, last: number) => {
     await copyInstances("ended", first, last);

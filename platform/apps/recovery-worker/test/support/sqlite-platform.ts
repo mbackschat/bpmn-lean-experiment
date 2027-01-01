@@ -9,7 +9,7 @@ const migrations = new URL("../../../../foundation/recovery-runtime/migrations/"
 
 /** The tables from before the readings, with the columns alone: their conditions are for the real database. */
 const earlier = `
-  CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB PRIMARY KEY, public_instance_json, work_locator, observation, population_ordinal);
+  CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB PRIMARY KEY, public_instance_json, work_locator, observation, population_ordinal, has_part DEFAULT false);
   CREATE TABLE bpmn_platform.work_claims (
     hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, actor_id,
     PRIMARY KEY (hosting_process_instance_id, task_process_instance_id, element_id, activation)
@@ -21,19 +21,19 @@ const earlier = `
     action_id PRIMARY KEY, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, binding_json, state, result_json,
     submission_started_at
   );
-  CREATE TABLE bpmn_platform.work_audit_outbox (ordinal INTEGER PRIMARY KEY, event_id UNIQUE, action_id, action_outcome, event_json, delivered, hosting_process_instance_id);
+  CREATE TABLE bpmn_platform.work_audit_outbox (ordinal INTEGER PRIMARY KEY, event_id UNIQUE, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed DEFAULT true);
   CREATE TABLE bpmn_platform.work_audit_source_head (singleton PRIMARY KEY, head);
   CREATE TABLE bpmn_platform.work_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
   CREATE TABLE bpmn_platform.operate_process_instances (
     ordinal INTEGER PRIMARY KEY, process_instance_id BLOB UNIQUE, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation,
-    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms
+    population_ordinal, counted DEFAULT false, registered_at_epoch_ms, history_read_at_epoch_ms, unknown_to_engine_since_epoch_ms, has_part DEFAULT false
   );
   CREATE TABLE bpmn_platform.operate_incident_actions (
     action_id PRIMARY KEY, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id, incident_activation, incident_generation, action_kind,
     binding_json, state, result_json, held_step_life, held_step_number
   );
   CREATE TABLE bpmn_platform.operate_incident_action_audit_outbox (
-    ordinal INTEGER PRIMARY KEY, event_id UNIQUE, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+    ordinal INTEGER PRIMARY KEY, event_id UNIQUE, action_id, action_outcome, event_json, delivered, hosting_process_instance_id, reading_owed DEFAULT true
   );
   CREATE TABLE bpmn_platform.operate_incident_action_audit_source_head (singleton PRIMARY KEY, head);
   CREATE TABLE bpmn_platform.operate_incident_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
@@ -67,7 +67,7 @@ const earlier = `
 
 const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
-  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around", "has_part", "reading_owed",
 ]);
 const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
@@ -80,7 +80,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
   database.function("starts_with", (value, start) => value === null || start === null ? null : Number(String(value).startsWith(String(start))));
   for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
-    database.function(name, { varargs: true }, (...values) => {
+    database.function(name, { varargs: true, deterministic: true }, (...values) => {
       const known = values.filter((value) => value !== null).map(Number);
       // Of whole numbers PostgreSQL answers a whole one, and SQLite would take a number of the program for a fraction.
       return known.length === 0 ? null : asSqlite(choose(...known));
@@ -95,6 +95,10 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       if (wanted.test(named!)) database.exec(inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES ").replace("OR REPLACE ", ""));
     }
   }
+
+  // SQLite stores no calculated column that is added later, but it calculates one.
+  const due = await readFile(new URL(files.find((name) => name.startsWith("0056_"))!, migrations), "utf8");
+  database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.instance_readings\n[\s\S]*?;$/mu.exec(due)![0]).replace("STORED;", "VIRTUAL;"));
 
   // The column that a later migration added; SQLite takes no constraint after that, so its rule on unread instances is not repeated.
   const operateMigrations = new URL("../../../../modules/operate/migrations/", import.meta.url);
@@ -169,6 +173,7 @@ function inSqlite(text: string): string {
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
     // SQLite knows no such subquery and needs none: it finds the rows by their key.
     .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
+    .replaceAll(" OFFSET 0)", ")")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }

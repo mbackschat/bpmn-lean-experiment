@@ -18,20 +18,14 @@ if (baseUrl === undefined) {
   const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "instance-look");
   before(async () => {
     await createMigrated();
-    // The views decide which actions count; what the readings have to do with them is told by rows of their form alone.
-    await runtime.query({
-      text: `
-        CREATE TABLE bpmn_platform.given_actions (source text, ordinal bigint, hosting_process_instance_id bytea, outcome text);
-        CREATE OR REPLACE VIEW bpmn_platform.possible_instance_changes AS SELECT source, ordinal, hosting_process_instance_id FROM bpmn_platform.given_actions
-      `,
-    });
   });
   after(drop);
   beforeEach(async () => {
     await runtime.query({
       text: `
         TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_engine_population,
-          bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence, bpmn_platform.recovery_leases, bpmn_platform.given_actions CASCADE;
+          bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence, bpmn_platform.recovery_leases,
+          bpmn_platform.work_audit_outbox, bpmn_platform.operate_incident_action_audit_outbox CASCADE;
         INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0)
       `,
     });
@@ -69,7 +63,18 @@ if (baseUrl === undefined) {
       });
     },
     act: async (source, id, ordinal, outcome = "committed") => {
-      await runtime.query({ text: "INSERT INTO bpmn_platform.given_actions VALUES ($1, $2, $3, $4)", values: [source, ordinal, Buffer.from(id), outcome] });
+      // The event alone is of interest here, so nothing is stored of the action that it belongs to.
+      await runtime.transaction(async (session) => {
+        await session.query({ text: "SET LOCAL session_replication_role = replica" });
+        await session.query({
+          text: `
+            INSERT INTO bpmn_platform.${{ work: "work_audit_outbox", operate: "operate_incident_action_audit_outbox" }[source]}
+              (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+            VALUES ($1, $2, $2, $3, '{}', true, $4)
+          `,
+          values: [ordinal, Buffer.from(`event-${String(ordinal)}`), outcome, Buffer.from(id)],
+        });
+      });
     },
     putBack: async (since) => {
       await runtime.query({ text: "DELETE FROM bpmn_platform.operate_engine_population" });
@@ -100,7 +105,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a look at five thousand instances takes three statements and writes the rows of those alone that moved", async () => {
+  test("a look at five thousand instances takes as few statements as one at a single instance, and writes the rows of those alone that moved", async () => {
     const ids = Array.from({ length: 5_000 }, (_, index) => `instance-${String(index)}`);
     await register(...ids);
     await runtime.query({
@@ -118,7 +123,7 @@ if (baseUrl === undefined) {
     } } as typeof runtime;
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
     assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
-    assert.deepEqual(changed, [1, 1, 50, 0]);
+    assert.deepEqual(changed, [1, 1, 50, 0, 0, 0]);
 
     // The first page of the next look: only what moved is written until the last whole one, of 5,000, is older than 17 seconds
     // (`confirmedAnewAfterMs`), and then every instance of the page, once.

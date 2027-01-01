@@ -52,13 +52,14 @@ const histories = `
 /**
  * The instances of whose histories something has still to be read, as `candidate_key`: those whose last reading left something, once their
  * pause is over, and the closed ones that have no reading, as after an update or a restore. The finished ones grow without end and this is
- * asked again and again, so it never looks at one of them: each of the three selects of closed ones has an index of its own, and the rest is
- * looked up by key.
+ * asked again and again, so it never looks at one of them, and at no instance at rest: each of its four selects has an index of its own, and the
+ * rest is looked up by key, as a value, since PostgreSQL may join by going through a whole table.
  */
 export function historyBacklogSql(): string {
   return `
-    SELECT reading.process_instance_id AS candidate_key FROM bpmn_platform.instance_readings AS reading
-    WHERE ${isHistoryDueSql("reading")} AND EXISTS (SELECT 1 FROM ${processes} AS process WHERE process.process_instance_id = reading.process_instance_id)
+    SELECT waiting.candidate_key
+    FROM (SELECT reading.process_instance_id AS candidate_key FROM bpmn_platform.instance_readings AS reading WHERE ${isHistoryDueSql("reading")} OFFSET 0) AS waiting
+    WHERE (SELECT process.process_instance_id FROM ${processes} AS process WHERE process.process_instance_id = waiting.candidate_key) IS NOT NULL
     UNION
     SELECT unsettled.process_instance_id AS candidate_key
     FROM (
@@ -66,7 +67,7 @@ export function historyBacklogSql(): string {
       UNION SELECT process_instance_id FROM ${executions} WHERE status NOT IN ('healthy', 'released')
       UNION SELECT process_instance_id FROM ${occurrences} WHERE status NOT IN ('healthy', 'lost')
     ) AS unsettled
-    WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.instance_readings AS reading WHERE reading.process_instance_id = unsettled.process_instance_id)
+    WHERE (SELECT reading.process_instance_id FROM bpmn_platform.instance_readings AS reading WHERE reading.process_instance_id = unsettled.process_instance_id) IS NULL
       AND (SELECT process.observation = 'closed' AND NOT ${isSettled} FROM ${histories} WHERE process.process_instance_id = unsettled.process_instance_id)
   `;
 }

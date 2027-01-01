@@ -64,7 +64,7 @@ if (baseUrl === undefined) {
         const names = String((await runtime.query({
           text: `
             SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns
-            WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND column_name <> ALL (ARRAY['ordinal', 'population_ordinal', 'process_instance_id', 'public_identity_json'])
+            WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_generated = 'NEVER' AND column_name <> ALL (ARRAY['ordinal', 'population_ordinal', 'process_instance_id', 'public_identity_json'])
           `,
           values: [table],
         })).rows[0]?.names);

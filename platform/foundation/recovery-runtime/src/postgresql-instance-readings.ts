@@ -3,8 +3,7 @@ import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, ListedPage, WholeLook } from "./instance-look.js";
-import { joinByKeySql } from "./join-by-key.js";
-import { actionHeadsSql, mayHaveBeenChangedSinceSql } from "./later-actions.js";
+import { actionHeadsSql, dropOwedReadingsOfEnded, owedReadingsSql, settleOwedReading } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
 
@@ -12,6 +11,11 @@ const lookTable = "bpmn_platform.instance_look";
 const readingsTable = "bpmn_platform.instance_readings";
 const silenceTable = "bpmn_platform.engine_silence";
 const openInstances = "bpmn_platform.open_instances";
+const registrationTables = ["bpmn_platform.operate_process_instances", "bpmn_platform.work_processes"] as const;
+/** The last time that the tables take, as they take no number that JavaScript would round. */
+const latest = String(Number.MAX_SAFE_INTEGER);
+
+const between = (value: string, from: string, to: string): string => `${value} BETWEEN ${from} AND ${to}`;
 
 /** What stands for a mark in `listed_mark` where there is none, as `severalMarks` does. Every mark of an instance has a colon in it. */
 const Listed = { WithoutMark: "none", Missing: "missing" } as const;
@@ -66,6 +70,9 @@ const lacksSql = (shown: string, reading: string): string => {
 const lackingSinceSql = (shown: string, reading: string): string => `CASE WHEN ${lacksSql(shown, reading)}
   THEN CASE WHEN ${shown} = COALESCE(${reading}.answered_mark, '${Listed.Missing}') THEN ${reading}.unshown_since_epoch_ms ELSE ${reading}.told_since_epoch_ms END
 END`;
+
+/** Whether the instance of `column` is open, as a value and no join, so that PostgreSQL looks it up by its key for each row that it is asked for. */
+const isOpenSql = (column: string): string => `((SELECT open.process_instance_id FROM ${openInstances} AS open WHERE open.process_instance_id = ${column}) IS NOT NULL)`;
 
 /** Finds a row while a look at the list is due. One that began at a time to come counts as none, or a clock put back would stop the looks. */
 export const instanceLookDueSql = `
@@ -188,8 +195,8 @@ export async function recordPage(session: Pick<PostgresqlSession, "query">, afte
 }
 
 /**
- * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: four statements, however
- * many instances there are, and one row for each instance of which the list shows something new. The last one deletes the readings of the
+ * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: eight statements at most, however
+ * many instances there are, and one row for each instance of which the list shows something new. The last ones delete the readings of the
  * instances that ended and that the list shows no more, with all that was stored of them. They stay until then, so that whoever holds a
  * copy of the readings can ask which of them have ended, and for as long as something of their histories has still to be read.
  *
@@ -223,19 +230,31 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
     values: [...listedColumns(look), look.beganAtEpochMs, look.endedAtEpochMs],
   });
   await tellReadings(session, after, look, true);
+  await deleteEnded(session, look);
+  await dropOwedReadingsOfEnded(session, isOpenSql);
+  return true;
+}
+
+/**
+ * Which of the ended ones the list still shows is compared here and not in PostgreSQL. There a `NOT IN` over the list compares every reading
+ * with every entry as soon as the list does not fit into `work_mem`, by its source at about 150,000 entries, and a join may do so
+ * wherever PostgreSQL expects few ended ones.
+ */
+async function deleteEnded(session: Pick<PostgresqlSession, "query">, { listed }: WholeLook): Promise<void> {
+  const isEnded = `stored.history_again_at_epoch_ms IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = stored.process_instance_id)`;
+  const { rows } = await session.query({ text: `SELECT stored.process_instance_id FROM ${readingsTable} AS stored WHERE ${isEnded}` });
+  if (rows.length === 0) return;
+  const shown = new Set(listed.map(({ processInstanceId }) => processInstanceId));
+  const gone = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array)).filter((id) => !shown.has(id.toString("utf8")));
+  if (gone.length === 0) return;
   const { rowCount: deleted } = await session.query({
-    text: `
-      DELETE FROM ${readingsTable} AS stored
-      WHERE NOT EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = stored.process_instance_id)
-        AND stored.history_again_at_epoch_ms IS NULL
-        AND stored.process_instance_id NOT IN (SELECT * FROM unnest($1::bytea[]))
-    `,
-    values: [look.listed.map(({ processInstanceId }) => Buffer.from(processInstanceId, "utf8"))],
+    text: `DELETE FROM ${readingsTable} AS stored WHERE stored.process_instance_id IN (SELECT * FROM unnest($1::bytea[])) AND ${isEnded}`,
+    values: [gone],
   });
   if (deleted !== null && deleted > 0) {
     await session.query({ text: `UPDATE ${lookTable} SET deleted_readings = deleted_readings + CAST($1 AS bigint)`, values: [deleted] });
   }
-  return true;
 }
 
 function listedColumns({ listed }: ListedPage): readonly unknown[] {
@@ -353,6 +372,7 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
       reading.actionHeads.work, reading.actionHeads.operate, reading.incomplete ? 1 : 0,
     ],
   });
+  await settleOwedReading(session, Buffer.from(reading.processInstanceId, "utf8"), reading.actionHeads);
 }
 
 /**
@@ -428,7 +448,7 @@ export async function recordHistory(
 
 /** Whether the rest of the history of the instance of `reading` has to be read now, as a condition over its row. */
 export function isHistoryDueSql(reading: string, now: string = nowSql): string {
-  return `(${reading}.history_again_at_epoch_ms <= ${now} OR ${reading}.history_again_at_epoch_ms > ${now} + ${String(longestPauseMs)})`;
+  return `(${between(`${reading}.history_again_at_epoch_ms`, "0", now)} OR ${between(`${reading}.history_again_at_epoch_ms`, `${now} + ${String(longestPauseMs + 1)}`, latest)})`;
 }
 
 /**
@@ -444,32 +464,39 @@ export function historyConfirmedAtSql(instance: string): string {
 }
 
 /**
- * The open instances to be read now, as `candidate_key`: one that was never read, or not whole and whose pause is over, one of which the
- * list shows another mark than was read and answered, or the same for longer than its pause, one whose time to look again has come, one
- * that an action was committed for since or may have been, one that was read before Temporal was put back or before the clock was, and one
- * that another release read.
+ * The open instances to be read now, as `candidate_key`. Each reason is a SELECT of its own over an index that holds little besides what is
+ * due, so that an instance at rest costs nothing, and neither does one that ended and was read since:
+ *
+ * - what the row of the reading says by itself (`due_at_epoch_ms`, which PostgreSQL calculates): one that was never answered, or not whole and
+ *   whose pause is over, one of which the list shows another mark than was read and answered, or the same for longer than its pause, and
+ *   one whose time to look again has come;
+ * - a registration of which no reading stored its part yet: one that was never read, or the second of a start;
+ * - an action that was committed for it since, or may have been;
+ * - a reading from before Temporal was put back, from before the clock was, or of another release.
+ *
+ * Whoever learns something writes his own row alone and never has to say that the instance is due. A pause whose end the clock has lost
+ * counts as over as soon as its reading is one of a time to come.
+ *
+ * Without the OFFSET, PostgreSQL may walk all instances in the order of the page that is made of this, to spare the sorting: that reads
+ * everything just when nothing is due. Both ends of each range are given for a similar reason: of a range with one end it expects a third of
+ * the table while it knows nothing of the values, and reads the whole table then.
  */
 export function dueReadingsSql(now: string = nowSql): string {
-  return `
-    SELECT open.process_instance_id AS candidate_key
-    FROM ${openInstances} AS open
-    ${joinByKeySql(readingsTable, "reading", "reading.process_instance_id = open.process_instance_id")}
-    WHERE reading.read_at_epoch_ms IS NULL
-      OR (reading.incomplete_readings > 0 AND (
-        reading.complete_again_at_epoch_ms IS NULL OR reading.complete_again_at_epoch_ms <= ${now} OR reading.complete_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
-      ))
-      OR ((reading.listed_mark = reading.read_mark) IS NOT TRUE AND (
-        reading.listed_mark IS DISTINCT FROM reading.answered_mark
-        OR reading.read_again_at_epoch_ms <= ${now} OR reading.read_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
-      ))
-      OR EXISTS (SELECT 1 FROM bpmn_platform.open_instances_without_part AS lacking WHERE lacking.process_instance_id = open.process_instance_id)
-      OR reading.look_again_at_epoch_ms <= ${now}
-      OR reading.schema_epoch <> ${String(platformSchemaEpoch)}
-      OR reading.read_at_epoch_ms > ${latestTimeSql(now)}
-      OR reading.read_at_epoch_ms < (SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population WHERE older_since_epoch_ms <= ${latestTimeSql(now)})
-      OR reading.read_at_epoch_ms < (SELECT put_back_at_epoch_ms FROM ${lookTable} WHERE put_back_at_epoch_ms <= ${latestTimeSql(now)})
-      OR ${mayHaveBeenChangedSinceSql("reading")}
-  `;
+  const ofReading = (column: string, from: string, to: string): string =>
+    `SELECT reading.process_instance_id AS candidate_key FROM ${readingsTable} AS reading WHERE ${between(`reading.${column}`, from, to)}`;
+  const before = (since: string): string => ofReading("read_at_epoch_ms", "0", `(SELECT ${since} - 1 WHERE ${since} <= ${latestTimeSql(now)})`);
+  const reasons = [
+    ofReading("due_at_epoch_ms", "0", now),
+    ...registrationTables.map((table) => `SELECT process_instance_id AS candidate_key FROM ${table} WHERE NOT has_part AND observation IN ('active', 'indeterminate')`),
+    ...owedReadingsSql,
+    ofReading("read_at_epoch_ms", `${latestTimeSql(now)} + 1`, latest),
+    before("(SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)"),
+    before(`(SELECT put_back_at_epoch_ms FROM ${lookTable})`),
+    ofReading("schema_epoch", "1", String(platformSchemaEpoch - 1)),
+    ofReading("schema_epoch", String(platformSchemaEpoch + 1), "2147483647"),
+  ];
+  const [first, ...others] = reasons.map((reason) => `SELECT candidate_key FROM (${reason} OFFSET 0) AS reason`);
+  return `SELECT candidate_key FROM (${others.reduce((all, reason) => `${all} UNION ${reason}`, first!)}) AS due WHERE ${isOpenSql("due.candidate_key")}`;
 }
 
 /**

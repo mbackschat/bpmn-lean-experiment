@@ -10,17 +10,21 @@ import { instanceReadingsContract } from "./support/instance-readings-contract.t
 import type { InstanceReadingsStore } from "./support/instance-readings-contract.ts";
 
 const migrations = new URL("../migrations/", import.meta.url);
-const migration = (await readdir(migrations)).find((name) => name.startsWith("0052_"))!;
+const migrationOf = async (number: string): Promise<string> =>
+  await readFile(new URL((await readdir(migrations)).find((name) => name.startsWith(`${number}_`))!, migrations), "utf8");
 const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
   .replaceAll("statement_timestamp()", "now_ms()")
   .replaceAll("strpos(", "instr(")
   // SQLite knows no such subquery and needs none: it finds the rows by their key.
   .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
+  .replaceAll(" OFFSET 0)", ")")
   .replace(/unnest\([^)]*\)/u, "temp.given");
-const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
+const created = (await migrationOf("0052")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
   // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
   .map((statement) => inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
+/** SQLite stores no calculated column that is added later, but it calculates one. */
+const calculated = /^ALTER TABLE bpmn_platform\.instance_readings\n[\s\S]*?;$/mu.exec(await migrationOf("0056"))![0].replace("STORED;", "VIRTUAL;");
 
 for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
@@ -32,22 +36,23 @@ function sqliteStore(): InstanceReadingsStore {
   database.function("now_ms", () => Date.now());
   // PostgreSQL's pass over what is NULL, unlike min and max of SQLite.
   for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
-    database.function(name, { varargs: true }, (...values) => {
+    database.function(name, { varargs: true, deterministic: true }, (...values) => {
       const known = values.filter((value) => value !== null);
       return known.length === 0 ? null : choose(...known.map(Number));
     });
   }
   database.exec(`
     ATTACH ':memory:' AS bpmn_platform;
-    CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT);
-    CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB, observation TEXT);
+    CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT, has_part BOOLEAN DEFAULT false);
+    CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB, observation TEXT, has_part BOOLEAN DEFAULT false);
     CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms INTEGER);
-    CREATE TABLE bpmn_platform.work_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT);
-    CREATE TABLE bpmn_platform.operate_incident_action_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT);
+    CREATE TABLE bpmn_platform.work_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT, reading_owed BOOLEAN DEFAULT true);
+    CREATE TABLE bpmn_platform.operate_incident_action_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT, reading_owed BOOLEAN DEFAULT true);
     CREATE TABLE bpmn_platform.instance_action_heads (work_action_head INTEGER, operate_action_head INTEGER);
     INSERT INTO bpmn_platform.instance_action_heads VALUES (0, 0);
     CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB, next_attempt_at INTEGER, lease_expires_at INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
+    ${calculated}
   `);
   const session = {
     query: async ({ text, values = [] }: { text: string; values?: readonly unknown[] }) => {
@@ -65,8 +70,8 @@ function sqliteStore(): InstanceReadingsStore {
       return { rows: [], rowCount: Number(statement.run(parameters).changes) };
     },
   } as unknown as PostgresqlSession;
-  const register = database.prepare("INSERT INTO bpmn_platform.operate_process_instances VALUES (?, 'active')");
-  const act = (table: string) => database.prepare(`INSERT INTO bpmn_platform.${table} VALUES (?, ?, ?)`);
+  const register = database.prepare("INSERT INTO bpmn_platform.operate_process_instances (process_instance_id, observation) VALUES (?, 'active')");
+  const act = (table: string) => database.prepare(`INSERT INTO bpmn_platform.${table} (ordinal, hosting_process_instance_id, action_outcome) VALUES (?, ?, ?)`);
   const acts = { work: act("work_audit_outbox"), operate: act("operate_incident_action_audit_outbox") };
   const close = database.prepare("UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = ?");
   const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?, ?, NULL)");
