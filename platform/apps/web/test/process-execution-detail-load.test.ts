@@ -21,7 +21,7 @@ const selected: PublicProcessInstanceIdentity = { processInstanceId: "instance",
   source: { kind: "bpmnSource", id: "source", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
 } };
 
-const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: 0, unanswered: 0, why: null });
+const current = (publication: ShownExecution) => ({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: 0, unanswered: 0, why: null, isBroken: false });
 
 /** Answers each read with the next of `answers`, an error thrown. */
 function answering(...answers: ReadonlyArray<ShownExecution | Error>): ProcessExecutionApi {
@@ -69,7 +69,8 @@ test("a reading that the page made by itself and that got no answer leaves the s
     assert.deepEqual(states.map((state) => state?.kind), ["pending", "current", "current", "current", "current", "current"], cause.message);
     const kept = states.slice(1, 5).map((state) => state?.kind === ProcessExecutionDetailLoadKind.Current ? [state.publication === old, state.instance === instance, state.unanswered] : null);
     assert.deepEqual(kept, [0, 1, 2, 3].map((unanswered) => [true, true, unanswered]), cause.message);
-    assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, false)), [5_000, 2_000, 4_000, 8_000, null], cause.message);
+    const delays = cause instanceof ProcessExecutionApiError ? [30_000, 30_000, 30_000] : [2_000, 4_000, 8_000];
+    assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, false)), [5_000, ...delays, null], cause.message);
   }
 });
 
@@ -122,6 +123,12 @@ test("an answer that breaks off is none, and only one that came in full and is n
   const damaged = await answered("{\"headRevision\":");
   assert.equal(damaged?.kind, ProcessExecutionDetailLoadKind.Failed);
   assert.equal(rereadDelay(damaged, false), null);
+});
+
+test("an internal failure, which the server logs each time, is asked about only every thirty seconds, also where nothing is shown yet", async () => {
+  const broken = new ProcessExecutionApiError(500, "internalFailure", "broken");
+  const states = await shown(answering(broken, new ProcessExecutionUnavailableError(), publicationAt(1)), 3);
+  assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, false)), [30_000, 4_000, null]);
 });
 
 test("a history too long for local mode is not read again by the page itself, since it only grows", async () => {

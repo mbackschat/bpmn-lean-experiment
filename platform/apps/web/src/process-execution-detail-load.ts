@@ -29,6 +29,8 @@ export type ProcessExecutionDetailLoadState =
       unanswered: number;
       /** What the server gave as the reason at the last of them, `null` where it gave none. */
       why: string | null;
+      /** The last of them met a failure inside the server. */
+      isBroken: boolean;
     }>
   | Readonly<{
       kind: typeof ProcessExecutionDetailLoadKind.Failed;
@@ -41,7 +43,7 @@ export type ProcessExecutionDetailLoadState =
        * it is read. It says the same of a publication that will never be complete, so the page reads again ever less often, but often
        * enough to meet a new reading while it is current: the server asks for one when the page reads.
        */
-      again: Readonly<{ failures: number; seenRevision: number }> | null;
+      again: Readonly<{ failures: number; seenRevision: number; isBroken: boolean }> | null;
     }>;
 
 export type ProcessExecutionDetailSelection = ProcessExecutionDetailLoadState | null;
@@ -65,6 +67,9 @@ function reasonOf(cause: unknown): string | null {
   return cause instanceof ProcessExecutionUnavailableError && cause.message !== ExecutionPublicationUnavailableMessage ? cause.message : null;
 }
 
+/** Whether the server itself failed. It logs that each time, and it seldom passes from one moment to the next. */
+const isBrokenInside = (cause: unknown): boolean => cause instanceof ProcessExecutionApiError && cause.status >= 500;
+
 /** How `requested` failed: by whose request, after how many failures in a row, and behind which shown revision. */
 export function failedLoad(
   requested: PublicProcessInstanceIdentity,
@@ -76,14 +81,14 @@ export function failedLoad(
     message: cause instanceof Error ? cause.message : "Unknown execution publication failure",
     requested,
     asked,
-    again: isAnswer(cause) ? null : { failures: failures + 1, seenRevision },
+    again: isAnswer(cause) ? null : { failures: failures + 1, seenRevision, isBroken: isBrokenInside(cause) },
   };
 }
 
 /** A reading stays current for 30 seconds in the shipped setting. */
 const longestRereadDelayMs = 8_000;
 
-const delayAfterFailures = (failures: number): number => Math.min(1_000 * 2 ** failures, longestRereadDelayMs);
+const delayAfterFailures = (failures: number, isBroken: boolean): number => isBroken ? readAgainAfterMs.quiet : Math.min(1_000 * 2 ** failures, longestRereadDelayMs);
 
 /** What came this old is not awaited from one moment to the next: nothing newer ever comes of an instance that the engine has deleted. */
 const oldForLongMs = 600_000;
@@ -92,11 +97,11 @@ const oldForLongMs = 600_000;
 export function rereadDelay(detail: ProcessExecutionDetailSelection, polled: boolean): number | null {
   switch (detail?.kind) {
     case ProcessExecutionDetailLoadKind.Failed:
-      return detail.again === null ? null : delayAfterFailures(detail.again.failures);
+      return detail.again === null ? null : delayAfterFailures(detail.again.failures, detail.again.isBroken);
     case ProcessExecutionDetailLoadKind.Current: {
       const { age, current } = detail.publication;
       if (current.state.status !== "running" || isLeft(current)) return null;
-      if (detail.unanswered > 0) return delayAfterFailures(detail.unanswered);
+      if (detail.unanswered > 0) return delayAfterFailures(detail.unanswered, detail.isBroken);
       // Whoever sees an old state waits for the present one. The server had none, so it is not asked as often as one that has.
       if (age !== undefined && cameOld(age)) return age.ageMs > oldForLongMs ? readAgainAfterMs.quiet : readAgainAfterMs.waiting;
       return polled ? 500 : null;
@@ -146,10 +151,10 @@ export class ProcessExecutionDetailLoader {
       const publication = await api.getComplete(instance, held?.publication);
       if (!this.#requests.isCurrent(generation)) return;
       if (publication.current.revision < (before.seenRevision ?? 0)) throw new ProcessExecutionProtocolError("committed execution revision regressed during polling");
-      publish({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: Date.now(), unanswered: 0, why: null });
+      publish({ kind: ProcessExecutionDetailLoadKind.Current, instance, publication, answeredAtMs: Date.now(), unanswered: 0, why: null, isBroken: false });
     } catch (cause: unknown) {
       if (!this.#requests.isCurrent(generation)) return;
-      publish(held === undefined || isAnswer(cause) ? failedLoad(instance, cause, before) : { ...held, unanswered: held.unanswered + 1, why: reasonOf(cause) });
+      publish(held === undefined || isAnswer(cause) ? failedLoad(instance, cause, before) : { ...held, unanswered: held.unanswered + 1, why: reasonOf(cause), isBroken: isBrokenInside(cause) });
     }
   }
 }
