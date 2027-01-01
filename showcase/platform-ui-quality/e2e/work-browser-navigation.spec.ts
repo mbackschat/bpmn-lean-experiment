@@ -68,6 +68,11 @@ test("every way from a half-filled form that would drop it asks once, and the pa
     await expect.poll(() => taskKey(page)).toBe(selectedKey);
     await expect(no).toBeChecked();
   }
+  await page.goBack();
+  await expect(page, "no Back is spent on the address that was held").toHaveURL(/#\/definitions/u);
+  await page.goForward();
+  await expect.poll(() => taskKey(page)).toBe(selectedKey);
+  await expect(no).toBeChecked();
   goesOn = true;
   await back.click();
   await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
