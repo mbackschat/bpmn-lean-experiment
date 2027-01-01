@@ -354,14 +354,11 @@ function opened(of: PublicStructuredTaskFormV1) {
       page.draw();
     },
     enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
-    /** Takes the stored value in place of the entry that would replace it. */
-    keep: () => { props(({ onKeep }) => onKeep !== undefined).onKeep!(); page.draw(); },
+    /** Takes the stored value in place of the entry that would replace it, at the first field that offers it. */
+    keep: (detail = 1) => { clickDrawn(elementIn(page.result, ({ onKeep }) => onKeep !== undefined), () => true, detail); page.draw(); },
     /** Presses a button that a note beside a field draws itself; `detail` 2 is the second of a pair. */
     choose: (label: string, detail = 1) => {
-      const note = noteIn(page.result) ?? assert.fail("no note stands beside a field");
-      const drawn = elements((note.type as (own: ElementProps) => ReactNode)(note.props));
-      clickButton(drawn.find((candidate) => candidate.children === label && candidate.onPress !== undefined) ?? assert.fail(`no button ${label}`),
-        { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
+      clickDrawn(elementIn(page.result, ({ reason }) => reason !== undefined), ({ children }) => children === label, detail);
       page.draw();
     },
     /** Puts characters into a field that the browser cannot read as its kind of value, and so reports as empty. */
@@ -379,11 +376,18 @@ function opened(of: PublicStructuredTaskFormV1) {
 
 type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
 
-/** The note beside a field, which is a component that draws its buttons itself. */
-function noteIn(node: ReactNode): ReactElement<ElementProps> | undefined {
-  if (Array.isArray(node)) return node.map(noteIn).find((found) => found !== undefined);
+/** The first element of a form whose props are meant. */
+function elementIn(node: ReactNode, isMeant: (props: ElementProps) => boolean): ReactElement<ElementProps> | undefined {
+  if (Array.isArray(node)) return node.map((child) => elementIn(child, isMeant)).find((found) => found !== undefined);
   if (!isValidElement<ElementProps>(node)) return undefined;
-  return node.props.reason !== undefined ? node : noteIn(node.props.children);
+  return isMeant(node.props) ? node : elementIn(node.props.children, isMeant);
+}
+
+/** A mouse click on a button that a component of the form draws itself; `detail` 2 is the second of a pair. */
+function clickDrawn(part: ReactElement<ElementProps> | undefined, isMeant: (props: ElementProps) => boolean, detail: number): void {
+  const { type, props } = part ?? assert.fail("no such part is shown");
+  const button = elements((type as (own: ElementProps) => ReactNode)(props)).find((drawn) => drawn.onPress !== undefined && isMeant(drawn));
+  clickButton(button ?? assert.fail("no such button is shown"), { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
 }
 
 /** The props of every element that a form returned, without drawing the components among them. */
@@ -552,6 +556,20 @@ test("a double click on a choice at such a field does not go on to remove what i
     page.press("Approve");
     assert.equal(page.sent.at(-1)!.fields.approvedAmount, null, "a single click counts");
   }
+});
+
+test("a double click on one Keep takes no entry from the next field, which the page may have moved under the pointer", () => {
+  const holding = (amountNow: number, reference: string) => storing({ approvedAmount: { kind: "integer", value: amountNow }, requestReference: { kind: "string", value: reference } });
+  const page = opened(holding(500, "EXP-17"));
+  page.enter("requestReference", "EXP-18");
+  page.enter("approvedAmount", "700");
+  page.read(holding(5_000, "EXP-99"));
+  // The stop that tells of both changes, before the choices.
+  page.press("Approve");
+  page.keep();
+  page.keep(2);
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => [fields.requestReference, fields.approvedAmount]), [["EXP-99", 700]]);
 });
 
 test("a press that brings a field into sight submits nothing, and the next one submits what was seen", () => {
