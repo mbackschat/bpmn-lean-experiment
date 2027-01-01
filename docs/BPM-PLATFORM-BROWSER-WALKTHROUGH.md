@@ -169,6 +169,8 @@ An installation of your own that names a Temporal address stops at its next upda
 
 An installation that sets its own `PLATFORM_ENGINE_DEPLOYMENT_JSON` takes the member `effectStartToCloseMs` out of it, or the platform server stops at its start, and leaves the option `--effect-start-to-close-ms` out of the Worker's commands. How long a call may take is now a setting of each handler ([the time of a handler](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-time-of-a-handler)).
 
+A platform server in shared storage mode that is not started by the project's `compose.yaml` stops at its next update until `PLATFORM_IDENTITY` says who the people are. Set `singleUser`: everybody who reaches the server then acts as one and the same person, as before. The recovery Worker does not need it.
+
 For TLS, set `off` to go on as before, or `on` with [the settings of a secured server](ARCHITECTURE.md#the-connection-to-temporal). The `compose.yaml` of the project says `off` already.
 
 To deliberately clear this selected evaluation project for the exact version numbers and empty collections described below, reset and initialize it again:
