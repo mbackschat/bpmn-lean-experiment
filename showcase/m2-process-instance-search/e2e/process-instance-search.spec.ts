@@ -125,6 +125,8 @@ test("searches three exact confirmed starts through the global public panel", as
   await assertRenderedIdentity(panel, direct);
   await expect(panel.getByRole("row")).toHaveCount(4);
   await expect(loadMore).toHaveCount(0);
+  await expect(panel.getByText("Started by · demo-user", { exact: true }), "the two that a person started").toHaveCount(2);
+  await expect(panel.getByText("Begun by a date, a Timer, a Signal or a Message", { exact: true }), "the planned one").toHaveCount(1);
 
   await searchBy(panel, {
     processInstanceId: direct.processInstanceId,
@@ -203,8 +205,6 @@ async function assertRenderedIdentity(
     .filter({ hasText: expected.processInstanceId });
   await expect(row, `Process-instance row ${expected.processInstanceId}`).toHaveCount(1);
   await expect(row.locator('[data-label="Instance ID"]').getByText(expected.processInstanceId, { exact: true }), "Process-instance ID rendering")
-    .toHaveCount(1);
-  await expect(row.locator('[data-label="Instance ID"]').getByText("Started by · demo-user", { exact: true }), "who started it")
     .toHaveCount(1);
   await expect(row.locator('[data-label="Process"]'), "BPMN Process ID rendering")
     .toHaveText(expected.definition.processId);
