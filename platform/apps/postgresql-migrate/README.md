@@ -470,6 +470,10 @@ With migration 0057 a model whose Message start names its Message without an Ope
 
 Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation, nor a start by hand or a planned start of a version that begins with such a Message. It gives up the recovery of each for good as `storedCorruption`, and no new Worker takes that up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its own identifier (`publicationId`, `startId` or `scheduleId`). In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
 
+### The daily check remembers what it found
+
+Migration 0060 adds the small table `action_history_damage` with the numbers of the damaged and missing entries that the daily check of the action history found, and five indexes on the tables of that history. They are built while the migration runs, which reads each of these tables once per index, and take room on the disk. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. No entry is changed. The recovery Workers check the whole history anew as soon as they start.
+
 ## Tests
 
 The ordinary package loop is database-free:

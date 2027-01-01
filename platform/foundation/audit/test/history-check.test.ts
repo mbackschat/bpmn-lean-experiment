@@ -25,6 +25,39 @@ test("damage is found wherever it is, and told again at each check", async () =>
   assert.deepEqual(await seen.check(), found);
 });
 
+test("a check names the damaged and missing entries, and the next one after a repair none of them", async () => {
+  const seen = history(2_500);
+  const { first, second } = seen.records;
+  const [kept, keptInBoth] = [first.get(3)!, [first.get(1_500)!, second.get(1_500)!] as const];
+  damage(first, 3, null);
+  damage(second, 1_200, "{");
+  for (const record of [first, second]) damage(record, 1_500, null);
+  // One portion in each attempt: what one found stays while the next one goes on.
+  const numbers: (readonly number[])[] = [];
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await seen.check(0);
+    numbers.push(seen.known());
+  }
+  assert.deepEqual(numbers, [[3], [3, 1_200, 1_500], [3, 1_200, 1_500]]);
+  first.set(3, kept);
+  second.set(1_200, history(1_200).records.second.get(1_200)!);
+  await seen.check(0);
+  assert.deepEqual(seen.known(), [1_200, 1_500], "what was not read again is not forgotten");
+  first.set(1_500, keptInBoth[0]);
+  second.set(1_500, keptInBoth[1]);
+  for (let attempt = 2; attempt <= 3; attempt += 1) await seen.check(0);
+  assert.deepEqual(seen.known(), []);
+});
+
+test("a check that has to end early forgets no entry that it did not read", async () => {
+  const seen = history(2_500);
+  damage(seen.records.first, 2_400, null);
+  await seen.check();
+  seen.unreadable.add(seen.records.second);
+  assert.equal((await seen.check()).isCompared, false);
+  assert.deepEqual(seen.known(), [2_400]);
+});
+
 test("an entry that both records hold alike and damaged is found, and one whose process the lists would not find by it", async () => {
   const alike = history(9);
   for (const record of [alike.records.first, alike.records.second]) damage(record, 4, "{}");

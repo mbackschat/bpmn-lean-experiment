@@ -31,6 +31,8 @@ export function history(head: number) {
   let statements: string[] = [];
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
+  /** The numbers that it stored of damaged and missing entries. */
+  let known: readonly number[] = [];
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
     if (late.has(kind)) throw new Error("Query read timeout");
@@ -47,6 +49,15 @@ export function history(head: number) {
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     await held.shift();
+    if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
+      const [, after, through] = values as readonly [string, number, number | null];
+      known = known.filter((ordinal) => ordinal <= after || (through !== null && ordinal > through));
+      return answers("forget", []);
+    }
+    if (text.includes("INSERT INTO bpmn_platform.action_history_damage")) {
+      known = sorted([...known, ...values[1] as readonly number[]]);
+      return answers("remember", []);
+    }
     if (text.includes("bpmn_platform.action_history_checks")) {
       if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
       return answers("check", [{ ...check, now_epoch_ms: "1" }]);
@@ -130,6 +141,7 @@ export function history(head: number) {
   return {
     records: { first, second }, heads, unreadable, unreadableEntries, late, following, held, told,
     sent: () => statements,
+    known: () => known,
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
       const session = { query } as unknown as PostgresqlRuntime;

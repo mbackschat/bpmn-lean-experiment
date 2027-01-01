@@ -73,6 +73,13 @@ if (baseUrl === undefined) {
         assert.equal(await step(history), true);
         assert.deepEqual(await found(), [16, 4, 1, true, false]);
         assert.equal(await step(history), true, "the same damage is told again");
+        const named = async () => (await ask(`SELECT ordinal::text AS ordinal FROM bpmn_platform.action_history_damage WHERE history = '${history}' ORDER BY action_history_damage.ordinal`)).map(({ ordinal }) => Number(ordinal));
+        assert.deepEqual(await named(), [2, 3, 4, 5, 6]);
+        await ask(`UPDATE ${source} SET hosting_process_instance_id = (SELECT hosting_process_instance_id FROM ${sink} WHERE ordinal = 6) WHERE ordinal = 6`);
+        await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+          SELECT ordinal, event_id, action_id, ${sinkOutcome}, event_json, true, hosting_process_instance_id FROM ${sink} WHERE ordinal = 3`);
+        await step(history);
+        assert.deepEqual(await named(), [2, 4, 5], "what was repaired is named no more");
       } finally {
         await drop();
       }

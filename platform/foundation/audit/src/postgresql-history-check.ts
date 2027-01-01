@@ -10,6 +10,8 @@ import { decodeAuditInteger, requireAuditOrdinal } from "./postgresql-audit-valu
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 const checksTable = "bpmn_platform.action_history_checks";
+/** Which entries the checks found damaged or missing. */
+const damageTable = "bpmn_platform.action_history_damage";
 const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
 
 /** A check begins this long after the one before began. */
@@ -38,6 +40,9 @@ export type ActionHistoryCheckResult = Result & Readonly<{ checkedAtEpochMs: num
 
 /** Where a check stands. Entries are never changed or removed, so one that goes on later tells of the same history. */
 type Progress = Readonly<{ beganAtEpochMs: number; through: number; checked: number; damaged: number; missing: number }>;
+
+/** What one attempt found of the entries behind `after`: the numbers of those that are damaged or missing, up to `through` or, where that is null, of all. */
+type Found = Readonly<{ ordinals: readonly number[]; after: number; through: number | null }>;
 
 type CheckContext = Readonly<{ deadlineEpochMs: number; signal: AbortSignal }>;
 
@@ -72,11 +77,13 @@ export class ActionHistoryCheck {
     const endsAtMs = startedAtMs + (deadlineEpochMs - startedAtMs) / 2;
     const { nowEpochMs, running } = await this.#stored(history);
     let progress = running ?? { beganAtEpochMs: nowEpochMs, through: 0, checked: 0, damaged: 0, missing: 0 };
+    const after = progress.checked;
+    const ordinals: number[] = [];
     const ended = (isCompared: boolean) => {
       const { through: entries, damaged, missing } = progress;
       const isWhole = isCompared && damaged + missing === 0;
       return {
-        apply: async (session: PostgresqlSession) => { await store(session, history, progress, { nowEpochMs, entries, damaged, missing, isCompared }); },
+        apply: async (session: PostgresqlSession) => { await store(session, history, progress, { ordinals, after, through: isCompared ? null : progress.checked }, { nowEpochMs, entries, damaged, missing, isCompared }); },
         damage: isWhole ? null : new DiagnosedFailure(FailureDiagnosis.ActionHistoryDamaged),
       };
     };
@@ -87,10 +94,11 @@ export class ActionHistoryCheck {
       while (progress.checked < progress.through) {
         const last = Math.min(progress.checked + portionLength, progress.through);
         const { damaged, missing } = await this.#portion(stream, progress.checked + 1, last, heads.sink);
-        progress = { ...progress, checked: last, damaged: progress.damaged + damaged, missing: progress.missing + missing };
+        progress = { ...progress, checked: last, damaged: progress.damaged + damaged.length, missing: progress.missing + missing.length };
+        ordinals.push(...damaged, ...missing);
         if (progress.damaged + progress.missing > maximumDifferingEntries) return ended(false);
         if (progress.checked < progress.through && (Date.now() >= endsAtMs || signal.aborted)) {
-          return { apply: async (session: PostgresqlSession) => { await store(session, history, progress, null); }, damage: null };
+          return { apply: async (session: PostgresqlSession) => { await store(session, history, progress, { ordinals, after, through: progress.checked }, null); }, damage: null };
         }
       }
       return ended(true);
@@ -124,10 +132,10 @@ export class ActionHistoryCheck {
       : { source: decodeAuditInteger(row.source_head, "source head"), sink: decodeAuditInteger(row.sink_head, "sink head") };
   }
 
-  /** What is wrong among the entries from `from` to `to`, of which those up to `copied` were in both records before they are read. */
+  /** The entries that are damaged and missing among those from `from` to `to`, of which those up to `copied` were in both records before they are read. */
   async #portion<Event extends Readonly<{ hostingProcessInstanceId: string }>, Row extends PostgresqlRow>(
     stream: PostgresqlAuditStream<Event, Row>, from: number, to: number, copied: number,
-  ): Promise<Readonly<{ damaged: number; missing: number }>> {
+  ): Promise<Readonly<{ damaged: readonly number[]; missing: readonly number[] }>> {
     const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read>> => {
       const { rows } = await this.database.query<Read>({
         text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],
@@ -136,34 +144,38 @@ export class ActionHistoryCheck {
     };
     const sources = await read<SourceRow & Readonly<{ hosting_process_instance_id: unknown }>>(`${sourceColumnsSql}, hosting_process_instance_id`, stream.source);
     const sinks = await read<Row>(stream.columnsSql, stream.sink);
-    let [damaged, missing] = [0, 0];
+    const [damaged, missing]: readonly [number[], number[]] = [[], []];
     for (let ordinal = from; ordinal <= to; ordinal += 1) {
       const [first, second] = [sources.get(ordinal), sinks.get(ordinal)];
       const entry = judgedEntry(ordinal, first === undefined ? undefined : sourceCopy(stream, first), second === undefined ? undefined : readableCopy(() => stream.decodeRow(second).event));
       const isNotCopied = entry.kind === HistoryMarkKind.OneRecord && second === undefined && ordinal > copied;
-      if (entry.kind === HistoryMarkKind.Missing) missing += 1;
-      else if (entry.kind !== "whole" && !isNotCopied) damaged += 1;
-      else if (!namesItsProcess(first?.hosting_process_instance_id, entry.event)) damaged += 1;
+      if (entry.kind === HistoryMarkKind.Missing) missing.push(ordinal);
+      else if (entry.kind !== "whole" && !isNotCopied) damaged.push(ordinal);
+      else if (!namesItsProcess(first?.hosting_process_instance_id, entry.event)) damaged.push(ordinal);
     }
     return { damaged, missing };
   }
 }
 
-/** `result` ends the check, and null leaves the last one in its place. */
-async function store(session: PostgresqlSession, history: string, progress: Progress, result: Result & Readonly<{ nowEpochMs: number }> | null): Promise<void> {
+/** `result` ends the check, and null leaves the last one in its place. What is known of entries that this attempt did not read stays as it is. */
+async function store(session: PostgresqlSession, history: string, progress: Progress, found: Found, result: Result & Readonly<{ nowEpochMs: number }> | null): Promise<void> {
   const running = result === null ? [progress.through, progress.checked, progress.damaged, progress.missing] : [null, null, null, null];
-  const ended = result === null ? [null, null, null, null, null] : [result.nowEpochMs, result.entries, result.damaged, result.missing, result.isCompared];
+  const ended = result === null ? [null, null, null, null, null, null] : [result.nowEpochMs, result.entries, result.damaged, result.missing, result.isCompared, progress.beganAtEpochMs];
   const kept = result === null ? "" : `, result_at_epoch_ms = EXCLUDED.result_at_epoch_ms, result_entries = EXCLUDED.result_entries, result_damaged = EXCLUDED.result_damaged,
-      result_missing = EXCLUDED.result_missing, result_compared = EXCLUDED.result_compared`;
+      result_missing = EXCLUDED.result_missing, result_compared = EXCLUDED.result_compared, result_began_at_epoch_ms = EXCLUDED.result_began_at_epoch_ms`;
   await session.query({
     text: `
       INSERT INTO ${checksTable} (history, began_at_epoch_ms, through_ordinal, checked_ordinal, found_damaged, found_missing,
-        result_at_epoch_ms, result_entries, result_damaged, result_missing, result_compared)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        result_at_epoch_ms, result_entries, result_damaged, result_missing, result_compared, result_began_at_epoch_ms)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       ON CONFLICT (history) DO UPDATE SET began_at_epoch_ms = EXCLUDED.began_at_epoch_ms, through_ordinal = EXCLUDED.through_ordinal, checked_ordinal = EXCLUDED.checked_ordinal,
         found_damaged = EXCLUDED.found_damaged, found_missing = EXCLUDED.found_missing${kept}`,
     values: [history, progress.beganAtEpochMs, ...running, ...ended],
   });
+  await session.query({
+    text: `DELETE FROM ${damageTable} WHERE history = $1 AND ordinal > $2::bigint AND ($3::bigint IS NULL OR ordinal <= $3::bigint)`, values: [history, found.after, found.through],
+  });
+  if (found.ordinals.length > 0) await session.query({ text: `INSERT INTO ${damageTable} (history, ordinal) SELECT $1::text, unnest($2::bigint[])`, values: [history, found.ordinals] });
 }
 
 /** Null before both histories were checked once. */
