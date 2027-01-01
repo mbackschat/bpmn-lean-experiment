@@ -14,17 +14,38 @@ type Click = Readonly<{
   nativeEvent?: object;
 }>;
 
-let previous: Readonly<{ at: number; x: number; y: number; button: unknown }> | undefined;
+type Press = Readonly<{ at: number; x: number; y: number; button: unknown }>;
+let previous: Press | undefined;
+/** The click that the window has noted last, with the press before it: the window hears a click before its button does. */
+let heard: Readonly<{ event: object; before: Press | undefined }> | undefined;
 let isKeyRepeating = false;
 
-/** Notes whether the key that is down is one that the browser repeats by itself while it is held. */
-export function watchKeys(keys: EventTarget): void {
-  keys.addEventListener("keydown", (event) => { isKeyRepeating = (event as Event & Readonly<{ repeat?: boolean }>).repeat === true; }, true);
-  keys.addEventListener("keyup", () => { isKeyRepeating = false; }, true);
+const pressOf = (click: Click, button: unknown): Press => ({ at: click.timeStamp, x: click.clientX ?? 0, y: click.clientY ?? 0, button });
+
+/**
+ * Notes what the next press follows: whether the key that is down is one that the browser repeats by itself while it is held, and
+ * every click and tap, also on what is outside this rule.
+ */
+export function watchPresses(page: EventTarget): void {
+  page.addEventListener("keydown", (event) => { isKeyRepeating = (event as Event & Readonly<{ repeat?: boolean }>).repeat === true; }, true);
+  const released = (): void => { isKeyRepeating = false; };
+  page.addEventListener("keyup", released, true);
+  // Where the window loses the focus or the page is put out of sight while a key is down, the key may go up unheard. Not in the
+  // capture phase: there the window would also hear each element lose the focus.
+  page.addEventListener("blur", released);
+  page.addEventListener("visibilitychange", released);
+  page.addEventListener("click", (event) => {
+    const click = event as Event & Click;
+    // Not a key's click: some systems send one on the key's way down, and the button tells the same press only at its release.
+    if (!(click.detail > 0)) return;
+    heard = { event, before: previous };
+    previous = pressOf(click, event.target);
+  }, true);
 }
 
-// On the window, which hears a key before the document, where the button library makes its click of a released key.
-if (typeof globalThis.window?.addEventListener === "function") watchKeys(globalThis.window);
+// On the window, which hears a key before the document, where the button library makes its click of a released key, and a click
+// before its button does.
+if (typeof globalThis.window?.addEventListener === "function") watchPresses(globalThis.window);
 
 /**
  * Whether a press on a button that acts at once is taken. Every one is, whatever moved before it, but the second or a later one of
@@ -35,9 +56,9 @@ if (typeof globalThis.window?.addEventListener === "function") watchKeys(globalT
  * the same button, or, for a tap, beside it. A press that a held key repeats is not taken either.
  */
 export function takesClick(click: Click): boolean {
-  const last = previous;
+  const last = heard !== undefined && heard.event === click.nativeEvent ? heard.before : previous;
   // Also a press that is not taken is the one that the next follows.
-  const press = { at: click.timeStamp, x: click.clientX ?? 0, y: click.clientY ?? 0, button: click.currentTarget };
+  const press = pressOf(click, click.currentTarget);
   previous = press;
   if (click.detail > 1 || (click.detail === 0 && isKeyRepeating)) return false;
   if ((click.nativeEvent as Readonly<{ pointerType?: string }> | undefined)?.pointerType === "mouse") return true;

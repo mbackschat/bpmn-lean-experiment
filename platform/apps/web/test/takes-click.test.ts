@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { submitIfTaken, takesClick, watchKeys } from "../src/takes-click.ts";
+import { submitIfTaken, takesClick, watchPresses } from "../src/takes-click.ts";
 
 const mouse = { pointerType: "mouse" };
 const finger = { pointerType: "touch" };
@@ -43,7 +43,7 @@ test("a tap within half a second on the same button, or within 24 px of the last
 
 test("a press that a held key repeats is not taken, and the one press at its release is", () => {
   const keys = new EventTarget();
-  watchKeys(keys);
+  watchPresses(keys);
   const key = (type: string, repeat = false): void => { keys.dispatchEvent(Object.assign(new Event(type), { repeat })); };
   const press = (timeStamp: number): boolean => takesClick({ detail: 0, timeStamp, currentTarget: {} });
   key("keydown");
@@ -66,4 +66,39 @@ test("a click that is not taken sends no form, and a key's click always goes thr
   click(0, 41_000);
   click(0, 41_001);
   assert.equal(prevented, 1);
+});
+
+/** A click of the browser as the window hears it, before its button does. */
+function heard(page: EventTarget, detail: number, timeStamp: number, clientX: number): object {
+  const click = Object.assign(new Event("click"), { detail, clientX, clientY: 50, pointerType: "touch" });
+  Object.defineProperty(click, "timeStamp", { value: timeStamp });
+  page.dispatchEvent(click);
+  return click;
+}
+
+test("a held key whose release the page never hears blocks no later press", () => {
+  for (const [timeStamp, lost] of [[50_000, "blur"], [51_000, "visibilitychange"]] as const) {
+    const page = new EventTarget();
+    watchPresses(page);
+    page.dispatchEvent(Object.assign(new Event("keydown"), { repeat: true }));
+    page.dispatchEvent(new Event(lost));
+    assert.equal(takesClick({ detail: 0, timeStamp, currentTarget: {} }), true, lost);
+  }
+});
+
+test("a tap on what is outside the rule is the press that the next one follows, and no click follows itself", () => {
+  const page = new EventTarget();
+  watchPresses(page);
+  const tap = (timeStamp: number, clientX: number): boolean =>
+    takesClick({ detail: 1, timeStamp, clientX, clientY: 50, currentTarget: {}, nativeEvent: heard(page, 1, timeStamp, clientX) });
+  heard(page, 1, 60_000, 100);
+  assert.equal(tap(60_200, 101), false, "on a button that has come where the other one was tapped");
+  assert.equal(tap(61_000, 101), true);
+});
+
+test("a key's click that the browser sends on the key's way down is not the press before the one told at its release", () => {
+  const page = new EventTarget();
+  watchPresses(page);
+  heard(page, 0, 70_000, 0);
+  assert.equal(takesClick({ detail: 0, timeStamp: 70_100, currentTarget: page, nativeEvent: {} }), true);
 });
