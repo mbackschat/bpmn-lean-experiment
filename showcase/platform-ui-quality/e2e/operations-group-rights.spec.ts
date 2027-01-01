@@ -29,7 +29,9 @@ async function openDefinitions(page: Page, person: { isOperator: boolean }, sent
   });
   await page.route(`**/api/v1/definitions/${definition.processId}/versions`, (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition] } }));
   await page.route("**/versions/2/schedules", (route) => route.fulfill({ json: { definition, schedules: [planned] } }));
-  await page.route("**/versions/2/schedule-occurrences*", (route) => route.fulfill({ json: { definition, timerStart, occurrences: [{ dueAt: "2035-01-02T00:00:00.000Z" }] } }));
+  await page.route("**/versions/2/schedule-occurrences*", (route) => route.fulfill({
+    json: { definition, timerStart, occurrences: ["2035-01-02", "2035-01-03", "2035-01-04"].map((day) => ({ dueAt: `${day}T00:00:00.000Z` })) },
+  }));
   await page.route("**/versions/2/schedules/*", async (route) => {
     sent.push(`${route.request().method()} of a planned start`);
     await route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Only members of the operations group can plan a start for a date or cancel one. This request changed nothing." } } });
@@ -99,12 +101,9 @@ test("whoever left the group while the plan form was open keeps reading why thei
   const person = { isOperator: true };
   const sent: string[] = [];
   await openDefinitions(page, person, sent);
-  await page.route("**/versions/2/schedule-occurrences*", (route) => route.fulfill({
-    json: { definition, timerStart, occurrences: ["2035-01-02", "2035-01-03", "2035-01-04"].map((day) => ({ dueAt: `${day}T00:00:00.000Z` })) },
-  }));
   await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
-  const dates = page.getByRole("combobox", { name: "Due occurrence", exact: false });
-  await dates.selectOption("2035-01-03T00:00:00.000Z");
+  const date = page.getByRole("group", { name: "Occurrence", exact: true }).getByRole("radio", { name: "2035-01-03T00:00:00.000Z", exact: true });
+  await date.check();
   person.isOperator = false;
   await page.getByRole("button", { name: "Create schedule", exact: true }).click();
   await expect(page.getByText(onlyMembersPlan, { exact: true })).toBeVisible();
@@ -112,5 +111,5 @@ test("whoever left the group while the plan form was open keeps reading why thei
   expect(sent).toEqual(["PUT of a planned start"]);
   person.isOperator = true;
   await comeBackTo(page);
-  await expect(dates).toHaveValue("2035-01-03T00:00:00.000Z");
+  await expect(date).toBeChecked();
 });
