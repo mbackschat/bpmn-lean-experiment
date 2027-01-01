@@ -167,6 +167,21 @@ test("a Run that has to end waits for no check: the deployment goes to the next 
   assert.deepEqual(await ordinals(), [1]);
 });
 
+test("nor does a Run that learns with the deployment itself that it has to end", async (context) => {
+  const { temporal, run, deploying, finish, settled, ordinals } = await whileChecked(context, [good]);
+  await temporal.settle(() => false, { patient: false });
+  const { runId } = run().info;
+  run().info.continueAsNewSuggested = true;
+  const slow = await deploying("a", good);
+  await temporal.settle(() => false, { patient: false });
+  assert.notEqual(run().info.runId, runId, "the next Run has it checked");
+  assert.equal(slow.settled, false);
+  finish();
+  const answer = await settled(slow);
+  assert.equal("refused" in answer ? answer.refused : answer.deploymentId, 1);
+  assert.deepEqual(await ordinals(), [1]);
+});
+
 test("an ingress that stands waits for no check: the deployment is refused with why it stands", async (context) => {
   const { temporal, population, ask, deploying, settled } = await whileChecked(context, [refused]);
   assert.ok("deploymentId" in await ask(() => population.registerDeployment(request("hourly", hourly))));

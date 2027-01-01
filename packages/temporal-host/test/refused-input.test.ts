@@ -13,6 +13,8 @@ import { flows, user } from "./fixtures/service-tasks.ts";
 import { withInstance } from "./fixtures/standing-host.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
+type Host = Awaited<ReturnType<typeof withInstance>>;
+
 const workflows = { ...await import(new URL("../dist/workflows.js", import.meta.url).href) as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
 
 /** How many Runs each Workflow of `type` has, and what broke the last one. */
@@ -22,22 +24,36 @@ const tell = (temporal: TemporalStandIn, type: string): void => {
   for (const runs of temporal.executions.values()) if (runs[0]!.type === type) runs.at(-1)!.info.continueAsNewSuggested = true;
 };
 
-for (const [what, type, wakes] of [
-  ["an instance", "runProcess", "publishing"],
-  ["an ingress", "runPopulationIngress", "publishing"],
-  ["a registry shard", "runRegistryShard", "starting"],
-  ["a key shard", "runKeyShard", "deploying"],
-] as const) test(`${what} that waits goes on in a new Run once an input it takes brings the word to end`, async () => {
-  const { temporal, settled, publishing, deploying, starting } = await withInstance();
+/** Each input is one that nothing but the word to end makes of interest to the wait it meets. */
+const inputs: readonly (readonly [what: string, type: string, brings: (host: Host) => Promise<unknown>])[] = [
+  ["an instance that waits goes on in a new Run once it hears that a Signal it no longer owes was settled", "runProcess",
+    async ({ temporal }) => { temporal.signal(temporal.run("One")!, "emitSettled", [1_000]); }],
+  ["an instance that waits goes on in a new Run once it hears that a registration it has replaced was refused", "runProcess",
+    async ({ temporal }) => { temporal.signal(temporal.run("One")!, "registrationRefused", [{ revision: 1_000, code: "host.population.addressKeys" }]); }],
+  ["an ingress that waits goes on in a new Run once an instance registers", "runPopulationIngress", ({ settled, starting }) => settled(starting("Two"), true)],
+  ["a registry shard that waits goes on in a new Run once an instance registers", "runRegistryShard", ({ settled, starting }) => settled(starting("Two"), true)],
+  ["a key shard that waits goes on in a new Run once a deployment writes there", "runKeyShard", ({ settled, deploying }) => settled(deploying("first again"), true)],
+];
+for (const [what, type, brings] of inputs) test(what, async () => {
+  const host = await withInstance();
+  const { temporal } = host;
   const before = runsOf(temporal, type);
   assert.ok(before.length > 0 && before.every(([runs]) => runs === 1), JSON.stringify(before));
   tell(temporal, type);
-  await settled<unknown>(wakes === "publishing" ? publishing("m1") : wakes === "starting" ? starting("Two") : deploying("first again"), true);
+  await brings(host);
   await temporal.settle(() => false, { patient: false });
   const after = runsOf(temporal, type).slice(0, before.length);
   // Of the two key shards the deployment writes only the one that holds its process.
   assert.deepEqual(after.filter(([runs]) => runs !== 1), [[2, null]]);
   assert.deepEqual(after.map(([, failure]) => failure), before.map(() => null));
+});
+
+test("an ingress goes on in a new Run once the word to end comes while it registers an instance", async () => {
+  const { temporal, settled, starting, before } = await withInstance();
+  before("registerAtShard", () => { tell(temporal, "runPopulationIngress"); });
+  await settled(starting("Two"), true);
+  await temporal.settle(() => false, { patient: false });
+  assert.deepEqual(runsOf(temporal, "runPopulationIngress"), [[2, null]]);
 });
 
 test("an instance that ended and still owes a Signal goes on in a new Run once its own Timer brings the word to end", async () => {

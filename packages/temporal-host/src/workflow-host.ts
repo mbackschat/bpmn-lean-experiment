@@ -698,6 +698,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(registrationRefusedSignal, ({ revision, code }) => {
     taken += 1;
     if (handedOver?.revision === revision && standing < revision) haltUnregistered(code);
+    noteEnd();
   });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
@@ -899,12 +900,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const scope = new CancellationScope();
     owned.set(key, scope);
     scope.run(work).then(
-      (value) => {
-        noteEnd();
-        if (owned.get(key) === scope) outcome(value);
-      },
+      (value) => { if (owned.get(key) === scope) outcome(value); },
       (error: unknown) => {
-        noteEnd();
         if (owned.get(key) === scope && !isCancellation(error)) failed(error);
       },
     );
