@@ -2,7 +2,7 @@
  * Who asks for a start, as the variable that the model names with `camunda:initiator` (CIB-EXT-0062). It is one more start value and not the
  * kernel's issuer, which would go on with a Signal that the same step throws and refuse a start that crosses an asynchronous boundary.
  */
-import { VariableEvent, compareStrings, elementScope, hooks, programChildren, programInitiatorOf, triggerCondition, type Program } from "@bpmn-lean/kernel";
+import { VariableEvent, compareStrings, elementScope, elementStart, hooks, programChildren, programInitiatorOf, triggerCondition, type Program } from "@bpmn-lean/kernel";
 
 import type { EngineBinding, EngineFailure } from "./common.js";
 import { decodedProgram, type RunnableProgram } from "./definition-deployment.js";
@@ -10,22 +10,18 @@ import { decodedProgram, type RunnableProgram } from "./definition-deployment.js
 /** The start gives a value of its own to the variable that holds who asked for it. */
 export const engineStarterValueCode = "startStarterGiven";
 
-/** The values that a start by `starter` begins with; `null` names nobody and leaves them as they are. */
+/**
+ * The values that a start by `starter` begins with. They stay as they are where nobody is named (`null`), and in a model whose variable the
+ * engine leaves to the caller (`beginsOnItsChange`).
+ */
 export function startedBy({ program }: RunnableProgram, values: readonly EngineBinding[], starter: string | null): readonly EngineBinding[] | EngineFailure {
   if (starter === null) return values;
   const decoded = decodedProgram(program);
   const name = programInitiatorOf(decoded, null);
-  if (name === null) return values;
-  const staysEmpty = beginsOnItsChange(decoded, name);
+  if (name === null || beginsOnItsChange(decoded, name)) return values;
   if (values.some((value) => value.name === name)) {
-    return {
-      code: engineStarterValueCode,
-      evidence: staysEmpty
-        ? `This process keeps \`${name}\` for who started it. It stays empty here, because setting it could begin an Event Sub-Process of the model once more. Leave this value out.`
-        : `This process records who started it in \`${name}\`. Leave this value out.`,
-    };
+    return { code: engineStarterValueCode, evidence: `This process records who started it in \`${name}\`. Leave this value out.` };
   }
-  if (staysEmpty) return values;
   // The kernel takes the values in the order of their names alone (`codec.bindingOrder`).
   const later = values.findIndex((value) => compareStrings(value.name, name) > 0);
   const at = later === -1 ? values.length : later;
@@ -35,10 +31,13 @@ export function startedBy({ program }: RunnableProgram, values: readonly EngineB
 /**
  * Whether a change of `name` at the start could begin an Event Sub-Process of the process once more. The kernel sets the variable empty before
  * the start values, so the name given as one of them is an `update` where CIB has a single `create`, and a non-interrupting start on a condition
- * fires for every such event that its filters let through (CIB-INT-0100).
+ * fires for every such event that its filters let through (CIB-INT-0100). A start marked `asyncBefore` drops these events.
  */
 function beginsOnItsChange(program: Program, name: string): boolean {
-  return programChildren(program, null).some((element) => {
+  const elements = programChildren(program, null);
+  // Any start of the process can begin it, so one that begins at once is enough.
+  if (elements.every((element) => elementStart(element)?.[1].envelope.asyncBefore !== false)) return false;
+  return elements.some((element) => {
     const scope = elementScope(element);
     const [start, interrupts] = (scope === null ? null : hooks.eventStart(scope[1])) ?? [null, true];
     const condition = start === null || interrupts ? null : triggerCondition(start.trigger);

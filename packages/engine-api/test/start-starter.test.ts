@@ -129,12 +129,33 @@ for (const [filters, isInterrupting, keeps] of [
     const byItself = await started(model, { initialVariables: [...initialVariables, anna] });
     assert.equal(byItself.waits.length > without.waits.length, !keeps, JSON.stringify(byItself.waits));
     assert.deepEqual(withName, { waits: without.waits, variables: keeps ? [initialVariables[0], anna] : without.variables });
-    const own = await startBpmnDefinitionVersion(await start(testHost(), model, { initialVariables: [...initialVariables, text("starter", "carl")], starter: "anna" }));
-    assert.ok(own.status === EngineDefinitionStartStatus.Rejected);
-    assert.equal(own.failure.evidence, keeps ? "This process records who started it in `starter`. Leave this value out."
-      : "This process keeps `starter` for who started it. It stays empty here, because setting it could begin an Event Sub-Process of the model once more. Leave this value out.");
+    // Where the engine leaves the variable alone it is the caller's, as in CIB, whose start variable wins over the user.
+    const own = { initialVariables: [...initialVariables, text("starter", "carl")] };
+    const beside = await startBpmnDefinitionVersion(await start(testHost(), model, { ...own, starter: "anna" }));
+    assert.equal(beside.status, keeps ? EngineDefinitionStartStatus.Rejected : EngineDefinitionStartStatus.Started);
+    if (!keeps) assert.deepEqual(await started(model, { ...own, starter: "anna" }), await started(model, own));
   });
 }
+
+test("where the start waits for its job the changes of the start begin nothing, so the name stands, unless another start of the process has none", async () => {
+  const begin = async (model: Uint8Array, change: Partial<EngineDefinitionStartRequest>) => {
+    const host = testHost();
+    const answer = await startBpmnDefinitionVersion(await start(host, model, { initialVariables: [text("amount", "large")], ...change }));
+    assert.equal(answer.status, EngineDefinitionStartStatus.Started, JSON.stringify(answer));
+    const before = await begun(host);
+    if (!before.waits.includes("Start")) return before;
+    await host.processes.arrive(workflowId, { kind: "timerFire", commandId: "job", logicalTimeMs: 1_000, occurrence: { processInstanceId: instance, elementId: "Start", activation: 1, role: "job" } });
+    return await begun(host);
+  };
+  const waiting = `${named} camunda:asyncBefore="true"`;
+  const model = definitions(waiting, notice("", false));
+  const without = await begin(model, {});
+  assert.ok(without.waits.includes("Tell") && without.waits.includes("Check"), JSON.stringify(without.waits));
+  assert.deepEqual(await begin(model, { starter: "anna" }), { waits: without.waits, variables: [text("amount", "large"), anna] });
+  const atOnce = `<bpmn:startEvent id="Ordered"><bpmn:messageEventDefinition messageRef="Order"/></bpmn:startEvent><bpmn:sequenceFlow id="f4" sourceRef="Ordered" targetRef="Check"/>`;
+  const both = definitions(waiting, `${atOnce}${notice("", false)}`);
+  assert.deepEqual(await begin(both, { starter: "anna" }), await begin(both, {}));
+});
 
 test("such a start inside a Sub-Process sees nothing of the start, so the name stands", async () => {
   const inside = `<bpmn:subProcess id="Inner"><bpmn:startEvent id="InnerStart"/><bpmn:endEvent id="InnerEnd"/>
