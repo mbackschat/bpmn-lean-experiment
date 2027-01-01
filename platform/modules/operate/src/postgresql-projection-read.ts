@@ -42,20 +42,25 @@ export function unavailableProjectionRead(error: unknown): UnavailableProjection
 }
 
 /**
- * Decides for the page of an instance, its export and the step metrics alike what becomes of a state that was confirmed too long ago: they are
- * not shown. Returns `confirmedAt` (`historyConfirmedAtSql`), a time of the database, 0 where the history was never whole, or `null` where
- * nobody knows one. `of` names in the reason what the state is of.
+ * When a state was confirmed last, however long ago: whoever shows an old one tells its age with it. Refuses one of which that is not known.
+ * `confirmedAt` (`historyConfirmedAtSql`) is a time of the database, 0 where the history was never whole, or `null` where nobody knows one.
+ * `of` names in the reason what the state is of.
  */
-export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, maxAgeMs: number, of: string): number {
+export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, of: string): number {
   if (confirmedAt === null) throw new ProjectionNotCurrentError(`The platform does not know when the state of ${of} was last confirmed, as after an update.`);
   const confirmedAtEpochMs = Number(confirmedAt);
   if (!Number.isSafeInteger(confirmedAtEpochMs) || confirmedAtEpochMs < 0) throw new TypeError("the time at which the state was confirmed is damaged");
   if (confirmedAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError(`The state of ${of} was confirmed at a time that is still to come, as after the clock of the database was put back.`);
-  if (nowEpochMs - confirmedAtEpochMs > maxAgeMs) {
-    if (confirmedAtEpochMs === 0) throw new ProjectionNotCurrentError(`The platform has not read the whole history of ${of} yet.`);
-    throw new ProjectionNotCurrentError(`The state of ${of} was last confirmed ${duration(nowEpochMs - confirmedAtEpochMs)} ago, and none older than ${duration(maxAgeMs)} is shown.`);
-  }
+  if (confirmedAtEpochMs === 0) throw new ProjectionNotCurrentError(`The platform has not read the whole history of ${of} yet.`);
   return confirmedAtEpochMs;
+}
+
+/**
+ * For what may not be old even where its age is told: an export, which is kept as a file without it, and an instance that counts as new.
+ * `why` is given the age and the permitted one in words.
+ */
+export function requirePermittedAge(sinceEpochMs: number, nowEpochMs: number, maxAgeMs: number, why: (age: string, permitted: string) => string): void {
+  if (nowEpochMs - sinceEpochMs > maxAgeMs) throw new ProjectionNotCurrentError(why(duration(nowEpochMs - sinceEpochMs), duration(maxAgeMs)));
 }
 
 /** Begun seconds count as whole ones, so that an age above a limit never reads like the limit. */

@@ -1,4 +1,5 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
+import type { PublicAgedReadings } from "./aged-readings.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
 import type { ProcessStop } from "./execution-publications.js";
 
@@ -56,6 +57,11 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
     lostRecords?: number;
   };
   flowNodes: FlowNodeMetric[];
+  /**
+   * How many of the instances that go on count as they were longer ago than the permitted age, and how old the oldest is. `ofProcessInstances`
+   * are all that go on. Present exactly when there is one, so that a single instance that cannot be read is not taken for the age of all.
+   */
+  aged?: PublicAgedReadings;
 }>;
 
 export const FlowNodeMetricsResultKind = {

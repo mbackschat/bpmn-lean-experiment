@@ -222,7 +222,7 @@ if (baseUrl === undefined) {
       return answer.kind === "available" && answer.read.value.kind === "available" ? answer.read.value.snapshot.population.withGap : "unavailable";
     };
     await confirmedLongAgo(runtime);
-    assert.equal(await metrics(), "unavailable");
+    assert.equal(await metrics(), 0, "it counts as it was read last");
     await store.engine(engine);
     assert.deepEqual(await step(), ["lost", 2]);
     assert.equal(await metrics(), 1);
@@ -273,7 +273,9 @@ if (baseUrl === undefined) {
     await confirmedLongAgo(runtime);
     assert.equal(await metrics(), "unavailable");
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
-    assert.equal((await reader.page("ended", { afterRevision: 0 })).kind, "unavailable");
+    const old = await reader.page("ended", { afterRevision: 0 });
+    assert.deepEqual(old.kind === "available" ? [old.read.value.current?.state.status, old.read.freshness?.observedAfterEpochMs] : old, ["running", 1], "its last known state, with the age");
+    assert.equal((await reader.export("ended")).kind, "unavailable");
     assert.equal((await repository.read(day)).unknown, 1);
 
     assert.equal((await repository.release(write(["ended"]))).kind, "released");

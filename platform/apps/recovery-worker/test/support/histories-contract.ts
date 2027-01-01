@@ -5,7 +5,7 @@ import {
   DiagnosedFailure, FailureDiagnosis, publicationIdentityForPublicProcessInstance, serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
 import type { CommittedTransitionBatch, CurrentCommittedExecution, PublicExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
-import { ExecutionPublicationCursorError, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep } from "@bpmn-lean/platform-operate";
+import { ExecutionPublicationCursorError, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep, PostgresqlFlowNodeMetricsReader } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -32,6 +32,8 @@ async function pageOf(p: OpenLists, id: string) {
   if (read.kind === "unavailable" && read.cause !== undefined) throw read.cause;
   return read.kind === "available" ? { head: read.read.value.headRevision, isAged: Date.now() - read.read.freshness!.observedAfterEpochMs > maxAgeMs / 2 } : read.kind;
 }
+
+const isExported = async (p: OpenLists, id: string) => (await p.pages.export(id)).kind;
 
 const faultsOf = async (runtime: PostgresqlRuntime) =>
   (await runtime.query({ text: "SELECT process_instance_id, part, code FROM bpmn_platform.operate_history_faults ORDER BY process_instance_id" })).rows
@@ -208,7 +210,7 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(texts.filter((text) => /SAVEPOINT|operate_execution|operate_flow_node|history_again/u.test(text)), []);
   },
 
-  "a page is refused once neither the list nor the engine confirmed its instance for too long, and the wish for it has the engine asked": async (runtime) => {
+  "a page tells its age once neither the list nor the engine confirmed its instance for too long, its export is refused, and the wish for it has the engine asked": async (runtime) => {
     const p = openLists(runtime);
     await p.start("opened", "other");
     await p.turn();
@@ -216,8 +218,22 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     p.engine.isListed = false;
     await p.pass(maxAgeMs / 4 * 3);
     assert.deepEqual(await pageOf(p, "opened"), { head: 1, isAged: true });
+    // SQLite answers JSON as its text.
+    const query = async (asked: PostgresqlQuery) => {
+      const { rows, ...answer } = await runtime.query(asked);
+      return { ...answer, rows: rows.map((row) => ({ ...row, step_totals: typeof row.step_totals === "string" ? JSON.parse(row.step_totals) : row.step_totals })) };
+    };
+    const metrics = async () => {
+      const read = await new PostgresqlFlowNodeMetricsReader({ runtime: { query } as PostgresqlRuntime, maxAgeMs }).read(processPublication("opened").instance.definition);
+      if (read.kind === "unavailable" && read.cause !== undefined) throw read.cause;
+      return read.kind === "available" && read.read.value.kind === "available" ? read.read.value.snapshot.aged : read.kind;
+    };
+    assert.deepEqual([await isExported(p, "opened"), await metrics()], ["available", undefined]);
     await p.pass(maxAgeMs);
-    assert.equal(await pageOf(p, "opened"), "unavailable");
+    assert.deepEqual([await pageOf(p, "opened"), await isExported(p, "opened")], [{ head: 1, isAged: true }, "unavailable"]);
+    const aged = await metrics();
+    assert.ok(typeof aged === "object", String(aged));
+    assert.deepEqual([aged.processInstances, aged.ofProcessInstances, aged.nothingReadSinceEpochMs !== null], [2, 2, true]);
     assert.ok((await p.reading.listWished()).length > 0, "the turn goes first where it is overdue");
     await runtime.query({ text: "INSERT INTO bpmn_platform.operate_reading_wishes (process_instance_id, asked_at_epoch_ms) VALUES ($1, $2)", values: [Buffer.from("opened"), Date.now()] });
     const wished = async () => (await p.candidates.listWished()).map((key) => Buffer.from(key).toString());
@@ -248,7 +264,7 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await pageOf(p, "held-back"), { head: 1, isAged: true });
     await p.pass(maxAgeMs);
     await p.look();
-    assert.equal(await pageOf(p, "held-back"), "unavailable");
+    assert.deepEqual([await pageOf(p, "held-back"), await isExported(p, "held-back")], [{ head: 1, isAged: true }, "unavailable"]);
     p.engine.histories.delete("held-back");
     assert.deepEqual(await p.readOn(), ["held-back"]);
     assert.deepEqual([await pageOf(p, "held-back"), await storedReadings(runtime), p.reported], [{ head: 2, isAged: false }, [1, 0], []]);

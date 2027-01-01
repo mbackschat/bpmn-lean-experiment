@@ -178,7 +178,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("metrics uses one query, leaves out a closed instance that nobody read, and refuses expired active evidence", async () => {
+  test("metrics uses one query, leaves out a closed instance that nobody read, and tells how old active evidence is", async () => {
     await resetOperateDatabase(runtime);
     const definition = {
       ...structuredClone(registration.instance.definition),
@@ -204,12 +204,15 @@ if (baseUrl === undefined) {
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
     await confirmedLongAgo(runtime);
-    assert.equal(
-      (await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(
-        registration.instance.definition,
-      )).kind,
-      PostgresqlProjectionReadKind.Unavailable,
-    );
+    const old = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(registration.instance.definition);
+    assert.ok(old.kind === PostgresqlProjectionReadKind.Available && old.read.value.kind === FlowNodeMetricsResultKind.Available, JSON.stringify(old));
+    assert.equal(old.read.freshness?.observedAfterEpochMs, 1);
+    const { processInstances, ofProcessInstances, oldestEpochMs } = old.read.value.snapshot.aged!;
+    assert.deepEqual([processInstances, ofProcessInstances, oldestEpochMs], [1, 1, 1]);
+    const executions = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
+    const page = await executions.page(exact.instance.processInstanceId, { afterRevision: 0 });
+    assert.equal(page.kind === PostgresqlProjectionReadKind.Available ? page.read.freshness?.observedAfterEpochMs : page.kind, 1);
+    requireQuiet(await executions.export(exact.instance.processInstanceId), "an export is kept without its age");
   });
 
   test("execution reads require aligned fresh E1 and occurrence facts and reject status drift", async () => {
@@ -412,7 +415,7 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, exact, completedPage());
     assert.deepEqual(await metrics(), before, "it is over, and its last step is not stored");
     await confirmedLongAgo(runtime);
-    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "confirmed too long ago");
+    assert.deepEqual(await metrics(), before, "however long ago that was");
     await observeOccurrence(runtime, exact, occurrenceSecondPage());
     assert.deepEqual(await metrics(), [["StartEvent_1", 0, 1], ["Task_1", 0, 1]]);
   });

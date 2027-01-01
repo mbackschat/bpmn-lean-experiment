@@ -38,6 +38,7 @@ import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
   requireConfirmedState,
+  requirePermittedAge,
   requireProjectionMaximumAge,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
@@ -54,7 +55,7 @@ const exportPortionBatches = 100;
 export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
   /** Caller-owned runtime. The reader does not close it. */
   runtime: PostgresqlRuntime;
-  /** How long ago a history that has not ended may have been confirmed last, a positive safe integer. */
+  /** How long ago a history that has not ended may have been confirmed last to be exported, a positive safe integer. A page tells it with its age. */
   maxAgeMs: number;
   /** Is asked for a new reading of an instance that is not current, or soon will not be. It does not change the answer. */
   wishes?: Pick<PostgresqlReadingWishes, "ask">;
@@ -67,7 +68,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  * `page` and `export` return `NotFound` only when the exact registered instance is absent. `export` reads no batch: it judges that
  * the batches and gaps cover the head, by their numbers, and `exportPortion` judges each batch as a page does.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
- * it, but says why: a projection that is absent, behind, or confirmed too long ago (`requireConfirmedState`). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
+ * it, but says why: a projection that is absent or behind, or of which nobody knows when it was confirmed (`requireConfirmedState`), and for an
+ * export also one that was confirmed too long ago, which a page serves with its age. It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
  * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
  * current. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
  * head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure failures. Successful
@@ -384,7 +386,11 @@ function decodeRead(
   }
   const isReleased = first.status === ExecutionPublicationProjectionStatus.Released;
   const terminal = first.observation === "closed" && (isReleased || isOver(current));
-  const observedAfterEpochMs = terminal ? nowEpochMs : requireConfirmedState(first.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs, "this Process instance");
+  const observedAfterEpochMs = terminal ? nowEpochMs : requireConfirmedState(first.confirmed_at_epoch_ms, nowEpochMs, "this Process instance");
+  if (exported) {
+    requirePermittedAge(observedAfterEpochMs, nowEpochMs, maxAgeMs,
+      (age, permitted) => `The state of this Process instance was last confirmed ${age} ago, and none older than ${permitted} is exported.`);
+  }
   if (terminal && !lost && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("This Process instance has ended, and the platform has not read the end of each of its steps yet.");
   }
