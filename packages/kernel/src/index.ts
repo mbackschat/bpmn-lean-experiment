@@ -10,6 +10,7 @@ export {
   runFixture,
   runHostView,
   runConditionalStartVerdict,
+  runProcessEventStarts,
   runMessageReceivers,
   runPopulation,
   runReachOccurrence,
@@ -53,7 +54,7 @@ export {
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, VariableEvent, WorkTag, allVariables, assertNever, candidateSplit, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, elementStart, programBoundary,
-  keptDouble, programChildren, programElement, programFramesElement, programInitiatorOf, programItemScope, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, triggerCondition, utf8ByteSize,
+  keptDouble, programElement, programFramesElement, programInitiatorOf, programItemScope, programProcessOf, programPublishesOccurrences, programTarget, scriptProtocol, triggerCondition, utf8ByteSize,
   valueSourceLiteral,
 } from "./il/types.js";
 export type {
