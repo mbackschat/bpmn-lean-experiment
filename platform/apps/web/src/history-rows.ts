@@ -1,4 +1,4 @@
-import { HistoryComparison, HistoryMarkKind, isEventMark, isHistoryWhole } from "@bpmn-lean/platform-contracts";
+import { HistoryComparison, HistoryMarkKind, isEventMark } from "@bpmn-lean/platform-contracts";
 import type { EventMarkKind, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
 /** One row of a history: an event, a version of one that is in doubt, or only the note that stands in place of entries. */
