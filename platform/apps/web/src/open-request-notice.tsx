@@ -7,7 +7,6 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
-import { takesClick } from "./takes-click.ts";
 
 const told = {
   [OpenRequestKind.Start]: {
@@ -56,8 +55,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
       {open.map(({ id, sentAt, digest }, index) => (
         <div key={`${digest}:${id}`}>
           <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
-          <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onClick={(click) => {
-            if (!takesClick(click)) return;
+          <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => {
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);
             onForgotten?.(id);

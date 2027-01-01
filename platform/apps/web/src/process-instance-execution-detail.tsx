@@ -46,7 +46,6 @@ import { useExecutionDownload } from "./use-execution-download.ts";
 import type { ExecutionDownload } from "./use-execution-download.ts";
 import { useInstanceCancellation } from "./use-instance-cancellation.ts";
 import type { InstanceCancellation } from "./use-instance-cancellation.ts";
-import { takesClick } from "./takes-click.ts";
 
 export { ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
 export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
@@ -222,6 +221,7 @@ function ProcessInstanceExecutionDetail({
       data-ui="process-execution-detail"
       data-instance-id={instance.processInstanceId}
       aria-labelledby="process-execution-detail-heading"
+      data-watches-presses
       onClickCapture={(event) => { chooseLoneTab(event.target); }}
       onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") chooseLoneTab(event.target); }}
     >
@@ -235,7 +235,7 @@ function ProcessInstanceExecutionDetail({
           {navigation === undefined ? null : <ProcessDescriptionLink definition={instance.definition} />}
         </div>
         <div className={styles.headerActions}>
-          <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
           <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} processInstanceId={instance.processInstanceId} released={released !== null} />
         </div>
       </div>
@@ -254,7 +254,7 @@ function ProcessInstanceExecutionDetail({
           <p role="status" aria-live="polite">{state.kind === ProcessExecutionDetailLoadKind.Current
             ? demonstrationStatus(state.publication.current, isOld)
             : state.kind === ProcessExecutionDetailLoadKind.Failed ? "Process status unavailable" : "Checking process status…"}</p>
-          <Button variant={ButtonVariant.Secondary} onPress={() => selectTab("history")} isDisabled={state.kind !== ProcessExecutionDetailLoadKind.Current}>View execution history</Button>
+          <Button everyPress variant={ButtonVariant.Secondary} onPress={() => selectTab("history")} isDisabled={state.kind !== ProcessExecutionDetailLoadKind.Current}>View execution history</Button>
         </div>
       ) : null}
       <ExecutionAvailability state={state} focusOwed={focusOwed} />
@@ -358,7 +358,7 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost, 
   if (over) return null;
   return (
     <>
-      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onClick={(click) => { if (takesClick(click)) setAsked(true); }}>Cancel Process</Button>
+      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
       <CancelProcessDialog
         isOpen={asked}
         processInstanceId={processInstanceId}
@@ -402,7 +402,7 @@ export function CancellationNotice({ cancellation: { busy, notice, resubmit }, o
     <>
       <p className={styles[notice.tone]} ref={told} role={notice.tone === "error" ? "alert" : "status"} tabIndex={-1}>{notice.message}</p>
       {notice.resubmit ? (
-        <div className={styles.actions}><Button isDisabled={busy} onPress={resubmit}>{retainedIncidentActionLabel("cancelInstance")}</Button></div>
+        <div className={styles.actions}><Button everyPress isDisabled={busy} onPress={resubmit}>{retainedIncidentActionLabel("cancelInstance")}</Button></div>
       ) : null}
     </>
   );
@@ -469,7 +469,7 @@ export function ExecutionOverview({
         <p className={styles.status}>Above {localExecutionRevisionLimit.toLocaleString("en-US")} revisions local mode no longer shows this history here; you can download it now.</p>
       ) : null}
       <div className={styles.actions}>
-        <Button isPending={download.isPending} onPress={download.start}>Download execution history</Button>
+        <Button everyPress isPending={download.isPending} onPress={download.start}>Download execution history</Button>
       </div>
       {download.hasFailed ? (
         <p className={styles.error} role="alert">

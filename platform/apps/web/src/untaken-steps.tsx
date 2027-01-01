@@ -93,7 +93,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
   }, {
     id: "example", header: "Waits longest", responsiveLabel: "Waits longest", cardWidth: DataTableCardWidth.Full,
     cell: ({ example: { processInstanceId } }) => openInstance === undefined ? <code>{processInstanceId}</code> : (
-      <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+      <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
         {processInstanceId}
       </Button>
     ),

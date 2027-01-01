@@ -81,7 +81,7 @@ export function DeferredDefinitionWorkspace({
     ) : null}
     <Activity mode={showCatalog ? "hidden" : "visible"}>
     <div ref={workspace} className={styles.catalogWorkspace}>
-    <Button ref={exploreButton} onPress={() => { listed.stopReading(); setShowCatalog(true); }}>Explore process showcases</Button>
+    <Button everyPress ref={exploreButton} onPress={() => { listed.stopReading(); setShowCatalog(true); }}>Explore process showcases</Button>
     <DefinitionWorkspace
       api={api}
       {...(navigation === undefined ? {} : { navigation })}

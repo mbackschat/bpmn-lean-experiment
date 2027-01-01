@@ -8,11 +8,12 @@ import type {
   PublicStructuredTaskFormV1,
 } from "@bpmn-lean/platform-contracts";
 import { createElement, isValidElement } from "react";
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import type { ComponentProps, ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 const dependencies = [
   "react/jsx-runtime",
@@ -353,14 +354,11 @@ function opened(of: PublicStructuredTaskFormV1) {
       page.draw();
     },
     enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
-    /** Takes the stored value in place of the entry that would replace it. */
-    keep: () => { props(({ onKeep }) => onKeep !== undefined).onKeep!(); page.draw(); },
-    /** Presses a button that a note beside a field draws itself. */
-    choose: (label: string) => {
-      const note = props(({ reason }) => reason !== undefined);
-      const [, value] = [["Keep what is stored now", undefined], ["Remove the stored value", null], ["Replace what is stored now with my entry", note.entry]].find(([name]) => name === label)!;
-      assert.ok(renderToStaticMarkup(createElement("div", null, page.result)).includes(`>${label}</button>`));
-      note.onChange!(value);
+    /** Takes the stored value in place of the entry that would replace it, at the first field that offers it. */
+    keep: (detail = 1) => { clickDrawn(elementIn(page.result, ({ onKeep }) => onKeep !== undefined), () => true, detail); page.draw(); },
+    /** Presses a button that a note beside a field draws itself; `detail` 2 is the second of a pair. */
+    choose: (label: string, detail = 1) => {
+      clickDrawn(elementIn(page.result, ({ reason }) => reason !== undefined), ({ children }) => children === label, detail);
       page.draw();
     },
     /** Puts characters into a field that the browser cannot read as its kind of value, and so reports as empty. */
@@ -370,15 +368,27 @@ function opened(of: PublicStructuredTaskFormV1) {
     },
     /** A mouse click at this moment; `detail` 2 is the second of a pair. */
     press: (label: string, detail = 1) => {
-      const { onClick, onPress } = props((candidate) => candidate.children === label && (candidate.onClick ?? candidate.onPress) !== undefined);
-      if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
-      else onPress!();
+      clickButton(props((candidate) => candidate.children === label && candidate.onPress !== undefined), { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
       page.draw();
     },
   };
 }
 
-type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void; onClick?: (click: Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>) => void }>;
+type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+
+/** The first element of a form whose props are meant. */
+function elementIn(node: ReactNode, isMeant: (props: ElementProps) => boolean): ReactElement<ElementProps> | undefined {
+  if (Array.isArray(node)) return node.map((child) => elementIn(child, isMeant)).find((found) => found !== undefined);
+  if (!isValidElement<ElementProps>(node)) return undefined;
+  return isMeant(node.props) ? node : elementIn(node.props.children, isMeant);
+}
+
+/** A mouse click on a button that a component of the form draws itself; `detail` 2 is the second of a pair. */
+function clickDrawn(part: ReactElement<ElementProps> | undefined, isMeant: (props: ElementProps) => boolean, detail: number): void {
+  const { type, props } = part ?? assert.fail("no such part is shown");
+  const button = elements((type as (own: ElementProps) => ReactNode)(props)).find((drawn) => drawn.onPress !== undefined && isMeant(drawn));
+  clickButton(button ?? assert.fail("no such button is shown"), { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
+}
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {
@@ -506,12 +516,14 @@ test("two choices with one label are told apart by their own values, and no entr
   assert.match(page.html, /Submitting replaces what is stored now with your entry\./u);
 });
 
+/** An amount that the form cannot show, in the version with this name. */
+const hidden = (version: string): PublicStructuredTaskFormV1 => {
+  const of = storing({});
+  return { ...of, fields: of.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field),
+    valueVersions: of.valueVersions.map((held, index) => of.fields[index]!.key === "approvedAmount" ? version : held) };
+};
+
 test("a change between two values that no form can show is submitted only after a choice at the field", () => {
-  const hidden = (version: string) => {
-    const of = storing({});
-    return { ...of, fields: of.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field),
-      valueVersions: of.valueVersions.map((held, index) => of.fields[index]!.key === "approvedAmount" ? version : held) };
-  };
   for (const [entered, label, submitted] of [
     [undefined, "Keep what is stored now", "left out"], [undefined, "Remove the stored value", null], ["7", "Replace what is stored now with my entry", 7],
   ] as const) {
@@ -526,6 +538,38 @@ test("a change between two values that no form can show is submitted only after 
     page.press("Approve");
     assert.deepEqual(page.sent.map(({ fields }) => Object.hasOwn(fields, "approvedAmount") ? fields.approvedAmount : "left out"), [submitted]);
   }
+});
+
+test("a double click on a choice at such a field does not go on to remove what is stored", () => {
+  for (const [entered, label, submitted] of [[undefined, "Keep what is stored now", "left out"], ["7", "Replace what is stored now with my entry", 7]] as const) {
+    const page = opened(hidden("1"));
+    if (entered !== undefined) page.enter("approvedAmount", entered);
+    page.read(hidden("2"));
+    // The stop that tells of the change, before the choice.
+    page.press("Approve");
+    page.choose(label);
+    // The button that removes the stored value now stands where the one just pressed was.
+    page.choose("Remove the stored value", 2);
+    page.press("Approve");
+    assert.deepEqual(page.sent.map(({ fields }) => Object.hasOwn(fields, "approvedAmount") ? fields.approvedAmount : "left out"), [submitted]);
+    page.choose("Remove the stored value");
+    page.press("Approve");
+    assert.equal(page.sent.at(-1)!.fields.approvedAmount, null, "a single click counts");
+  }
+});
+
+test("a double click on one Keep takes no entry from the next field, which the page may have moved under the pointer", () => {
+  const holding = (amountNow: number, reference: string) => storing({ approvedAmount: { kind: "integer", value: amountNow }, requestReference: { kind: "string", value: reference } });
+  const page = opened(holding(500, "EXP-17"));
+  page.enter("requestReference", "EXP-18");
+  page.enter("approvedAmount", "700");
+  page.read(holding(5_000, "EXP-99"));
+  // The stop that tells of both changes, before the choices.
+  page.press("Approve");
+  page.keep();
+  page.keep(2);
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => [fields.requestReference, fields.approvedAmount]), [["EXP-99", 700]]);
 });
 
 test("a press that brings a field into sight submits nothing, and the next one submits what was seen", () => {

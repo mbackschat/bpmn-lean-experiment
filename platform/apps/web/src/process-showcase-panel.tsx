@@ -10,7 +10,6 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
-import { takesClick } from "./takes-click.ts";
 import styles from "./process-showcase-panel.module.css";
 
 export type ProcessShowcasePanelProps = Readonly<{
@@ -100,7 +99,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
     }
   }
 
-  if (navigation?.search.model !== undefined && selected === null) return <section aria-label="Process showcases"><h2>Showcase unavailable</h2><p>This link does not identify a retained showcase.</p><Button onPress={() => setSelected(null)}>Back to showcase catalog</Button></section>;
+  if (navigation?.search.model !== undefined && selected === null) return <section aria-label="Process showcases"><h2>Showcase unavailable</h2><p>This link does not identify a retained showcase.</p><Button everyPress onPress={() => setSelected(null)}>Back to showcase catalog</Button></section>;
 
   const search = query.trim().toLocaleLowerCase();
   const visible = entries.filter((entry) => (allModels || entry.showcase?.mode === "human" || (runtimeAvailable && entry.showcase !== null))
@@ -114,7 +113,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
 
   return (
     <section className={styles.panel} aria-label="Process showcases">
-      <Button variant={ButtonVariant.Secondary} isDisabled={pending} onPress={onBack}>Back to definitions</Button>
+      <Button everyPress variant={ButtonVariant.Secondary} isDisabled={pending} onPress={onBack}>Back to definitions</Button>
       <h2 ref={heading} tabIndex={-1}>{selected?.title ?? "Explore process showcases"}</h2>
       {selected === null ? null : <section className={styles.identity} aria-label="BPMN process identity">
         {selected.bpmnProcesses.map((process) => <dl key={process.id}>
@@ -143,20 +142,20 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
             <div><h3>{model.title}</h3><p>{model.businessPurpose}</p><span>{modeLabel(model)}</span></div>
             <div className={styles.actions}>
               {definition === undefined ? null : <PreparedDefinitionLinks definition={definition} />}
-              <Button variant={ButtonVariant.Secondary} aria-label={`Explore ${model.title}`} onPress={() => { setSelected(model); setError([]); }}>Explore</Button>
+              <Button everyPress variant={ButtonVariant.Secondary} aria-label={`Explore ${model.title}`} onPress={() => { setSelected(model); setError([]); }}>Explore</Button>
             </div>
           </li>;
           })}
         </ul>
       </> : <>
-        <Button variant={ButtonVariant.Secondary} isDisabled={pending} onPress={() => { returnModelId.current = selected.id; setSelected(null); setError([]); }}>Back to showcase catalog</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} isDisabled={pending} onPress={() => { returnModelId.current = selected.id; setSelected(null); setError([]); }}>Back to showcase catalog</Button>
         <p>{selected.businessPurpose}</p>
         <p className={styles.mode}>{modeLabel(selected)}</p>
         {selected.showcase === null ? <p>{selected.browserLimit}</p> : <>
           <h3>What to try</h3><p>{selected.showcase.tryIt}</p>
           {selected.showcase.mode === "guided" ? <p>Participants and external services are simulated by the isolated RC showcase host. This is an engine demonstration, not a human inbox or a live business integration.</p> : <p>After starting, use Work to claim and complete each task. Inspect the exact instance in Operations for current state, semantic History and operator actions.</p>}
           {selected.showcase.mode === "guided" && !runtimeAvailable ? <p role="status">Guided execution is unavailable on this host. This automated example is not prepared for user evaluation. For automated testing, launch <code>./scripts/pnpm.sh run demo:rc:automated</code> separately.</p> : null}
-          {prepared === undefined ? <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onClick={(click) => { if (takesClick(click)) void prepare(selected); }}>Prepare this showcase</Button>
+          {prepared === undefined ? <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onPress={() => { void prepare(selected); }}>Prepare this showcase</Button>
             : <PreparedDefinitionLinks definition={prepared} />}
           {pending ? <p role="status">Preparing this exact model. Wait for the result before choosing another showcase.</p> : null}
           <p>{prepared === undefined ? "Next: we’ll open the starting details for this process. You decide when to Start; preparing alone does not run it."

@@ -19,7 +19,6 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { takesClick } from "./takes-click.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -96,7 +95,7 @@ export function DefinitionStartPanel({
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onClick={(click) => { if (takesClick(click)) void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
@@ -131,14 +130,13 @@ export function DefinitionStartPanel({
                   setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
                 }} />
               </label>
-              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
-                if (!takesClick(click)) return;
+              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onPress={() => {
                 setInputs((rows) => rows.filter((row) => row.id !== input.id));
                 addInputButton.current?.focus();
               }}>Remove input</Button>
             </fieldset>
           ))}
-          <Button ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
+          <Button everyPress ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
             const id = nextInputId.current++;
             setInputs((rows) => [...rows, { id, name: "", value: "" }]);
           }}>Add input</Button>
@@ -173,7 +171,7 @@ export function DefinitionStartPanel({
           ) : (
             <p>{showcase?.showcase?.mode === "guided" ? "The showcase host supplies simulated participants and services. " : ""}Open this instance to see its current state, diagram and History.</p>
           )}
-          {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
+          {onOpenInstance === undefined ? null : <Button everyPress onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
         </div>
       ) : null}
     </section>

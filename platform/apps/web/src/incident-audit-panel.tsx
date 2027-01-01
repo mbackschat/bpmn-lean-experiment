@@ -150,7 +150,7 @@ export function IncidentAuditPanel({
         : null}
       {rows.length === 0 ? null : <IncidentAuditTable rows={rows} />}
       {nextCursor === null ? null : (
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isDisabled={loading}
           onPress={loadNext}
@@ -187,7 +187,7 @@ function AuditFilters({
           <option value="releaseHeldStep">Allow one more attempt</option>
         </select>
       </label>
-      <Button type="submit" isDisabled={disabled}>Apply audit filters</Button>
+      <Button everyPress type="submit" isDisabled={disabled}>Apply audit filters</Button>
     </form>
   );
 }

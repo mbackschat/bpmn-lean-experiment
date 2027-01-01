@@ -11,6 +11,7 @@ import { build } from "vite";
 
 import { TimerStartsApiClient, failedChangeText } from "../src/timer-starts-api.ts";
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 type PanelModule = typeof import("../src/timer-starts-panel.tsx");
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
@@ -169,9 +170,7 @@ test("a click directly after an entry went marks the next date as done, and the 
   const click = (detail = 1): void => {
     const table = elementsOf(page.result).find(({ columns }) => columns?.some(({ id }) => id === "action"))!;
     const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
-    const { onClick, onPress } = elementsOf(cell as ReactNode)
-      .find((props) => (props as { children?: unknown }).children === "Mark as done") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
-    (onClick ?? onPress)!(mouseClick(detail));
+    clickButton(elementsOf(cell as ReactNode).find((props) => (props as { children?: unknown }).children === "Mark as done")!, mouseClick(detail));
   };
   click();
   list = { timerStarts: [{ ...open, notMade: [timer.notMade[1]!] }], more: false };
@@ -199,9 +198,7 @@ test("a click directly after a date went asks the engine again, and the second c
   const click = (detail = 1): void => {
     const table = elementsOf(page.result).find((props) => (props as { "aria-label"?: string })["aria-label"] === "Timers")!;
     const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
-    const { onClick, onPress } = elementsOf(cell as ReactNode)
-      .find((props) => (props as { children?: unknown }).children === "Ask the engine again") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
-    (onClick ?? onPress)!(mouseClick(detail));
+    clickButton(elementsOf(cell as ReactNode).find((props) => (props as { children?: unknown }).children === "Ask the engine again")!, mouseClick(detail));
   };
   click(2);
   assert.deepEqual(asked, []);

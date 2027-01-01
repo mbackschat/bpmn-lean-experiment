@@ -30,7 +30,7 @@ export function DefinitionDecisionFiles({ api, definition }: Readonly<{
     return (
       <section className={styles.panel} aria-label="Decision tables">
         <p className={styles.error} role="alert">The decision tables of this version could not be read: {reading.error}</p>
-        <Button variant={ButtonVariant.Secondary} onPress={() => setAttempt((count) => count + 1)}>Read decision tables again</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setAttempt((count) => count + 1)}>Read decision tables again</Button>
       </section>
     );
   }

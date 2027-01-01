@@ -14,6 +14,7 @@ import { DefinitionApiError } from "../src/definitions-api.ts";
 import { OpenRequestKind, OpenRequests, rememberedRequests, tabStorage } from "../src/open-requests.ts";
 import type { RequestStorage } from "../src/open-requests.ts";
 import { pageOf } from "./hook-page.ts";
+import { clickButton } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 
@@ -191,7 +192,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onClick?: (event: Readonly<{ detail: number; timeStamp?: number; nativeEvent?: object }>) => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
@@ -214,9 +215,8 @@ function mounted(panel: ComponentType<object>, own: object) {
     },
     /** A click or tap as the browser counts it, on a button that asks for the count; a press on any other. */
     press: async (label: string, detail = 1, timeStamp?: number) => {
-      const { onPress, onClick } = elementsOf(page.result).find((element) => (element.onPress ?? element.onClick) !== undefined && element.children === label)!;
-      if (onClick !== undefined) onClick({ detail, nativeEvent: { pointerType: "mouse" }, ...(timeStamp === undefined ? {} : { timeStamp }) });
-      else onPress!();
+      const button = elementsOf(page.result).find((element) => element.onPress !== undefined && element.children === label)!;
+      clickButton(button, { detail, nativeEvent: { pointerType: "mouse" }, ...(timeStamp === undefined ? {} : { timeStamp }) });
       await page.settle();
     },
     draw: page.draw,
@@ -469,12 +469,12 @@ test("each “Forget it” names its request to a screen reader", async () => {
   (await requests.send(start("two"), () => "second")).unanswered();
   const forgotten: string[] = [];
   const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null }, onForgotten: (id: string) => { forgotten.push(id); } });
-  const buttons = () => notice.drawn().filter(({ onClick }) => onClick !== undefined);
+  const buttons = () => notice.drawn().filter(({ onPress }) => onPress !== undefined);
   const described = buttons().map((button) => button["aria-describedby"]);
   assert.equal(new Set(described).size, 2);
   const paragraphs = notice.drawn().filter(({ id }) => id !== undefined).map(({ id }) => id);
   assert.ok(described.every((id) => paragraphs.includes(id)), `${described.join()} among ${paragraphs.join()}`);
-  buttons()[0]!.onClick!({ detail: 1 });
+  clickButton(buttons()[0]!, { detail: 1 });
   await notice.settle();
   notice.leave();
   assert.deepEqual(forgotten, ["first"]);

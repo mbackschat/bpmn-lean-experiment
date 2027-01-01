@@ -89,7 +89,7 @@ function CalledPositions({ api, current, definition }: ProcessInstanceExecutionD
     <>
       <div className={styles.guide} role="group" aria-label="Diagrams of called processes">
         {processes.map(({ key, called }) => (
-          <Button key={key} variant={ButtonVariant.Secondary} onPress={() => { setMissing([]); setShownKey(key === shownKey ? null : key); }}>
+          <Button everyPress key={key} variant={ButtonVariant.Secondary} onPress={() => { setMissing([]); setShownKey(key === shownKey ? null : key); }}>
             {key === shownKey ? "Hide" : "Show"} the diagram of {called.processId}, version {called.version}
           </Button>
         ))}

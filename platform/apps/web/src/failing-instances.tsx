@@ -102,7 +102,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ instance: { processInstanceId }, start }) => start || openInstance === undefined
       ? <><code>{processInstanceId}</code>{start ? ", whose start is not confirmed" : null}</>
       : (
-        <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+        <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
           {processInstanceId}
         </Button>
       ),

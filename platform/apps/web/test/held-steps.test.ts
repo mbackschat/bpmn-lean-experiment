@@ -15,6 +15,7 @@ import type { HeldStepReleases } from "../src/held-steps.tsx";
 import { IncidentActionOperation, auditedIncidentActionLabel, auditedSubjectLabel } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { pageOf } from "./hook-page.ts";
+import { clickButton, clickConfirm } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const HeldSteps = await loadSection();
@@ -97,7 +98,7 @@ function asked(held: PublicListedHeldStep): string {
   const page = pageOf(() => (HeldSteps as (props: Section) => ReactElement | null)({
     entries: [held], releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined } }));
   const { columns, rows } = partsOf(page.result).find((props) => props.columns !== undefined)!;
-  columns!.at(-1)!.cell(rows![0]!).props.onClick!(click());
+  clickButton(columns!.at(-1)!.cell(rows![0]!).props, click());
   page.draw();
   const dialog = partsOf(page.result).find((props) => props.isOpen === true) as { children?: ReactNode };
   const question = renderToStaticMarkup(createElement("div", null, dialog.children));
@@ -122,7 +123,7 @@ test("a question about a step that leaves the list is closed and told, and never
   const show = (next: readonly PublicListedHeldStep[]) => { entries = next; page.draw(); };
   const ask = (index: number) => {
     const { columns, rows } = part("columns");
-    columns!.at(-1)!.cell(rows![index]!).props.onClick!(click());
+    clickButton(columns!.at(-1)!.cell(rows![index]!).props, click());
     page.draw();
   };
   const part = (name: keyof Part) => partsOf(page.result).find((props) => props[name] !== undefined)!;
@@ -143,10 +144,10 @@ test("a question about a step that leaves the list is closed and told, and never
   ask(1);
   assert.ok(isAsked());
   assert.ok(!text().includes(line), "a new question ends what was said of the old one");
-  part("onConfirm").onConfirm!(click(2));
+  clickConfirm(part("onConfirm"), click(2));
   page.draw();
   assert.ok(isAsked() && released.length === 0, "the second click of the pair that opened the question releases nothing");
-  part("onConfirm").onConfirm!(click());
+  clickConfirm(part("onConfirm"), click());
   page.draw();
   assert.deepEqual([released.map(({ heldStep: { id } }) => id.number), isAsked()], [[2], false]);
   show([held]);
@@ -268,7 +269,7 @@ const click = (detail = 1): Click => ({ detail, timeStamp: performance.now(), na
 type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
 
 type Part = Readonly<{
-  children?: ReactNode; isOpen?: boolean; onConfirm?: (click: Click) => void; onClick?: (click: Click) => void;
+  children?: ReactNode; isOpen?: boolean; onConfirm?: () => void;
   columns?: readonly Readonly<{ cell: (row: PublicListedHeldStep) => ReactElement<Part> }>[]; rows?: readonly PublicListedHeldStep[];
 }>;
 

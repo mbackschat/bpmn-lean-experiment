@@ -86,7 +86,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
     {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} />}
     {error === null ? null : <div className={styles.error}>
       <p role="alert">{kind === "task" ? "Task" : "Operator"} actions unavailable. {error}</p>
-      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Load {family} actions again</Button>
+      <Button everyPress onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Load {family} actions again</Button>
     </div>}
     {loaded && rows.length > 0 ? <DataTable aria-label={title} columns={historyColumns(columns, rows)}
       rows={rows} rowId={(row) => row.id} responsiveMode={DataTableResponsiveMode.Cards}
@@ -96,7 +96,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
       {kind === "task" ? <p>Claim, release or complete a task, then refresh this history. <Link className={styles.link} to="/work" search={{}}>Open task inbox</Link></p>
         : <p>Operator actions appear after someone retries a failed service, cancels a process or allows a held step one more attempt.</p>}
     </div> : null}
-    {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {family} actions</Button>}
+    {cursor === null || error !== null ? null : <Button everyPress isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {family} actions</Button>}
   </section>;
 }
 

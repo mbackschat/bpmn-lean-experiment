@@ -315,7 +315,7 @@ export function IncidentsPanel({
     return (
       <section className={styles.panel}>
         <h2>Incident</h2>
-        <Button variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to incidents</Button>
+        <Button everyPress variant={ButtonVariant.Secondary} onPress={backToCollection}>Back to incidents</Button>
         {lookupError === null
           ? <p role="status">Finding the current public incident…</p>
           : <p role="alert">Incident unavailable. {lookupError}</p>}

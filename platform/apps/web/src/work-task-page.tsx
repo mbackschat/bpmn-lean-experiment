@@ -29,7 +29,7 @@ export function WorkTaskPage({ children, completionView, earlierMayComplete = fa
   const unresolved = isCompletionUnresolved(completionView);
   return (
     <section className={styles.panel} aria-label="Tasks">
-      <Button className={styles.back!} variant={ButtonVariant.Plain} isDisabled={unresolved} onPress={onBack}>
+      <Button everyPress className={styles.back!} variant={ButtonVariant.Plain} isDisabled={unresolved} onPress={onBack}>
         ← Back to tasks
       </Button>
       {unresolved ? <p>Resolve the pending or uncertain completion before returning to tasks.</p> : null}
@@ -75,14 +75,14 @@ function CompletionState({
       return (
         <div className={styles.completionState} role="status">
           <p>Completion delivery is unknown. Retry the exact completion request.</p>
-          <Button ref={retryRef} onPress={onRetry}>Retry completion</Button>
+          <Button everyPress ref={retryRef} onPress={onRetry}>Retry completion</Button>
         </div>
       );
     case WorkCompletionViewKind.Indeterminate:
       return (
         <div className={styles.completionState} role="status">
           <p>Completion is indeterminate. Retry the exact completion request.</p>
-          <Button ref={retryRef} onPress={onRetry}>Retry completion</Button>
+          <Button everyPress ref={retryRef} onPress={onRetry}>Retry completion</Button>
         </div>
       );
     case WorkCompletionViewKind.Rejected:

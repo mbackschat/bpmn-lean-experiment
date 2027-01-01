@@ -68,7 +68,7 @@ export function StoppedInstancesSection({ view, isAged = false, older = "idle", 
           {older === "failed" ? <p role="alert">The platform could not read the older ones. Try again.</p> : null}
           {loadOlder === undefined ? null : (
             <div>
-              <Button variant={ButtonVariant.Secondary} isPending={older === "reading"} onPress={loadOlder}>{older === "reading" ? "Loading…" : "Load more"}</Button>
+              <Button everyPress variant={ButtonVariant.Secondary} isPending={older === "reading"} onPress={loadOlder}>{older === "reading" ? "Loading…" : "Load more"}</Button>
             </div>
           )}
         </>
@@ -96,7 +96,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ instance: { processInstanceId } }) => openInstance === undefined
       ? <code>{processInstanceId}</code>
       : (
-        <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
+        <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
           {processInstanceId}
         </Button>
       ),

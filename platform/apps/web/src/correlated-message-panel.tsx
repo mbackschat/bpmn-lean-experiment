@@ -24,7 +24,6 @@ import { messageRefusalText } from "./correlated-message-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
-import { submitIfTaken } from "./takes-click.ts";
 
 const CorrelatedMessageFailureKind = {
   Unavailable: "unavailable",
@@ -160,7 +159,7 @@ export function CorrelatedMessagePanel({
             The Message value supplies the correlation value. The engine selects a unique matching Process; this form supplies no Process locator.
           </p>
         </div>
-        <Button
+        <Button everyPress
           variant={ButtonVariant.Secondary}
           isPending={busy !== null}
           onPress={() => { void refreshCapabilities(); }}
@@ -235,10 +234,10 @@ export function CorrelatedMessagePanel({
               <small>One non-empty string; no separate correlation-key field is accepted.</small>
             </label>
             <div className={styles.actions}>
-              <Button type="submit" isPending={busy !== null} onClick={submitIfTaken}>
+              <Button type="submit" isPending={busy !== null}>
                 {busy === "publish" ? "Publishing…" : "Publish correlated Message"}
               </Button>
-              <Button
+              <Button everyPress
                 variant={ButtonVariant.Secondary}
                 isPending={busy !== null}
                 onPress={beginNewCommand}
@@ -358,7 +357,7 @@ export function CorrelatedMessagePublicationResult({
                 No Process changed. {target === null ? "An instance of this version" : <>Process instance <code>{target.processInstanceId}</code></>} waits for this Message and has no text to compare the value with, and while it waits so, no instance of this version gets it.{target === null ? " Which instance it is could not be found out." : ""} Once that instance has a text there, went on or was cancelled, send the Message again with “New command”. Tell whoever maintains the process model.
               </p>
               {target === null || onOpenInstance === undefined ? null
-                : <Button variant={ButtonVariant.Secondary} onPress={() => { onOpenInstance({ ...target, definition: publication.definition }, false); }}>View instance in Operations</Button>}
+                : <Button everyPress variant={ButtonVariant.Secondary} onPress={() => { onOpenInstance({ ...target, definition: publication.definition }, false); }}>View instance in Operations</Button>}
             </ResultFrame>
           );
         }

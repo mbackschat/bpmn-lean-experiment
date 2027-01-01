@@ -95,8 +95,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
         <section className={styles.families} aria-label="Executable BPMN element and semantic-variant overview">
           <p>{mvpCapabilityCatalog.capabilities.length} element variants in {families.size} families. Expand a family to inspect its restrictions and evidence.</p>
           <div className={styles.familyActions}>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set(families.keys()))}>Expand all families</Button>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set())}>Collapse all families</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set(families.keys()))}>Expand all families</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedFamilies(new Set())}>Collapse all families</Button>
           </div>
           {[...families].map(([family, capabilities]) => (
             <InlineDisclosure key={family} title={`${family} (${capabilities.length})`} isExpanded={expandedFamilies.has(family)} onExpandedChange={(expanded) => setExpandedFamilies((previous) => toggled(previous, family, expanded))}>
@@ -136,8 +136,8 @@ export function CapabilitiesPanel({ productVersion }: CapabilitiesPanelProps) {
         <section className={styles.families} aria-label="Refused BPMN forms by semantic area">
           <p>{mvpBpmnRestrictions.length} forms in {areas.size} semantic areas are refused when a definition is deployed. Each refusal names its stable refusal code; the basis names the semantics document and relation-register entries that record why.</p>
           <div className={styles.familyActions}>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set(areas.keys()))}>Expand all areas</Button>
-            <Button variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set())}>Collapse all areas</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set(areas.keys()))}>Expand all areas</Button>
+            <Button everyPress variant={ButtonVariant.Secondary} onPress={() => setExpandedAreas(new Set())}>Collapse all areas</Button>
           </div>
           {[...areas].map(([area, restrictions]) => (
             <InlineDisclosure key={area} title={`${area} (${restrictions.length})`} isExpanded={expandedAreas.has(area)} onExpandedChange={(expanded) => setExpandedAreas((previous) => toggled(previous, area, expanded))}>

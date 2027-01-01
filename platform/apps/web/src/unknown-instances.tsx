@@ -15,7 +15,6 @@ import { releaseOf, submitInstanceRelease } from "./unknown-instance-release.ts"
 import type { InstanceReleaseNotice } from "./unknown-instance-release.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import styles from "./unknown-instances.module.css";
-import { takesClick } from "./takes-click.ts";
 
 const heading = "Instances Temporal does not know";
 
@@ -132,7 +131,7 @@ export function UnknownInstancesSection({ view, releases, openInstance }: Unknow
         </>
       )}
       {notice === null ? null : <p className={styles[notice.tone]} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p>}
-      {notice?.resubmit === true ? <div><Button isDisabled={busy} onPress={resubmit}>Ask again</Button></div> : null}
+      {notice?.resubmit === true ? <div><Button everyPress isDisabled={busy} onPress={resubmit}>Ask again</Button></div> : null}
       {told === null || told.unknown === 0 ? null : <Unknown view={told} releases={releases} openInstance={openInstance} />}
       {told === null || told.releases.length === 0 ? null : <Releases releases={told.releases} />}
       <UnnamedEntries count={told === null || told.unreadableReleases === 0 ? undefined : told.unreadableReleases} one="of the last releases" many="of the last releases">
@@ -179,14 +178,14 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
                   : `${instances(choice.late.length)} are left out: when this page first showed the list, they were not in it or could not be released yet, and now they can.`}
               </p>
               <div>
-                <Button variant={ButtonVariant.Secondary} onPress={choice.takeInLate}>
+                <Button everyPress variant={ButtonVariant.Secondary} onPress={choice.takeInLate}>
                   {choice.late.length === 1 ? "Take in this Process instance" : `Take in these ${instances(choice.late.length)}`}
                 </Button>
               </div>
             </>
           )}
           <div>
-            <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onClick={(click) => { if (takesClick(click)) setAsked(chosen); }}>
+            <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onPress={() => { setAsked(chosen); }}>
               {chosen.length === 0 ? "Release" : `Release ${instances(chosen.length)}`}
             </Button>
           </div>
@@ -198,8 +197,7 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
         isOpen={asked !== null}
         title={`Release ${instances(asked?.length ?? 0)} for good?`}
         onCancel={() => { setAsked(null); }}
-        onConfirm={(click) => {
-          if (!takesClick(click)) return;
+        onConfirm={() => {
           setAsked(null);
           if (asked !== null) releases.release(releaseOf(asked, olderSince !== null));
         }}
@@ -231,7 +229,7 @@ function columnsFor({ now, isTaken, toggle }: ReleaseChoice, openInstance: ((pro
   }, {
     id: "instance", header: "Process instance", responsiveLabel: "Process instance", cardWidth: DataTableCardWidth.Full,
     cell: ({ instance: { processInstanceId } }) => openInstance === undefined ? <code>{processInstanceId}</code> : (
-      <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>{processInstanceId}</Button>
+      <Button everyPress aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>{processInstanceId}</Button>
     ),
   }, {
     id: "since", header: "Missing since", responsiveLabel: "Missing since",
@@ -244,6 +242,7 @@ function columnsFor({ now, isTaken, toggle }: ReleaseChoice, openInstance: ((pro
     cell: ({ instance: { processInstanceId }, releasableFrom }) => {
       if (Date.parse(releasableFrom) > now) return <>Can be released from <Moment at={releasableFrom} /> on.</>;
       const offer = isTaken(processInstanceId) ? "Leave out" : "Take in";
+      // Not `everyPress`: the second press of a pair would turn the choice round, before a release that cannot be undone.
       return <Button aria-label={`${offer} Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { toggle(processInstanceId); }}>{offer}</Button>;
     },
   }];

@@ -264,6 +264,53 @@ test("a stored value that does not fit a structured Boolean is told beside the e
   expect(requests[0]!.body).toMatchObject({ resolutionActionId: "approve", fields: { reference: "Draft-4711", notify: false } });
 });
 
+test("a double click on Keep about a stored value that no form can show does not go on to remove it", async ({ page }) => {
+  const shown = structuredDetail(1);
+  const hiding = (version: string): PublicTaskDetail => {
+    const form = shown.form as PublicStructuredTaskFormV1;
+    return { ...shown, form: { ...form,
+      fields: form.fields.map((field) => field.key === "attachments" ? { ...field, currentValue: { kind: "unsupported" }, compatibility: "incompatible" } : field),
+      valueVersions: [...form.valueVersions.slice(0, 2), version, ...form.valueVersions.slice(3)],
+    } } as PublicTaskDetail;
+  };
+  let detail = hiding("A".repeat(22));
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (request.method() === "GET" && path === "/api/v1/work-tasks") return json({ tasks: [detail.workTask] });
+    if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) return json(detail);
+    if (request.method() !== "PUT") return json({ error: { code: "notFound", message: "Not in this fixture." } }, 404);
+    detail = hiding("B".repeat(22));
+    return json({ error: { code: "formValidationFailed", message: "The form was not accepted.", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "attachments" } }] } }, 422);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: "Form", exact: true });
+  await panel.getByRole("textbox", { name: "Reference", exact: true }).fill("Draft-4711");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+
+  const note = panel.getByRole("note").filter({ hasText: "Stored here" });
+  const keep = note.getByRole("button", { name: "Keep what is stored now", exact: true });
+  const remove = note.getByRole("button", { name: "Remove the stored value", exact: true });
+  await expect(keep).toBeEnabled();
+  await keep.scrollIntoViewIfNeeded();
+  const box = (await keep.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(x, y);
+  await expect(keep).toHaveCount(0);
+  // The case under test: the button that removes now stands where the pressed one was.
+  const there = (await remove.boundingBox())!;
+  expect(x >= there.x && x <= there.x + there.width && y >= there.y && y <= there.y + there.height).toBe(true);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(note).toContainText("If you enter nothing, it stays.");
+  await expect(remove).toBeVisible();
+
+  await remove.click();
+  await expect(note).toContainText("It is removed if you submit.");
+});
+
 async function visitDiagramAndReturn(page: Page): Promise<void> {
   await page.getByRole("tab", { name: "Diagram", exact: true }).click();
   await expect(page.getByRole("tabpanel", { name: "Diagram", exact: true })).toBeVisible();
