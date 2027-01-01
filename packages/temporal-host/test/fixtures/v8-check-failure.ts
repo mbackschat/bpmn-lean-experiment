@@ -8,21 +8,32 @@ export const words = [
 ].join("\n");
 const memoryWords = "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n";
 
-/** With `stays` a process is not gone after its words, as where Linux hands its memory to a crash reporter before it ends. */
-interface Staying {
-  readonly stays?: boolean | undefined;
+/** With `stays` a process is not gone after its words, as where Linux hands its memory to a crash reporter before it ends. One that is `tracing` writes on meanwhile. */
+export interface Staying {
+  readonly stays?: "silent" | "tracing" | undefined;
+}
+
+function stay({ stays }: Staying, signal: NodeJS.Signals): void {
+  if (stays === undefined) process.kill(process.pid, signal);
+  if (stays === "tracing") setInterval(() => { writeSync(2, " 3: 0x56180560fec5  [node]\n"); }, 100);
+}
+
+/** Another of V8's ends, here over what its work asked of it, in V8's words and by its signal. */
+export function failOtherwise(staying: Staying = {}): void {
+  writeSync(2, "\n\n#\n# Fatal error with no security impact: 0\n# Fatal JavaScript invalid size error 268435456\n#\n");
+  stay(staying, "SIGTRAP");
 }
 
 /** The end at a full heap, in V8's words and by its signal, without a heap that fills: there V8 may fail its own check instead. */
-export function fillHeap({ stays = false }: Staying = {}): void {
+export function fillHeap(staying: Staying = {}): void {
   writeSync(2, memoryWords);
-  if (!stays) process.kill(process.pid, "SIGABRT");
+  stay(staying, "SIGABRT");
 }
 
 /** With `memory` another thread of the same process says meanwhile that the heap is full, as some of these processes did. */
-export function failV8Check({ memory = false, stays = false }: Staying & { readonly memory?: boolean } = {}): void {
+export function failV8Check({ memory = false, stays }: Staying & { readonly memory?: boolean } = {}): void {
   writeSync(2, words);
-  if (memory && stays) setTimeout(() => { writeSync(2, memoryWords); }, 100);
+  if (memory && stays !== undefined) setTimeout(() => { writeSync(2, memoryWords); }, 100);
   else if (memory) writeSync(2, memoryWords);
-  if (!stays) process.kill(process.pid, "SIGTRAP");
+  stay({ stays }, "SIGTRAP");
 }

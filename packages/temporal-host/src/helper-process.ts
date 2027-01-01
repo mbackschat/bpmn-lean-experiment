@@ -22,13 +22,14 @@ function note(noted: number, pid: number): void {
   if (at >= 0) Atomics.store(helperPids, at, pid);
 }
 
-/** What V8 writes at the heap limit, and where a check of its own fails. */
+/** What V8 writes at the heap limit, where a check of its own fails, and what begins all it or Node writes before it ends the process. */
 const memoryWords = "JavaScript heap out of memory";
 const checkWords = "# Fatal error in";
+const anyLastWords = /^(?:# Fatal |FATAL ERROR: )/mu;
 
 /**
- * How long after `checkWords` a process that writes nothing more is left to itself: another of its threads may still write
- * `memoryWords`. Ended too early, it is repeated as one that failed a check alone.
+ * How long a process that wrote other last words than `memoryWords` and writes nothing more is left to itself: another of its
+ * threads may still write those. Ended too early after `checkWords`, it is repeated as one that failed a check alone.
  */
 const lastWordsMs = 500;
 
@@ -52,14 +53,19 @@ export enum HelperEnd {
   Itself = "itself",
 }
 
+/** How a process ended, by its exit code or signal. With `forWords`, a `SIGKILL` came from here (`HelperProcess.endForWords`). */
+export function endText(code: number | null, signal: NodeJS.Signals | null, forWords: boolean): string {
+  if (signal === null) return `code ${String(code)}`;
+  return forWords && signal === "SIGKILL" ? `${signal}, sent here after V8's last words` : signal;
+}
+
 /** The end of a helper that nobody here ended. A log that leaves out every message may name its two facts, which quote nothing. */
 export class HelperEnded extends Error {
   readonly exitCode?: number;
   readonly signal?: NodeJS.Signals;
 
-  /** With `forWords`, a `SIGKILL` came from here (`HelperProcess.endedForWords`). */
   constructor(code: number | null, signal: NodeJS.Signals | null, forWords = false) {
-    super(`a helper process ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`}${forWords && signal === "SIGKILL" ? ", sent here after V8's last words" : ""}`);
+    super(`a helper process ended ${signal === null ? "with" : "by"} ${endText(code, signal, forWords)}`);
     if (signal !== null) this.signal = signal;
     else if (code !== null) this.exitCode = code;
   }
@@ -69,7 +75,7 @@ export class HelperProcess {
   readonly child: ChildProcess;
   /** The end of what it wrote to its error output, of which only the words of V8 are read: the rest may quote its work. */
   #told = "";
-  /** Whether it was ended for V8's last words (`#hear`). */
+  /** Whether it was ended for V8's last words (`endForWords`). */
   endedForWords = false;
   #lastWords: ReturnType<typeof setTimeout> | undefined;
 
@@ -92,33 +98,42 @@ export class HelperProcess {
     });
   }
 
-  /**
-   * Reads what it wrote, and ends it for V8's last words. Nothing of the work goes on after them, but where Linux hands a crashed
-   * process's memory to a reporter (`core_pattern`, as Ubuntu and systemd set it, for containers as well), the process stays until
-   * that is done: over 10 s where 12 ended at once, so that 107 of 2,745 admissions were told as too long (hosted run
-   * 53162524885, 2027-01-01). Only `SIGKILL` breaks that off, and with it a report that would hold the model or the values of a Script.
-   */
-  #hear(text: string): void {
-    this.#told = (this.#told + text).slice(-65_536);
-    const full = this.#told.includes(memoryWords);
-    if (!full && !this.#told.includes(checkWords)) return;
-    clearTimeout(this.#lastWords);
-    const end = (): void => {
-      this.endedForWords = true;
-      this.kill();
-    };
-    if (full) end();
-    else this.#lastWords = setTimeout(end, lastWordsMs).unref();
+  /** The end that V8's last words tell, `null` where there are none. The memory words first: one thread fails its check while another reports the full heap. */
+  #lastWordsSay(): HelperEnd | null {
+    if (this.#told.includes(memoryWords)) return HelperEnd.Memory;
+    if (this.#told.includes(checkWords)) return HelperEnd.V8Check;
+    return anyLastWords.test(this.#told) ? HelperEnd.Itself : null;
   }
 
   /**
-   * What its `close` event, which comes once its error output is read as well, says with `signal`. V8's words come before the
-   * signal, since a process that wrote them is ended from here (`#hear`), and the memory words first, since V8 may write both:
-   * one thread fails its check while another reports the full heap.
+   * Ends it if V8 has written its last words, and says which end they tell; `null` leaves it as it is. Nothing of the work goes on
+   * after them, but where Linux hands a crashed process's memory to a reporter (`core_pattern`, as Ubuntu and systemd set it, for
+   * containers as well), the process stays until that is done: over 10 s where 12 ended at once, so that 107 of 2,745 admissions
+   * were told as too long (hosted run 53162524885, 2027-01-01). Only `SIGKILL` breaks that off, and with it a report that would hold
+   * the model or the values of a Script. Whoever ends a process at a limit asks here first.
    */
+  endForWords(): HelperEnd | null {
+    const end = this.#lastWordsSay();
+    if (end === null) return null;
+    this.endedForWords = true;
+    this.kill();
+    return end;
+  }
+
+  #hear(text: string): void {
+    this.#told = (this.#told + text).slice(-65_536);
+    const end = this.#lastWordsSay();
+    if (end === null) return;
+    clearTimeout(this.#lastWords);
+    if (end === HelperEnd.Memory) this.endForWords();
+    else this.#lastWords = setTimeout(() => { this.endForWords(); }, lastWordsMs).unref();
+  }
+
+  /** What its `close` event, which comes once its error output is read as well, says with `signal`, which may be ours (`endForWords`). */
   endBy(signal: NodeJS.Signals | null): HelperEnd {
-    if (this.#told.includes(memoryWords)) return HelperEnd.Memory;
-    if (signal !== null && this.#told.includes(checkWords)) return HelperEnd.V8Check;
+    const told = this.#lastWordsSay();
+    // An error that nobody catches may quote V8 and ends the process with an exit code.
+    if (told === HelperEnd.Memory || (told !== null && signal !== null)) return told;
     return ownEnds.has(signal) ? HelperEnd.Itself : HelperEnd.Outside;
   }
 

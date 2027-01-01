@@ -2,7 +2,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { getHeapStatistics } from "node:v8";
 
-import { failV8Check, fillHeap, words } from "../v8-check-failure.ts";
+import { failOtherwise, failV8Check, fillHeap, words } from "../v8-check-failure.ts";
 
 process.on("disconnect", () => { process.exit(); });
 process.on("message", ({ request }: { readonly request: { readonly script: { readonly source: string } } }) => {
@@ -17,8 +17,9 @@ process.on("message", ({ request }: { readonly request: { readonly script: { rea
     case "exits": process.exit(3); break;
     case "fails a V8 check": failV8Check(); break;
     case "fails a V8 check, its heap full": failV8Check({ memory: true }); break;
-    case "fills its heap and stays": fillHeap({ stays: true }); break;
-    case "fails a V8 check and stays": failV8Check({ stays: true }); break;
+    case "fills its heap and stays": fillHeap({ stays: "silent" }); break;
+    case "fails a V8 check and stays": failV8Check({ stays: "silent" }); break;
+    case "fails otherwise and stays": failOtherwise({ stays: "silent" }); break;
     case "throws V8's words": setImmediate(() => { throw new Error(words); }); break;
     case "silent": break;
     case "lingers": process.send?.({ result: { kind: "success", outputs: [{ name: "pid", value: { kind: "integer", value: process.pid } }] } }, () => { for (;;); }); break;

@@ -231,13 +231,33 @@ test("a process that is not gone after V8's last words is ended for them: no adm
   const service = new AdmissionService({ ...admissionLimits, runMs: 5_000 }, standIn("checking"));
   const { checking, given } = await checked();
   for (const then of ["memory", "both"] as const) {
-    unfinishedAs(await service.admit(checking({ name: then, times: 0, stays: true, then }), patientMs, () => undefined), AdmissionOutOfMemory);
+    unfinishedAs(await service.admit(checking({ name: then, times: 0, stays: "silent", then }), patientMs, () => undefined), AdmissionOutOfMemory);
   }
   const { reported, report } = errors();
-  assert.deepEqual(await service.admit(checking({ name: "A", times: 1, stays: true, then: "answer" }), patientMs, report), { refusals: [], skipped: [] });
+  assert.deepEqual(await service.admit(checking({ name: "A", times: 1, stays: "silent", then: "answer" }), patientMs, report), { refusals: [], skipped: [] });
   assert.deepEqual(reported.map((error) => error.constructor), [AdmissionRepeated]);
   assert.match(String(reported[0]!.cause), /sent here after V8's last words$/u);
   assert.deepEqual(await given(), ["memory", "both", "A", "A"]);
+});
+
+test("V8's last words that came before a limit decide, in either place: the admission is repeated and not told as too long", async () => {
+  const service = new AdmissionService({ ...admissionLimits, quickMs: 1_000, runMs: 4_000 }, standIn("checking"));
+  const { directory, checking, given } = await checked();
+  const gate = join(directory, "gate");
+  const { reported, report } = errors();
+  const order: string[] = [];
+  const asked = async (program: Omit<Checking, "log">): Promise<void> => {
+    assert.deepEqual(await service.admit(checking(program), patientMs, report), { refusals: [], skipped: [] });
+    order.push(program.name);
+  };
+  // Both processes write on after the words, so only the limit of their place ends them: that of B after 2 s, while A has the slow one, and that of A after 4 s.
+  const both = [asked({ name: "A", times: 1, gate, stays: "tracing", then: "answer" }), asked({ name: "B", times: 1, stays: "tracing", then: "answer" })];
+  await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+  await writeFile(gate, "");
+  await Promise.all(both);
+  assert.deepEqual(order, ["B", "A"]);
+  assert.deepEqual(reported.map((error) => error.constructor), [AdmissionRepeated, AdmissionRepeated]);
+  assert.deepEqual(await given(), ["A", "B", "B", "A"]);
 });
 
 test("a second failed check of V8's in a row is told once, and the next request begins anew", async () => {

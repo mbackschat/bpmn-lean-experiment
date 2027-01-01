@@ -278,7 +278,7 @@ test("a process that ends itself or gives no answer is the Script's own fault, o
 test("V8's end over what a Script asks of it is the Script's own, and so is an end with an exit code beside V8's words", async () => {
   // V8 says "# Fatal error with no security impact" of an array this long, as it does each time.
   const tooLong = await failingAtItsHeap(() => shared.evaluate(scripted("'x'.repeat(2 ** 28).split('')"), { ...patient, timeoutMs: 20_000 }));
-  assert.ok(tooLong instanceof ScriptBroken && tooLong.failure === "script-process-ended" && /\(SIG[A-Z]+\)$/u.test(tooLong.message), String(tooLong));
+  assert.ok(tooLong instanceof ScriptBroken && tooLong.failure === "script-process-ended" && /\(SIG[A-Z]+(, sent here after V8's last words)?\)$/u.test(tooLong.message), String(tooLong));
   // Node writes an error that nobody catches, which may quote anything, and ends the process with code 1.
   const quoting = await failing(own({ places: 1 }, standIn).evaluate(scripted("throws V8's words"), patient));
   assert.ok(quoting instanceof ScriptBroken && quoting.message === "the Script ended its process (code 1)", String(quoting));
@@ -291,6 +291,17 @@ test("a process that is not gone after V8's last words is ended for them, and it
   assert.ok(full instanceof ScriptBroken && full.failure === "script-memory-exceeded", String(full));
   const failed = await failing(processes.evaluate(scripted("fails a V8 check and stays"), within));
   assert.ok(failed instanceof ScriptProcessLost && failed.message === failedV8Check, String(failed));
+});
+
+test("V8's last words that came before a Script's limit decide, and a process without any has taken too long", async () => {
+  const processes = own({ places: 1 }, standIn);
+  const ending = (source: string) => failing(processes.evaluate(scripted(source), { ...patient, timeoutMs: 50, overrunMs: 200 }));
+  const failed = await ending("fails a V8 check and stays");
+  assert.ok(failed instanceof ScriptProcessLost && failed.message === failedV8Check, String(failed));
+  const otherwise = await ending("fails otherwise and stays");
+  assert.ok(otherwise instanceof ScriptBroken && otherwise.message === "the Script ended its process (SIGKILL, sent here after V8's last words)", String(otherwise));
+  const silent = await ending("silent");
+  assert.ok(silent instanceof ScriptBroken && silent.failure === "script-time-exceeded", String(silent));
 });
 
 test("a process without a Script ends after a while, and the next Script gets a new one", async () => {

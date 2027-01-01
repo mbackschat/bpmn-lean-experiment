@@ -6,7 +6,7 @@
  * next Script needs it.
  */
 import { scriptNotBegunType } from "./activity-retry.js";
-import { HelperEnd, HelperProcess } from "./helper-process.js";
+import { HelperEnd, HelperProcess, endText } from "./helper-process.js";
 import type { ScriptRequest } from "./host-machine.js";
 import { ScriptFailure, type ScriptResult } from "./port.js";
 import type { ScriptOrder, ScriptReply } from "./script-process.js";
@@ -115,7 +115,10 @@ export class ScriptProcesses {
       signal.addEventListener("abort", stop, { once: true });
       // An answer that came while this thread was held is read first.
       over = setTimeout(() => setImmediate(() => {
-        if (place.run?.settle === settle) end(new ScriptBroken(ScriptFailure.Time, `the Script did not end at its limit of ${String(timeoutMs)} ms, so its process was ended`));
+        if (place.run?.settle !== settle) return;
+        const told = place.helper.endForWords();
+        end(told === null ? new ScriptBroken(ScriptFailure.Time, `the Script did not end at its limit of ${String(timeoutMs)} ms, so its process was ended`)
+          : this.#endOf(place, told, null, "SIGKILL"));
       }), timeoutMs + overrunMs);
       place.helper.child.send({ request, timeoutMs } satisfies ScriptOrder, () => undefined);
     });
@@ -236,17 +239,17 @@ export class ScriptProcesses {
     // A process that never began has no other end; an error of one that runs, as of a message it can no longer take, comes before its end.
     child.on("error", (error) => { if (child.pid === undefined) ended(error); });
     child.on("close", (code, signal) => {
-      if (!starting) return ended(this.#endOf(place, code, signal));
-      ended(new Error(late ? `it was not ready within ${String(startMs / 1_000)} s` : `it ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`} before it was ready`));
+      if (!starting) return ended(this.#endOf(place, helper.endBy(signal), code, signal));
+      ended(new Error(late ? `it was not ready within ${String(startMs / 1_000)} s` : `it ended ${signal === null ? "with" : "by"} ${endText(code, signal, helper.endedForWords)} before it was ready`));
     });
   }
 
-  #endOf({ helper }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
-    switch (helper.endBy(signal)) {
+  #endOf({ helper }: Place, end: HelperEnd, code: number | null, signal: NodeJS.Signals | null): Error {
+    switch (end) {
       case HelperEnd.Outside: return new ScriptProcessLost(`the process of a Script was ended from outside by ${String(signal)}`);
       case HelperEnd.V8Check: return new ScriptProcessLost("V8 ended the process of a Script by a failed check of its own");
       case HelperEnd.Memory: return new ScriptBroken(ScriptFailure.Memory, `the Script needed more than the ${String(this.#limits.heapMb)} MB of memory it may use`);
-      case HelperEnd.Itself: return new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${signal ?? `code ${String(code)}`})`);
+      case HelperEnd.Itself: return new ScriptBroken(ScriptFailure.Ended, `the Script ended its process (${endText(code, signal, helper.endedForWords)})`);
     }
   }
 

@@ -6,9 +6,9 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
 
 import type { AdmissionOrder, AdmissionReply } from "../../../src/admission-process.ts";
-import { failV8Check, fillHeap } from "../v8-check-failure.ts";
+import { failV8Check, fillHeap, type Staying } from "../v8-check-failure.ts";
 
-export type Checking = Readonly<{ log: string; name: string; times: number; gate?: string; stays?: true; then: "answer" | "both" | "exit" | "fault" | "memory" | "nothing" }>;
+export type Checking = Readonly<{ log: string; name: string; times: number; gate?: string; stays?: NonNullable<Staying["stays"]>; then: "answer" | "both" | "exit" | "fault" | "memory" | "nothing" }>;
 
 process.on("message", async ({ program }: AdmissionOrder) => {
   const { log, name, times, gate, stays, then } = JSON.parse(program) as Checking;

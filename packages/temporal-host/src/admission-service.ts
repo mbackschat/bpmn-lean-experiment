@@ -200,6 +200,12 @@ export class AdmissionService {
     return null;
   }
 
+  /** Calls `over` once a run that holds this timer has been in its place for `stayMs`. What came while this thread was held is read first. */
+  #limit(stayMs: number, over: () => void): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => setImmediate(() => { if (this.#quick?.timer === timer || this.#slow?.timer === timer) over(); }), stayMs);
+    return timer;
+  }
+
   /** Hands `job` to `idle` or a new process; `null` when none could be made, which has settled the job. */
   #begin(job: Job, idle: HelperProcess | null, stayMs: number, over: () => void): Run | null {
     try {
@@ -209,7 +215,7 @@ export class AdmissionService {
       if (helper.child.pid !== undefined) {
         helper.child.send({ program: job.program, limitMs: 2 * this.#limits.runMs } satisfies AdmissionOrder, () => undefined);
       }
-      return { job, helper, timer: setTimeout(over, stayMs) };
+      return { job, helper, timer: this.#limit(stayMs, over) };
     } catch (cause) {
       this.#unanswered(job, new AdmissionProcessFailed("no process for an admission could be started", { cause }));
       return null;
@@ -289,13 +295,20 @@ export class AdmissionService {
     this.#goOn();
   }
 
+  /** Whether V8 wrote its last words in `helper` before a limit came: then they say what became of the admission, and not the limit. */
+  #endedForWords(helper: HelperProcess): boolean {
+    const end = helper.endForWords();
+    if (end !== null) this.#lost(helper, new HelperEnded(null, "SIGKILL", true), end);
+    return end !== null;
+  }
+
   /** The quick admission has kept the others waiting long enough. */
   #setAside(): void {
     const run = this.#quick;
-    if (run === null) return;
+    if (run === null || this.#endedForWords(run.helper)) return;
     this.#quick = null;
     if (this.#slow === null) {
-      this.#slow = { ...run, timer: setTimeout(() => { this.#expire(); }, this.#limits.runMs - this.#limits.quickMs) };
+      this.#slow = { ...run, timer: this.#limit(this.#limits.runMs - this.#limits.quickMs, () => { this.#expire(); }) };
     } else {
       run.helper.kill();
       this.#slowLine.push(run.job);
@@ -306,7 +319,7 @@ export class AdmissionService {
   /** The slow admission has run for as long as it may. */
   #expire(): void {
     const run = this.#slow;
-    if (run === null) return;
+    if (run === null || this.#endedForWords(run.helper)) return;
     this.#slow = null;
     run.helper.kill();
     this.#unfinishedFor(run.job, new AdmissionTookTooLong(this.#limits));
