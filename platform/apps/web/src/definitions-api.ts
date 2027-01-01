@@ -439,19 +439,18 @@ function decodeResponse<Result>(
 
 type DeployedIdentity = Readonly<{ byteLength: number; sha256: string }>;
 
-/** The XML file that `response` brings, refused unless it is byte for byte the one with this `identity`. */
+/**
+ * The XML file that `response` brings, refused unless it is byte for byte the one with this `identity`. Its ETag is not looked at:
+ * a proxy that compresses the answer changes or drops it (nginx 1.7.3 makes it weak, Apache's `DeflateAlterETag` adds the coding).
+ */
 async function deployedBytes(response: Response, identity: DeployedIdentity, label: string): Promise<Uint8Array<ArrayBuffer>> {
   requireXml(response, label);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength !== identity.byteLength) {
     throw new DefinitionProtocolError(`${label} byte length does not match its deployed identity`);
   }
-  const digest = await sha256(bytes);
-  if (digest !== identity.sha256) {
+  if (await sha256(bytes) !== identity.sha256) {
     throw new DefinitionProtocolError(`${label} digest does not match its deployed identity`);
-  }
-  if (response.headers.get("etag") !== `"sha256-${digest}"`) {
-    throw new DefinitionProtocolError(`${label} ETag does not match its deployed identity`);
   }
   return bytes;
 }
