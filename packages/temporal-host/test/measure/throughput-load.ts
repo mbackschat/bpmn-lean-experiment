@@ -1,0 +1,207 @@
+/**
+ * The load of the throughput measurement: instances that start, the people who do their User Tasks and the senders of their
+ * Messages. It goes through the engine's published clients alone, so it runs unchanged against another version.
+ *
+ * A call that fails is made again with the same content after the pause that the platform's answer asks for, and counted.
+ */
+import type { JsonValue } from "../../src/port.ts";
+import type { PopulationHost, ProcessHost } from "../../src/process-port.ts";
+import { completionOf, confirmed, publicationOf, startOf, type Kind } from "./throughput-model.ts";
+
+export interface Engine {
+  readonly processes: Pick<ProcessHost, "start" | "command" | "hostView">;
+  readonly population: Pick<PopulationHost, "command">;
+  readonly workflowIdOf: (instanceId: string) => string;
+  readonly updateIdOf: (stimulus: JsonValue) => string;
+}
+
+export interface Deployed {
+  readonly program: JsonValue;
+  readonly population: string;
+  readonly deploymentId: number;
+  readonly config: Parameters<ProcessHost["start"]>[0]["config"];
+}
+
+/** What a caller waits for; `seen` is the time until a person finds the task, which the pauses between two looks make longer. */
+export type Step = "start" | "message" | "completion" | "seen";
+
+export interface Journey {
+  readonly plannedMs: number;
+  startedMs: number | null;
+  finishedMs: number | null;
+  /** It was given up, not by the end of the phase but by an answer that no repeat changes. */
+  lostMs: number | null;
+}
+
+export class Book {
+  readonly journeys: Journey[] = [];
+  readonly answers: { step: Step; fromMs: number; tookMs: number }[] = [];
+  /** The calls that wait for an answer now. */
+  readonly open = new Map<object, { step: Step; fromMs: number }>();
+  readonly troubles: { atMs: number; what: string }[] = [];
+  looks = 0;
+
+  trouble(what: string): void { this.troubles.push({ atMs: Date.now(), what }); }
+}
+
+/** As the platform: after a failed call 5 s, after an engine that had no room for the input at that moment half a second. */
+export const pauses = { failedMs: 5_000, notTakenMs: 500, nobodyMs: 1_000, thinkingMs: 500, betweenMs: 500 };
+
+/** What is looked at again after so long; a person who finds nothing looks less often. */
+const looks = [300, 600, 1_200, 2_000];
+
+export const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** The end of a phase reached a journey that had not finished. */
+class Over extends Error {}
+
+/** The kind of a failure, without what names one instance. */
+export function kindOf(error: unknown): string {
+  const words: string[] = [];
+  for (let cause: unknown = error; cause instanceof Error && words.length < 3; cause = cause.cause) words.push(`${cause.name}: ${cause.message}`);
+  const told = words.length === 0 ? String(error) : words.join(" < ");
+  return told.replaceAll(/[0-9a-f]{8,}[0-9a-f-]*/gu, "#").replaceAll(/\d+/gu, "#").replaceAll(/\s+/gu, " ").slice(0, 200);
+}
+
+/** One population under load until `over` says that the phase has ended. */
+export class Load {
+  readonly book = new Book();
+  readonly #engine: Engine;
+  readonly #deployed: Deployed;
+  readonly #kind: Kind;
+  readonly #over: () => boolean;
+  readonly #name: string;
+  #count = 0;
+
+  constructor(engine: Engine, deployed: Deployed, kind: Kind, name: string, over: () => boolean) {
+    [this.#engine, this.#deployed, this.#kind, this.#name, this.#over] = [engine, deployed, kind, name, over];
+  }
+
+  async #pause(ms: number): Promise<void> {
+    await sleep(ms);
+    if (this.#over()) throw new Over();
+  }
+
+  /** The answer to `call`, which is made again until there is one; its time counts from `fromMs`, all repeats included. */
+  async #answered<T>(step: Step, fromMs: number, call: () => Promise<T>): Promise<T> {
+    const waiting = {};
+    this.book.open.set(waiting, { step, fromMs });
+    try {
+      for (;;) {
+        if (this.#over()) throw new Over();
+        const sentMs = Date.now();
+        try {
+          const answer = await call();
+          const endedMs = Date.now();
+          if (endedMs - sentMs > 30_000) this.book.trouble(`${step}: one call took over 30 s, for which the platform answers 503`);
+          this.book.answers.push({ step, fromMs, tookMs: endedMs - fromMs });
+          return answer;
+        } catch (error) {
+          if (this.#over()) throw new Over();
+          this.book.trouble(`${step} sent again after ${kindOf(error)}`);
+          await this.#pause(error instanceof Error && error.name === "NotTakenError" ? pauses.notTakenMs : pauses.failedMs);
+        }
+      }
+    } finally {
+      this.book.open.delete(waiting);
+    }
+  }
+
+  /** The person's look at the instance until it stands at `task`. */
+  async #seen(workflowId: string, task: string, fromMs: number): Promise<void> {
+    for (let look = 0; ; look += 1) {
+      await this.#pause(looks[Math.min(look, looks.length - 1)]!);
+      this.book.looks += 1;
+      try {
+        const { view, halt } = await this.#engine.processes.hostView(workflowId);
+        if (view?.openWaits.some(({ id }) => id.elementId === task) === true) {
+          this.book.answers.push({ step: "seen", fromMs, tookMs: Date.now() - fromMs });
+          return;
+        }
+        if (halt !== null) throw new Lost(`halted before ${task}`);
+      } catch (error) {
+        if (error instanceof Lost) throw error;
+        if (this.#over()) throw new Over();
+        this.book.trouble(`look repeated after ${kindOf(error)}`);
+      }
+    }
+  }
+
+  async #done(workflowId: string, instanceId: string, task: string, fromMs: number): Promise<void> {
+    await this.#seen(workflowId, task, fromMs);
+    await this.#pause(pauses.thinkingMs);
+    const stimulus = completionOf(instanceId, task, 1, [{ name: `by${task}`, value: { kind: "string", value: "a person" } }]);
+    const { outcome, code } = await this.#answered("completion", Date.now(),
+      () => this.#engine.processes.command(workflowId, stimulus, this.#engine.updateIdOf(stimulus)));
+    if (outcome !== "committed") throw new Lost(`completion of ${task} ${outcome} ${String(code)}`);
+  }
+
+  async #told(instanceId: string): Promise<void> {
+    await this.#pause(pauses.betweenMs);
+    const fromMs = Date.now();
+    for (let attempt = 1; ; attempt += 1) {
+      const command = publicationOf(`message-${instanceId}-${String(attempt)}`, confirmed, instanceId);
+      const answer = await this.#answered("message", fromMs, () => this.#engine.population.command("publish", command));
+      const resolution = "resolution" in answer ? answer.resolution as { readonly kind?: string; readonly code?: string } : null;
+      if (resolution?.kind === "committed") return;
+      this.book.trouble(`message sent anew: ${resolution === null ? JSON.stringify(answer).slice(0, 80) : `${String(resolution.kind)} ${resolution.code ?? ""}`.trim()}`);
+      await this.#pause(pauses.nobodyMs);
+    }
+  }
+
+  /** One instance from its start to its end; it never fails, and the book tells how it went. */
+  async journey(plannedMs: number): Promise<void> {
+    const { processes, workflowIdOf } = this.#engine;
+    const { program, config, population, deploymentId } = this.#deployed;
+    const instanceId = `${this.#name}-${String(this.#count += 1).padStart(6, "0")}`;
+    const workflowId = workflowIdOf(instanceId);
+    const journey: Journey = { plannedMs, startedMs: null, finishedMs: null, lostMs: null };
+    this.book.journeys.push(journey);
+    try {
+      const { outcome, code } = await this.#answered("start", plannedMs,
+        () => processes.start({ workflowId, program, config, population: { population, deploymentId }, start: startOf(instanceId) }));
+      // The repeat of a start whose answer was lost finds its own instance.
+      if (outcome !== "committed" && code !== "workflow-already-started") throw new Lost(`start ${outcome} ${String(code)}`);
+      journey.startedMs = Date.now();
+      await this.#done(workflowId, instanceId, "Approve", journey.startedMs);
+      const approvedMs = Date.now();
+      const [told, shipped] = await Promise.allSettled([this.#kind === "message" ? this.#told(instanceId) : null, this.#done(workflowId, instanceId, "Ship", approvedMs)]);
+      for (const part of [shipped, told]) if (part.status === "rejected") throw part.reason;
+      journey.finishedMs = Date.now();
+    } catch (error) {
+      if (error instanceof Over) return;
+      journey.lostMs = Date.now();
+      this.book.trouble(`LOST: ${error instanceof Lost ? error.message : kindOf(error)}`);
+    }
+  }
+}
+
+class Lost extends Error {}
+
+/** Starts of a steady rate, each at its own time whatever became of those before. */
+export async function steadily(load: Load, perMinute: number, over: () => boolean): Promise<void> {
+  const began = Date.now();
+  for (let at = 0; !over(); at += 1) {
+    const plannedMs = began + at * 60_000 / perMinute;
+    while (Date.now() < plannedMs && !over()) await sleep(Math.min(200, plannedMs - Date.now()));
+    if (!over()) void load.journey(plannedMs);
+  }
+}
+
+/** As many instances under way as `wanted` says at each time: one that ends is followed by the next at once. */
+export async function crowding(load: Load, wanted: () => number, over: () => boolean): Promise<void> {
+  let active = 0;
+  while (!over()) {
+    while (active < wanted()) {
+      active += 1;
+      void load.journey(Date.now()).then(() => sleep(50)).then(() => { active -= 1; });
+    }
+    await sleep(20);
+  }
+}
+
+/** The data that an instance carries to its largest state: three variables of `bytes` in all, whose Strings repeat nothing. */
+export const bulk = (prefix: string, bytes: number): JsonValue[] => Array.from({ length: 3 }, (_, at) => {
+  const name = `${prefix}${String(at + 1)}`;
+  return { name, value: { kind: "list", value: Array.from({ length: 16 }, (_entry, line) => ({ kind: "string", value: `${name}~${String(line)}~`.padEnd(Math.floor(bytes / 48), "x") })) } };
+});

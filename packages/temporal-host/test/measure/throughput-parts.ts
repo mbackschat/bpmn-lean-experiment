@@ -1,0 +1,143 @@
+/**
+ * The parts of the measured system as processes of their own: Temporal and PostgreSQL in the containers that the job started,
+ * each engine Worker in a container with a fixed share of a processor, and this process, which plays people and senders.
+ * Processor time and memory are read from the control group of each container (Linux alone).
+ */
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { performance, type EventLoopUtilization } from "node:perf_hooks";
+import { promisify } from "node:util";
+
+import { sleep } from "./throughput-load.ts";
+
+const run = promisify(execFile);
+export const docker = async (...args: readonly string[]): Promise<string> => (await run("docker", args, { timeout: 60_000, maxBuffer: 16_777_216 })).stdout.trim();
+
+const effects = JSON.stringify([{ protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1",
+  technicalFailures: 0, result: { kind: "success", localPatch: [] } }]);
+
+export const workerEnvironment = (queue: string, index: number): Readonly<Record<string, string>> => ({
+  BPMN_TEMPORAL_ADDRESS: address, BPMN_TEMPORAL_TLS: "off", BPMN_TEMPORAL_NAMESPACE: namespace, BPMN_TEMPORAL_TASK_QUEUE: queue,
+  BPMN_WORKER_IDENTITY: `worker-${String(index)}`, BPMN_WORKER_HEALTH_PORT: String(9_100 + index), BPMN_WORKER_SCRIPT_TIMEOUT_MS: "5000",
+  BPMN_WORKER_EFFECTS_JSON: effects });
+export const address = process.env["TEMPORAL_ADDRESS"] ?? "127.0.0.1:7233";
+export const namespace = "throughput";
+export const workerProgram = "packages/temporal-host/dist/evaluation-worker-main.js";
+
+/** The engine Workers of one phase, the product's own program in the product's own base image. */
+export class Workers {
+  readonly names: string[] = [];
+  readonly #image: string;
+
+  constructor(image: string) { this.#image = image; }
+
+  /** Starts `count` of them without a limit, so that it takes no longer than it must. */
+  async start(queue: string, count: number): Promise<void> {
+    for (let index = 1; index <= count; index += 1) {
+      const name = `worker-${String(index)}`;
+      await docker("run", "--detach", "--init", "--name", name, "--network", "host", "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
+        ...Object.entries(workerEnvironment(queue, index)).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
+      this.names.push(name);
+    }
+    const until = Date.now() + 90_000;
+    for (let index = 1; index <= count; index += 1) {
+      while (!await fetch(`http://127.0.0.1:${String(9_100 + index)}/readyz`, { signal: AbortSignal.timeout(5_000) }).then(({ status }) => status === 204, () => false)) {
+        if (Date.now() > until) throw new Error(`worker-${String(index)} is not ready: ${await docker("logs", "--tail", "20", `worker-${String(index)}`)}`);
+        await sleep(500);
+      }
+    }
+  }
+
+  /** Gives each of them `share` of one processor from now on. */
+  async limit(share: number): Promise<void> {
+    for (const name of this.names) await docker("update", "--cpus", String(share), name);
+  }
+
+  /** Lets them stand still, as a brake that the measurement must see. */
+  async pause(isPaused: boolean): Promise<void> {
+    for (const name of this.names) await docker(isPaused ? "pause" : "unpause", name);
+  }
+
+  async stop(): Promise<void> {
+    for (const name of this.names) {
+      const state = await docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name).catch(() => "gone");
+      if (!/^(running|paused) /u.test(state)) console.log(`READING ${name} ENDED BY ITSELF: ${state} ${await docker("logs", "--tail", "20", name).catch(() => "")}`);
+      await docker("rm", "--force", name).catch(() => "");
+    }
+    this.names.length = 0;
+  }
+}
+
+interface Sample {
+  readonly atMs: number;
+  /** Seconds of processor time by container, and how long the container was held back at its share. */
+  readonly used: ReadonlyMap<string, { readonly cpuS: number; readonly heldBackS: number; readonly memoryMiB: number }>;
+  readonly machine: { readonly busy: number; readonly disk: number; readonly all: number };
+  readonly loop: EventLoopUtilization;
+  readonly ownS: number;
+}
+
+const groups = new Map<string, string>();
+/** The control group of a running container, by the container's identifier, since a name is used again. */
+async function groupOf(name: string): Promise<string> {
+  const [id, pid] = (await docker("inspect", "--format", "{{.Id}} {{.State.Pid}}", name)).split(" ");
+  const known = groups.get(id!);
+  if (known !== undefined) return known;
+  const path = /^0::(.+)$/mu.exec(await readFile(`/proc/${pid!}/cgroup`, "utf8"))?.[1];
+  if (path === undefined) throw new Error(`the control group of ${name} is not known`);
+  groups.set(id!, `/sys/fs/cgroup${path}`);
+  return `/sys/fs/cgroup${path}`;
+}
+
+export async function sampled(names: readonly string[]): Promise<Sample> {
+  const used = new Map(await Promise.all(names.map(async (name) => {
+    const group = await groupOf(name);
+    const stat = await readFile(`${group}/cpu.stat`, "utf8");
+    const of = (field: string): number => Number(new RegExp(`^${field} (\\d+)$`, "mu").exec(stat)?.[1] ?? 0) / 1_000_000;
+    return [name, { cpuS: of("usage_usec"), heldBackS: of("throttled_usec"), memoryMiB: Math.round(Number(await readFile(`${group}/memory.current`, "utf8")) / 1_048_576) }] as const;
+  })));
+  const [user = 0, nice = 0, system = 0, idle = 0, disk = 0, irq = 0, softirq = 0, steal = 0] =
+    (await readFile("/proc/stat", "utf8")).split("\n")[0]!.trim().split(/\s+/u).slice(1).map(Number);
+  const busy = user + nice + system + irq + softirq + steal;
+  const own = process.cpuUsage();
+  return { atMs: Date.now(), used, machine: { busy, disk, all: busy + idle + disk }, loop: performance.eventLoopUtilization(), ownS: (own.user + own.system) / 1_000_000 };
+}
+
+const percent = (value: number): number => Math.round(value * 1_000) / 10;
+
+/** Which part is full first: only where it is the engine Workers does the number of finished instances tell of them. */
+export type Full = "the workers" | "the machine" | "the senders" | "nothing";
+
+export function useOf(from: Sample, to: Sample, share: number) {
+  const seconds = (to.atMs - from.atMs) / 1_000;
+  const parts = [...to.used].map(([name, { cpuS, heldBackS, memoryMiB }]) => {
+    const before = from.used.get(name);
+    return { name, processors: Math.round((cpuS - (before?.cpuS ?? 0)) / seconds * 100) / 100, heldBackS: Math.round(heldBackS - (before?.heldBackS ?? 0)), memoryMiB };
+  });
+  const workers = parts.filter(({ name }) => name.startsWith("worker-")).map(({ processors }) => processors / share);
+  const all = to.machine.all - from.machine.all;
+  const machine = (to.machine.busy - from.machine.busy) / all;
+  const senders = performance.eventLoopUtilization(to.loop, from.loop).utilization;
+  const mean = workers.reduce((sum, value) => sum + value, 0) / workers.length;
+  const full: Full = machine >= 0.9 ? "the machine" : senders >= 0.8 ? "the senders" : mean >= 0.9 ? "the workers" : "nothing";
+  return { full, workersOfTheirSharePercent: workers.map(percent), machinePercent: percent(machine), waitingForDiskPercent: percent((to.machine.disk - from.machine.disk) / all),
+    senders: { loopPercent: percent(senders), processors: Math.round((to.ownS - from.ownS) / seconds * 100) / 100, memoryMiB: Math.round(process.memoryUsage().rss / 1_048_576) }, parts };
+}
+export type Use = ReturnType<typeof useOf>;
+
+/** What Temporal refused for one of its limits and what it dropped for that, by its own counters. */
+export async function refusals(): Promise<ReadonlyMap<string, number>> {
+  const told = await fetch(`http://${process.env["TEMPORAL_METRICS"] ?? "127.0.0.1:9476"}/metrics`, { signal: AbortSignal.timeout(10_000) }).then((answer) => answer.text(), () => "");
+  if (told === "") return new Map([["the server's counters could not be read", Number.NaN]]);
+  const sums = new Map<string, number>();
+  for (const line of told.split("\n")) {
+    const name = /^[A-Za-z_:]+/u.exec(line)?.[0];
+    if (name === undefined || !/(service_errors_resource_exhausted|workflow_(context_cleared|update_aborted|update_request_rate_limited))(_total)?$/u.test(name)) continue;
+    const labels = [...line.matchAll(/([a-z_]+)="([^"]*)"/gu)].filter(([, label]) => ["operation", "resource_exhausted_cause"].includes(label!)).map(([, , value]) => value!);
+    const key = [name, ...labels].join(" ");
+    sums.set(key, (sums.get(key) ?? 0) + Number(line.slice(line.lastIndexOf(" ") + 1)));
+  }
+  return sums;
+}
+export const grown = (from: ReadonlyMap<string, number>, to: ReadonlyMap<string, number>): Readonly<Record<string, number>> =>
+  Object.fromEntries([...to].map(([key, value]) => [key, value - (from.get(key) ?? 0)] as const).filter(([, value]) => value !== 0));
