@@ -384,7 +384,7 @@ test("a start whose address another one holds is a conflict that says what the i
     holding({ sourceSha256: "c".repeat(64) }), holding({ semanticProfile: "another-profile" }), { status: DefinitionStartDescriptionStatus.Missing },
   ]);
   const onlyForAnother = "This request started nothing. Use a new start ID only if you want to start another instance.";
-  const otherDetails = "was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new start ID only if you want to start another instance.";
+  const otherDetails = "was already used with different details or by another person. You can't add or change a business key by retrying. This request started nothing. To retry your own start, send its original details. Use a new start ID only if you want to start another instance.";
   for (const told of [
     `This start ID ${otherDetails}`,
     `This start ID ${otherDetails}`,

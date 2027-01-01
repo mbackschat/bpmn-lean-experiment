@@ -8,7 +8,7 @@ export function heldStartMessage(held: HeldStartAddress, id: "start ID" | "publi
   const onlyForAnother = `Use a new ${id} only if you want to start another instance.`;
   switch (held) {
     case HeldStartAddress.OtherStart:
-      return `This ${id} was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. ${onlyForAnother}`;
+      return `This ${id} was already used with different details or by another person. You can't add or change a business key by retrying. This request started nothing. To retry your own start, send its original details. ${onlyForAnother}`;
     case HeldStartAddress.OtherDefinition:
       return `This ${id} belongs to a start made when this version number had another file, semantic profile or overlay. This request started nothing. ${onlyForAnother}`;
     case HeldStartAddress.OtherPerson:
