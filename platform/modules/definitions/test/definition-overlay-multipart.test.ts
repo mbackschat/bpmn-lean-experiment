@@ -16,7 +16,7 @@ const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
 const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);
 const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, readyDefinitionVersionStart: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
-const routes = new DefinitionHttpRoutes(deployment, start, { maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });
+const routes = new DefinitionHttpRoutes(deployment, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });
 
 function form(): FormData {
   const result = new FormData();
@@ -138,7 +138,7 @@ for (const id of ["\uFFFD", "selected-🚀", "\uFEFFliteral", "é\u0000", "scala
       throw new Error("compiler witness stops before storage");
     } }, artifacts, repository);
     const recorded = recordingInternalFailures();
-    const captureRoutes = new DefinitionHttpRoutes(capture, start, { maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
+    const captureRoutes = new DefinitionHttpRoutes(capture, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
     const bytes = Uint8Array.from([0xff, 0xfe, 0, 60, 0, 62]);
     const response = await captureRoutes.handle(await literalIdRequest(new TextEncoder().encode(id), bytes));
     assert.equal(response?.status, 500);
@@ -160,7 +160,7 @@ for (const filename of ["identity-does-not-come-from-filename.txt", ""]) {
       throw new Error("compiler witness stops before storage");
     } }, artifacts, repository);
     const recorded = recordingInternalFailures();
-    const captureRoutes = new DefinitionHttpRoutes(capture, start, { maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
+    const captureRoutes = new DefinitionHttpRoutes(capture, start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 64, reportInternalFailure: recorded.reporter });
     const body = form();
     body.set("sourceOverlay", new Blob([sourceOverlay.bytes], { type: "application/json" }), "overlay.json");
     body.set("sourceOverlaySha256", sourceOverlay.sha256);

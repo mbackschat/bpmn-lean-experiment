@@ -32,7 +32,7 @@ const expected = [
 
 function server() {
   const own = decisionPlatform();
-  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
+  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
   const ask = async (path: string, init?: RequestInit) =>
     await routes.handle(new Request(`http://test${path}`, init)) ?? assert.fail(`no route for ${path}`);
   return { ...own, ask };

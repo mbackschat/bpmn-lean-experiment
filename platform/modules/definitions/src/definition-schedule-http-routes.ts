@@ -54,6 +54,7 @@ import {
   HttpRequestFailure,
   requireEmptyRequestBody,
 } from "./http-request.js";
+import type { RequestOperator } from "./http-request.js";
 
 const DefinitionScheduleRouteKind = {
   Collection: "collection",
@@ -138,12 +139,16 @@ export class DefinitionScheduleHttpRoutes {
   readonly #schedules: ScheduleOperations;
   readonly #definitions: DefinitionReader;
   readonly #reportInternalFailure: InternalFailureReporter;
+  readonly #operator: RequestOperator;
 
+  /** `operator` tells who plans and cancels, `null` for somebody who may not. Reading is for everybody signed in. */
   constructor(
     schedules: ScheduleOperations,
     definitions: DefinitionReader,
     reportInternalFailure: InternalFailureReporter,
+    operator: RequestOperator,
   ) {
+    this.#operator = operator;
     this.#schedules = schedules;
     this.#definitions = definitions;
     this.#reportInternalFailure = reportInternalFailure;
@@ -221,11 +226,11 @@ export class DefinitionScheduleHttpRoutes {
       case DefinitionScheduleRouteKind.Item:
         switch (request.method) {
           case "PUT":
-            return await this.#put(route, request, url);
+            return this.#operator() === null ? forbidden() : await this.#put(route, request, url);
           case "GET":
             return await this.#get(route, request, url);
           case "DELETE":
-            return await this.#delete(route, request, url);
+            return this.#operator() === null ? forbidden() : await this.#delete(route, request, url);
           default:
             return methodNotAllowed("DELETE, GET, PUT");
         }
@@ -323,6 +328,10 @@ export class DefinitionScheduleHttpRoutes {
       ? notFound("The definition schedule was not found. A request to plan it may still be under way: ask again before you rely on it.")
       : jsonResponse(200, toPublicSchedule(schedule));
   }
+}
+
+function forbidden(): Response {
+  return errorResponse(403, PublicApiErrorCode.Forbidden, "Only members of the operations group can plan a start for a date or cancel one. This request changed nothing.");
 }
 
 function matchRoute(pathname: string): DefinitionScheduleRoute | null {

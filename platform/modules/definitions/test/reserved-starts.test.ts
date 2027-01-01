@@ -142,7 +142,7 @@ const direct = {
       asked: async (processId: string, settings: Settings, body = '{"initialVariables":[]}') => {
         const reported: unknown[] = [];
         const routes = new DefinitionHttpRoutes({} as DefinitionDeploymentService, service(settings, `start of ${processId}`),
-          { maxSourceBytes: 1_000, reportInternalFailure: ({ error }) => { reported.push(error); } });
+          { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_000, reportInternalFailure: ({ error }) => { reported.push(error); } });
         const answer = await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, 1, "start")}`,
           { method: "PUT", headers: { "content-type": "application/json" }, body })) ?? assert.fail("no route");
         return { status: answer.status, retryAfter: answer.headers.get("retry-after"), body: await answer.json() as unknown, reported };

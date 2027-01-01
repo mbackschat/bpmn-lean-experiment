@@ -127,7 +127,7 @@ test("a failure is reported and answered without its reason", async () => {
 
 test("a deployment chooses the state in the part timerStart and is told the timer it got", async (context) => {
   const { platform } = await begin(context);
-  const routes = new DefinitionHttpRoutes(platform.deployment, undefined as never, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
+  const routes = new DefinitionHttpRoutes(platform.deployment, undefined as never, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure });
   const deploy = async (timerStart: string | null, name: string) => {
     const form = new FormData();
     form.set("bpmn", new Blob([Uint8Array.from(nightly(name))], { type: "application/xml" }), "nightly.bpmn");

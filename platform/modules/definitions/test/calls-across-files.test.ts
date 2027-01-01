@@ -26,7 +26,7 @@ function platform(engineHost?: Parameters<typeof decisionPlatform>[0], databaseF
     return await register(request);
   };
   const reported: unknown[] = [];
-  const routes = new DefinitionHttpRoutes(deployment, starts as DefinitionStartService, { maxSourceBytes: 1_048_576, reportInternalFailure: (failure) => { reported.push(failure); } });
+  const routes = new DefinitionHttpRoutes(deployment, starts as DefinitionStartService, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: (failure) => { reported.push(failure); } });
   const deploy = async (bytes: Uint8Array, semanticProfile = profile.id): Promise<readonly [status: number, told: string]> => {
     const response = await routes.handle(new Request(`http://localhost/api/v1/definitions?sourceId=s&semanticProfile=${encodeURIComponent(semanticProfile)}`, {
       method: "POST", headers: { "content-type": "application/xml" }, body: Uint8Array.from(bytes) }));

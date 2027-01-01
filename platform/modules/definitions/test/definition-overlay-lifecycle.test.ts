@@ -112,7 +112,7 @@ test("exact-version prepare and dispatch reconstruct retained overlay; missing a
 
 test("closed multipart accepts exact files and carries nullable public overlay identity", async () => {
   await withFixture(async (value) => {
-    const routes = new DefinitionHttpRoutes(value.deployment, value.start, { maxSourceBytes: 1024, reportInternalFailure: unexpectedInternalFailure });
+    const routes = new DefinitionHttpRoutes(value.deployment, value.start, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1024, reportInternalFailure: unexpectedInternalFailure });
     const form = new FormData();
     form.append("bpmn", new Blob([bytes], { type: "application/xml" }), "ignored.bpmn");
     form.append("sourceOverlay", new Blob([overlayBytes], { type: "application/json" }), "ignored.json");

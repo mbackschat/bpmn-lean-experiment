@@ -443,11 +443,43 @@ test("requires a positive safe source-byte ceiling", () => {
       () => new DefinitionHttpRoutes(
         fixture.service,
         fixture.startService,
-        { maxSourceBytes, reportInternalFailure: unexpectedInternalFailure },
+        { operator: () => ({ actorId: "olga" }), maxSourceBytes, reportInternalFailure: unexpectedInternalFailure },
       ),
       /positive safe integer/u,
     );
   }
+});
+
+test("only a member of the operations group deploys, and nothing of another person's request is read, looked up or stored", async () => {
+  const fixture = createFixture();
+  let operator: { actorId: string } | null = { actorId: "olga" };
+  const routes = routesFor(fixture, 1_024, unexpectedInternalFailure, () => operator);
+  const sent = () => deploymentRequest(encoder.encode("<definitions/>"));
+  const forbidden = [403, { error: { code: PublicApiErrorCode.Forbidden, message: "Only members of the operations group can deploy a process model. This request stored nothing." } }];
+  const before = await routes.handle(sent());
+  assert.equal(before?.status, 201);
+  // The same file again, from a person who has left the group since.
+  operator = null;
+  const repeated = sent();
+  const withDecisionFiles = new FormData();
+  withDecisionFiles.append("bpmn", new Blob(["<definitions/>"]), "p.bpmn");
+  withDecisionFiles.append("dmn", new Blob(["<definitions/>"]), "d.dmn");
+  const others = [
+    repeated,
+    deploymentRequest(encoder.encode("<definitions/>"), {}, "sourceId=a&semanticProfile=b&asVersion=1"),
+    new Request("http://platform.test/api/v1/definitions?sourceId=a&semanticProfile=b", { method: "POST", body: withDecisionFiles }),
+    deploymentRequest(null, {}, "nonsense=1"),
+  ];
+  for (const request of others) {
+    const response = await routes.handle(request);
+    assert.deepEqual([response?.status, await responseJson(response)], forbidden);
+    assert.equal(request.bodyUsed, false);
+  }
+  assert.equal(fixture.compileCalls.length, 1);
+  const list = async () => await responseJson(await routes.handle(new Request("http://platform.test/api/v1/definitions"))) as { definitions: { version: number }[] };
+  assert.deepEqual((await list()).definitions.map(({ version }) => version), [1], "whoever is signed in reads the list");
+  operator = { actorId: "olga" };
+  assert.equal((await routes.handle(sent()))?.status, 201);
 });
 
 test("the page takes every code that the Definitions routes name", async () => {
@@ -513,11 +545,12 @@ function routesFor(
   }>,
   maxSourceBytes: number,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
+  operator: () => { actorId: string } | null = () => ({ actorId: "olga" }),
 ): DefinitionHttpRoutes {
   return withTakenErrors(new DefinitionHttpRoutes(
     fixture.service,
     fixture.startService,
-    { maxSourceBytes, reportInternalFailure },
+    { operator, maxSourceBytes, reportInternalFailure },
   ), ({ method, url }) => (body) =>
     decodePublicApiErrorResponse(body, method === "POST" && new URL(url).pathname === "/api/v1/definitions" ? DefinitionDeployApiErrorCodes : LegacyPublicApiErrorCodes));
 }

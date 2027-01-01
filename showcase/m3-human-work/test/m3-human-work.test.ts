@@ -177,6 +177,17 @@ test("runs the complete durable Human Work slice", async () => {
     assert.equal(Object.hasOwn(timerTask, "metadata"), false);
     assert.equal(Object.hasOwn(messageTask, "metadata"), false);
 
+    await platform.close();
+    platform = undefined;
+    platform = await startPlatform(
+      origin,
+      port,
+      dataDirectory,
+      environment.address,
+      namespace,
+      // The operations group alone deploys and plans; what is checked from here on is what the others see.
+      ["reviewers"],
+    );
     const initialTasks = capture(publicCaptures, await listWorkTasks(origin));
     assert.equal(initialTasks.value.tasks.length, 1);
     assertConfirmedRegistrationAgreement(dataDirectory, [
@@ -219,6 +230,7 @@ test("runs the complete durable Human Work slice", async () => {
       dataDirectory,
       environment.address,
       namespace,
+      ["reviewers"],
     );
     const afterRestart = capture(publicCaptures, await listWorkTasks(origin));
     assert.deepEqual(afterRestart.value.tasks[0]?.claim, claimed.value.claim);
@@ -264,6 +276,7 @@ test("runs the complete durable Human Work slice", async () => {
       dataDirectory,
       environment.address,
       namespace,
+      ["reviewers"],
     );
     const retained = capture(publicCaptures, await completeTask(
       origin,

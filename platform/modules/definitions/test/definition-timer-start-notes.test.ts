@@ -112,7 +112,7 @@ test("a version replaced before the update that brought the timers can still be 
   before.close();
   const updated = installation.open(file, engine);
   assert.deepEqual((await updated.list()).map(({ version }) => version), [2]);
-  const routes = new DefinitionHttpRoutes(updated.deployment, updated.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure, actorId: () => "olga" });
+  const routes = new DefinitionHttpRoutes(updated.deployment, updated.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure, actorId: () => "olga" });
   for (const version of [1, 2]) {
     const response = await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, version, "by-hand")}`, {
       method: "PUT", body: Uint8Array.from(serializeDefinitionVersionStartCommand({ initialVariables: [] })), headers: { "content-type": "application/json" },
@@ -127,7 +127,7 @@ test("a version that only a timer starts can be started by hand, which is told w
   const { clock, engine, platform } = await begin(context);
   await platform.service.settle(processId);
   const { nextDueAt } = await platform.timer(1);
-  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure, actorId: () => "olga" });
+  const routes = new DefinitionHttpRoutes(platform.deployment, platform.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes: 1_048_576, reportInternalFailure: unexpectedInternalFailure, actorId: () => "olga" });
   const start = async (startId: string): Promise<number | undefined> => (await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, 1, startId)}`, {
     method: "PUT", body: Uint8Array.from(serializeDefinitionVersionStartCommand({ initialVariables: [] })), headers: { "content-type": "application/json" },
   })))?.status;

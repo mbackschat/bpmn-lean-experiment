@@ -75,6 +75,7 @@ import {
   parseDeploymentQuery,
   parsePositiveVersion,
 } from "./http-request.js";
+import type { RequestOperator } from "./http-request.js";
 
 const definitionsPath = "/api/v1/definitions";
 const lostVersionsPath = `${definitionsPath}/lost-versions`;
@@ -152,6 +153,8 @@ type DefinitionRoute =
 export type DefinitionHttpRoutesOptions = Readonly<{
   maxSourceBytes: number;
   reportInternalFailure: InternalFailureReporter;
+  /** Who deploys, `null` for somebody who may not. Starting and reading are for everybody signed in. */
+  operator: RequestOperator;
   /** Who asks for a start, kept where a timer starts instances of the version as well. */
   actorId?: () => string;
 }>;
@@ -188,6 +191,7 @@ export class DefinitionHttpRoutes {
   readonly #startService: DefinitionStartService;
   readonly #presentationService: DefinitionPresentationResolver | undefined;
   readonly #maxSourceBytes: number;
+  readonly #operator: RequestOperator;
   readonly #actorId: () => string | null;
   readonly #reportInternalFailure: InternalFailureReporter;
 
@@ -207,6 +211,7 @@ export class DefinitionHttpRoutes {
     this.#startService = startService;
     this.#presentationService = presentationService;
     this.#maxSourceBytes = options.maxSourceBytes;
+    this.#operator = options.operator;
     this.#actorId = options.actorId ?? (() => null);
     this.#reportInternalFailure = options.reportInternalFailure;
   }
@@ -372,6 +377,9 @@ export class DefinitionHttpRoutes {
   }
 
   async #deploy(request: Request, url: URL): Promise<Response> {
+    if (this.#operator() === null) {
+      return errorResponse(403, PublicApiErrorCode.Forbidden, "Only members of the operations group can deploy a process model. This request stored nothing.");
+    }
     const query = parseDeploymentQuery(url);
     const body = await readDefinitionDeploymentBody(request, this.#maxSourceBytes);
     const result = await this.#deploymentService.deploy({

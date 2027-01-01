@@ -8,11 +8,12 @@ import type { DefinitionReference } from "./contracts.js";
 import { jsonResponse } from "./definition-http-responses.js";
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import { HttpRequestFailure, readBoundedBody, requireEmptyRequestBody } from "./http-request.js";
+import type { RequestOperator } from "./http-request.js";
 
 type DefinitionTimerStartHttpRoutesOptions = Readonly<{
   timers: Pick<DefinitionTimerStartService, "change" | "get" | "list" | "markDone">;
   /** The operator who asks, `null` for somebody outside the operations group. */
-  operator: () => Readonly<{ actorId: string }> | null;
+  operator: RequestOperator;
   reportInternalFailure: InternalFailureReporter;
 }>;
 

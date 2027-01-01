@@ -18,7 +18,7 @@ import { decisionPlatform, files, profile, ruleProcess, sha256, table, text } fr
 type Sent = Readonly<{ name: string; bytes: Uint8Array; type?: string }>;
 
 function server(maxSourceBytes = 1_048_576, own = decisionPlatform(), reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure) {
-  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { maxSourceBytes, reportInternalFailure });
+  const routes = new DefinitionHttpRoutes(own.deployment, own.starts, { operator: () => ({ actorId: "olga" }), maxSourceBytes, reportInternalFailure });
   const ask = async (path: string, init?: RequestInit) =>
     await routes.handle(new Request(`http://test${path}`, init)) ?? assert.fail(`no route for ${path}`);
   const post = async (body: FormData) =>
