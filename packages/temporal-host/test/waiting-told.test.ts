@@ -21,12 +21,12 @@ const keyOfService = (elementId: string): string => effectKey(occurrence(element
 type WaitsFor = Partial<Parameters<ReturnType<typeof waitingTimers>["waits"]>[1]>;
 /** What is told of `openWaits`, among which the Timers of `waiting` wait and the calls of `out` are out. */
 function told(openWaits: readonly WaitView[], waiting: readonly (readonly [elementId: string, dueMs: number, waitsFor: WaitsFor])[],
-  { out = [], owes = false, back = new Map() }: { readonly out?: readonly string[]; readonly owes?: boolean; readonly back?: ReadonlyMap<string, number> } = {}): Partial<HostSnapshot> {
+  { out = [], owes = false, back = new Map(), rests = {} }: { readonly rests?: Readonly<Record<string, string>>; readonly out?: readonly string[]; readonly owes?: boolean; readonly back?: ReadonlyMap<string, number> } = {}): Partial<HostSnapshot> {
   const timers = waitingTimers();
   for (const [elementId, deadlineMs, waitsFor] of waiting) {
     timers.waits({ kind: ArrivalKind.Timer, key: keyOfTimer(elementId, deadlineMs), timer: occurrence(elementId), deadlineMs }, { room: false, settlement: false, behind: [], takenBy: null, ...waitsFor });
   }
-  return toldWaiting({ view: view(...openWaits), holds: noHolds, owes, timers, isOut: (key) => out.map(keyOfService).includes(key), back }).told;
+  return toldWaiting({ view: view(...openWaits), holds: noHolds, owes, timers, restsBehind: (key) => rests[key] ?? null, isOut: (key) => out.map(keyOfService).includes(key), back }).told;
 }
 
 test("each step is told with its date and the first cause that holds, the one due first first", () => {
@@ -49,6 +49,13 @@ test("a step that an earlier one would take away is told with it, whatever the e
   const steps = told([timer("HandOver", 10), timer("Cancel", 20), service("S")], [["HandOver", 10, { room: true }], ["Cancel", 20, { takenBy: keyOfTimer("HandOver", 10) }]], { out: ["S"] }).waitingSteps?.steps;
   assert.deepEqual(steps, [{ occurrence: occurrence("HandOver"), dueMs: 10, cause: "calls" }, { occurrence: occurrence("Cancel"), dueMs: 20, cause: "earlierDates", follows: occurrence("HandOver") }]);
   assert.deepEqual(told([timer("Cancel", 20)], [["Cancel", 20, { takenBy: keyOfTimer("HandOver", 10) }]]), {});
+});
+
+test("a date that waits for a place is told with the step that is to end, whatever else it waited for, and no more once that is over", () => {
+  const rests = { [keyOfTimer("Reminder", 10)]: keyOfTimer("Wait", 30) };
+  assert.deepEqual(told([timer("Reminder", 10), timer("Wait", 30)], [["Reminder", 10, { settlement: true }]], { rests }).waitingSteps?.steps,
+    [{ occurrence: occurrence("Reminder"), dueMs: 10, cause: "earlierDates", follows: occurrence("Wait") }]);
+  assert.deepEqual(told([timer("Reminder", 10)], [], { rests }), {});
 });
 
 /** What `Last` finds before it, where the firing of each step leaves the steps that `leaves` names, `null` where its step fails, and which were judged for it. */

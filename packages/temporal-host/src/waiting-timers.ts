@@ -68,6 +68,8 @@ export interface WaitingTimers {
   readonly takerOf: (view: HostView, holds: Holds, key: string, judge: (earlier: TimerArrival, wait: WaitView) => HostView | null) => string | null;
   /** What the Timer of `key` waits for, of `behind` those that are still to fire before it, in their order, or `null` for one that does not wait. */
   readonly waitsFor: (view: HostView, holds: Holds, key: string) => WaitsFor | null;
+  /** Whether the step of `key` is open and ends without a person, another step or the next Run. */
+  readonly ends: (view: HostView, holds: Holds, key: string) => boolean;
   /** The date of the Timer that is to fire first, `null` for none. */
   readonly nextDueMs: (view: HostView, holds: Holds) => number | null;
   /** The one due first of those that wait for nothing any more, `null` for none. The caller judges it anew. */
@@ -113,6 +115,11 @@ export function waitingTimers(): WaitingTimers {
   const timersOf = (view: HostView, holds: Holds) => inTurn(view, new Set([...heldKeys(holds),
     ...waiting.flatMap(({ arrival, waitsFor }) => waitsFor.room || isTaken(view, holds, waitsFor) ? [arrival.key] : [])]));
   const turnsOf = (view: HostView, holds: Holds): readonly string[] => timersOf(view, holds).map(({ key }) => key);
+  const waitsFor = (view: HostView, holds: Holds, key: string): WaitsFor | null => {
+    const found = waiting.find(({ arrival }) => arrival.key === key);
+    return found === undefined ? null : { ...found.waitsFor, behind: turnsOf(view, holds).filter((turn) => found.waitsFor.behind.includes(turn)),
+      takenBy: isTaken(view, holds, found.waitsFor) ? found.waitsFor.takenBy : null };
+  };
   return {
     set: ({ key, deadlineMs }, nowMs, isLate) => {
       if (deadlineMs < nowMs) overdue = new Set([...overdue, key]);
@@ -140,10 +147,10 @@ export function waitingTimers(): WaitingTimers {
       }
       return null;
     },
-    waitsFor: (view, holds, key) => {
-      const found = waiting.find(({ arrival }) => arrival.key === key);
-      return found === undefined ? null : { ...found.waitsFor, behind: turnsOf(view, holds).filter((turn) => found.waitsFor.behind.includes(turn)),
-        takenBy: isTaken(view, holds, found.waitsFor) ? found.waitsFor.takenBy : null };
+    waitsFor,
+    ends: (view, holds, key) => {
+      const its = waitsFor(view, holds, key);
+      return awaited(view, { key }) !== null && !heldKeys(holds).has(key) && (its === null || !its.room && its.takenBy === null && its.behind.length === 0);
     },
     nextDueMs: (view, holds) => timersOf(view, holds)[0]?.dueMs ?? null,
     ready: (view, holds, owes) => {

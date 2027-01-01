@@ -482,7 +482,7 @@ A step that is due does not always run at once. Each waiting step has a cause, a
 | `cause` | Why the step waits |
 |---|---|
 | `calls` | The engine has done nearly as much for the instance as it may without a fresh start, and cannot make that start while a step of the instance has not finished. What becomes due then waits until every unfinished step has finished: service steps and Scripts first, and after some more work of the instance also Timers and automatic steps. A Timer that ends the wait for an unfinished step comes on its date. |
-| `earlierDates` | A Timer waits behind another that is due before it. `follows` names the open Timer step due first among those it waits behind. |
+| `earlierDates` | A Timer waits behind another that is due before it, or a step for one that is to free a place, where the instance has nearly as many Timers and jobs open as it may ([who waits for whom](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#who-waits-for-whom)). `follows` names the open Timer step due first among those it waits behind, or the one that is to end. |
 | `earlierSignals` | The Signals that the instance sent earlier are delivered first. |
 
 A step is listed once it is a minute late, whatever it waits for. The date of a Timer or a job is the one that the instance's state gives it; a service step or a Script is due since the engine first left it waiting, and the repeat of a failed one at the date of that repeat. The engine tells it from the moment it waits; `engine-api` leaves out the less late ones, and counts none beyond the listed where it left one out.

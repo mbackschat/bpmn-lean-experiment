@@ -143,7 +143,7 @@ export enum WaitingCause {
    * which `HostSnapshot.slots` tells of.
    */
   Calls = "calls",
-  /** A Timer waits behind another that is due before it. */
+  /** A Timer waits behind another that is due before it, or, where nearly all places for Timers are taken, for one that ends soon (`due-steps.ts`). */
   EarlierDates = "earlierDates",
   /** The Signals that the instance threw earlier are delivered first. */
   EarlierSignals = "earlierSignals",

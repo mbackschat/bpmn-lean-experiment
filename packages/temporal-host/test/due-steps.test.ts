@@ -18,7 +18,7 @@ const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.
 const { populationStartedUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const { turnFirings } = await import(new URL("../dist/due-steps.js", import.meta.url).href) as typeof import("../src/due-steps.ts");
-const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as { chainCapacity: { runWeightBytes: number; callerWeightBytes: number } };
+const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as { chainCapacity: { runWeightBytes: number; callerWeightBytes: number; pendingTimers: number } };
 
 const plain = (id: string): string => `<bpmn:manualTask id="${id}"/>`;
 const end = (id: string): string => `<bpmn:endEvent id="${id}"/>`;
@@ -163,6 +163,88 @@ for (const [what, line, elements] of chains) {
     await world.replays();
   });
 }
+
+/** `U`, reminded by `count` Timers each `period`, of which each date leads through `line`, whose elements are numbered as the Timers are. */
+const remindersThrough = (count: number, period: string, line: readonly (readonly [string, (id: string) => string])[], ...rest: readonly string[]) => model(user("U"), end("End2"),
+  ...range(count).flatMap((index) => [boundary(`Tick${String(index)}`, "U", each(period)), ...line.map(([id, element]) => element(`${id}${String(index)}`))]), ...rest,
+  along(["Start", "U", "End"], ...range(count).map((index) => [`Tick${String(index)}`, ...line.map(([id]) => `${id}${String(index)}`), "End2"])));
+const pause = (length: string) => ["Wait", (id: string): string => `<bpmn:intermediateCatchEvent id="${id}">${timer(length)}</bpmn:intermediateCatchEvent>`] as const;
+const steps = (...ids: readonly string[]) => ids.map((id) => [id, (its: string): string => asyncBefore(plain(its))] as const);
+
+/** More than all the places for Timers, were the dates made up for at the full pace; before 2027 the host held one within seconds. */
+const floods = [
+  [1, "PT1M", "a Timer of fifty seconds", [pause("PT50S")], 3, 230],
+  [1, "PT1M", "a Timer that is longer than the time between two dates", [pause("PT70S")], 3, 310],
+  [4, "PT1M", "a Timer of twenty seconds", [pause("PT20S")], 1, 120],
+  [20, "PT10M", "three steps", steps("A", "B", "C"), 1, 60],
+  [40, "PT10M", "one step", steps("A"), 1, 60],
+  [60, "PT10M", "one step", steps("A"), 1, 400],
+] as const;
+for (const [count, period, what, line, hours, withinS] of floods) {
+  test(`the dates that ${String(count)} reminders each ${period} missed in ${String(hours)} h, each with ${what} behind it, wait for places, and none is held`, async (context) => {
+    const world = await onLateServer(context, await remindersThrough(count, period, line));
+    await world.outage(hours * 3_600_000);
+    const ids = range(count).map((index) => `Tick${String(index)}`);
+    let most = 0;
+    const tookMs = await world.until(() => {
+      const { holds, view } = world.snapshot()!;
+      assert.deepEqual(holds, [], `held after ${String(world.judged.length)} firings`);
+      most = Math.max(most, view!.openWaits.length - 1);
+      return ids.every((id) => caughtUp(world, id));
+    }, withinS * 1_000);
+    context.diagnostic(`${String(tookMs)} ms, at most ${String(most)} Timers`);
+    assert.ok(most <= chainCapacity.pendingTimers, String(most));
+    const periodMs = period === "PT1M" ? 60_000 : 600_000;
+    for (const id of ids) {
+      // One that waited for a place is judged twice.
+      const dates = [...new Set(world.judged.filter(([judged]) => judged === id).map(([, dateMs]) => dateMs))];
+      assert.deepEqual(dates, dates.map((_, index) => dates[0]! + index * periodMs), `each date of ${id} in turn`);
+    }
+    await world.replays();
+  });
+}
+
+test("while dates wait for a place, the page tells what for, and a person beside them has the next task after one turn", async (context) => {
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1M")), pause("PT50S")[1]("Wait"), end("End2"), user("Q"), ...steps("A", "B").map(([id, element]) => element(id)), user("V"),
+    along(["Start", "Split", "U", "End"], ["Tick", "Wait", "End2"], ["Split", "Q", "A", "B", "V", "End"])));
+  await world.outage(3 * 3_600_000);
+  await world.pass(20_000);
+  const { waitingSteps, view } = world.snapshot()!;
+  assert.deepEqual(waitingSteps?.steps.map(({ occurrence, cause }) => [occurrence.elementId, cause]), [["Tick", "earlierDates"]]);
+  assert.equal(waitingSteps?.steps[0].cause === "earlierDates" ? waitingSteps.steps[0].follows.elementId : null, "Wait");
+  const firings = world.judged.length;
+  await world.pass(10_000);
+  assert.equal(world.judged.length, firings, "nothing is asked again before one of the Timers ends");
+  assert.ok(view!.openWaits.length <= 60, String(view!.openWaits.length));
+  const answer = world.complete("Q");
+  assert.ok(await world.until(() => world.waits("V").length === 1) <= 1_001);
+  assert.equal(answer(), "committed");
+  await world.replays();
+});
+
+test("an instance that always has nearly all places taken, by Timers that end much later, makes up for its dates at once", async (context) => {
+  const late = range(56).map((index) => `Late${String(index)}`);
+  const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT10M")), pause("PT30M")[1]("Wait"), end("End2"), ...late.map((id) => boundary(id, "U", duration("PT110M"))),
+    along(["Start", "U", "End"], ["Tick", "Wait", "End2"], ...late.map((id) => [id, "End2"]))));
+  await world.outage(3_600_000);
+  assert.ok(await world.until(() => caughtUp(world)) <= 1_001);
+  assert.deepEqual(world.snapshot()!.holds, []);
+  await world.replays();
+});
+
+test("the next Run takes the dates it finds missed by date, though the last one due was opened first", async (context) => {
+  const ids = range(24).map((index) => `Once${String(index)}`);
+  const world = await onLateServer(context, await model(user("U"), ...ids.map((id, index) => boundary(id, "U", duration(`PT${String((24 - index) * 10)}M`))), end("End2"),
+    along(["Start", "U", "End"], ...ids.map((id) => [id, "End2"]))));
+  await world.outage(5 * 3_600_000);
+  world.rolls(true);
+  await world.until(() => world.temporal.run("W")!.ordinal > 1);
+  world.rolls(false);
+  assert.ok(world.judged.length < ids.length, "the first Run left some");
+  await world.until(() => world.judged.length === ids.length);
+  assert.deepEqual(world.judged.map(([id]) => id), [...ids].reverse());
+  await world.replays();
+});
 
 test("dates and an input that lead through the same steps go through them side by side, and none goes twice or is left", async (context) => {
   const ids = ["A", "B", "C"];
