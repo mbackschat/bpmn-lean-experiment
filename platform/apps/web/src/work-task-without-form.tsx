@@ -1,7 +1,7 @@
 import type { PublicCalledProcess, PublicEmptyCompletion, PublicFormValue, PublicTakenOverValue, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
-import { workTaskRowId } from "./task-detail-reading.ts";
+import { workTaskRowId } from "./work-task-row.ts";
 import styles from "./work-inbox.module.css";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 

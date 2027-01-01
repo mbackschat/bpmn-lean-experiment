@@ -55,7 +55,8 @@ test("no setting's sentence quotes its value or takes a second line, whatever th
   const wrong: Readonly<Record<string, string>>[] = [
     ...[
       "PLATFORM_STORAGE_MODE", "PLATFORM_POSTGRESQL_RUNTIME_URL", "PLATFORM_PROJECTION_MAX_AGE_MS", "PLATFORM_PORT", "PLATFORM_PUBLIC_ORIGIN",
-      "PLATFORM_MAX_SOURCE_BYTES", "PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS", "PLATFORM_FAKE_ACTOR_GROUPS_JSON",
+      "PLATFORM_MAX_SOURCE_BYTES", "PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS", "PLATFORM_FAKE_ACTOR_GROUPS_JSON", "PLATFORM_IDENTITY",
+      "PLATFORM_GATEWAY_SECRET_FILE", "PLATFORM_GATEWAY_GROUPS_FORMAT", "PLATFORM_GATEWAY_PERSON_HEADER", "PLATFORM_GATEWAY_GROUPS_HEADER", "PLATFORM_GATEWAY_SIGN_OUT_URL",
       "PLATFORM_MAX_WORK_PROCESSES", "PLATFORM_MAX_WORK_TASKS", "PLATFORM_ENGINE_DEPLOYMENT_JSON", "PLATFORM_WEB_ASSET_DIRECTORY",
     ].map((name) => ({ [name]: value })),
     { PLATFORM_FAKE_ACTOR_GROUPS_JSON: JSON.stringify([value, value]) },
@@ -87,6 +88,8 @@ for (const [name, settings, sentence] of [
   ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
   ["engine address as a URL", { PLATFORM_TEMPORAL_ADDRESS: "https://temporal.internal:7233", PLATFORM_TEMPORAL_TLS: "on" }, "PLATFORM_TEMPORAL_ADDRESS must be host:port, without https:// and without a path"],
   ["engine address without a word on TLS", { PLATFORM_TEMPORAL_ADDRESS: "temporal.internal:7233" }, "PLATFORM_TEMPORAL_TLS must be on or off, since PLATFORM_TEMPORAL_ADDRESS names a server"],
+  ["sign-in by a gateway, which no installation can use yet,", { PLATFORM_IDENTITY: "gateway", PLATFORM_GATEWAY_SECRET_FILE: `/nowhere/${marker}` }, "PLATFORM_IDENTITY gateway is not ready for use in this version: its web pages cannot make changes for a signed-in person, and everybody who is signed in could deploy processes and send Messages; only singleUser can be used"],
+  ["shared server that does not say who people are", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_IDENTITY is required in shared storage mode; with singleUser everybody who reaches the server acts as the same person"],
   ["empty web root", { PLATFORM_WEB_ASSET_DIRECTORY: "" }, "PLATFORM_WEB_ASSET_DIRECTORY must not be blank"],
 ] as const) {
   test(`a ${name} is a wrong setting`, async () => {
@@ -101,7 +104,7 @@ test("a web root that is missing or no directory ends the start once, before any
     writeFileSync(file, "");
     const cases = [join(parent, marker), file, join(file, "below")].flatMap((webRoot) => [
       {},
-      { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" },
+      { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000", PLATFORM_IDENTITY: "singleUser" },
     ].map((storage) => ({ ...storage, PLATFORM_WEB_ASSET_DIRECTORY: webRoot })));
     // At once, since each start loads the whole server, which is most of its time.
     await Promise.all(cases.map(async (settings, index) => {

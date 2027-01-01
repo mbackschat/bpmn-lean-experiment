@@ -1,14 +1,12 @@
-import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
-import { lazy, useEffect, useRef } from "react";
+import { Button } from "@bpmn-lean/platform-ui-kit";
+import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
-import { LaterPart, partFile } from "./later-part.ts";
+import { RejectedCompletion } from "./rejected-completion.tsx";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import type { WorkCompletionView } from "./work-completion-operation";
 import styles from "./work-inbox.module.css";
-
-/** Comes with the form, in the same file, so whoever submitted one has the words for its refusal already. */
-const RejectedCompletion = lazy(async () => ({ default: (await partFile(import("./work-task-detail-workspace"))).RejectedCompletion }));
+import { WorkTaskFrame } from "./work-task-frame.tsx";
 
 export type WorkTaskPageProps = Readonly<{
   children: ReactNode;
@@ -20,7 +18,7 @@ export type WorkTaskPageProps = Readonly<{
 }>;
 
 /**
- * The frame of one task's page: the way back, and the state of its completion.
+ * What stands above one task on its page: the way back, and the state of its completion.
  *
  * While a completion is unresolved the way back is closed, so both stand here together, outside everything that depends
  * on the task's claim, its form or whether its details can be read at all.
@@ -28,10 +26,7 @@ export type WorkTaskPageProps = Readonly<{
 export function WorkTaskPage({ children, completionView, earlierMayComplete = false, onBack, onRetry }: WorkTaskPageProps) {
   const unresolved = isCompletionUnresolved(completionView);
   return (
-    <section className={styles.panel} aria-label="Tasks">
-      <Button everyPress className={styles.back!} variant={ButtonVariant.Plain} isDisabled={unresolved} onPress={onBack}>
-        ← Back to tasks
-      </Button>
+    <WorkTaskFrame isHeld={unresolved} onBack={onBack}>
       {unresolved ? <p>Resolve the pending or uncertain completion before returning to tasks.</p> : null}
       <CompletionState view={completionView} onRetry={onRetry} />
       {earlierMayComplete ? (
@@ -40,7 +35,7 @@ export function WorkTaskPage({ children, completionView, earlierMayComplete = fa
         </p>
       ) : null}
       {children}
-    </section>
+    </WorkTaskFrame>
   );
 }
 
@@ -86,7 +81,7 @@ function CompletionState({
         </div>
       );
     case WorkCompletionViewKind.Rejected:
-      return <LaterPart loading={null}><RejectedCompletion view={view} /></LaterPart>;
+      return <RejectedCompletion view={view} />;
     case WorkCompletionViewKind.NotAccepted:
       return (
         <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">

@@ -171,6 +171,12 @@ export const PublicApiErrorCode = {
   ScheduleIdTaken: "scheduleIdTaken",
   ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",
+  /** Nobody is signed in, or the request did not come through the gateway. Nothing was read or done. */
+  NotSignedIn: "notSignedIn",
+  /** Another person is signed in than the page was opened for. Nothing was done. */
+  PersonChanged: "personChanged",
+  /** The gateway sent the request but does not name its person or groups so that they can be read. Nothing was read or done. Where it lets visitors through, a sign-in helps, else whoever runs the platform. */
+  PersonNotNamed: "personNotNamed",
 } as const;
 
 export type PublicApiErrorCode =

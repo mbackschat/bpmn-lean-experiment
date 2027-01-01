@@ -5,8 +5,6 @@ import {
   decodeWorkTaskSnapshot,
   workAuditPath,
   workTaskClaimPath,
-  workTaskCompletionPath,
-  workTaskPath,
   workTaskReleasePath,
   workTasksPath,
   parseWireJson,
@@ -58,10 +56,23 @@ export class WorkProtocolError extends Error {
   }
 }
 
+/** How a call of `work-task-calls.ts` goes to the platform. */
+export type WorkApiWay = Readonly<{
+  read: (path: string) => Promise<Response>;
+  put: (path: string, body: unknown) => Promise<Response>;
+  /** Throws what an answer says that is an error. */
+  fail: (response: Response) => Promise<never>;
+}>;
+
 /** Same-origin HTTP-only client for the complete public human-work contract. */
 export class WorkApiClient {
   readonly #origin: string;
   readonly #fetch: typeof fetch;
+  readonly #way: WorkApiWay = {
+    read: (path) => this.#fetch(this.#url(path), { headers: { accept: "application/json" } }),
+    put: (path, body) => this.#json(path, "PUT", body),
+    fail: (response) => this.#throwApiError(response),
+  };
 
   constructor(baseUrl: string | URL, fetcher?: typeof fetch) {
     const url = new URL(baseUrl);
@@ -77,15 +88,7 @@ export class WorkApiClient {
   }
 
   async getTask(taskId: PublicWorkTaskId): Promise<PublicTaskDetail> {
-    const expected = structuredClone(taskId);
-    const response = await this.#fetch(this.#url(workTaskPath(expected)), {
-      headers: { accept: "application/json" },
-    });
-    if (response.status !== 200) return this.#throwApiError(response);
-    const { decodePublicTaskDetail, publicTaskDetailSignedPositions } = await import("@bpmn-lean/platform-contracts");
-    const detail = await decodeJson(response, decodePublicTaskDetail, "Work task detail", publicTaskDetailSignedPositions);
-    requireTaskIdentity(detail.workTask.task.id, expected);
-    return detail;
+    return await (await import("./work-task-calls.ts")).readWorkTask(this.#way, taskId);
   }
 
   async claim(taskId: PublicWorkTaskId, request: WorkClaimRequest): Promise<WorkClaimResult> {
@@ -110,22 +113,7 @@ export class WorkApiClient {
   }
 
   async complete(actionId: string, request: WorkCompletionRequest): Promise<WorkCompletionResult> {
-    const {
-      decodeWorkCompletionRequest,
-      decodeWorkCompletionResult,
-    } = await import("@bpmn-lean/platform-contracts");
-    const exact = decodeWorkCompletionRequest(structuredClone(request));
-    const response = await this.#json(workTaskCompletionPath(actionId), "PUT", exact);
-    if (response.status !== 200 && response.status !== 202) return this.#throwApiError(response);
-    const result = await decodeJson(response, decodeWorkCompletionResult, "Work completion result");
-    if (result.actionId !== actionId) {
-      throw new WorkProtocolError("Work completion response action identity drifted");
-    }
-    requireTaskIdentity(result.taskId, exact.taskId);
-    if ((response.status === 202) !== (result.state === "indeterminate")) {
-      throw new WorkProtocolError("Work completion HTTP status disagrees with its result state");
-    }
-    return result;
+    return await (await import("./work-task-calls.ts")).completeWorkTask(this.#way, actionId, request);
   }
 
   readAudit(request: WorkAuditRequest = {}): Promise<WorkAuditPage> {
@@ -137,9 +125,7 @@ export class WorkApiClient {
     decoder: (value: unknown, headers: Headers, cameAt: Instant) => Result,
     label: string,
   ): Promise<Result> {
-    const response = await this.#fetch(this.#url(path), {
-      headers: { accept: "application/json" },
-    });
+    const response = await this.#way.read(path);
     const cameAt = thisInstant();
     if (response.status !== 200) return this.#throwApiError(response);
     return decodeJson(response, (value) => decoder(value, response.headers, cameAt), label);
@@ -173,7 +159,7 @@ export class WorkApiClient {
   }
 }
 
-async function decodeJson<Result>(
+export async function decodeJson<Result>(
   response: Response,
   decoder: (value: unknown) => Result,
   label: string,
@@ -192,7 +178,7 @@ async function decodeJson<Result>(
   }
 }
 
-function requireTaskIdentity(actual: PublicWorkTaskId, expected: PublicWorkTaskId): void {
+export function requireTaskIdentity(actual: PublicWorkTaskId, expected: PublicWorkTaskId): void {
   if (
     actual.processInstanceId !== expected.processInstanceId ||
     actual.elementId !== expected.elementId ||

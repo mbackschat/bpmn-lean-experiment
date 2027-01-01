@@ -39,6 +39,13 @@ test("a line names family, class and place of a failure, and never its message",
   assert.ok(!JSON.stringify(line).includes("customer"));
 });
 
+test("two diagnoses made at one place are two failures, each with a line of its own", () => {
+  const { report, told } = reporter();
+  const diagnosed = (diagnosis: FailureDiagnosis) => new DiagnosedFailure(diagnosis);
+  for (const diagnosis of [FailureDiagnosis.RequestUnanswered, FailureDiagnosis.TimerStartMissed, FailureDiagnosis.RequestUnanswered]) report("a", diagnosed(diagnosis));
+  assert.deepEqual(told().map(({ error }) => error.message), [FailureDiagnosis.RequestUnanswered, FailureDiagnosis.TimerStartMissed]);
+});
+
 const damaged = (entry: DamagedEntry): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { entry, cause: new TypeError("the customer's name") });
 const damagedInstance = (processInstanceId: string): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId });
 

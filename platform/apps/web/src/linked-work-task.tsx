@@ -1,7 +1,7 @@
 import type { PublicTaskDetail, PublicWorkTask } from "@bpmn-lean/platform-contracts";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
-import { workTaskRowId } from "./task-detail-reading.ts";
+import { workTaskRowId } from "./work-task-row.ts";
 import styles from "./work-inbox.module.css";
 
 export type LinkedWorkTaskProps = Readonly<{

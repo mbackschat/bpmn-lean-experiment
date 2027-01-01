@@ -147,7 +147,7 @@ async function readContainedFile(
     const metadata = await stat(resolvedFile);
     return metadata.isFile() ? await readFile(resolvedFile) : null;
   } catch (error: unknown) {
-    if (isMissingOrNotDirectory(error)) return null;
+    if (isNoFile(error)) return null;
     throw error;
   }
 }
@@ -158,9 +158,10 @@ function isContained(root: string, candidate: string): boolean {
     || (!isAbsolute(pathFromRoot) && pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`));
 }
 
-function isMissingOrNotDirectory(error: unknown): boolean {
+/** Whether `error` says that there is no such file. No file has a name too long for the system either. */
+function isNoFile(error: unknown): boolean {
   if (!(error instanceof Error) || !("code" in error)) return false;
-  return error.code === "ENOENT" || error.code === "ENOTDIR";
+  return error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "ENAMETOOLONG";
 }
 
 function fileResponse(

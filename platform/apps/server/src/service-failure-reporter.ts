@@ -16,6 +16,12 @@ export const ServiceFailureFamily = Object.freeze({
   InstanceList: "instanceList",
   /** A look at the action history that shows damaged entries marked. */
   ActionHistory: "actionHistory",
+  /** A question for the health of the server that its database did not answer. Whoever watches asks every few seconds. */
+  Readiness: "readiness",
+  /** A request whose sender the gateway does not name so that it can be believed. */
+  SignIn: "signIn",
+  /** A request that is refused before any route sees it, since its method or its address cannot be read. Anybody can send many. */
+  UnreadableRequest: "unreadableRequest",
 } as const);
 
 export type ServiceFailureFamily = typeof ServiceFailureFamily[keyof typeof ServiceFailureFamily];

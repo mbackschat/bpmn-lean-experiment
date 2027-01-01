@@ -29,6 +29,11 @@ test("a file without a diagram is told in the platform's words and is no alert, 
   assert.equal(told(new TypeError("Failed to fetch")), '<p role="alert">Diagram view is unavailable: Failed to fetch</p>');
 });
 
+test("a diagram that failed can be drawn anew, and a file without one offers no other try", () => {
+  assert.match(diagramSource, /key=\{`[^`]*:\$\{attempt\}`\}/u);
+  assert.match(diagramSource, /renderError === null \|\| hasNoDiagram\(renderError\) \? null : <Button [^>]*onPress=\{onTryAgain\}>Try again<\/Button>/u);
+});
+
 const workInboxSource = await readFile(
   new URL("../src/work-inbox-panel.tsx", import.meta.url),
   "utf8",
