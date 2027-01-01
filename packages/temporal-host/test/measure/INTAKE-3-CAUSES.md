@@ -42,7 +42,7 @@ Arm c decides only whether 30 s add anything to b, arm d only whether 30 s alone
 
 ## B. One silent instance slows the Messages of the others
 
-**Arrangement.** As in the second trial: four Workers of an eighth, one Message by key for each instance, 60 instances a minute (half of the highest rate of that trial, now fixed), 200 Messages before and 200 with the silent instance and 150 open commands. Each job measures the cure of the second trial alone and then with the new one, and the second job in the other order. A third job has 1,500 open commands and the new cure; they come at ten a second and begin 20 s before the measuring does.
+**Arrangement.** As in the second trial: four Workers of an eighth, one Message by key for each instance, 60 instances a minute (half of the highest rate of that trial, now fixed), 200 Messages before and 200 with the silent instance and 150 open commands. Each job measures the cure of the second trial alone and then with the new one, and the second job in the other order. A third job has 1,500 open commands and the new cure; they come at ten a second, and the measuring begins 20 s after the last.
 
 **The new cure:** a Worker asks an instance one question at a time for all commands that wait to ask it; an instance that answered nothing for 5 s counts as silent in that Worker, so commands that meet it pause at once, and one question tries it again after 1 s, then twice as long up to 30 s.
 
@@ -59,7 +59,7 @@ Arm c decides only whether 30 s add anything to b, arm d only whether 30 s alone
 
 Read for each restart: from the stop to the Worker's readiness; from its readiness to the ingress's first completed Task, to the first answered Message and to the first answered start; lost Tasks; the Events to be rebuilt.
 
-- SAYS NOTHING if a Run held fewer than 3,000 Events at the stop, ended meanwhile, or the Task time was not the one wanted.
+- SAYS NOTHING if a Run held fewer than 3,000 Events at the stop, or if the Task time was not the one wanted.
 - The premise "today's ingress loses Tasks after a restart" is **REFUTED** if none of the four restarts with 10 s lost one. It is shown if two or more did.
 - 30 s is a cure if none of its four restarts lost a Task and the longest time from readiness to the first answered Message is shorter than with 10 s.
 

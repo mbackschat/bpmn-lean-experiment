@@ -11,6 +11,11 @@ import { promisify } from "node:util";
 import { kindOf, sleep } from "./throughput-load.ts";
 
 const run = promisify(execFile);
+/** What a container has written since `sinceMs`, to both of its outputs. */
+export const logsOf = async (name: string, sinceMs: number): Promise<string> => {
+  const { stdout, stderr } = await run("docker", ["logs", "--since", new Date(sinceMs).toISOString(), name], { timeout: 60_000, maxBuffer: 536_870_912 });
+  return `${stdout}\n${stderr}`;
+};
 export const docker = async (...args: readonly string[]): Promise<string> => (await run("docker", args, { timeout: 60_000, maxBuffer: 16_777_216 })).stdout.trim();
 
 const effects = JSON.stringify([{ protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1",
@@ -40,15 +45,15 @@ export class Workers {
 
   constructor(image: string) { this.#image = image; }
 
-  /** Starts `count` of them without a limit, so that it takes no longer than it must. */
-  async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({})): Promise<void> {
+  /** Starts `count` of them without a limit, so that it takes no longer than it must, or each with `bornWith` of a processor from its first moment. */
+  async start(queue: string, count: number, more: (index: number) => Readonly<Record<string, string>> = () => ({}), bornWith?: number): Promise<void> {
     for (let index = 1; index <= count; index += 1) {
       const name = `worker-${String(index)}`;
-      await docker("run", "--detach", "--init", "--name", name, "--network", "host", "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
+      await docker("run", "--detach", "--init", "--name", name, "--network", "host", ...bornWith === undefined ? [] : ["--cpu-period", String(period.fine), "--cpu-quota", String(Math.round(bornWith * period.fine))], "--volume", `${process.cwd()}:${process.cwd()}`, "--workdir", process.cwd(),
         ...Object.entries({ ...workerEnvironment(queue, index), ...more(index) }).flatMap(([key, value]) => ["--env", `${key}=${value}`]), this.#image, "node", workerProgram);
       this.names.push(name);
     }
-    const until = Date.now() + 90_000;
+    const until = Date.now() + (bornWith === undefined ? 90_000 : 240_000);
     for (let index = 1; index <= count; index += 1) {
       while (!await fetch(`http://127.0.0.1:${String(9_100 + index)}/readyz`, { signal: AbortSignal.timeout(5_000) }).then(({ status }) => status === 204, () => false)) {
         if (Date.now() > until) throw new Error(`worker-${String(index)} is not ready: ${await docker("logs", "--tail", "20", `worker-${String(index)}`)}`);
@@ -175,9 +180,9 @@ export async function refusals(): Promise<ReadonlyMap<string, number>> {
   const sums = new Map<string, number>();
   for (const line of told.split("\n")) {
     const name = /^[A-Za-z_:]+/u.exec(line)?.[0];
-    if (name === undefined || !/(service_errors_resource_exhausted|start_to_close_timeout|schedule_to_start_timeout|acquire_lock_failed|workflow_(context_cleared|update_aborted|update_request_rate_limited))(_total)?$/u.test(name) &&
+    if (name === undefined || !/(service_errors_resource_exhausted|failed_workflow_tasks|start_to_close_timeout|schedule_to_start_timeout|acquire_lock_failed|workflow_(context_cleared|update_aborted|update_request_rate_limited))(_total)?$/u.test(name) &&
       !(/^(temporal_)?persistence_latency[a-z_]*_(sum|count)$/u.test(name) && line.includes('operation="UpdateWorkflowExecution"'))) continue;
-    const labels = [...line.matchAll(/([a-z_]+)="([^"]*)"/gu)].filter(([, label]) => ["operation", "resource_exhausted_cause"].includes(label!)).map(([, , value]) => value!);
+    const labels = [...line.matchAll(/([a-z_]+)="([^"]*)"/gu)].filter(([, label]) => ["operation", "resource_exhausted_cause", "failure"].includes(label!)).map(([, , value]) => value!);
     const key = [name, ...labels].join(" ");
     sums.set(key, (sums.get(key) ?? 0) + Number(line.slice(line.lastIndexOf(" ") + 1)));
   }
