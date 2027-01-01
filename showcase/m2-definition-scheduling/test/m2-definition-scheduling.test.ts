@@ -40,6 +40,7 @@ import {
   listScheduleOccurrences,
   putDefinitionSchedule,
   putDefinitionScheduleExpectingRefusal,
+  withDateAhead,
 } from "./http-support.ts";
 import type {
   CapturedJson,
@@ -68,8 +69,8 @@ const environmentStartupDeadlineMs = 40_000;
  * registration, so it must outlast the steps that run before the Worker leaves.
  */
 const firedTimerDuration = { iso: "PT10S", ms: 10_000 } as const;
-/** The cancelled version's Timer Start only has to outlast the cancellation. */
-const cancelledTimerDuration = { iso: "PT4S", ms: 4_000 } as const;
+/** The Timer Start of the versions whose planned start is cancelled: it repeats, so a date that passes too early is followed by another one. */
+const repeatingTimer = "R/PT1S";
 /** The template's Start Event ID keeps its original spelling whatever duration a version rewrites. */
 const timerStartEventId = "TimerStart_PT1S";
 /** What a due action creates: its firing Workflow and, when the engine accepts the occurrence, the Process. */
@@ -122,6 +123,8 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
         .replace(">PT1S<", `>${duration}<`),
       "utf8",
     );
+    const repeatingVersionBytes = (revision: number): Buffer =>
+      Buffer.from(versionBytes(revision, repeatingTimer).toString("utf8").replaceAll("bpmn:timeDuration", "bpmn:timeCycle"), "utf8");
     const publicCaptures: CapturedJson<unknown>[] = [];
 
     const beforeVersionOne = Date.now();
@@ -436,38 +439,29 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
 
     // The third version's occurrence is cancelled before it is due, so its action never exists.
     const versionThree = await deployDefinition(origin, {
-      bytes: versionBytes(3, cancelledTimerDuration.iso),
+      bytes: repeatingVersionBytes(3),
       sourceId: "timer-start-version-3.bpmn",
       semanticProfile: profileId,
     });
     assert.equal(versionThree.value.version, 3);
-    const versionThreeOccurrences = await listScheduleOccurrences(origin, versionThree.value);
-    publicCaptures.push(versionThreeOccurrences);
-    const dueAtThree = onlyOccurrenceDueAt(versionThreeOccurrences, "version 3");
-    const workflowsBeforeCancellation = await listWorkflowIds(client, firedWorkflowTypes);
-    const cancellationScheduleId = `cancel-before-due-${process.pid}`;
-    const cancellationSchedulesBefore = await listScheduleIds(client);
-    const cancellationPut = await putDefinitionSchedule(
-      origin,
-      versionThree.value,
-      cancellationScheduleId,
-      dueAtThree,
-    );
-    publicCaptures.push(cancellationPut);
-    assert.equal(cancellationPut.value.status, "scheduled");
-    const cancellationPrivateId = requireOnlyNewIdentity(
-      cancellationSchedulesBefore,
-      await listScheduleIds(client),
-      "cancellation schedule",
-    );
-    const cancelled = await deleteDefinitionSchedule(
-      origin,
-      versionThree.value,
-      cancellationScheduleId,
-    );
-    publicCaptures.push(cancelled);
-    assert.equal(cancelled.value.status, "cancelled");
-    assert.equal(cancelled.value.instance, null);
+    const {
+      workflowsBeforeCancellation, cancellationScheduleId, cancellationPut, cancellationPrivateId, cancelled,
+    } = await withDateAhead(origin, versionThree.value, async (dueAt, attempt) => {
+      const workflowsBeforeCancellation = await listWorkflowIds(client, firedWorkflowTypes);
+      const cancellationScheduleId = `cancel-before-due-${process.pid}-${attempt}`;
+      const cancellationSchedulesBefore = await listScheduleIds(client);
+      const cancellationPut = await putDefinitionSchedule(origin, versionThree.value, cancellationScheduleId, dueAt);
+      assert.equal(cancellationPut.value.status, "scheduled");
+      const cancellationPrivateId = requireOnlyNewIdentity(
+        cancellationSchedulesBefore,
+        await listScheduleIds(client),
+        "cancellation schedule",
+      );
+      const cancelled = await deleteDefinitionSchedule(origin, versionThree.value, cancellationScheduleId);
+      assert.deepEqual([cancelled.value.status, cancelled.value.instance], ["cancelled", null]);
+      return { workflowsBeforeCancellation, cancellationScheduleId, cancellationPut, cancellationPrivateId, cancelled };
+    });
+    publicCaptures.push(cancellationPut, cancelled);
     const describeCancelled = () => withDeadline(
       client.schedule.getHandle(cancellationPrivateId).describe(), operationDeadlineMs, "cancelled Schedule description");
     assert.equal((await describeCancelled()).state.paused, true);
@@ -504,22 +498,29 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
 
     // The fourth version's occurrence is planned, cancelled and planned again: it starts its one instance.
     const versionFour = await deployDefinition(origin, {
-      bytes: versionBytes(4, cancelledTimerDuration.iso),
+      bytes: repeatingVersionBytes(4),
       sourceId: "timer-start-version-4.bpmn",
       semanticProfile: profileId,
     });
-    const dueAtFour = onlyOccurrenceDueAt(await listScheduleOccurrences(origin, versionFour.value), "version 4");
-    const processesBeforeReplanning = await listWorkflowIds(client, [workflowType]);
-    const [cancelledPlanId, replannedId] = [`cancelled-plan-${process.pid}`, `planned-again-${process.pid}`];
-    await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAtFour);
-    const cancelledPlan = await deleteDefinitionSchedule(origin, versionFour.value, cancelledPlanId);
-    assert.equal(cancelledPlan.value.status, "cancelled");
-    const replanned = await putDefinitionSchedule(origin, versionFour.value, replannedId, dueAtFour);
-    assert.deepEqual([replanned.status, replanned.value.status], [201, "scheduled"]);
-    const repeatedPlan = await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAtFour);
-    assert.deepEqual([repeatedPlan.status, repeatedPlan.value], [200, cancelledPlan.value], "the cancelled one stays so");
+    const {
+      processesBeforeReplanning, replannedId, cancelledPlan, replanned, repeatedPlan,
+    } = await withDateAhead(origin, versionFour.value, async (dueAt, attempt) => {
+      const processesBeforeReplanning = await listWorkflowIds(client, [workflowType]);
+      const [cancelledPlanId, replannedId] = [`cancelled-plan-${process.pid}-${attempt}`, `planned-again-${process.pid}-${attempt}`];
+      await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAt);
+      const cancelledPlan = await deleteDefinitionSchedule(origin, versionFour.value, cancelledPlanId);
+      assert.equal(cancelledPlan.value.status, "cancelled");
+      const replanned = await putDefinitionSchedule(origin, versionFour.value, replannedId, dueAt);
+      assert.deepEqual([replanned.status, replanned.value.status], [201, "scheduled"]);
+      const repeatedPlan = await putDefinitionSchedule(origin, versionFour.value, cancelledPlanId, dueAt);
+      assert.deepEqual([repeatedPlan.status, repeatedPlan.value], [200, cancelledPlan.value], "the cancelled one stays so");
+      return { processesBeforeReplanning, replannedId, cancelledPlan, replanned, repeatedPlan };
+    });
     const replannedStart = await waitForScheduleStatus(origin, versionFour.value, replannedId, DefinitionScheduleStatus.Started);
-    assert.deepEqual((await listDefinitionSchedules(origin, versionFour.value)).value.schedules, [cancelledPlan.value, replannedStart.value]);
+    assert.deepEqual(
+      (await listDefinitionSchedules(origin, versionFour.value)).value.schedules.filter(({ dueAt }) => dueAt === replanned.value.dueAt),
+      [cancelledPlan.value, replannedStart.value],
+    );
     assert.deepEqual(
       (await listWorkflowIds(client, [workflowType])).filter((workflowId) => !processesBeforeReplanning.includes(workflowId)),
       [processInstanceWorkflowId(taskQueue, replannedStart.value.instance.processInstanceId)],
