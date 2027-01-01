@@ -24,7 +24,7 @@ const pressOf = (click: Click, button: unknown): Press => ({ at: click.timeStamp
 
 /**
  * Notes what the next press follows: whether the key that is down is one that the browser repeats by itself while it is held, and
- * every click and tap, also on what is outside this rule.
+ * every tap of a finger or a pen, also on what is outside this rule.
  */
 export function watchPresses(page: EventTarget): void {
   page.addEventListener("keydown", (event) => { isKeyRepeating = (event as Event & Readonly<{ repeat?: boolean }>).repeat === true; }, true);
@@ -35,9 +35,10 @@ export function watchPresses(page: EventTarget): void {
   page.addEventListener("blur", released);
   page.addEventListener("visibilitychange", released);
   page.addEventListener("click", (event) => {
-    const click = event as Event & Click;
-    // Not a key's click: some systems send one on the key's way down, and the button tells the same press only at its release.
-    if (!(click.detail > 0)) return;
+    const click = event as Event & Click & Readonly<{ pointerType?: string }>;
+    // Not a mouse, which the browser's count serves, and not a key's click: some systems send one on the key's way down, and the
+    // button tells the same press only at its release.
+    if (!(click.detail > 0) || click.pointerType === "mouse") return;
     heard = { event, before: previous };
     previous = pressOf(click, event.target);
   }, true);

@@ -69,8 +69,8 @@ test("a click that is not taken sends no form, and a key's click always goes thr
 });
 
 /** A click of the browser as the window hears it, before its button does. */
-function heard(page: EventTarget, detail: number, timeStamp: number, clientX: number): object {
-  const click = Object.assign(new Event("click"), { detail, clientX, clientY: 50, pointerType: "touch" });
+function heard(page: EventTarget, detail: number, timeStamp: number, clientX: number, pointerType = "touch"): object {
+  const click = Object.assign(new Event("click"), { detail, clientX, clientY: 50, pointerType });
   Object.defineProperty(click, "timeStamp", { value: timeStamp });
   page.dispatchEvent(click);
   return click;
@@ -94,6 +94,8 @@ test("a tap on what is outside the rule is the press that the next one follows, 
   heard(page, 1, 60_000, 100);
   assert.equal(tap(60_200, 101), false, "on a button that has come where the other one was tapped");
   assert.equal(tap(61_000, 101), true);
+  heard(page, 1, 62_000, 300, "mouse");
+  assert.equal(tap(62_100, 301), true, "a mouse is left to the browser's count");
 });
 
 test("a key's click that the browser sends on the key's way down is not the press before the one told at its release", () => {
