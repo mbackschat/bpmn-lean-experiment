@@ -67,8 +67,12 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
 export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
   const { comparison, damaged, missing, notCopied, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);
-  const damage = counts.length === 0 ? null
+  const unmarked = older?.lastCheck?.unmarked ?? 0;
+  const found = unmarked === 0 ? null
+    : `the last check found ${unmarked.toLocaleString("en")}${counts.length === 0 ? "" : " more"} damaged or missing ${unmarked === 1 ? "entry, which is" : "entries, which are"} marked only where a page reaches ${unmarked === 1 ? "it" : "them"}`;
+  const marked = counts.length === 0 ? null
     : `This history is incomplete: ${counts.reduce((all, text) => `${all} and ${text}`)}. Each is marked in its place, also where only some entries are shown.`;
+  const damage = found === null ? marked : marked === null ? `This history is incomplete: ${found}.` : `${marked} Besides, ${found}.`;
   const toldTo = "Tell whoever runs the platform.";
   switch (comparison) {
     case HistoryComparison.Compared: {

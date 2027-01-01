@@ -880,11 +880,13 @@ type PublicHistoryLosses = DeepReadonly<{
       checkedAt: string;
       /** Whether none has ended for two days. */
       isLate: boolean;
-      /** Whether the two records could be compared entry by entry. If not, the numbers are what was found until then. */
+      /** Whether the two records could be compared. If not, nobody knows how far one of them goes, and the numbers are what was found until then. */
       isCompared: boolean;
       entries: number;
       damaged: number;
       missing: number;
+      /** How many of these the history marks only where a page reaches them: more than the check names, or such that the database cannot read. */
+      unmarked: number;
     } | null;
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */

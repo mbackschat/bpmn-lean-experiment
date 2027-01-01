@@ -1,8 +1,10 @@
--- Which entries of the two action histories the daily check found damaged or missing. A look reads these entries again and marks those that still
--- are, so one that was repaired loses its mark at once. Only the recovery Workers write here, each attempt of a check for the entries that it read.
+-- Which entries of the two action histories the daily check found damaged or missing, the first 1,000 of each check. A look reads these entries
+-- again and marks those that still are, so one that was repaired loses its mark at once. It leaves out those that the database refused to read, since
+-- one of them would refuse the whole look. Only the recovery Workers write here, each attempt of a check for the entries that it read.
 CREATE TABLE bpmn_platform.action_history_damage (
   history text NOT NULL CHECK (history IN ('work', 'incident')),
   ordinal bigint NOT NULL CHECK (ordinal BETWEEN 1 AND 9007199254740991),
+  is_unreadable boolean NOT NULL,
   PRIMARY KEY (history, ordinal)
 );
 

@@ -45,7 +45,7 @@ test("of a long history the sentence says what was compared now and when the res
   const whole = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } as const;
   const beganAt = "2027-01-02T05:10:00.000Z";
   const at = momentText(new Date(beganAt));
-  const older = { newestCompared: 10_000, lastCheck: { through: 99_000, beganAt, isLate: false } } as const;
+  const older = { newestCompared: 10_000, lastCheck: { through: 99_000, beganAt, isLate: false, unmarked: 0 } } as const;
   const now = "The newest 10,000 entries and those shown here were compared with their second record now";
   const complete = `This history is complete, as far as it was checked. ${now}, all others up to number 99,000 on ${at}.`;
   assert.equal(completenessText({ ...whole, older }, false), complete);
@@ -54,4 +54,7 @@ test("of a long history the sentence says what was compared now and when the res
   assert.equal(completenessText({ ...whole, older: { ...older, lastCheck: null } }, true),
     `This history is complete, as far as it was checked. ${now}. The older ones were not checked yet. One of them that was lost would not show here.`);
   assert.ok(completenessText({ ...whole, damaged: 1, older }, false).endsWith(`Tell whoever runs the platform. ${now}, all others up to number 99,000 on ${at}.`));
+  const counted = (unmarked: number, damaged = 0) => completenessText({ ...whole, damaged, older: { ...older, lastCheck: { ...older.lastCheck, unmarked } } }, false);
+  assert.ok(counted(1).startsWith("This history is incomplete: the last check found 1 damaged or missing entry, which is marked only where a page reaches it. Tell whoever runs the platform. "), counted(1));
+  assert.ok(counted(1_200, 1).startsWith("This history is incomplete: 1 entry is damaged. Each is marked in its place, also where only some entries are shown. Besides, the last check found 1,200 more damaged or missing entries, which are marked only where a page reaches them. Tell"), counted(1_200, 1));
 });

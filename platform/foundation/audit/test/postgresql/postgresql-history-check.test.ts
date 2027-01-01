@@ -33,9 +33,9 @@ if (baseUrl === undefined) {
     };
     const found = async () => {
       const result = await readActionHistoryCheck(runtime);
-      return result === null ? null : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate];
+      return result === null ? null : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate, result.unmarked];
     };
-    return { ask, due, step, found, drop };
+    return { ask, due, step, found, drop, runtime };
   };
 
   test("each history is due once a day, and a result is told once both have one", async () => {
@@ -45,9 +45,9 @@ if (baseUrl === undefined) {
       assert.equal(await step("work"), false);
       assert.deepEqual([await due(), await found()], [["incident"], null]);
       assert.equal(await step("incident"), false);
-      assert.deepEqual([await due(), await found()], [[], [6, 0, 0, true, false]]);
+      assert.deepEqual([await due(), await found()], [[], [6, 0, 0, true, false, 0]]);
       await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms - ${String(day)}, result_at_epoch_ms = result_at_epoch_ms - ${String(2 * day + 1)} WHERE history = 'work'`);
-      assert.deepEqual([await due(), (await found())?.at(-1)], [["work"], true]);
+      assert.deepEqual([await due(), (await found())?.at(4)], [["work"], true]);
       await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms + ${String(2 * day)} WHERE history = 'incident'`);
       assert.deepEqual(await due(), ["incident", "work"]);
     } finally {
@@ -71,7 +71,7 @@ if (baseUrl === undefined) {
         }
         await ask(`UPDATE ${source} SET hosting_process_instance_id = convert_to('another', 'UTF8') WHERE ordinal = 6`);
         assert.equal(await step(history), true);
-        assert.deepEqual(await found(), [16, 4, 1, true, false]);
+        assert.deepEqual(await found(), [16, 4, 1, true, false, 0]);
         assert.equal(await step(history), true, "the same damage is told again");
         const named = async () => (await ask(`SELECT ordinal::text AS ordinal FROM bpmn_platform.action_history_damage WHERE history = '${history}' ORDER BY action_history_damage.ordinal`)).map(({ ordinal }) => Number(ordinal));
         assert.deepEqual(await named(), [2, 3, 4, 5, 6]);
@@ -100,18 +100,41 @@ if (baseUrl === undefined) {
     });
   }
 
+  test("what the database cannot read is stored as that, counted, and never asked for by a look", async () => {
+    const { ask, due, found, drop, runtime } = await histories(8);
+    try {
+      /** The database with a damaged page, on which the entries 4 and 5 stand in each table. */
+      const query: typeof runtime.query = async (asked) => {
+        const [from, to] = asked.values ?? [];
+        if (asked.text.includes("BETWEEN $1::bigint AND $2::bigint") && typeof from === "number" && typeof to === "number" && from <= 5 && to >= 4) {
+          throw Object.assign(new Error("invalid page in block 0"), { code: "XX001" });
+        }
+        return await runtime.query(asked);
+      };
+      for (const history of ["work", "incident"]) {
+        const { apply } = await new ActionHistoryCheck({ query }).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 60_000, signal: new AbortController().signal });
+        await runtime.transaction(apply);
+      }
+      assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 4]]);
+      assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, is_unreadable FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
+        ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, is_unreadable: true }))));
+    } finally {
+      await drop();
+    }
+  });
+
   test("a check that runs out of time goes on where it was, also in another Worker, and keeps the last result until its end", async () => {
     const { ask, due, step, found, drop } = await histories(2);
     try {
       for (const history of ["work", "incident"]) await step(history);
       const { source, sink, sourceHead, sinkHead } = storedStreams.work;
-      // Two entries stand for a long history: what has no entry between them is missing, and a thousand missing ones end a portion.
-      for (const table of [source, sink]) await ask(`UPDATE ${table} SET ordinal = 1001 WHERE ordinal = 2`);
-      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 1001`);
+      // Two entries stand for a long history: what has no entry between them is missing, and a thousand entries are a portion.
+      for (const table of [source, sink]) await ask(`UPDATE ${table} SET ordinal = 1501 WHERE ordinal = 2`);
+      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 1501`);
       assert.equal(await step("work", 0), false);
-      assert.deepEqual([await due(), await found()], [["work"], [4, 0, 0, true, false]]);
+      assert.deepEqual([await due(), await found()], [["work"], [4, 0, 0, true, false, 0]]);
       assert.equal(await step("work", 0), true);
-      assert.deepEqual([await due(), await found()], [[], [1_003, 0, 999, true, false]]);
+      assert.deepEqual([await due(), await found()], [[], [1_503, 0, 1_499, true, false, 499]]);
     } finally {
       await drop();
     }

@@ -18,7 +18,7 @@ export function history(head: number) {
   const heads = { first: head, second: head };
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
-  /** The one entry of a record that it cannot read. It refuses each statement that reads this entry, and counts the entries without it, in the index. */
+  /** The one entry of a record that it cannot read. It refuses each statement that reaches this entry, and counts the entries without it, in the index. */
   const unreadableEntries = new Map<Stored, number>();
   /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
   const twice = new Map<Stored, readonly number[]>();
@@ -27,10 +27,12 @@ export function history(head: number) {
   /** What happens once, right behind the first answer to a statement of this kind. */
   const following = new Map<string, () => void>();
   let statements: string[] = [];
+  let refusals = 0;
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
-  /** The numbers that it stored of damaged and missing entries. */
-  let known: readonly number[] = [];
+  /** The numbers that it stored of damaged and missing entries, and of each whether the database could not read it. */
+  let known: readonly (readonly [ordinal: number, isUnreadable: boolean])[] = [];
+  const named = (isUnreadable: boolean) => known.filter((entry) => entry[1] === isUnreadable).map(([ordinal]) => ordinal);
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
     if (late.has(kind)) throw new Error("Query read timeout");
@@ -52,16 +54,17 @@ export function history(head: number) {
       const through = values[1] as number;
       return answers("known", [{
         entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: false,
-        known: known.filter((ordinal) => ordinal <= through).toReversed().map(String),
+        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named(true).length),
+        known: named(false).filter((ordinal) => ordinal <= through).toReversed().map(String),
       }]);
     }
     if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
       const [, after, through] = values as readonly [string, number, number | null];
-      known = known.filter((ordinal) => ordinal <= after || (through !== null && ordinal > through));
+      known = known.filter(([ordinal]) => ordinal <= after || (through !== null && ordinal > through));
       return answers("forget", []);
     }
     if (text.includes("INSERT INTO bpmn_platform.action_history_damage")) {
-      known = sorted([...known, ...values[1] as readonly number[]]);
+      known = [...known, ...(values[1] as readonly number[]).map((ordinal, index) => [ordinal, (values[2] as readonly boolean[])[index]!] as const)].toSorted(([one], [other]) => one - other);
       return answers("remember", []);
     }
     if (text.includes("bpmn_platform.action_history_checks")) {
@@ -74,12 +77,18 @@ export function history(head: number) {
     }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
     const record = ofFirst ? first : second;
-    const refuse = () => { throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
-    // A statement about one record alone names the rows that it reads, and any other reads every row.
+    const refuse = () => { refusals += 1; throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
+    // A statement about one record alone names the rows that it reads, and a page is read from an index. Any other names a range or its entries.
     const readsRows = /AS stored\b/u.test(text);
     const readsIndex = /AS (?:own_head|own_count)\b/u.test(text);
+    const reaches = (ordinal: number | undefined) => {
+      if (ordinal === undefined || readsRows || readsIndex || text.includes("AS page")) return false;
+      if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) return (values[0] as readonly number[]).includes(ordinal);
+      const [from, to] = (/AS found\b/u.test(text) && text.includes("WITH places") ? values.slice(1) : values) as readonly [number, number];
+      return ordinal >= from && ordinal <= to;
+    };
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
-      if (unreadable.has(asked) || (unreadableEntries.has(asked) && !readsRows && !readsIndex)) refuse();
+      if (unreadable.has(asked) || reaches(unreadableEntries.get(asked))) refuse();
     }
     const stored = (kind: string, rows: readonly PostgresqlRow[]) =>
       rows.some(({ ordinal }) => Number(ordinal) === unreadableEntries.get(record)) ? refuse() : answers(kind, rows);
@@ -133,7 +142,9 @@ export function history(head: number) {
   return {
     records: { first, second }, heads, unreadable, unreadableEntries, twice, late, following, told,
     sent: () => statements,
-    known: () => known,
+    refusals: () => refusals,
+    known: () => named(false),
+    unreadableToTheCheck: () => named(true),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
       const session = { query } as unknown as PostgresqlRuntime;

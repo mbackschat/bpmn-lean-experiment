@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
+
 import { damage, event, history } from "./support/two-records.ts";
 
 const head = 10_600;
@@ -38,12 +40,26 @@ test("what the daily check found is known to every look and judged anew, so a re
   await check();
   const { marks, completeness } = await look({ order: "newestFirst" });
   assert.deepEqual([marks, completeness.damaged, completeness.missing], [[], 1, 1]);
-  assert.deepEqual(completeness.older, { newestCompared: 10_000, lastCheck: { through: head, beganAt: "1970-01-01T00:00:00.001Z", isLate: false } });
+  assert.deepEqual(completeness.older, { newestCompared: 10_000, lastCheck: { through: head, beganAt: "1970-01-01T00:00:00.001Z", isLate: false, unmarked: 0 } });
   const oldest = await look();
   assert.deepEqual(oldest.marks, [{ kind: "oneRecord", position: 39 }]);
   records.first.set(40, kept);
   const repaired = await look();
   assert.deepEqual([repaired.marks, repaired.completeness.damaged, repaired.completeness.missing], [[], 0, 1]);
+});
+
+test("a look names how many entries the check counted and no look marks, because there are too many or the database cannot read them", async () => {
+  const unreadable = history(head);
+  unreadable.unreadableEntries.set(unreadable.records.first, 300);
+  await unreadable.check();
+  const { marks, completeness } = await unreadable.look({ order: "newestFirst" });
+  assert.deepEqual([marks, completeness.comparison, completeness.damaged, completeness.older?.lastCheck?.unmarked], [[], "compared", 0, 1]);
+  assert.equal(isHistoryWhole(completeness), false);
+  const many = history(12_500);
+  for (let ordinal = 1; ordinal <= 1_200; ordinal += 1) damage(many.records.first, ordinal, null);
+  await many.check();
+  const found = (await many.look({ order: "newestFirst" })).completeness;
+  assert.deepEqual([found.damaged, found.older?.lastCheck?.unmarked], [1_000, 200]);
 });
 
 test("a check that could not compare the records says nothing of the older entries", async () => {

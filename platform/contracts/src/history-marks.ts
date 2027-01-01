@@ -68,13 +68,15 @@ export type HistoryCompleteness = DeepReadonly<{
       beganAt: string;
       /** Whether a day went by without a check. */
       isLate: boolean;
+      /** How many entries it found damaged or missing that are neither marked nor counted here: more than it names, or such that the database cannot read. */
+      unmarked: number;
     } | null;
   };
 }>;
 
 /** An entry that is not copied yet is no damage. */
-export function isHistoryWhole({ comparison, damaged, missing }: HistoryCompleteness): boolean {
-  return damaged === 0 && missing === 0 && comparison !== HistoryComparison.OneRecordUsable;
+export function isHistoryWhole({ comparison, damaged, missing, older }: HistoryCompleteness): boolean {
+  return damaged === 0 && missing === 0 && (older?.lastCheck?.unmarked ?? 0) === 0 && comparison !== HistoryComparison.OneRecordUsable;
 }
 
 function decodeHistoryCompleteness(value: unknown, label: string): HistoryCompleteness {
@@ -97,13 +99,14 @@ function decodeOlderEntries(value: unknown, label: string): NonNullable<HistoryC
   const newestCompared = requirePositiveSafeInteger(readOwn(value, "newestCompared"), `${label}.newestCompared`);
   if (lastCheck === null) return { newestCompared, lastCheck };
   requireObject(lastCheck, `${label}.lastCheck`);
-  requireExactKeys(lastCheck, `${label}.lastCheck`, ["beganAt", "isLate", "through"]);
+  requireExactKeys(lastCheck, `${label}.lastCheck`, ["beganAt", "isLate", "through", "unmarked"]);
   return {
     newestCompared,
     lastCheck: {
       through: requireNonnegativeSafeInteger(readOwn(lastCheck, "through"), `${label}.lastCheck.through`),
       beganAt: decodeCanonicalUtcInstant(readOwn(lastCheck, "beganAt"), `${label}.lastCheck.beganAt`),
       isLate: requireBoolean(readOwn(lastCheck, "isLate"), `${label}.lastCheck.isLate`),
+      unmarked: requireNonnegativeSafeInteger(readOwn(lastCheck, "unmarked"), `${label}.lastCheck.unmarked`),
     },
   };
 }

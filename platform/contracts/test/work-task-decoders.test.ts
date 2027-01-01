@@ -473,8 +473,10 @@ test("decodes the marks of a history in their order, and refuses an answer that 
   ];
   const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2, notCopied: 0 } };
   assert.deepEqual(decodeWorkAuditPage(page), page);
-  const older = { newestCompared: 10_000, lastCheck: { through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false } };
+  const older = { newestCompared: 10_000, lastCheck: { through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false, unmarked: 0 } };
   for (const told of [older, { ...older, lastCheck: null }]) assert.deepEqual(decodeWorkAuditPage({ ...page, completeness: { ...page.completeness, older: told } }).completeness.older, told);
+  const unmarked = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, older: { ...older, lastCheck: { ...older.lastCheck, unmarked: 1 } } };
+  for (const told of [{ marks: [], completeness: unmarked }, { marks: [marks[1]], completeness: unmarked }]) assert.deepEqual(decodeWorkAuditPage({ ...page, ...told }), { ...page, ...told }, "what the check counted makes no history whole");
   for (const wrong of [
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
     { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } },

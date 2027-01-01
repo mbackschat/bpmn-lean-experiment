@@ -317,7 +317,7 @@ if (baseUrl === undefined) {
     await checked();
     const known = await look({ afterOrdinal: 65_540 });
     assert.deepEqual([places(known).slice(2, 5), known.completeness.missing], [[65_537, [65_536, "missing"], [65_535, "missing"]], damaged.length]);
-    assert.deepEqual({ ...known.completeness.older?.lastCheck, beganAt: null }, { through: last, beganAt: null, isLate: false });
+    assert.deepEqual({ ...known.completeness.older?.lastCheck, beganAt: null }, { through: last, beganAt: null, isLate: false, unmarked: 0 });
     await run(`INSERT INTO ${source} SELECT * FROM put_aside WHERE ordinal = 65535`);
     await run(`INSERT INTO ${sink} SELECT * FROM copied WHERE ordinal = 65535`);
     assert.deepEqual(places(await look({ afterOrdinal: 65_540 })).slice(2, 5), [65_537, [65_536, "missing"], 65_535], "a repaired entry loses its mark at once");

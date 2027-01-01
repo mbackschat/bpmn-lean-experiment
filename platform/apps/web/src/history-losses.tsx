@@ -76,7 +76,7 @@ type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: null };
 
 /** What the daily check of who did what found, and that it is late. */
-function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing } }: Readonly<{ check: PublicActionHistoryCheck }>) {
+function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked } }: Readonly<{ check: PublicActionHistoryCheck }>) {
   const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>
@@ -88,14 +88,16 @@ function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damage
       ) : null}
       {isCompared ? null : (
         <p role="status">
-          The last check of the action history, at {at}, could not compare the two records that the platform keeps of each action: one of them cannot be
-          read, or too many entries differ. The history shows what it still can and says so on top. Every action goes on.
+          The last check of the action history, at {at}, could not compare the two records that the platform keeps of each action: how far one of them
+          goes is lost or cannot be read. The history shows what it still can and says so on top. Every action goes on.
         </p>
       )}
       {isCompared && damaged + missing > 0 ? (
         <p role="status">
           The last check of the action history, at {at}, found {foundText(damaged, missing)} among {entries.toLocaleString("en")}. The history marks them
-          in their place and shows all others. Every action goes on.
+          in their place and shows all others.
+          {unmarked === 0 ? "" : ` It marks and counts ${unmarked.toLocaleString("en")} of them only where a page reaches them, because the database cannot read them or there are more than 1,000.`} Every
+          action goes on.
         </p>
       ) : null}
       {isCompared && damaged + missing === 0 ? null : (

@@ -29,11 +29,13 @@ export type PublicActionHistoryCheck = Readonly<{
   checkedAt: string;
   /** Whether a day went by without a check. */
   isLate: boolean;
-  /** Whether the two records of each action could be compared one by one. If not, the numbers are what was found until then. */
+  /** Whether the two records of each action could be compared. If not, nobody knows how far one of them goes, and the numbers are what was found until then. */
   isCompared: boolean;
   entries: number;
   damaged: number;
   missing: number;
+  /** How many of these the history marks only where a page reaches them: more than the check names, or such that the database cannot read. */
+  unmarked: number;
 }>;
 
 /** The histories that lack steps, those that may come to lack some, and those that are not read on. */
@@ -122,13 +124,14 @@ function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["rec
 function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHistoryCheck | null {
   if (value === null) return null;
   requireObject(value, label);
-  requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "isCompared", "isLate", "missing"]);
-  const [entries, damaged, missing] = (["entries", "damaged", "missing"] as const).map((key) => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`)) as [number, number, number];
-  if (damaged + missing > entries) throw new TypeError(`${label} counts more damage than entries`);
+  requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "isCompared", "isLate", "missing", "unmarked"]);
+  const [entries, damaged, missing, unmarked] = (["entries", "damaged", "missing", "unmarked"] as const)
+    .map((key) => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`)) as [number, number, number, number];
+  if (damaged + missing > entries || unmarked > damaged + missing) throw new TypeError(`${label} counts more damage than there can be`);
   return {
     checkedAt: decodeCanonicalUtcInstant(readOwn(value, "checkedAt"), `${label}.checkedAt`),
     isLate: requireBoolean(readOwn(value, "isLate"), `${label}.isLate`), isCompared: requireBoolean(readOwn(value, "isCompared"), `${label}.isCompared`),
-    entries, damaged, missing,
+    entries, damaged, missing, unmarked,
   };
 }
 
