@@ -25,6 +25,7 @@ import type {
 } from "./bounded-audit-snapshot.js";
 import { hostingProcessInstanceFilter, workAuditFilters } from "./audit-filter.js";
 import { defaultAuditDeliveryWait, PostgresqlHistoryReader } from "./postgresql-audit-stream.js";
+import { HistoryName } from "./postgresql-history-damage.js";
 import type { HistoryDamageReport, HistoryReading } from "./history-entry.js";
 import type { AuditDeliveryWait, PostgresqlAuditStream } from "./postgresql-audit-stream.js";
 import {
@@ -171,6 +172,7 @@ export class PostgresqlAuditRepository implements AuditRepository {
 
 export const workStream: PostgresqlAuditStream<WorkAuditEvent, AuditRow> = {
   name: "Work audit",
+  history: HistoryName.Work,
   source: "bpmn_platform.work_audit_outbox",
   sourceHead: "bpmn_platform.work_audit_source_head",
   sink: "bpmn_platform.audit_work_events",

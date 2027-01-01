@@ -359,7 +359,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("each PostgreSQL audit read is one statement and adapters leave runtime open", async () => {
+  test("each PostgreSQL audit read takes few statements and adapters leave runtime open", async () => {
     const harness = await createHarness(runtime);
     try {
       const work = workItem(1);
@@ -384,22 +384,22 @@ if (baseUrl === undefined) {
       const incidentRepository = new PostgresqlIncidentAuditRepository(counting);
       queries = 0;
       await wholeEvents(workRepository.search({ actorId: "actor", limit: 10 }));
-      assert.equal(queries, 1);
+      assert.equal(queries, 6);
       queries = 0;
       await workRepository.snapshotHostingProcessInstance("host", {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 1);
+      assert.equal(queries, 7);
       queries = 0;
       await wholeEvents(incidentRepository.search({ limit: 10 }));
-      assert.equal(queries, 1);
+      assert.equal(queries, 5);
       queries = 0;
       await incidentRepository.snapshotHostingProcessInstance("host", {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 1);
+      assert.equal(queries, 7);
       assert.deepEqual((await runtime.query({ text: "SELECT 1 AS alive" })).rows, [{ alive: 1 }]);
     } finally {
       await harness.dispose();

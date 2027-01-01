@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
+import type { ActionHistoryIndexLoss, PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -19,7 +19,7 @@ const day = 86_400_000;
 const listed = (count: number): PublicHistoryInstances => ({
   count, first: Array.from({ length: Math.min(count, 50) }, (_, index) => ({ processInstanceId: `order-${index + 1}`, definition: { processId: "Order", version: 3 } })) as unknown as PublicHistoryInstances["first"],
 });
-const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0), actionHistory: null };
+const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0), actionHistory: { checkedAt: null, isLate: false } };
 const losses = (over: Partial<Recovery> = {}, rest: Partial<PublicHistoryLosses> = {}): PublicHistoryLosses =>
   ({ withGap: listed(0), recovery: { ...recovery, ...over }, retentionMs: 7 * day, ...rest });
 const render = (view: View, openInstance?: (id: string) => void): string =>
@@ -85,14 +85,26 @@ test("local mode says that it does not warn", () => {
 });
 
 test("the daily check of the action history tells what it found, and nothing where it found nothing in time", () => {
-  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1 };
+  const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0, indexLosses: [] as readonly ActionHistoryIndexLoss[] };
   const text = (over: Partial<typeof check>) => render(losses({ actionHistory: { ...check, ...over } })).replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
   assert.match(text({}), /The last check of the action history, at .*, found 2 damaged entries and 1 missing among 1,200\. The history marks them in their place and shows all others/u);
   assert.match(text({ damaged: 1, missing: 0 }), /found 1 damaged entry among 1,200\./u);
   assert.match(text({ damaged: 0, missing: 3 }), /found 3 missing entries among 1,200\./u);
-  assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action/u);
+  assert.match(text({ damaged: 1_300, missing: 0, unmarked: 300 }), /in their place and shows all others\. It marks and counts 300 of them only where a page reaches them, because there are more than 1,000\. Every action goes on\./u);
+  assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action: how far one of them goes is lost or cannot be read/u);
   assert.match(text({ isLate: true, damaged: 0, missing: 0 }), /was last checked at .*, which should happen every day\. Check that a recovery Worker of the platform is running/u);
   assert.equal(text({ damaged: 0, missing: 0 }), "");
+  const sink = "bpmn_platform.audit_work_events";
+  const ofIndexes = text({ damaged: 0, missing: 0, indexLosses: [
+    { index: "bpmn_platform.audit_work_actor_ordinal_idx", table: sink, entries: 4_960 }, { index: "bpmn_platform.audit_work_host_ordinal_idx", table: sink, entries: null },
+    { index: "bpmn_platform.work_audit_outbox_host_ordinal_idx", table: "bpmn_platform.work_audit_outbox", entries: 1 },
+  ] });
+  assert.ok(ofIndexes.includes("counted the entries through each index. bpmn_platform.audit_work_actor_ordinal_idx lacks 4,960 entries. bpmn_platform.audit_work_host_ordinal_idx cannot be used or read. bpmn_platform.work_audit_outbox_host_ordinal_idx lacks 1 entry. A history that shows a selection, as of one person or one instance, can lack entries without a mark."), ofIndexes);
+  assert.ok(ofIndexes.includes("stand still: REINDEX TABLE bpmn_platform.audit_work_events; REINDEX TABLE bpmn_platform.work_audit_outbox;"), ofIndexes);
+  assert.ok(ofIndexes.includes("Have the disk of the database checked"), ofIndexes);
+  const before = (isLate: boolean) => render(losses({ actionHistory: { checkedAt: null, isLate } })).replaceAll(/\s+/gu, " ");
+  assert.equal(before(false), "");
+  assert.match(before(true), /A check of the action history began more than two days ago, and none has ended yet, which should happen every day\. Check that a recovery Worker/u);
 });
 
 test("no loss shows nothing, and a question without an answer is no such answer", () => {

@@ -8,6 +8,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { useHasPassed } from "./answer-age.ts";
 import styles from "./history-losses.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { momentText } from "./moment-text.ts";
 import { usePagePart } from "./page-part.ts";
 import type { PartView } from "./page-part.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
@@ -39,7 +40,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
   const { givenUp, actionHistory } = recovery ?? withoutRecovery;
-  const isHistoryDamaged = actionHistory !== null && (actionHistory.isLate || !actionHistory.isCompared || actionHistory.damaged + actionHistory.missing > 0);
+  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing + actionHistory.indexLosses.length > 0));
   if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0 && !isHistoryDamaged) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
@@ -72,11 +73,20 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
 
 type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 
-const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: null };
+const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: { checkedAt: null, isLate: false } };
 
 /** What the daily check of who did what found, and that it is late. */
-function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing } }: Readonly<{ check: PublicActionHistoryCheck }>) {
-  const at = <time dateTime={checkedAt}>{moment(new Date(checkedAt))}</time>;
+function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>) {
+  if (check.checkedAt === null) {
+    return (
+      <p role="status">
+        A check of the action history began more than two days ago, and none has ended yet, which should happen every day. Check that a recovery Worker of
+        the platform is running and reaches the database.
+      </p>
+    );
+  }
+  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked, indexLosses } = check;
+  const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>
       {isLate ? (
@@ -87,17 +97,31 @@ function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damage
       ) : null}
       {isCompared ? null : (
         <p role="status">
-          The last check of the action history, at {at}, could not compare the two records that the platform keeps of each action: one of them cannot be
-          read, or too many entries differ. The history shows what it still can and says so on top. Every action goes on.
+          The last check of the action history, at {at}, could not compare the two records that the platform keeps of each action: how far one of them
+          goes is lost or cannot be read. The history shows what it still can and says so on top. Every action goes on.
         </p>
       )}
       {isCompared && damaged + missing > 0 ? (
         <p role="status">
           The last check of the action history, at {at}, found {foundText(damaged, missing)} among {entries.toLocaleString("en")}. The history marks them
-          in their place and shows all others. Every action goes on.
+          in their place and shows all others.
+          {unmarked === 0 ? "" : ` It marks and counts ${unmarked.toLocaleString("en")} of them only where a page reaches them, because there are more than 1,000.`} Every
+          action goes on.
         </p>
       ) : null}
-      {isCompared && damaged + missing === 0 ? null : (
+      {indexLosses.length === 0 ? null : (
+        <p role="status">
+          The last check of the action history, at {at}, counted the entries through each index. {indexLosses.map(({ index, entries }, position) => (
+            <span key={index}>
+              {position === 0 ? null : " "}<code>{index}</code> {entries === null ? "cannot be used or read." : <>lacks {entries.toLocaleString("en")} {entries === 1 ? "entry" : "entries"}.</>}
+            </span>
+          ))} A history that shows a selection, as of one person or one instance, can lack entries without a mark. No entry is lost by that. Build the
+          indexes anew while all servers and recovery Workers stand still: {[...new Set(indexLosses.map(({ table }) => table))].map((table, position) => (
+            <span key={table}>{position === 0 ? null : " "}<code>REINDEX TABLE {table};</code></span>
+          ))}
+        </p>
+      )}
+      {isCompared && damaged + missing + indexLosses.length === 0 ? null : (
         <p>That does not pass by itself. Have the disk of the database checked, and keep the backups from before the damage.</p>
       )}
     </>
@@ -123,8 +147,8 @@ function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtR
     <>
       <p role="status">
         {instances(count)} {passed ? "may already lack steps" : "may soon lack steps"}. The platform last read the whole history more than {duration(kept / 2)} ago
-        {oldestReadAt === null ? "" : <>, the oldest one at <time dateTime={oldestReadAt}>{moment(new Date(oldestReadAt))}</time></>}.
-        {lostFrom === null ? null : <> {passed ? "Steps can be lost since" : "Steps can be lost from"} <time dateTime={lostFrom.toISOString()}>{moment(lostFrom)}</time>{passed ? "." : ", on."}</>}
+        {oldestReadAt === null ? "" : <>, the oldest one at <time dateTime={oldestReadAt}>{momentText(new Date(oldestReadAt))}</time></>}.
+        {lostFrom === null ? null : <> {passed ? "Steps can be lost since" : "Steps can be lost from"} <time dateTime={lostFrom.toISOString()}>{momentText(lostFrom)}</time>{passed ? "." : ", on."}</>}
         {retentionMs === null
           ? " For how long Temporal keeps older steps of a running instance is not known, so one day is assumed."
           : ` Temporal keeps older steps of a running instance for ${duration(retentionMs)}.`}
@@ -185,11 +209,6 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
 function instances(count: number): string {
   if (count >= maximumCountedHistories) return `${maximumCountedHistories.toLocaleString("en")} Process instances or more`;
   return count === 1 ? "1 Process instance" : `${count.toLocaleString("en")} Process instances`;
-}
-
-/** A time with its zone, since an operator compares it with the logs of servers. */
-function moment(at: Date): string {
-  return at.toLocaleString(undefined, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 }
 
 /** In days and hours, as "3 days and 12 hours". */
