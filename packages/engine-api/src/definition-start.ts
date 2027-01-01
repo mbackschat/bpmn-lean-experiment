@@ -42,6 +42,7 @@ import {
   type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
+import { startedBy } from "./starter.js";
 
 /** The intent protocol of a direct start. */
 export const engineDirectStartProtocol = "bpmn-kernel-direct-start";
@@ -88,6 +89,11 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
   startEventId?: string | null;
   /** The business key of the instance, as CIB's start takes one. Several instances may have the same; absent or `null` gives none. */
   businessKey?: string | null;
+  /**
+   * Who asks for the start. A model that names a variable for it with `camunda:initiator` begins with the name in it, which then belongs to the
+   * intent; every other model ignores it. Without it, or with `null`, that variable is empty unless the start gives it a value (`startedBy`).
+   */
+  starter?: string | null;
   initialVariables: readonly EngineBinding[];
   limits: EngineLimits;
 }>;
@@ -237,11 +243,12 @@ export function describeBpmnDefinitionVersionStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources" | "startEventId" | "businessKey"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources" | "startEventId" | "businessKey" | "starter"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
   resources: readonly EngineResourceSelection[];
   startEventId: string | null;
   businessKey: string | null;
+  starter: string | null;
 }>;
 
 function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
@@ -258,6 +265,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     startEventId: request.startEventId == null ? null : requireWireString(request.startEventId, "startEventId"),
     businessKey: request.businessKey == null ? null : requireWireString(request.businessKey, "businessKey"),
+    starter: request.starter == null ? null : requireWireString(request.starter, "starter"),
     initialVariables: request.initialVariables.map((binding) => ({
       name: requireWireString(binding.name, "initialVariables.name"),
       value: snapshotValue(binding.value, "initialVariables.value"),
@@ -293,18 +301,22 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
   if (unselected !== null) {
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: unselected };
   }
+  const runnable = await runnableProgram(host, compiled);
+  if ("code" in runnable) {
+    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: runnable };
+  }
+  const variables = startedBy(runnable, snapshot.initialVariables, snapshot.starter);
+  if ("code" in variables) {
+    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: variables };
+  }
   const stimulus: JsonValue = {
     kind: "start",
     commandId: `start:${snapshot.processInstanceId}`,
     instanceId: snapshot.processInstanceId,
     ...(startEventId === null ? {} : { startEvent: startEventId }),
     ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
-    variables: snapshot.initialVariables as unknown as JsonValue,
+    variables: variables as unknown as JsonValue,
   };
-  const runnable = await runnableProgram(host, compiled);
-  if ("code" in runnable) {
-    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: runnable };
-  }
   const prepared = prepareStart(host, engineDirectStartProtocol, compiled, runnable,
     engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus);
   if ("code" in prepared) {

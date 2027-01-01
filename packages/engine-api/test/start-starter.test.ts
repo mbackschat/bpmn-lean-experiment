@@ -1,0 +1,163 @@
+/**
+ * Who asks for a start, and the variable that the model names for it with `camunda:initiator` (CIB-EXT-0062): the engine binds the name that
+ * its caller hands over, and a process begins nothing twice because of it.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  EngineDefinitionMessageStartStatus,
+  EngineDefinitionStartStatus,
+  EngineStartReadinessStatus,
+  engineDefinitionMessageStartWorkflowId,
+  engineStarterValueCode,
+  prepareBpmnDefinitionMessageStart,
+  prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionMessageStart,
+  readyBpmnDefinitionVersionStart,
+  startBpmnDefinitionVersion,
+  startPreparedBpmnDefinitionVersion,
+  type EngineBinding,
+  type EngineDefinitionStartRequest,
+  type EngineHost,
+} from "@bpmn-lean/engine-api";
+
+import { cibProfile, deployed, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
+
+const instance = "asked-for";
+const workflowId = engineDefinitionMessageStartWorkflowId(testPopulation, instance);
+const text = (name: string, value: string): EngineBinding => ({ name, value: { kind: "string", value } });
+const anna = text("starter", "anna");
+
+const definitions = (starter: string, beside = "", message = ""): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:starter"><bpmn:message id="Order" name="Order"/><bpmn:process id="Request" isExecutable="true">
+  <bpmn:startEvent id="Start"${starter}>${message}</bpmn:startEvent><bpmn:userTask id="Check"/><bpmn:endEvent id="End"/>
+  <bpmn:sequenceFlow id="f1" sourceRef="Start" targetRef="Check"/><bpmn:sequenceFlow id="f2" sourceRef="Check" targetRef="End"/>${beside}
+</bpmn:process></bpmn:definitions>`);
+const named = ' camunda:initiator="starter"';
+
+/** An Event Sub-Process `Notice` with one User Task, which begins on a condition that is true from the start. */
+const notice = (filters: string, isInterrupting: boolean): string => `<bpmn:subProcess id="Notice" triggeredByEvent="true">
+  <bpmn:startEvent id="NoticeStart" isInterrupting="${String(isInterrupting)}"><bpmn:conditionalEventDefinition${filters}>
+    <bpmn:condition xsi:type="bpmn:tFormalExpression">\${amount == 'large'}</bpmn:condition></bpmn:conditionalEventDefinition></bpmn:startEvent>
+  <bpmn:userTask id="Tell"/><bpmn:endEvent id="NoticeEnd"/>
+  <bpmn:sequenceFlow id="n1" sourceRef="NoticeStart" targetRef="Tell"/><bpmn:sequenceFlow id="n2" sourceRef="Tell" targetRef="NoticeEnd"/></bpmn:subProcess>`;
+
+async function start(host: EngineHost, bytes: Uint8Array, change: Partial<EngineDefinitionStartRequest> = {}): Promise<EngineDefinitionStartRequest> {
+  return await deployed({
+    host, bytes, sourceId: "request", expectedSha256: await sha256(bytes), profile: await cibProfile(), expectedProcessId: "Request", version: 1,
+    processInstanceId: instance, initialVariables: [], limits, ...change,
+  });
+}
+
+/** The instance's variables, and the steps that wait in it. */
+async function begun(host: TestHost) {
+  const { variables, openWaits } = await host.processes.observation(workflowId) as unknown as
+    Readonly<{ variables: readonly EngineBinding[]; openWaits: readonly Readonly<{ id: Readonly<{ elementId: string }> }>[] }>;
+  return { variables, waits: openWaits.map(({ id }) => id.elementId).sort() };
+}
+
+const started = async (bytes: Uint8Array, change: Partial<EngineDefinitionStartRequest>) => {
+  const host = testHost();
+  const answer = await startBpmnDefinitionVersion(await start(host, bytes, change));
+  assert.equal(answer.status, EngineDefinitionStartStatus.Started, JSON.stringify(answer));
+  return await begun(host);
+};
+
+test("the variable that the model names holds who asked for the start, among the values of the start, and is empty without a name", async () => {
+  const given = [text("amount", "small"), text("unit", "EUR")];
+  assert.deepEqual((await started(definitions(named), { initialVariables: given, starter: "anna" })).variables, [given[0], anna, given[1]]);
+  for (const change of [{}, { starter: null }]) {
+    assert.deepEqual((await started(definitions(named), change)).variables, [{ name: "starter", value: { kind: "null" } }]);
+  }
+});
+
+test("a value of the caller's own is refused beside who asked, before anything starts, and stands alone as before", async () => {
+  const host = testHost();
+  const forged = await start(host, definitions(named), { initialVariables: [text("starter", "carl")], starter: "anna" });
+  const answer = await startBpmnDefinitionVersion(forged);
+  assert.ok(answer.status === EngineDefinitionStartStatus.Rejected);
+  assert.deepEqual(answer.failure, { code: engineStarterValueCode, evidence: "This process records who started it in `starter`. Leave this value out." });
+  assert.equal(await host.processes.describe(workflowId), null);
+  assert.deepEqual((await started(definitions(named), { initialVariables: [text("starter", "carl")] })).variables, [text("starter", "carl")]);
+});
+
+test("a model that names no variable takes the same start with a name and without, and one that does takes the name into its intent", async () => {
+  const intent = async (bytes: Uint8Array, starter?: string) => {
+    const prepared = await prepareBpmnDefinitionVersionStart(await start(testHost(), bytes, starter === undefined ? {} : { starter }));
+    assert.ok(prepared.status === EngineDefinitionStartStatus.Admitted);
+    return prepared.intent.intentSha256;
+  };
+  assert.equal(await intent(definitions(""), "anna"), await intent(definitions("")));
+  const intents = [await intent(definitions(named)), await intent(definitions(named), "anna"), await intent(definitions(named), "carl")];
+  assert.equal(new Set(intents).size, 3);
+  assert.deepEqual((await started(definitions(""), { starter: "anna" })).variables, []);
+});
+
+test("a stored start is made ready with the name it was prepared with, and with no other", async () => {
+  const host = testHost();
+  const request = await start(host, definitions(named), { starter: "anna" });
+  const prepared = await prepareBpmnDefinitionVersionStart(request);
+  assert.ok(prepared.status === EngineDefinitionStartStatus.Admitted);
+  const { intent: expectedIntent, deployment } = prepared;
+  for (const starter of ["carl", null]) {
+    assert.equal((await readyBpmnDefinitionVersionStart({ ...request, starter, expectedIntent, deployment })).status, EngineStartReadinessStatus.IntegrityFailure);
+  }
+  assert.equal((await startPreparedBpmnDefinitionVersion({ ...request, expectedIntent, deployment })).status, EngineDefinitionStartStatus.Started);
+  assert.deepEqual((await begun(host)).variables, [anna]);
+});
+
+// The engine sets the variable empty before the start values, so the name is a change of it, which can begin such a start once more.
+for (const [filters, isInterrupting, keeps] of [
+  ["", false, false],
+  [' camunda:variableName="starter"', false, false],
+  [' camunda:variableEvents="create, update"', false, false],
+  [' camunda:variableName="starter" camunda:variableEvents="update"', false, false],
+  [' camunda:variableName="amount"', false, true],
+  [' camunda:variableEvents="create"', false, true],
+  [' camunda:variableEvents="delete"', false, true],
+  ["", true, true],
+] as const) {
+  test(`beside ${isInterrupting ? "an interrupting" : "a"} start on a condition${filters} the name ${keeps ? "stands" : "stays empty"}, and nothing begins more often than without one`, async () => {
+    const model = definitions(named, notice(filters, isInterrupting));
+    const initialVariables = [text("amount", "large")];
+    const without = await started(model, { initialVariables });
+    const withName = await started(model, { initialVariables, starter: "anna" });
+    assert.ok(without.waits.includes("Tell"));
+    // Given by the caller itself, as CIB's callers can, the same value does begin it once more.
+    const byItself = await started(model, { initialVariables: [...initialVariables, anna] });
+    assert.equal(byItself.waits.length > without.waits.length, !keeps, JSON.stringify(byItself.waits));
+    assert.deepEqual(withName, { waits: without.waits, variables: keeps ? [initialVariables[0], anna] : without.variables });
+    const own = await startBpmnDefinitionVersion(await start(testHost(), model, { initialVariables: [...initialVariables, text("starter", "carl")], starter: "anna" }));
+    assert.ok(own.status === EngineDefinitionStartStatus.Rejected);
+    assert.equal(own.failure.evidence, keeps ? "This process records who started it in `starter`. Leave this value out."
+      : "This process keeps `starter` for who started it. It stays empty here, because setting it could begin an Event Sub-Process of the model once more. Leave this value out.");
+  });
+}
+
+test("such a start inside a Sub-Process sees nothing of the start, so the name stands", async () => {
+  const inside = `<bpmn:subProcess id="Inner"><bpmn:startEvent id="InnerStart"/><bpmn:endEvent id="InnerEnd"/>
+    <bpmn:sequenceFlow id="i1" sourceRef="InnerStart" targetRef="InnerEnd"/>${notice("", false)}</bpmn:subProcess>
+    <bpmn:sequenceFlow id="f3" sourceRef="Check" targetRef="Inner"/>`;
+  assert.deepEqual((await started(definitions(named, inside), { initialVariables: [text("amount", "large")], starter: "anna" })).variables, [text("amount", "large"), anna]);
+});
+
+test("a Message start carries the name as a start by hand does", async () => {
+  const host = testHost();
+  const bytes = definitions(named, "", '<bpmn:messageEventDefinition messageRef="Order"/>');
+  const messageStart = { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } };
+  const request = { ...await start(host, bytes), expectedByteLength: bytes.byteLength, messageStart, commandId: "send", workflowId };
+  const expectedStarts = [{ startEventId: "Start", trigger: { kind: "message" as const, channel: messageStart.channel, messageName: "Order" }, schedule: null }];
+  const intents = [];
+  for (const starter of [undefined, "anna"]) {
+    const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts, ...(starter === undefined ? {} : { starter }) });
+    assert.ok(prepared.status === EngineDefinitionMessageStartStatus.Admitted, JSON.stringify(prepared));
+    intents.push(prepared.intent);
+  }
+  const ready = await readyBpmnDefinitionMessageStart({ ...request, starter: "anna", expectedIntent: intents[1]! });
+  assert.ok(ready.status === EngineStartReadinessStatus.Ready, JSON.stringify(ready));
+  assert.equal((await ready.send()).status, EngineDefinitionMessageStartStatus.Started);
+  assert.notDeepEqual(intents[0], intents[1]);
+  assert.deepEqual((await begun(host)).variables, [anna]);
+});

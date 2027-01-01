@@ -315,7 +315,7 @@ async function register({ host, compiled, files }: Registration, program: JsonVa
   const code = (answer as { readonly refused: string }).refused;
   if (code === calledOvertakenCode) return { status: EngineDeploymentStatus.NotTaken, code };
   if (!conflicting && code === messageStartSubscribersBoundCode) {
-    return { status: EngineDeploymentStatus.Undecided, failure: { code, evidence: await messageStartersEvidence(host, decodedRegistered(program)) } };
+    return { status: EngineDeploymentStatus.Undecided, failure: { code, evidence: await messageStartersEvidence(host, decodedProgram(program)) } };
   }
   return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
     : { status: EngineDeploymentStatus.Undecided, failure: { code,
@@ -572,12 +572,12 @@ export async function runnableProgram(host: EngineHost, compiled: CompiledDefini
 export async function registeredProgram(host: EngineHost, deploymentId: number): Promise<RunnableProgram | null> {
   const registered = await host.population.registered(deploymentId);
   if (registered === null) return null;
-  return { program: registered.program, requirements: hostRequirements(decodedRegistered(registered.program)) };
+  return { program: registered.program, requirements: hostRequirements(decodedProgram(registered.program)) };
 }
 
-function decodedRegistered(registered: JsonValue): Program {
+export function decodedProgram(registered: JsonValue): Program {
   const program = decodeProgram(registered);
-  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
+  if (!program.ok) throw new TypeError(`a compiled or registered program decodes: ${program.refusal}`);
   return program.value;
 }
 
@@ -594,7 +594,7 @@ export async function registeredCorrelatedChannels(host: EngineHost, definition:
   const deployment = await engineDeployment(host, definition);
   const registered = "code" in deployment ? null : await host.population.registered(deployment.deploymentId);
   if (registered === null) return null;
-  const program = decodedRegistered(registered.program);
+  const program = decodedProgram(registered.program);
   const placed = program.elements.map((element) => ({ element, process: programProcessOf(program, elementHeader(element)) }));
   return [null, ...program.processes].map((process) => ({
     definition: process?.definition ?? null,
