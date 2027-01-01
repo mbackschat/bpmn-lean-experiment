@@ -1,5 +1,5 @@
 import { FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
-import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionRegistrationStatus, definitionMessageStartersFullCode, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionCompiler, DefinitionVersionRegistrar, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError, versionReplacedCode } from "./contracts.js";
@@ -75,7 +75,8 @@ export async function registerRetainedDefinitionVersion(
     case DefinitionRegistrationStatus.CalledUnfit:
       throw new DefinitionCallsUnfitError(definition, { kind: "refused", ...result.failure });
     case DefinitionRegistrationStatus.Undecided:
-      throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code));
+      throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code),
+        result.failure.code === definitionMessageStartersFullCode ? result.failure.evidence : null);
     // The engine has a later version than any that this store knows of, as after the store was put back to an older state.
     case DefinitionRegistrationStatus.Passed:
       return refused(versionReplacedCode, result.by === definition.version ? `The engine has another file of \`${definition.processId}\` under this number already.`

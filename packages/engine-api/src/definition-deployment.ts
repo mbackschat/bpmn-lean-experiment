@@ -18,6 +18,7 @@ import {
   calledOvertakenCode,
   deploymentLostCode,
   deploymentRequestConflictCode,
+  messageStartSubscribersBoundCode,
   populationCapacity,
   registrationRefusedForGood,
   sendingBefore,
@@ -74,7 +75,7 @@ import {
 } from "./definition.js";
 import type { EngineCorrelatedChannel } from "./definition-capabilities.js";
 import type { EngineCalledDefinition } from "./open-waits.js";
-import { messageStartersRefusal, modelLimitRefusal } from "./deployment-limits.js";
+import { messageStartersEvidence, messageStartersRefusal, modelLimitRefusal } from "./deployment-limits.js";
 import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
 /** A start or publication naming a definition version no registration holds (the kernel's selector refusal). */
@@ -313,6 +314,9 @@ async function register({ host, compiled, files }: Registration, program: JsonVa
   }
   const code = (answer as { readonly refused: string }).refused;
   if (code === calledOvertakenCode) return { status: EngineDeploymentStatus.NotTaken, code };
+  if (!conflicting && code === messageStartSubscribersBoundCode) {
+    return { status: EngineDeploymentStatus.Undecided, failure: { code, evidence: await messageStartersEvidence(host, decodedRegistered(program)) } };
+  }
   return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
     : { status: EngineDeploymentStatus.Undecided, failure: { code,
         evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };

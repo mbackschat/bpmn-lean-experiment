@@ -20,7 +20,7 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
     const version = unfit.by.version === null ? "a version" : `version ${String(unfit.by.version)}`;
     const file = unfit.by.processId === unfit.called ? "" : `, in the file of \`${unfit.by.processId}\``;
     return `${saved} It calls the process \`${unfit.called}\`, of which the engine has not taken ${version}${file} yet, and waits for it` +
-      `${isForOperator(unfit.failure) ? `, and ${needsOperator}` : `. ${again}`} ` +
+      `${isStartersFull(unfit.failure) ? `. ${startersFullWords(unfit.failure)}` : isForOperator(unfit.failure) ? `, and ${needsOperator}` : `. ${again}`} ` +
       `The page of version ${String(definition.version)} tells how it stands.`;
   }
   if (cause instanceof DefinitionRegistrationNotTakenError && !isForOperator(cause)) {
@@ -28,9 +28,19 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
   if (hidesProcess(cause)) return `${saved} No version that waits comes into use at the moment, because the platform cannot read which process one of them belongs to, and ${needsOperator}`;
+  if (isStartersFull(cause)) return `${saved} The engine has not taken ${which} yet. ${startersFullWords(cause)}`;
   if (isForOperator(cause)) return `${saved} The engine has not taken ${which} yet, and ${needsOperator}`;
   return `${saved} Whether the engine has taken it is not known yet. ${again}`;
 }
+
+type StartersFullError = DefinitionRegistrationUndecidedError & Readonly<{ startersFull: string }>;
+
+/** Whether as many processes begin with a Message name of the version as the engine takes, which another version of one of them ends. */
+const isStartersFull = (cause: unknown): cause is StartersFullError => cause instanceof DefinitionRegistrationUndecidedError && cause.startersFull !== null;
+
+const startersFullWords = ({ definition: { processId }, startersFull }: StartersFullError): string =>
+  `${startersFull} Deploy a new version of one of them that does not begin with it; the version that waits is then taken by itself, which can take up to five minutes. ` +
+  `A new version of \`${processId}\` would wait too. To go on at once, deploy the model under another process ID and give the Message another name there.`;
 
 /** Whether a waiting version does not tell its process, which then may be that of any other version. */
 const hidesProcess = (cause: unknown): boolean => cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.WaitingVersionNameless;

@@ -5,10 +5,14 @@
  */
 import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram, shortened, type KernelRead } from "@bpmn-lean/bpmn-source";
 import {
+  ElementTag,
+  TriggerTag,
   capabilitiesJson,
   decodeProgram,
   definitionCapabilities,
   hostRequirements,
+  programElement,
+  rootStarts,
   type Program,
 } from "@bpmn-lean/kernel";
 import type { AdmissionRefusal } from "@bpmn-lean/kernel/admission";
@@ -84,6 +88,8 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
   userTasks: readonly EngineDefinitionUserTask[];
+  /** Its Start Events that a publication without a payload never starts. */
+  startsNeedingPayload: readonly string[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
   /** The keys of the processes that its deployment gives a version to: its own first, then the other ones of the document. */
@@ -223,9 +229,11 @@ function messageRemedy(program: Program, code: string): string | null {
   // The kernel names no element of the two. All Start Events of the process wait in one place, so two of them with one name are such a pair.
   const pair = starts.flatMap((first, index) => starts.slice(index + 1).filter(({ name }) => name === first.name).map((second) => ({ first, second })))[0];
   const which = pair === undefined
-    ? "two Start Events of the process, two Event Sub-Processes side by side, two boundary Events of one step or two Events behind one Event-Based Gateway have Messages of the same name"
-    : `the Start Events \`${pair.first.startEventId}\` and \`${pair.second.startEventId}\` have Messages of the same name \`${pair.first.name}\``;
-  return `${which}, so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events`;
+    ? "two Events that wait in one place have Messages of the same name: two Start Events of one process, two Event Sub-Processes side by side, " +
+      "an Event Sub-Process and a boundary Event of the Sub-Process around it, two boundary Events of one step, a Receive Task and its own boundary Event, " +
+      "or two Events behind one Event-Based Gateway; so"
+    : `the Start Events \`${pair.first.startEventId}\` and \`${pair.second.startEventId}\` have Messages of the same name \`${pair.first.name}\`, so`;
+  return `${which} nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events`;
 }
 
 /**
@@ -284,6 +292,14 @@ export async function admissionRejection(read: ReadDefinition, waitMs: number, r
     complete: complete && verdict.skipped.length === 0 };
 }
 
+/** The Start Events of the process that store what their Message brings: a publication without a payload is refused there (`message-payload-required`). */
+function startsNeedingPayload(program: Program): readonly string[] {
+  return rootStarts(program).flatMap(([publicId, id]) => {
+    const element = programElement(program, id);
+    return element?.tag === ElementTag.Start && element.payload.subscription?.trigger.tag === TriggerTag.Message && element.payload.subscription.outputs.length > 0 ? [publicId] : [];
+  });
+}
+
 export function programCapabilities(program: Program): EngineDefinitionCapabilities {
   return engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(program)));
 }
@@ -305,6 +321,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       hostRequirements: hostRequirements(decoded),
       capabilities: programCapabilities(decoded),
       userTasks: definitionUserTasks(decoded),
+      startsNeedingPayload: startsNeedingPayload(decoded),
       notices,
       declaredProcesses: declaredProcesses(decoded),
       calledElsewhere: calledElsewhere(program),

@@ -118,7 +118,8 @@ test("a refused Message start tells its author what to change", { timeout: 30_00
     const boundary = (index: number): string => `<bpmn:boundaryEvent id="Late_${index}" attachedToRef="Task_0"><bpmn:messageEventDefinition id="By_${index}" messageRef="${same[index]!.id}"/></bpmn:boundaryEvent>
       <bpmn:sequenceFlow id="Out_${index}" sourceRef="Late_${index}" targetRef="End"/>`;
     assert.deepEqual(await findings(modelled("SameBoundary", same, ["Message_A"]).replace("</bpmn:process>", `${boundary(0)}${boundary(1)}</bpmn:process>`)), [{ code: "message.duplicateName", element: null,
-      evidence: refusing("message.duplicateName; two Start Events of the process, two Event Sub-Processes side by side, two boundary Events of one step or two Events behind one Event-Based Gateway have Messages of the same name, " +
+      evidence: refusing("message.duplicateName; two Events that wait in one place have Messages of the same name: two Start Events of one process, two Event Sub-Processes side by side, an Event Sub-Process and a boundary Event of the Sub-Process around it, " +
+        "two boundary Events of one step, a Receive Task and its own boundary Event, or two Events behind one Event-Based Gateway; " +
         "so nobody could tell which one a Message means; give each Message its own name, or keep only one of the Events") }]);
     assert.deepEqual(await findings(modelled("Computed", [{ id: "Message_A", name: "Order ${number}" }], ["Message_A"])), [{ code: "start.messageNameExpression", element: "Start_0",
       evidence: refusing("start.messageNameExpression; the Message begins the process, when there is no variable yet to compute its name from, so give it a fixed name without an expression") }]);
@@ -136,16 +137,30 @@ test("where BPMN's own profile lets a Message have no name, an empty or blank on
   });
 });
 
-test("a Message start that stores what its Message brings deploys, and is refused with its reason, since no publication has content yet", { timeout: 30_000 }, async () => {
+test("a Message start that stores what its Message brings deploys with a notice, and is refused with its reason, since no publication has content yet", { timeout: 30_000 }, async () => {
   await withSilenceableServer(async (server) => {
-    const storing = modelled("Storing", [ordered], [ordered.id])
+    const storing = (processId: string, messages: readonly Message[]) => modelled(processId, messages, messages.map(({ id }) => id))
       .replace(`<bpmn:messageEventDefinition id="Definition_0"`, `<bpmn:dataOutput id="Content" name="content"/>
         <bpmn:dataOutputAssociation id="Kept"><bpmn:sourceRef>Content</bpmn:sourceRef><bpmn:targetRef>Order</bpmn:targetRef></bpmn:dataOutputAssociation>
         <bpmn:outputSet id="Out"><bpmn:dataOutputRefs>Content</bpmn:dataOutputRefs></bpmn:outputSet><bpmn:messageEventDefinition id="Definition_0"`)
       .replace(`historyTimeToLive="180">`, `historyTimeToLive="180"><bpmn:property id="Order" name="Order"/>`);
-    const definition = await server.deploy("storing.bpmn", profile, storing);
+    const noticesOf = async (body: unknown): Promise<readonly unknown[]> => {
+      const { definition: { processId, version }, notices } = body as Readonly<{ definition: DeployedDefinitionVersion; notices: readonly unknown[] }>;
+      assert.deepEqual(decodeDefinitionNoticesResponse((await server.send("GET", definitionNoticesPath(processId, version))).body).notices, notices, "told later as at the deployment");
+      return notices;
+    };
+    const told = "it stores what its Message brings, and a Message sent through the platform cannot bring anything yet. So its Message is refused and starts nothing.";
+    const { body: alone } = await server.send(...deploying("storing.bpmn", profile, storing("Storing", [ordered])));
+    assert.deepEqual(await noticesOf(alone), [{ code: "platform.messageStartNeedsContent", element: "Start_0",
+      detail: `${told} The process has no other Start Event. For the Message to start it now, take the data output out of this Start Event and deploy the file again.` }]);
+    const { body: beside } = await server.send(...deploying("beside.bpmn", profile, storing("Beside", [{ id: "Message_B", name: "Order changed" }, { id: "Message_C", name: "Order dropped" }])));
+    assert.deepEqual(await noticesOf(beside), [{ code: "platform.messageStartNeedsContent", element: "Start_0",
+      detail: `${told} The other Start Events of the process work. For this Message to start it now, take the data output out of this Start Event and deploy the file again.` }]);
+    const other = (beside as Readonly<{ definition: DeployedDefinitionVersion }>).definition;
+    assert.equal((await publishing(server, other)("other-start", direct("Start_1", "Message_C"))).status, 201);
+    const { definition } = alone as Readonly<{ definition: DeployedDefinitionVersion }>;
     const { status, body } = await publishing(server, definition)("without-content", direct("Start_0", ordered.id));
     assert.deepEqual([status, (body as Readonly<{ refusal: unknown }>).refusal], [422, { outcome: "rejected", code: "message-payload-required" }]);
-    assert.deepEqual(await openTasks(server), []);
+    assert.deepEqual(await openTasks(server), [["Task_1", null]]);
   });
 });
