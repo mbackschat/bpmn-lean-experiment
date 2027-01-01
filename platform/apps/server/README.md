@@ -200,7 +200,7 @@ In local mode, a complete history of a long-running instance is not guaranteed. 
 
 ## Running the server
 
-`./scripts/pnpm.sh run platform:serve` builds the server and starts it with the settings of its terminal. Without settings it listens on `http://127.0.0.1:3000` and keeps SQLite and files under the ignored `.data/platform/`; only `PLATFORM_ENGINE_DEPLOYMENT_JSON` has no default. For a Temporal elsewhere, set [its address and its TLS](../../../docs/ARCHITECTURE.md#the-connection-to-temporal). Local mode retains its single-node startup recovery behavior.
+`./scripts/pnpm.sh run platform:serve` builds the server and starts it with the settings of its terminal. Without settings it listens on `http://127.0.0.1:3000` and keeps SQLite and files under the ignored `.data/platform/`; only `PLATFORM_ENGINE_DEPLOYMENT_JSON` has no default. For a Temporal elsewhere, set [its address and its TLS, and leave its limit of unanswered inputs as it is](../../../docs/ARCHITECTURE.md#the-connection-to-temporal). Local mode retains its single-node startup recovery behavior.
 
 At its start, local mode looks for [the engine its store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) before it listens. If Temporal does not answer, the start takes up to five seconds longer and a `serviceFailure` line of the family `engine` says why.
 

@@ -29,7 +29,11 @@ What you send is measured before it is sent. More than this is refused with the 
 | The identifier of a command | 1,024 bytes | `host.capacity.commandIdentifier` |
 | A deployed version: what its source and its DMN files compile to | 192 KiB | `host.capacity.program` |
 
-The sizes count the whole command as JSON text in UTF-8, its names and identifiers included. A quotation mark or a line break in a text counts as 2 bytes, another control character as up to 6, and `é` as 2. Exactly the limit is taken. Larger data belongs in a store of your own, with its key as the variable.
+The first, second and last of these sizes count the whole content as JSON text in UTF-8, its names and identifiers included. A quotation mark or a line break in a text counts as 2 bytes, another control character as up to 6, and `é` as 2. The identifier of a command counts as plain UTF-8. Larger data belongs in a store of your own, with its key as the variable.
+
+**Keep a Message or a Signal a few KiB below the limit.** The engine hands it on to each instance it reaches or starts, and adds the names of that instance and its step. So one that was taken close to the limit can still be too long for its receiver. Its answer then names `host.capacity.stimulus`, or `host.capacity.start` for an instance it was to start, and that instance does not get it.
+
+If you run a Temporal server of your own, leave its setting `history.maxInFlightUpdates` at 10: [with more, inputs within these limits can end an instance or the population](../../docs/ARCHITECTURE.md#the-connection-to-temporal).
 
 ## Quick start
 
