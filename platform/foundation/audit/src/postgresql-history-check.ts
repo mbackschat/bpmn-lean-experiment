@@ -15,8 +15,8 @@ import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 /** How many entries are read and judged at once. Nothing else of the recovery Worker runs while they are judged. */
 const portionLength = 1_000;
-/** How many refusals it takes at most to narrow down what of a portion the database cannot read. One damaged page of a table takes about 50. */
-const narrowingRefusals = 100;
+/** How many refusals it takes at most to narrow down what of a portion the database cannot read in one record. One damaged page of a table takes about 50. */
+const narrowingRefusals = 500;
 
 /** Selects the key of each history whose check is due or not at its end, as `candidate_key`. One that began in a time to come is from before the clock was put back. */
 export const dueActionHistoryChecksSql = `
@@ -136,9 +136,10 @@ export class ActionHistoryCheck {
     stream: PostgresqlAuditStream<Event, Row>, first: number, last: number, narrowsUntilMs: number,
   ): Promise<readonly NotWhole[]> {
     const refused = new Set<number>();
-    const isWithinLimit = upToRefusals(narrowingRefusals, () => undefined);
-    const mayNarrow = () => isWithinLimit() && Date.now() < narrowsUntilMs;
     const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read | null>> => {
+      // Each record has its own, so that damage to the first one leaves enough for the second.
+      const isWithinLimit = upToRefusals(narrowingRefusals, () => undefined);
+      const mayNarrow = () => isWithinLimit() && Date.now() < narrowsUntilMs;
       const rows: Read[] = [];
       for await (const part of readableParts(first, last, { mayNarrow }, async (from, to) => (await this.database.query<Read>({
         text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],

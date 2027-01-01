@@ -122,7 +122,18 @@ test("where the database cannot read an entry, the check narrows it down, names 
   const lost = history(3_000);
   lost.unreadable.add(lost.records.second);
   assert.deepEqual(await lost.check(), { ...whole(3_000), damaged: 3_000, isTold: true });
-  assert.ok(lost.refusals() <= 210, `${String(lost.refusals())} statements to narrow it down`);
+  // Only the first thousand are narrowed down, where each of 500 refusals leads to two statements. Each later portion is refused as a whole, and counted as such.
+  assert.ok(lost.refusals() <= 1_003, `${String(lost.refusals())} statements to narrow it down`);
+});
+
+test("several lost pages of each record in one portion hide none of the entries beside them", async () => {
+  for (const pages of [3, 5]) {
+    const seen = history(1_000);
+    const lost = Array.from({ length: pages }, (_, page) => Array.from({ length: 25 }, (_, index) => 101 + page * 150 + index)).flat();
+    seen.unreadableEntries.set(seen.records.second, lost);
+    seen.unreadableEntries.set(seen.records.first, lost.map((ordinal) => ordinal + 50));
+    assert.equal((await seen.check()).damaged, 2 * lost.length);
+  }
 });
 
 test("an index that lacks entries or cannot be read is named with their number and its table, and told every day", async () => {
