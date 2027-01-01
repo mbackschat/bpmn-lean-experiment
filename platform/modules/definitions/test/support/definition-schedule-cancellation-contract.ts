@@ -15,7 +15,7 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createMemoryEngineHostRuntime, firingWorkflowId } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleConflict,
@@ -375,18 +375,26 @@ export function registerScheduleCancellationContract(
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
   });
 
-  scenario("a date planned again that the process's own timer started already starts no second instance and says so", async (fixture) => {
-    await fixture.service().put({ ...fixture.reference, dueAt });
-    await fixture.service().delete(fixture.reference);
-    const again = { ...fixture.reference, scheduleId: "again" };
-    await fixture.service().put({ ...again, dueAt });
-    fixture.at(due);
-    const { deploymentId, startEvent, dueMs } = fixture.host.schedules.created.at(-1)!.firing;
-    await fixture.host.population.command("timerStart", { commandId: "the timer of the process", deploymentId, startEvent, dueMs });
-    assert.deepEqual(await instancesOf(fixture, "host-again"), ["fired"]);
-    const refused = await fixture.service().get(again);
-    assert.deepEqual([refused?.status, refused !== null && "refusal" in refused && refused.refusal], [DefinitionScheduleState.Refused, "timer-start-occurrence-consumed"]);
-  });
+  for (const [who, commandOf, outcome] of [
+    ["the process's own timer, which sends the command of the planned start's own firing", firingWorkflowId, DefinitionScheduleState.Started],
+    ["a firing under another name", () => "another firing", DefinitionScheduleState.Refused],
+  ] as const) {
+    scenario(`a date planned again that was started already by ${who} starts no second instance and ends as ${outcome}`, async (fixture) => {
+      await fixture.service().put({ ...fixture.reference, dueAt });
+      await fixture.service().delete(fixture.reference);
+      const again = { ...fixture.reference, scheduleId: "again" };
+      await fixture.service().put({ ...again, dueAt });
+      fixture.at(due);
+      const request = fixture.host.schedules.created.at(-1)!;
+      const { deploymentId, startEvent, dueMs } = request.firing;
+      await fixture.host.population.command("timerStart", { commandId: commandOf(request), deploymentId, startEvent, dueMs });
+      assert.deepEqual(await instancesOf(fixture, "host-again"), ["fired"]);
+      const told = await fixture.service().get(again);
+      assert.deepEqual([told?.status, told?.instance?.processInstanceId, told !== null && "refusal" in told ? told.refusal : undefined],
+        outcome === DefinitionScheduleState.Started ? [outcome, await fixture.instanceId(), undefined] : [outcome, undefined, "timer-start-occurrence-consumed"]);
+      assert.equal((await fixture.host.processes.instancesSince(fixture.host.taskQueue, null, null)).chains.length, 1);
+    });
+  }
 
   scenario("of two who plan a cancelled date again at once one does, and the other is told of that one", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });

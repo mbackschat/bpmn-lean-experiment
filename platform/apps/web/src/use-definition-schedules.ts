@@ -26,12 +26,18 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   const [removed, setRemoved] = useState<string | null>(null);
   const planned = useSpentPress();
   const [isStoredOnly, setStoredOnly] = useState(false);
+  /** The entry that this page planned last. */
+  const [plannedId, setPlannedId] = useState<string | null>(null);
 
   const ofDate = listed?.filter(({ dueAt }) => dueAt === page?.selected) ?? [];
   /** The planned start that has the chosen date already. A date takes only one at a time. */
   const holder = ofDate.find(holdsItsDate) ?? null;
   /** The entry that has the ID of the form, which stays with it for good, also once it is cancelled. */
   const idHolder = listed?.find((schedule) => schedule.scheduleId === scheduleId) ?? null;
+  /** Whether the list shows by now that somebody cancelled what was planned here. */
+  const isUndone = listed?.some((schedule) => schedule.scheduleId === plannedId && !holdsItsDate(schedule)) ?? false;
+  // Once and not for as long as it is so, or the second click of the next double click would plan the date twice.
+  useEffect(() => { if (isUndone) planned.again(); }, [isUndone]);
 
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
   const loadOccurrences = useCallback(async (from: string | null) => {
@@ -106,12 +112,14 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
       // The ID belonged to a start that was cancelled, so nothing was planned: the form keeps it, and the page says whose it is.
       if (!holdsItsDate(answer)) return;
       planned.spend(dueAt);
+      setPlannedId(scheduleId);
       setStoredOnly(false);
       setScheduleId(globalThis.crypto.randomUUID());
     } catch (cause: unknown) {
       if (await tellFailure(cause, scheduleId)) {
         // It is stored, so the date is planned: a further press would only replace what was just told.
         planned.spend(dueAt);
+        setPlannedId(scheduleId);
         setStoredOnly(true);
         setScheduleId(globalThis.crypto.randomUUID());
       }

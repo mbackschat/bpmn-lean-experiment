@@ -178,9 +178,9 @@ A reserved row belongs to the program its version registered, whatever the engin
 
 A crash after host creation but before `scheduled` persistence is recovered by the exact describe-and-compare path. A crash after terminal state persistence but before host deletion is recovered by the cleanup flag. No database transaction remains open across a Temporal call.
 
-After the page of a version has created a schedule, its button [takes no further press](BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses) until another date is chosen, so the second click of a double click sends nothing. It takes none either for a date that a schedule in the list holds already, and names that schedule beside the button. Where the date has only cancelled ones, the page says that it can be planned again.
+After the page of a version has created a schedule, its button [takes no further press](BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses) until another date is chosen or the list shows that it was cancelled, so the second click of a double click sends nothing. It takes none either for a date that a schedule in the list holds already, and names that schedule beside the button. Where the date has only cancelled ones, the page says that it can be planned again.
 
-The list stands by start event and date. Of the entries of one date the one that holds it comes first, and the cancelled ones stand indented beneath it as earlier plans, so that nobody takes the date for cancelled. Without one that holds it, each of them says until the date has passed that no start is planned for it now. “Cancel” asks first, in a dialog that names the version and the date and says that the timer of the process, where it is active, still starts an instance then.
+The list stands by date. Of the entries of one date the one that holds it comes first, and the cancelled ones stand indented beneath it as earlier plans, so that nobody takes the date for cancelled. Without one that holds it, each of them says until the date has passed that no start is planned for it now. “Cancel” asks first, in a dialog that names the version and the date and says that the timer of the process, where it is active, still starts an instance then.
 
 ### Unknown outcome
 

@@ -306,10 +306,63 @@ test("the page names the planned start that holds the chosen date, before anybod
     return [button["aria-disabled"], said];
   };
   assert.deepEqual(await shownWith(DefinitionScheduleStatus.Cancelled), [undefined, "The planned start evening for this date was cancelled. You can plan the date again."]);
-  const taken = "This version already has the planned start evening for this date, and a date takes only one. The list below tells how it stands. Choose another date to plan a further one.";
+  const taken = "This version already has the planned start evening for this date, and a date takes only one. The list below tells how it stands. If somebody may have cancelled it since, choose “Refresh schedules”. To plan a further one, choose another date.";
   assert.deepEqual(await shownWith(DefinitionScheduleStatus.Scheduled), [true, taken]);
   assert.deepEqual(await shownWith(DefinitionScheduleStatus.Unconfirmed, { cancelling: true }), [true,
     "The planned start evening still has this date, since its cancellation is not confirmed yet. Refresh it in the list below. Once it is told as cancelled, the date can be planned again."], "it may still start its instance");
+});
+
+test("a date that the page shows as planned or cancelled under the ID of the form sends nothing, also where the Enter key sends the form", async () => {
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const { Scheduled, Cancelled } = DefinitionScheduleStatus;
+  for (const [what, status, usesItsId, sends] of [
+    ["a planned date", Scheduled, false, 0], ["the ID of a cancelled one", Cancelled, true, 0], ["a date that is free again", Cancelled, false, 1],
+  ] as const) {
+    const sent: string[] = [];
+    const page = await opened({
+      list: async () => ({ definition, schedules: [entry("evening", status, { dueAt })] }),
+      create: async (_definition: unknown, scheduleId: string) => { sent.push(scheduleId); return entry(scheduleId, Scheduled, { dueAt }); },
+    });
+    if (usesItsId) page.result.setScheduleId("evening");
+    await page.settle();
+    await page.result.create();
+    await page.settle();
+    page.leave();
+    assert.equal(sent.length, sends, what);
+  }
+});
+
+test("a date that was planned here can be planned again as soon as the list shows that somebody cancelled it, and a double click still plans it once", async () => {
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const { Scheduled, Cancelled } = DefinitionScheduleStatus;
+  let stored: readonly DefinitionSchedule[] = [];
+  const page = await opened({
+    list: async () => ({ definition, schedules: stored }),
+    create: async (_definition: unknown, scheduleId: string) => {
+      const made = entry(scheduleId, Scheduled, { dueAt });
+      stored = [...stored, made];
+      return made;
+    },
+  });
+  const press = async (): Promise<void> => {
+    const { create } = page.result;
+    await create();
+    // The second click of the pair reaches the button before it is drawn anew.
+    await create();
+    await page.settle();
+  };
+  await press();
+  assert.deepEqual([stored.length, page.result.isPlanned], [1, true]);
+  await page.result.refreshList();
+  await page.settle();
+  assert.equal(page.result.isPlanned, true, "it is still planned");
+  stored = stored.map(({ scheduleId }) => entry(scheduleId, Cancelled, { dueAt }));
+  await page.result.refreshList();
+  await page.settle();
+  assert.deepEqual([page.result.isPlanned, page.result.freed?.status], [false, Cancelled]);
+  await press();
+  assert.deepEqual([stored.length, page.result.isPlanned], [2, true]);
+  page.leave();
 });
 
 test("a click that the rule drops is told at its button until the next press", async (t) => {

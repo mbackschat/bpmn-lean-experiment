@@ -108,7 +108,7 @@ export function DefinitionSchedulePanel({
             ) : holder !== null ? (
               <p>
                 This version already has the planned start <code>{holder.scheduleId}</code> for this date, and a date takes only one. The list below tells how it
-                stands. Choose another date to plan a further one.
+                stands. If somebody may have cancelled it since, choose “Refresh schedules”. To plan a further one, choose another date.
               </p>
             ) : idHolder !== null ? (
               <p>

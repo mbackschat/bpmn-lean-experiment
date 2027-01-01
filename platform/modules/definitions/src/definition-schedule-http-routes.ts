@@ -119,7 +119,7 @@ function conflictWords({ conflict, scheduleId }: DefinitionScheduleConflictError
     case DefinitionScheduleConflict.DateHeld:
       return `${start} has this date already, and a date of a version takes only one at a time. Read how it stands. To plan a further one, choose another date and another ID.`;
     case DefinitionScheduleConflict.DateNotFreed:
-      return `${start} still has this date: its cancellation is stored, but not confirmed, so it may still start its instance. Cancel it once more. When the answer tells it as cancelled, the date can be planned again with another ID.`;
+      return `${start} still has this date: its cancellation is stored, but not confirmed, so it may still start its instance. Read it again: that confirms the cancellation as soon as the engine answers. When it is told as cancelled, the date can be planned again with another ID.`;
     case DefinitionScheduleConflict.IdUsed:
       return `${start} has another date. An ID keeps its date for good, also after a cancellation, so nothing was planned now. Choose another ID for this date.`;
     case DefinitionScheduleConflict.PastCancelling:
