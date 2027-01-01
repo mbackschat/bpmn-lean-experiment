@@ -486,6 +486,13 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 - That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
+### Deploying and planning need the operations group
+
+Only the operations group now [deploys a model and plans or cancels a start for a date](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.
+
+- **An installation that sets `PLATFORM_FAKE_ACTOR_GROUPS_JSON`** needs `operators` in it, or the name that `PLATFORM_OPERATIONS_GROUP_ID` has there. Without it nobody can deploy any more: `POST /api/v1/definitions` answers 403 `forbidden`, and so do `PUT` and `DELETE` of a planned start. By default the group is there.
+- Starts that are planned already still run on their dates, whoever planned them.
+
 ## Tests
 
 The ordinary package loop is database-free:
