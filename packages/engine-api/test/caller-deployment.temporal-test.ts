@@ -78,7 +78,7 @@ test("a caller deployed from its own file runs the newest version of the process
   const started = await start();
   assert.equal(started.status, EngineDefinitionStartStatus.Started, JSON.stringify(started));
   await anotherWorker();
-  assert.deepEqual(await start(), started);
+  assert.deepEqual(await start(), { ...started, found: true });
   const waits = async () => (await host.processes.hostView(workflowId)).view!.openWaits;
   const [own] = await waits();
   const command = { kind: "command", commandId: "complete", occurrence: { ...own!.id }, action: { kind: "completeUserTask", values: [] } };
