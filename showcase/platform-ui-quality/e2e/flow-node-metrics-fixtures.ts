@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { projectionAge } from "./execution-publication-fixtures.ts";
 import { noDefinitionCalls } from "./fixtures.ts";
 
 export enum FlowNodeMetricsFixtureFailure {
@@ -18,6 +19,8 @@ export type FlowNodeMetricsFixtureOptions = Readonly<{
   withoutSteps?: boolean;
   /** Two of version 8's instances were started a moment ago, and their steps were not read yet. */
   notYetCounted?: boolean;
+  /** One of version 8's instances was read last 6 minutes ago, until the metrics are asked for again. */
+  oldOnce?: boolean;
 }>;
 
 const processId = "Metrics_Process";
@@ -62,7 +65,9 @@ export async function installFlowNodeMetricsFixtures(
           return failMetrics(route, FlowNodeMetricsFixtureFailure.Unavailable);
         }
       }
-      return json(route, metrics(exactDefinition, version === 8 ? options : {}));
+      const isOld = version === 8 && options.oldOnce === true && metricsRequests === 1;
+      return json(route, metrics(exactDefinition, version === 8 ? options : {}, isOld), 200,
+        options.oldOnce === true ? projectionAge(isOld ? 360_000 : 0) : {});
     }
     return notFound(route);
   });
@@ -87,12 +92,13 @@ function definition(version: number) {
   } as const;
 }
 
-function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNodeMetricsFixtureOptions) {
+function metrics(exactDefinition: ReturnType<typeof definition>, options: FlowNodeMetricsFixtureOptions, isOld: boolean) {
   const withoutSteps = options.withoutSteps === true ? 1 : 0;
   return {
     kind: "available",
     snapshot: {
       definition: exactDefinition,
+      ...(isOld ? { aged: { processInstances: 1, ofProcessInstances: 3, oldestEpochMs: Date.UTC(2026, 11, 31, 14, 32), nothingReadSinceEpochMs: null } } : {}),
       population: {
         processInstances: exactDefinition.version,
         label: "allRetainedEvidence",
@@ -237,9 +243,10 @@ async function notFound(route: Route): Promise<void> {
   }, 404);
 }
 
-async function json(route: Route, body: unknown, status = 200): Promise<void> {
+async function json(route: Route, body: unknown, status = 200, headers: Readonly<Record<string, string>> = {}): Promise<void> {
   await route.fulfill({
     status,
+    headers,
     contentType: "application/json",
     body: JSON.stringify(body),
   });

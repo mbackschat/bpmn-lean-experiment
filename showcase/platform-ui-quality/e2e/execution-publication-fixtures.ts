@@ -16,10 +16,13 @@ export enum ExecutionPublicationFixtureState {
   SequentialAlpha = "sequentialAlpha",
   SequentialInterrupted = "sequentialInterrupted",
   SequentialNatural = "sequentialNatural",
+  Old = "old",
 }
 
 export type ExecutionPublicationFixtureCapture = Readonly<{
   publicResponses: unknown[];
+  /** While it is silent, each answer is the one of 6 minutes ago. */
+  engine: { isSilent: boolean };
 }>;
 
 export const executionPublicationLabels = {
@@ -210,6 +213,7 @@ export async function installExecutionPublicationFixtures(
 ): Promise<ExecutionPublicationFixtureCapture> {
   await installPublicApiFixtures(page);
   const publicResponses: unknown[] = [];
+  const engine = { isSilent: state === ExecutionPublicationFixtureState.Old };
   let sequentialExecutionRequests = 0;
   const selectedInstance = isAlphaFixtureState(state) ? alphaInstance : instance;
   const alphaBase = {
@@ -262,7 +266,8 @@ export async function installExecutionPublicationFixtures(
       if (state === ExecutionPublicationFixtureState.SequentialInterrupted) {
         return json(route, followingPage(alphaPage(AlphaFixtureJourney.Interrupted), request.url()), publicResponses);
       }
-      return json(route, followingPage(pageBody, request.url()), publicResponses);
+      return json(route, followingPage(pageBody, request.url()), publicResponses, 200,
+        state === ExecutionPublicationFixtureState.Old ? projectionAge(engine.isSilent ? 360_000 : 0) : {});
     }
     if (request.method() === "GET" && path === `${executionPath}/export`) {
       if (state === ExecutionPublicationFixtureState.BrokenOffExport) {
@@ -318,7 +323,7 @@ export async function installExecutionPublicationFixtures(
     }
     return route.fallback();
   });
-  return { publicResponses };
+  return { publicResponses, engine };
 }
 
 /**
@@ -410,9 +415,18 @@ async function json(
   body: unknown,
   capture: unknown[],
   status = 200,
+  headers: Readonly<Record<string, string>> = {},
 ): Promise<void> {
   capture.push(body);
-  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) });
+}
+
+/** What the server of a shared installation tells of an answer that is `ageMs` old, where 30 seconds are permitted. */
+export function projectionAge(ageMs: number): Readonly<Record<string, string>> {
+  const now = Date.UTC(2026, 11, 31, 14, 38);
+  return {
+    "Bpmn-Projection-Observed-After-Epoch-Ms": String(now - ageMs), "Bpmn-Projection-Now-Epoch-Ms": String(now), "Bpmn-Projection-Max-Age-Ms": "30000",
+  };
 }
 
 async function delay(milliseconds: number): Promise<void> {
