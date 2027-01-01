@@ -335,6 +335,22 @@ test("a cancellation that came after the date tells the same of it, and stays un
   assert.deepEqual(host.schedules.paused, [second.scheduleId], "once, as its cancellation asks, and never the other's");
 });
 
+for (const actionsMissed of [0, 1]) {
+  test(`a date that its own Schedule ${actionsMissed === 0 ? "came too late for" : "missed"} is missed only where no other one began its instance`, async () => {
+    const { clock, host, first, second } = await twins();
+    clock.now = due;
+    const { stored } = host.schedules;
+    host.schedules.stored = (created) => created.scheduleId === first.scheduleId ? stored(created)
+      : { ...pendingSchedule(created, host.taskQueue), actionsMissed, nextActionEpochMs: [] };
+    assert.deepEqual(await inspectBpmnDefinitionSchedule(second), { status: EngineDefinitionScheduleStatus.Missed, paused: false });
+    await host.schedules.fire(first.scheduleId);
+    const told = await inspectBpmnDefinitionSchedule(second);
+    assert.equal(told.status === EngineDefinitionScheduleStatus.Started && told.processInstanceId, second.processInstanceId);
+    const unread = { ...host, processes: { ...host.processes, describe: () => Promise.reject(new Error("Temporal does not answer")) } };
+    await assert.rejects(inspectBpmnDefinitionSchedule({ ...second, host: unread }), /does not answer/u, "so nobody is told that it was missed");
+  });
+}
+
 test("a stored Schedule whose action no longer matches the definition is drift; an absent one is missing", async () => {
   const host = testHost();
   host.schedules.stored = (created) => ({ ...pendingSchedule(created, host.taskQueue), memo: { intent: "other" } });

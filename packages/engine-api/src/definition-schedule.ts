@@ -63,7 +63,7 @@ export enum EngineDefinitionScheduleStatus {
   Started = "started",
   /** The action ran and the population refused the occurrence with the kernel's code; no instance started. */
   Refused = "refused",
-  /** The service passed the action instant without starting anything, and nothing is left to fire. */
+  /** The service passed the action instant without starting anything, nothing is left to fire, and no instance of the occurrence is known. */
   Missed = "missed",
   /** The deployment does not serve now what the registered program needs, so nothing was created; it may serve it again. */
   Unserved = "unserved",
@@ -380,10 +380,10 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
     case SchedulePhase.Firing:
       return { status: EngineDefinitionScheduleStatus.Firing, paused };
     case SchedulePhase.Missed:
-      return { status: EngineDefinitionScheduleStatus.Missed, paused };
+      return await missed(host, prepared, paused);
     case SchedulePhase.Lapsed:
       // Paused across its instant, the action was never missed: the Schedule was stopped before it could fire.
-      return { status: paused ? EngineDefinitionScheduleStatus.Pending : EngineDefinitionScheduleStatus.Missed, paused };
+      return paused ? { status: EngineDefinitionScheduleStatus.Pending, paused } : await missed(host, prepared, paused);
     case SchedulePhase.Unwitnessed:
       return await startedInstance(host, prepared, paused) ?? outcomeUnknown(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
         "The Schedule was created after Temporal may have forgotten an earlier one of its identifier, and no instance of the " +
@@ -404,6 +404,10 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, paused: boo
     }
   }
 }
+
+/** Another Schedule of the occurrence, or the version's own timer, may have begun the instance that this one did not. */
+const missed = async (host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult> =>
+  await startedInstance(host, prepared, paused) ?? { status: EngineDefinitionScheduleStatus.Missed, paused };
 
 /**
  * What became of an occurrence whose Schedule took its action up and recorded no Workflow: what the one firing Workflow of the
