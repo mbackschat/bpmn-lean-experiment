@@ -192,7 +192,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onClick?: (event: Readonly<{ detail: number; timeStamp?: number; nativeEvent?: object }>) => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);

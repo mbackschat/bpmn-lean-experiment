@@ -269,7 +269,7 @@ const click = (detail = 1): Click => ({ detail, timeStamp: performance.now(), na
 type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
 
 type Part = Readonly<{
-  children?: ReactNode; isOpen?: boolean; onConfirm?: (click: Click) => void; onClick?: (click: Click) => void;
+  children?: ReactNode; isOpen?: boolean; onConfirm?: () => void;
   columns?: readonly Readonly<{ cell: (row: PublicListedHeldStep) => ReactElement<Part> }>[]; rows?: readonly PublicListedHeldStep[];
 }>;
 
