@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -60,10 +61,10 @@ if (baseUrl === undefined) {
   }
 
   /** The rows that the steps of a plan looked at in tables and indexes. */
-  function rowsOf(node: PlanNode): Readonly<{ rows: number; steps: string }> {
-    const isScan = node["Relation Name"] !== undefined || node["Index Name"] !== undefined;
+  function rowsOf(node: PlanNode, isCounted: (node: PlanNode) => boolean = () => true): Readonly<{ rows: number; steps: string }> {
+    const isScan = (node["Relation Name"] !== undefined || node["Index Name"] !== undefined) && isCounted(node);
     const own = isScan ? { rows: rowsSeen(node), steps: `${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"]!} ${String(rowsSeen(node))}; ` } : { rows: 0, steps: "" };
-    return (node.Plans ?? []).map(rowsOf).reduce((all, { rows, steps }) => ({ rows: all.rows + rows, steps: all.steps + steps }), own);
+    return (node.Plans ?? []).map((each) => rowsOf(each, isCounted)).reduce((all, { rows, steps }) => ({ rows: all.rows + rows, steps: all.steps + steps }), own);
   }
 
   const lists = {
@@ -106,6 +107,39 @@ if (baseUrl === undefined) {
     await analyze();
     const after = await seen();
     const tooMany = Object.entries(after).filter(([name, rows]) => rows > mostRows || rows > before[name]! + 20).map(([name, rows]) => `${name}: ${String(before[name])} rows at ${String(few)} instances and ${String(rows)} at ${String(many)}`);
+    assert.deepEqual(tooMany, []);
+  });
+  test("nothing at rest is looked at either while PostgreSQL goes by statistics from a time when everything was due", async (context) => {
+    // So it is after an update: analyzed at once, and then every instance is read, before the table is analyzed again.
+    await runtime.transaction(async (session) => {
+      await session.query({ text: "SET LOCAL session_replication_role = replica" });
+      await session.query({
+        text: `INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+          SELECT 1000 + number, convert_to('event-' || number, 'UTF8'), convert_to('action-' || number, 'UTF8'), 'committed', '{}', true, convert_to('open-' || number, 'UTF8') FROM generate_series(1000, 11000) AS number`,
+      });
+    });
+    await change(
+      "UPDATE bpmn_platform.instance_readings SET look_again_at_epoch_ms = 1, schema_epoch = 1, history_whole_until_epoch_ms = 0, history_again_at_epoch_ms = 1",
+      "UPDATE bpmn_platform.operate_process_instances SET has_part = false, counted = false",
+      "UPDATE bpmn_platform.work_processes SET has_part = false",
+      "ANALYZE bpmn_platform.instance_readings, bpmn_platform.operate_process_instances, bpmn_platform.work_processes, bpmn_platform.work_audit_outbox",
+      `UPDATE bpmn_platform.instance_readings SET look_again_at_epoch_ms = NULL, schema_epoch = ${String(platformSchemaEpoch)},
+        history_again_at_epoch_ms = CASE WHEN process_instance_id = 'open-4'::bytea THEN 1 END`,
+      "UPDATE bpmn_platform.operate_process_instances SET has_part = true, counted = observation = 'closed'",
+      "UPDATE bpmn_platform.work_processes SET has_part = process_instance_id <> 'open-2'::bytea",
+      "UPDATE bpmn_platform.work_audit_outbox SET reading_owed = false WHERE ordinal > 1000",
+    );
+    const tooMany: string[] = [];
+    for (const [name, [list, expected]] of Object.entries(lists)) {
+      for (const [page, query] of (await statementsOf(list, expected)).entries()) {
+        const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, "SELECT 1");
+        // An index still has the entries of the rows of before, until they are cleared up, and a bitmap of them counts those, too.
+        const { rows, steps } = rowsOf(plan, ({ "Node Type": type }) => type !== "Bitmap Index Scan");
+        const told = `${name}, page ${String(page + 1)}: ${String(rows)} rows, ${String(ms)} ms: ${steps}`;
+        context.diagnostic(told);
+        if (rows > mostRows) tooMany.push(told);
+      }
+    }
     assert.deepEqual(tooMany, []);
   });
 }

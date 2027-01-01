@@ -47,6 +47,12 @@ CREATE INDEX work_audit_outbox_owed_idx ON bpmn_platform.work_audit_outbox (host
 CREATE INDEX operate_incident_action_audit_outbox_owed_idx ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id)
   WHERE reading_owed AND action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown');
 
+-- Every step of an instance rewrites its row, and ended instances stay in the registrations for good. PostgreSQL clears up and analyzes a table
+-- by itself only after a part of ALL its rows changed, 20 % and 10 % of them, which those in use would reach ever more seldom.
+ALTER TABLE bpmn_platform.instance_readings SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.01);
+ALTER TABLE bpmn_platform.operate_process_instances SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.01);
+ALTER TABLE bpmn_platform.work_processes SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.01);
+
 -- PostgreSQL knows nothing of a new column until its table is analyzed, which it does by itself only after some of the rows have changed.
 ANALYZE bpmn_platform.instance_readings, bpmn_platform.operate_process_instances, bpmn_platform.work_processes,
   bpmn_platform.work_audit_outbox, bpmn_platform.operate_incident_action_audit_outbox;

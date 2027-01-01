@@ -52,23 +52,42 @@ const owedEvents = [
   { table: "bpmn_platform.operate_incident_action_audit_outbox", are: "reading_owed AND action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown')" },
 ] as const;
 
+/**
+ * True of every key of an instance in `column`. It leads PostgreSQL to the index over just the rows that are looked for, whatever it knows of
+ * the table. Analyzed while every instance was due, as after an update, it would read whole tables for nothing until it is analyzed again. Of a
+ * range whose ends it learns only while it runs it expects one row in 200.
+ */
+export const anyKeySql = (column: string): string => `${column} BETWEEN (SELECT ''::bytea) AND (SELECT decode(repeat('ff', 3000), 'hex'))`;
+
 /** One SELECT for each module of the instances with such an event, as `candidate_key`, however long ago it was. */
-export const owedReadingsSql: readonly string[] = owedEvents.map(({ table, are }) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are}`);
+export const owedReadingsSql: readonly string[] = owedEvents.map(({ table, are }) =>
+  `SELECT hosting_process_instance_id AS candidate_key FROM ${table} WHERE ${are} AND ${anyKeySql("hosting_process_instance_id")}`);
+
+/** Every transaction locks the events of a module in this order, and those of Work first, so that no two wait for each other for ever. */
+const inOneOrder = (table: string, which: string): string => `ordinal = ANY (ARRAY(SELECT ordinal FROM ${table} WHERE ${which} ORDER BY ordinal FOR UPDATE))`;
 
 /** Notes, in the transaction that stores a reading, that it knew the events of its instance up to `heads`. Later ones have it read again. */
 export async function settleOwedReading(session: Pick<PostgresqlSession, "query">, processInstanceId: Uint8Array, heads: ActionHeads): Promise<void> {
   for (const [{ table, are }, head] of [[owedEvents[0], heads.work], [owedEvents[1], heads.operate]] as const) {
     await session.query({
-      text: `UPDATE ${table} SET reading_owed = false WHERE hosting_process_instance_id = $1 AND ordinal <= CAST($2 AS bigint) AND ${are}`,
+      text: `UPDATE ${table} SET reading_owed = false WHERE ${inOneOrder(table, `hosting_process_instance_id = $1 AND ordinal <= CAST($2 AS bigint) AND ${are}`)}`,
       values: [processInstanceId, head],
     });
   }
 }
 
-/** Ends what is owed for instances that are open no more, as no reading will. `isOpen` is the condition that the instance of that column is open. */
-export async function dropOwedReadingsOfEnded(session: Pick<PostgresqlSession, "query">, isOpen: (column: string) => string): Promise<void> {
+/**
+ * Ends what is owed for instances that are open no more, as no reading will, for `atMost` events of each module. `isOpen` is the condition
+ * that the instance of that column is open.
+ */
+export async function dropOwedReadingsOfEnded(session: Pick<PostgresqlSession, "query">, isOpen: (column: string) => string, atMost: number): Promise<void> {
   for (const { table, are } of owedEvents) {
-    await session.query({ text: `UPDATE ${table} AS event SET reading_owed = false WHERE ${are} AND NOT ${isOpen("event.hosting_process_instance_id")}` });
+    const { rows } = await session.query({
+      text: `SELECT event.ordinal FROM ${table} AS event WHERE ${are} AND ${anyKeySql("event.hosting_process_instance_id")} AND NOT ${isOpen("event.hosting_process_instance_id")} LIMIT $1`,
+      values: [atMost],
+    });
+    if (rows.length === 0) continue;
+    await session.query({ text: `UPDATE ${table} SET reading_owed = false WHERE ${inOneOrder(table, "ordinal = ANY ($1::bigint[])")}`, values: [rows.map(({ ordinal }) => ordinal)] });
   }
 }
 

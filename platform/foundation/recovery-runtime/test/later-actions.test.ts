@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-import { owedReadingsSql } from "@bpmn-lean/platform-recovery-runtime";
+import { anyKeySql, owedReadingsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 const platform = new URL("../../../", import.meta.url);
 
@@ -69,5 +69,5 @@ test("an instance is read again after just those events that may have changed it
   assert.equal(changing.length, 2);
   const indexed = [...sql.matchAll(/CREATE INDEX \w+_owed_idx ON (bpmn_platform\.\w+) \(hosting_process_instance_id\)\s+WHERE ([^;]*);/gu)].map(([, table, are]) => [table, spaced(are!)]);
   assert.deepEqual(indexed.toSorted(), changing.toSorted());
-  assert.deepEqual(owedReadingsSql.toSorted(), changing.map(([table, are]) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table!} WHERE ${are!}`).toSorted());
+  assert.deepEqual(owedReadingsSql.toSorted(), changing.map(([table, are]) => `SELECT hosting_process_instance_id AS candidate_key FROM ${table!} WHERE ${are!} AND ${anyKeySql("hosting_process_instance_id")}`).toSorted());
 });

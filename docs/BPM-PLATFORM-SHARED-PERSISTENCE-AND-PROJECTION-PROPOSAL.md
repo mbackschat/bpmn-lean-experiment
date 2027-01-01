@@ -251,6 +251,8 @@ The recovery Workers read an open instance again when something new is told of i
 | an action that no reading knew yet | `reading_owed` in the audit event of either module. The first reading that knew the event clears it, however many events came since. The audit itself does not look at it |
 | a restored Temporal, a clock that was put back, another release | the time and the schema of the reading |
 
+Statistics of PostgreSQL that are not up to date do not change that: the statement leads it to these indexes whatever it knows of the tables, and the three tables are cleared up and analyzed after 1 % of their rows changed.
+
 The page of due instances goes on by key where the last one ended, since an instance may stay due for good and must hold up no other.
 
 **The look** at Temporal's list asks no Worker of the engine: 500 instances a page, all pages, then a pause. The pause is four times as long as Temporal took for the pages, so that looks fill a fifth of the time. Where a look and its pause would then take more than 15 seconds, half of the shipped maximum age, the pause ends there, but it is never shorter than the pages took, so that looks fill half of the time at most, nor than `PLATFORM_PROJECTION_REFRESH_AFTER_MS`. An instance whose mark did not change is as fresh as the last look, without a question to the engine. One that the list shows twice with different marks, as in two Runs, is read, since nothing tells which mark is the newer. The list is written after the instance. The longest delay measured for a single step is 871 ms, but Temporal promises no limit. So an instance whose reading the list has not caught up with is not read again at once but after 5 seconds, then after twice as long each time, up to 5 minutes; every other mark has it read at the next poll. Proven is this on Temporal's SQLite visibility store only.
@@ -267,7 +269,7 @@ The page of due instances goes on by key where the last one ended, since an inst
 
 **A reading is stored whole or not at all.** Its transaction locks the two registrations and stores nothing where somebody completed a task or repaired an incident that the answer still has. The instance then stays due. Two Workers never read one instance at the same time, since it is leased, and a reading ends its lease in its own transaction. So the readings come in the order of the leases and not of a clock.
 
-**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more. It also ends what was owed to an action on an instance that is open no more, as no reading will.
+**Nothing has to be cleared.** A reading replaces the one before it, and a look deletes those of the instances that ended and that the list shows no more, at most 20,000 at once, so that the look itself always ends; the next one goes on. It also ends what was owed to an action on an instance that is open no more, as no reading will.
 
 #### The history in a reading
 

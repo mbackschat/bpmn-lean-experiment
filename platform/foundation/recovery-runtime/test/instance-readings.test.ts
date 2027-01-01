@@ -1,10 +1,12 @@
+import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql, longestUnreadSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql, recordLook } from "@bpmn-lean/platform-recovery-runtime";
 
 import { instanceReadingsContract } from "./support/instance-readings-contract.ts";
 import type { InstanceReadingsStore } from "./support/instance-readings-contract.ts";
@@ -16,11 +18,13 @@ const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
   .replaceAll("statement_timestamp()", "now_ms()")
   .replaceAll("strpos(", "instr(")
+  .replaceAll("''::bytea", "x''").replaceAll("decode(repeat('ff', 3000), 'hex')", `x'${"ff".repeat(3_000)}'`)
+  .replaceAll(/= ANY \(ARRAY\(([\s\S]*?) FOR UPDATE\)\)/gu, "IN ($1)")
   // SQLite knows no such subquery and needs none: it finds the rows by their key.
   .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
   .replaceAll(" OFFSET 0)", ")")
   .replace(/unnest\([^)]*\)/u, "temp.given")
-  .replace(/= ANY \(\$\d+::bytea\[\]\)/u, "IN (SELECT c0 FROM temp.given)");
+  .replace(/= ANY \(\$\d+::\w+\[\]\)/u, "IN (SELECT c0 FROM temp.given)");
 const created = (await migrationOf("0052")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
   // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
   .map((statement) => inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
@@ -30,6 +34,27 @@ const calculated = /^ALTER TABLE bpmn_platform\.instance_readings\n[\s\S]*?;$/mu
 for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
 }
+
+test("of very many ended instances each look clears away a part, so that the look itself always ends, and the next ones the rest", async () => {
+  const { session } = sqliteStore();
+  await session.query({
+    text: `WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 45000)
+      INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, readings_in_vain, work_action_head, operate_action_head, schema_epoch)
+      SELECT CAST('ended-' || number AS BLOB), 1000, 'missing', 'missing', 0, 0, 0, ${String(platformSchemaEpoch)} FROM numbers`,
+  });
+  await session.query({ text: `INSERT INTO bpmn_platform.work_audit_outbox (ordinal, hosting_process_instance_id, action_outcome)
+    SELECT row_number() OVER (), process_instance_id, 'committed' FROM bpmn_platform.instance_readings` });
+  const left: unknown[] = [];
+  for (let at = 1; at <= 4; at += 1) {
+    assert.equal(await recordLook(session, at === 1 ? null : (at - 1) * 10_000, { beganAtEpochMs: at * 10_000, endedAtEpochMs: at * 10_000, restsUntilEpochMs: at * 10_000, listed: [] }), true);
+    const { rows: [row] } = await session.query({
+      text: `SELECT (SELECT count(*) FROM bpmn_platform.instance_readings) AS readings, (SELECT count(*) FROM bpmn_platform.work_audit_outbox WHERE reading_owed) AS owed,
+        (SELECT deleted_readings FROM bpmn_platform.instance_look) AS deleted`,
+    });
+    left.push([row?.readings, row?.owed, row?.deleted]);
+  }
+  assert.deepEqual(left, [[25_000, 25_000, 20_000], [5_000, 5_000, 40_000], [0, 0, 45_000], [0, 0, 45_000]]);
+});
 
 /** SQLite runs the migration's own tables and view and the module's own statements. It has no arrays, so their values go through a table. */
 function sqliteStore(): InstanceReadingsStore {
