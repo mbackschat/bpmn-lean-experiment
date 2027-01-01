@@ -106,7 +106,7 @@ test("once another person signs in in a second tab, the first shows nothing of t
   const whoever = createBrowserFetch(first.person, true);
   await assert.rejects(whoever(origin), refusedWith(`This ${notForThisPage}`));
   state.signedIn = "Anna";
-  await whoever(origin);
+  await (await whoever(origin)).json();
   await first.change();
   assert.deepEqual(done, ["PUT by Bob", "PUT by Anna"]);
   await assert.rejects(second.read(), refusedWith(`This ${notForThisPage}`));
@@ -270,10 +270,12 @@ test("a page that the browser shows again from its memory is hidden and loaded a
     if (signIn !== null) person.signsIn(signIn);
     const page = Object.assign(new EventTarget(), { document: { body: { hidden: false } }, location: { loads: 0, reload() { this.loads += 1; } } });
     loadAnewWhenShownAgain(page as never, person);
+    page.dispatchEvent(new Event("pagehide"));
+    const left = page.document.body.hidden;
     page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
-    return [page.document.body.hidden, page.location.loads];
+    return [left, page.document.body.hidden, page.location.loads];
   };
-  assert.deepEqual([shownAgain("gateway"), shownAgain(null), shownAgain("singleUser"), shownAgain("gateway", false)], [[true, 1], [true, 1], [false, 0], [false, 0]]);
+  assert.deepEqual([shownAgain("gateway"), shownAgain(null), shownAgain("singleUser"), shownAgain("gateway", false)], [[true, true, 1], [true, true, 1], [false, false, 0], [true, true, 0]]);
 });
 
 test("who is signed in is asked when the page opens and whenever the person comes back to it, and again by itself only until it is known", async (t) => {

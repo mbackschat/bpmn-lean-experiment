@@ -11,7 +11,7 @@ import { laterFile, LaterPart, laterPart, partFile } from "../src/later-part.ts"
 
 const failedWith = (error: unknown): LaterPart => {
   const part = new LaterPart({ loading: "Loading…", children: createElement("p", null, "The part") });
-  part.state = LaterPart.getDerivedStateFromError(error);
+  part.state = { ...part.state, ...LaterPart.getDerivedStateFromError(error) };
   return part;
 };
 const markupOf = (part: LaterPart): string => renderToStaticMarkup(part.render());
@@ -46,6 +46,46 @@ test("a part that is first opened after the sign-in ended names that as the caus
   assert.equal(await partFile(load), "file");
 });
 
+test("with somebody else signed in, a part asks for the page's own person or a reload, and not to sign in", async (t) => {
+  const state = platform(t);
+  await partFile(async () => "file");
+  state.answer = () => new Response("{}", { headers: { "Bpmn-Person": "Ben" } });
+  const html = markupOf(failedWith(await failureOf(async () => "file")));
+  assert.match(html, /This page was not opened for the person who is signed in now\. The rest of the page is still there\. Try again once the person it was opened for is signed in again, or copy what you need and reload the page\.<\/p>/u);
+  assert.doesNotMatch(html, /once you are signed in/u);
+  state.answer = answered;
+  await partFile(async () => "file");
+});
+
+test("nothing waits for the platform any more once a part is there", async (t) => {
+  platform(t);
+  const waiting = (): number => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const before = waiting();
+  await partFile(async () => "file");
+  await new Promise(setImmediate);
+  assert.equal(waiting(), before);
+});
+
+test("who tries again stays at the place of the part, also at the second try", async (t) => {
+  platform(t);
+  const part = failedWith(await failureOf(() => Promise.reject(new TypeError("gone"))));
+  let focused = 0;
+  const press = (): void => {
+    const before = part.state;
+    part.setState = ((next: LaterPart["state"]) => { part.state = { ...part.state, ...next }; }) as never;
+    (elementsOf(part.render()).find(({ type }) => type === Button) as ReactElement<Readonly<{ onPress: () => void }>>).props.onPress();
+    const place = part.render() as ReactElement<Readonly<{ tabIndex: number; ref: { current: unknown } }>>;
+    assert.deepEqual([place.type, place.props.tabIndex], ["div", -1]);
+    place.props.ref.current = { focus: () => { focused += 1; } };
+    part.componentDidUpdate({} as never, before);
+  };
+  press();
+  assert.equal(focused, 1);
+  part.state = { ...part.state, ...LaterPart.getDerivedStateFromError(await failureOf(() => Promise.reject(new TypeError("gone")))) };
+  press();
+  assert.equal(focused, 2);
+});
+
 /** What a page shows that holds `part`, once all of it has arrived or failed. */
 async function drawn(part: ComponentType<object>): Promise<string> {
   const errors: unknown[] = [];
@@ -71,7 +111,7 @@ test("another try loads the part anew, as often as it takes, and a part that is 
   boundary.setState = ((next: LaterPart["state"]) => { boundary.state = next; }) as never;
   const button = elementsOf(boundary.render()).find(({ type }) => type === Button) as ReactElement<Readonly<{ onPress: () => void }>>;
   button.props.onPress();
-  assert.equal(markupOf(boundary), "<p>The part</p>", "the boundary draws its part again");
+  assert.match(markupOf(boundary), /<p>The part<\/p>/u, "the boundary draws its part again");
   assert.deepEqual([await drawn(Part), await drawn(Part), loads], ["<p>The part</p>", "<p>The part</p>", ["file"]]);
 });
 
@@ -100,7 +140,7 @@ test("what stands around a part while it is loaded or could not be is not drawn 
   const around = (state: ReactNode) => createElement("section", null, state);
   const part = new LaterPart({ loading: "Loading…", around, children: createElement("p", null, "The part") });
   assert.equal(markupOf(part), "<p>The part</p>");
-  part.state = LaterPart.getDerivedStateFromError(await failureOf(() => Promise.reject(new TypeError("gone"))));
+  part.state = { ...part.state, ...LaterPart.getDerivedStateFromError(await failureOf(() => Promise.reject(new TypeError("gone")))) };
   assert.match(markupOf(part), /^<section><p role="alert">.*<\/button><\/section>$/u);
 });
 

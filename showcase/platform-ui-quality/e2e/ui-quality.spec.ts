@@ -403,8 +403,20 @@ test("unavailable diagrams remain truthful", async ({ page }) => {
 test("rendering failures remain truthful", async ({ page }) => {
   await openDefinitionDiagram(page, FixturePresentationState.RenderingFailure);
   await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+});
+
+test("a diagram that failed is drawn by another try, which takes the focus", async ({ page }) => {
+  await openFixture(page, { presentation: FixturePresentationState.Generated });
+  let isAway = true;
+  await page.route(/\/presentation$/u, (route) => isAway ? route.abort("connectionfailed") : route.fallback());
+  await page.getByRole("link", { name: "Definitions" }).click();
   await expect(page.getByRole("alert")).toContainText("Diagram view is unavailable");
+  isAway = false;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  const surface = page.locator('[data-ui="definition-diagram-surface"]');
+  await expect(surface).toBeFocused();
+  await expect(surface).toHaveAttribute("data-diagram-status", "ready");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("called Process task diagrams remain honestly unavailable", async ({ page }) => {

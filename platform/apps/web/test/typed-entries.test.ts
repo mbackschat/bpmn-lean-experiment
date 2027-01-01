@@ -12,7 +12,7 @@ import { mayLoseSomething, TypedEntries, typedEntries } from "../src/typed-entri
 import { pageOf } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 
-type Entered = { value: string; type: string; checked: boolean; isConnected: boolean; closest: (asked: string) => unknown };
+type Entered = { value: string; type: string; name: string; form: unknown; checked: boolean; isConnected: boolean; closest: (asked: string) => unknown };
 
 /** A page with its fields, which tells of the focus and of an entry as a browser does: on the way down to the field, whatever draws it. */
 function browserPage() {
@@ -22,9 +22,9 @@ function browserPage() {
   /** A region of the page that holds its fields, as a form does. */
   const region = () => {
     const held = new Set<unknown>();
-    const around = { contains: (field: unknown) => held.has(field) };
-    const field = (value: string, { type = "text", checked = false, onlyShows = false } = {}) => {
-      const made: Entered = { value, type, checked, isConnected: true, closest: (asked) => asked === "[data-only-shows]" ? (onlyShows ? {} : null) : around };
+    const around = { contains: (field: unknown) => held.has(field), get elements() { return [...held]; } };
+    const field = (value: string, { type = "text", name = "", checked = false, onlyShows = false } = {}) => {
+      const made: Entered = { value, type, name, form: around, checked, isConnected: true, closest: (asked) => asked === "[data-only-shows]" ? (onlyShows ? {} : null) : around };
       held.add(made);
       return made;
     };
@@ -67,6 +67,37 @@ test("something typed is open from the first letter until the field holds again 
 
   type(field("filled in by the browser, which gives no focus"), "a@example.org");
   assert.equal(entries.isOpen(), true);
+});
+
+test("of fields that choose one value between them counts what they hold together, however the choice moved", () => {
+  const { entries, region, focus, choose } = browserPage();
+  const form = region();
+  const [yes, no] = [form.field("true", { type: "radio", name: "approved", checked: true }), form.field("false", { type: "radio", name: "approved" })];
+  const other = form.field("true", { type: "radio", name: "urgent", checked: true });
+  const pick = (chosen: Entered, left: Entered): void => {
+    focus(chosen);
+    left.checked = false;
+    choose(chosen);
+  };
+  pick(no, yes);
+  assert.equal(entries.isOpen(), true);
+  pick(yes, no);
+  assert.equal(entries.isOpen(), false, "set back to what it was");
+
+  // The library moves a choice by the arrow keys without an entry that the browser would tell of.
+  focus(yes);
+  focus(no);
+  [yes.checked, no.checked] = [false, true];
+  assert.equal(entries.isOpen(), true);
+  entries.sending(yes as never)();
+  assert.equal(entries.isOpen(), false);
+  focus(other);
+  assert.equal(entries.isOpen(), false);
+
+  const shows = region().field("open", { type: "radio", name: "state", onlyShows: true });
+  focus(shows);
+  choose(shows);
+  assert.equal(entries.isOpen(), false);
 });
 
 test("a field that only chooses what the page shows holds no entry", () => {

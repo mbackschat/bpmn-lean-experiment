@@ -1,10 +1,10 @@
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { mePath } from "@bpmn-lean/platform-contracts";
-import { Component, createElement, Fragment, lazy, Suspense } from "react";
+import { Component, createElement, createRef, Fragment, lazy, Suspense } from "react";
 import type { ComponentType, ReactNode } from "react";
 
 import { readWhoeverIsSignedIn } from "./browser-fetch.ts";
-import { NotAdmittedError } from "./page-person.ts";
+import { NotAdmittedError, pagePerson, SignInHindranceKind } from "./page-person.ts";
 
 class PartNotLoadedError extends Error {
   /** Has the part loaded anew when it is drawn next. */
@@ -13,7 +13,9 @@ class PartNotLoadedError extends Error {
   /** The message is for the person: a caller that shows its errors itself shows it as it is. */
   constructor(cause: unknown) {
     const [why, what] = cause instanceof NotAdmittedError
-      ? [cause.message, "Try again once you are signed in."]
+      ? [cause.message, pagePerson.state().hindrance?.kind === SignInHindranceKind.OtherPerson
+        ? "Try again once the person it was opened for is signed in again, or copy what you need and reload the page."
+        : "Try again once you are signed in."]
       : ["The connection failed, or the platform was updated after this page was opened.",
         "Try again. If that does not help, copy what you need and reload the page once the connection works."];
     super(`This part of the page could not be loaded. ${why} The rest of the page is still there. ${what}`, { cause });
@@ -29,7 +31,8 @@ class PartNotLoadedError extends Error {
  */
 export async function partFile<T>(load: () => Promise<T>): Promise<T> {
   try {
-    await readWhoeverIsSignedIn(mePath());
+    // Read to its end, or the limit of silence goes on for an answer that nobody waits for.
+    await (await readWhoeverIsSignedIn(mePath())).arrayBuffer();
     return await load();
   } catch (cause) {
     throw new PartNotLoadedError(cause);
@@ -70,6 +73,12 @@ type LaterPartProps = Readonly<{
   around?: (state: ReactNode) => ReactNode;
 }>;
 
+type LaterPartState = Readonly<{
+  error: unknown;
+  /** From the first further try on the part stands in a place of its own, which takes the focus. */
+  isTriedAgain: boolean;
+}>;
+
 /**
  * The place of a part of the page whose file is loaded when it is first shown.
  *
@@ -77,11 +86,17 @@ type LaterPartProps = Readonly<{
  * boundary of its own the whole page would go, with everything a person had entered beside it. Any other error goes on to
  * the page's own boundary.
  */
-export class LaterPart extends Component<LaterPartProps, Readonly<{ error: unknown }>> {
-  override state: Readonly<{ error: unknown }> = { error: null };
+export class LaterPart extends Component<LaterPartProps, LaterPartState> {
+  override state: LaterPartState = { error: null, isTriedAgain: false };
+  readonly #place = createRef<HTMLDivElement>();
 
-  static getDerivedStateFromError(error: unknown): Readonly<{ error: unknown }> {
+  static getDerivedStateFromError(error: unknown): Pick<LaterPartState, "error"> {
     return { error };
+  }
+
+  /** The button goes with the press, and the focus would go with it. */
+  override componentDidUpdate(_props: LaterPartProps, before: LaterPartState): void {
+    if (before.error !== null && this.state.error === null) this.#place.current?.focus();
   }
 
   /** Who opens the part again asks for another try. */
@@ -90,13 +105,17 @@ export class LaterPart extends Component<LaterPartProps, Readonly<{ error: unkno
   }
 
   override render(): ReactNode {
+    return this.state.isTriedAgain ? createElement("div", { ref: this.#place, tabIndex: -1 }, this.#drawn()) : this.#drawn();
+  }
+
+  #drawn(): ReactNode {
     const { error } = this.state;
     const { around = (state) => state, children, loading } = this.props;
     if (error === null) return createElement(Suspense, { fallback: around(loading) }, children);
     if (!(error instanceof PartNotLoadedError)) throw error;
     const again = (): void => {
       error.again();
-      this.setState({ error: null });
+      this.setState({ error: null, isTriedAgain: true });
     };
     return around(createElement(Fragment, null,
       createElement("p", { role: "alert" }, error.message),
