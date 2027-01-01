@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   decodeWorkTaskSnapshot,
   definitionCorrelatedMessagePublicationPath,
   definitionSchedulePath,
@@ -79,11 +81,16 @@ test("every entry is answered in time while the engine answers nothing, and the 
     // The Message start goes on without its row, so nobody may read that there is none.
     const looked = await send("GET", entries["Message start"]![1]);
     assert.deepEqual([looked.status, looked.body], unansweredWith["Message start"]);
-    assert.equal(failures.reports.length, Object.keys(entries).length);
+    // On a computer that stands still for long the look reaches the limit too, and the server's own rounds, which begin after ten seconds, tell of the version.
+    const lookUnanswered = ({ method, error }: typeof failures.reports[number]) => method === "GET" && error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.RequestUnanswered;
+    assert.deepEqual(failures.reports.filter((report) => report.method !== "START" && !lookUnanswered(report)).map(({ method, path }) => `${method} ${path}`),
+      Object.values(entries).map(([method, path]) => `${method} ${path.split("?")[0]!}`));
 
     // One request still waits when the server is told to close, as at a signal.
+    const asked = engine.unanswered();
     const waiting = send(...entries["cancellation"]!);
-    await setTimeout(answerLimitMs / 4);
+    for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(1);
+    assert.ok(engine.unanswered() > asked, "the request has not come as far as the engine");
     const begun = performance.now();
     await close();
     assert.ok(performance.now() - begun < answerLimitMs * 3, "closing waited for the engine");
