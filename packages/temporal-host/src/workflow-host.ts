@@ -510,7 +510,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const counted = <A extends unknown[], R>(handler: (...args: A) => Promise<R> | R) => async (...given: A): Promise<R> => {
     accepted += 1;
     taken += 1;
-    return handler(...given);
+    const answer = handler(...given);
+    noteEnd();
+    return answer;
   };
   /** `handler` as one of the caller Updates the in-flight fence bounds. */
   const fenced = <A extends unknown[], R>(handler: (...args: A) => Promise<R>) => counted(async (...given: A): Promise<R> => {
@@ -546,9 +548,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     stepWeightBytes: stepsWeigh,
   });
   const used = (): RoomUse => ({ ...usage(), taken, inFlight });
+  const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
+  /**
+   * What `rolloverDue` said as something came last that Event History holds. A condition reads this alone. What the SDK refreshes as a
+   * Workflow Task begins already counts as it asks the conditions after an Update that is refused, if anything else came with that one. The
+   * server drops the Update, so a rebuild asks later, and may send its commands in another order (`refused-input.test.ts`).
+   */
+  let mustEnd = false;
+  const noteEnd = (): void => { mustEnd = rolloverDue(); };
   setHandler(emitSettledSignal, (revision) => {
     taken += 1;
     held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
+    noteEnd();
   });
   // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
@@ -888,8 +899,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const scope = new CancellationScope();
     owned.set(key, scope);
     scope.run(work).then(
-      (value) => { if (owned.get(key) === scope) outcome(value); },
+      (value) => {
+        noteEnd();
+        if (owned.get(key) === scope) outcome(value);
+      },
       (error: unknown) => {
+        noteEnd();
         if (owned.get(key) === scope && !isCancellation(error)) failed(error);
       },
     );
@@ -1055,7 +1070,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return next;
   };
 
-  const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S; readonly view: HostView }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (registry.kind !== "acknowledged") throw new TypeError("a Run cannot continue as new before the registry acknowledged its waits");
@@ -1078,6 +1092,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       timers += 1;
       const spent = runRoom[WayIn.OwnOffer](used()).room === Room.Wait;
       if (timers % timersPerRun === 0 || spent) taken += 1;
+      noteEnd();
       // The next Run offers every emit anyway, so a full one that may end now makes no further round of offers before it does.
       const ends = spent && (over() || mayRoll({ activities: effects.size, arrivals: arrivals.length, over: false }));
       if (!ends) offers = firstAgain(held.emits, offers);
@@ -1115,8 +1130,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       }
     }
     const ready = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
+    noteEnd();
     await condition(() => arrivals.length > 0 || ready() !== null || commits !== reconciled || halt !== null || offerDue() ||
-      (draining ? effects.size === 0 : rolloverDue()));
+      (draining ? effects.size === 0 : mustEnd));
     const waited = arrivals.length === 0 ? ready() : null;
     if (waited !== null) {
       madeUp.goes(waited);
@@ -1168,7 +1184,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   for (const scope of [...timers.values(), ...effects.values()]) scope.cancel();
   await reportPopulation();
   while (scope !== null && instance !== null && held.emits.length > 0) {
-    await condition(() => offerDue() || held.emits.length === 0 || rolloverDue());
+    noteEnd();
+    await condition(() => offerDue() || held.emits.length === 0 || mustEnd);
     if (!offerDue() && held.emits.length > 0) {
       // As in the drain, a handler may wait on an offer only this loop makes.
       await condition(() => allHandlersFinished() || offerDue() || held.emits.length === 0);

@@ -36,9 +36,9 @@
  * An action may take minutes, and the Run cannot end meanwhile. Whoever is refused makes its Update again and reaches the
  * next Run, since a history that has no room for an Update is far past what the server suggests to end a Run at, a tenth
  * of the budget: the Run ends after the action, which waits for no Update refused here, as the chain it reaches registers,
- * asks and offers without this judgement. An idle Run sees the suggestion only as it takes an Update or an Activity
- * answers, for the SDK evaluates no condition after a refused Update (`tryUnblockConditions`): a budget within one such
- * step of the suggestion could refuse everybody for good.
+ * asks and offers without this judgement. An idle Run sees the suggestion only as an Update that it takes
+ * begins or ends, for no condition reads what a refused one refreshes (`workflow-host.ts`, `mustEnd`): a budget within one
+ * such step of the suggestion could refuse everybody for good.
  */
 import { canonicalBytes } from "./capacity.js";
 import { closingBytes } from "./population-closing.js";
