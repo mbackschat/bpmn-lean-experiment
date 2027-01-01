@@ -115,7 +115,7 @@ async function arm(wantedS: number): Promise<void> {
       // Every attempt between the stop and the first completed Task, by its Events and by the number of the one that succeeded.
       const after = gapsOf([run]).filter(({ fromMs, ms }) => fromMs + ms > stopMs);
       const [late, hidden] = [after.reduce((sum, each) => sum + each.late, 0), after.reduce((sum, each) => sum + each.hidden, 0)];
-      const lost = late + hidden;
+      const lost = firstTask === null ? Math.max(1, late + hidden) : late + hidden;
       const nothing = [...(stopped.events < 3_000 ? [`only ${String(stopped.events)} Events`] : []), ...(run.taskS !== wantedS ? [`a Task had ${String(run.taskS)} s`] : [])];
       const message = firstAfter("message");
       const row: Row = { taskS: wantedS, word: nothing.length > 0 ? "SAYS NOTHING" : firstTask === null ? "NO TASK IN THREE MINUTES" : lost > 0 ? "LOST TASKS" : "LOST NONE", lost, readyToMessageS: message === null ? null : seconds(message - readyMs) };

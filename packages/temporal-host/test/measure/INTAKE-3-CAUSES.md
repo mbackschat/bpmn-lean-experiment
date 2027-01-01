@@ -24,7 +24,7 @@ It proves the counting and judges nothing else. Every long job of A and B waits 
 
 The fault was seen on Workers that were 56 to 96 % full, and here the part alone leaves much free. So arms a and b run a second time with plain instances beside them that never ask a part and fill the Workers to about 85 %.
 
-At the end of each arm the Worker that holds the part is ended when the Run is nearly as long as it gets, and the other one rebuilds it. That shows what a rebuild alone costs.
+At the end of each of the four arms without busy Workers the Worker that holds the part is ended when the Run is nearly as long as it gets, and the other one rebuilds it. That shows what a rebuild alone costs.
 
 **Hypothesis:** a refused change loses the part's place in the Worker's memory, the rebuild of the whole Run takes longer than the Task may, and so on several times. Judged on arm a, free and busy each for itself:
 
@@ -60,7 +60,7 @@ Arm c decides only whether 30 s add anything to b, arm d only whether 30 s alone
 Read for each restart: from the stop to the Worker's readiness; from its readiness to the ingress's first completed Task, to the first answered Message and to the first answered start; lost Tasks; the Events to be rebuilt.
 
 - SAYS NOTHING if a Run held fewer than 3,000 Events at the stop, or if the Task time was not the one wanted.
-- The premise "today's ingress loses Tasks after a restart" is **REFUTED** if none of the four restarts with 10 s lost one. It is shown if two or more did.
+- The premise "today's ingress loses Tasks after a restart" is **REFUTED** if none of the four restarts with 10 s lost one. It is shown if two or more did; a restart after which no Task was completed for three minutes counts among them.
 - 30 s is a cure if none of its four restarts lost a Task and the longest time from readiness to the first answered Message is shorter than with 10 s.
 
 ## What this cannot say
