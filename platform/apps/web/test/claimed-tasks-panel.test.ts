@@ -102,7 +102,7 @@ test("a task is freed from the claim that was shown, only after the question, an
   assert.equal(page.dialog().isOpen, true);
   await page.confirm();
   assert.deepEqual(freed, [["free-1", { taskId, heldBy: "anna", generation: 3 }]]);
-  assert.equal(page.told(), "Check invoice is no longer claimed by anna. Now everybody in the group clerks can claim it.");
+  assert.equal(page.told(), "anna no longer holds Check invoice. Now everybody in the group clerks can claim it.");
   assert.equal(page.isListed(), false);
 });
 
@@ -122,7 +122,7 @@ test("a second try after a lost answer is the same action, and the claim after i
   assert.match(String(page.told()), /^It is not known whether Check invoice was freed/u);
   await page.ask();
   await page.confirm();
-  assert.match(String(page.told()), /^Check invoice is no longer claimed by anna\./u);
+  assert.match(String(page.told()), /^anna no longer holds Check invoice\./u);
   tasks = [{ ...held, claimGeneration: 5, claim: { actorId: "anna", generation: 5 } }];
   await page.ask();
   await page.confirm();

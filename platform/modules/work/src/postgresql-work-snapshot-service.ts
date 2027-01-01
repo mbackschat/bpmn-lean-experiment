@@ -58,7 +58,7 @@ export class PostgresqlWorkSnapshotService {
       const registration = await registrations.getProcessRegistration(hostingProcessInstanceId);
       if (registration === null) continue;
       if (registration.observation === "closed") return null;
-      return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId, taskId }) };
+      return { registration, task: null, storedClaim: await registrations.getClaim({ hostingProcessInstanceId, taskId }) };
     }
     // A called instance is part of the one that hosts it, which the engine knows by that one's identity alone.
     switch (await this.#options.withoutRecord(mayHost.at(-1)!)) {

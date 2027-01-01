@@ -34,7 +34,7 @@ import type {
   WorkTaskAccess,
   WorkTaskReader,
 } from "./work-service.js";
-import { requireClaimOverseer } from "./work-task-projection.js";
+import { holdingOf, requireClaimOverseer } from "./work-task-projection.js";
 
 export type WorkClaimServiceResult =
   | Readonly<{ kind: "claimed" | "idempotent"; result: WorkClaimResult }>
@@ -98,7 +98,7 @@ export class WorkMutationService {
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
     if (visible === null) return { kind: "notFound" };
-    return this.#claim(actorId, referenceFor(visible), request);
+    return this.#claim(actorId, referenceFor(visible), request, visible.task.namedPerson);
   }
 
   async releaseTask(
@@ -112,8 +112,8 @@ export class WorkMutationService {
       return this.#release(actorId, taskReferenceForRetained(retained, taskId), request);
     }
     const visible = await this.options.work.findVisibleTask(structuredClone(taskId));
-    if (visible === null || visible.claim.claim === null) return { kind: "notFound" };
-    return this.#release(actorId, referenceFor(visible), request);
+    if (visible === null || holdingOf(visible).claim === null) return { kind: "notFound" };
+    return this.#release(actorId, referenceFor(visible), request, { namedPerson: visible.task.namedPerson });
   }
 
   /**
@@ -127,11 +127,11 @@ export class WorkMutationService {
     const retained = await this.options.repository.getClaimReleaseAction(actionId);
     if (retained !== null) {
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
-      return this.#release(actorId, taskReferenceForRetained(retained, taskId), request, heldBy);
+      return this.#release(actorId, taskReferenceForRetained(retained, taskId), request, { heldBy });
     }
     const task = await this.options.work.findTask(structuredClone(taskId));
-    if (task === null || task.claim.claim === null) return { kind: "notFound" };
-    return this.#release(actorId, referenceFor(task), request, heldBy);
+    if (task === null || holdingOf(task).claim === null) return { kind: "notFound" };
+    return this.#release(actorId, referenceFor(task), request, { heldBy, namedPerson: task.task.namedPerson });
   }
 
   completeTask(
@@ -149,11 +149,13 @@ export class WorkMutationService {
     actorId: string,
     task: WorkTaskReference,
     request: WorkClaimRequest,
+    namedPerson?: string,
   ): Promise<WorkClaimServiceResult> {
     const result = await this.options.repository.claimTask({
       actionId: request.actionId,
       actorId,
       task,
+      namedPerson,
       expectedGeneration: request.expectedGeneration,
       audit: {
         claimed: this.#audit(actorId, task, {
@@ -187,13 +189,13 @@ export class WorkMutationService {
     actorId: string,
     task: WorkTaskReference,
     request: WorkReleaseRequest,
-    heldBy?: string,
+    { heldBy, namedPerson }: Readonly<{ heldBy?: string; namedPerson?: string | undefined }> = {},
   ): Promise<WorkReleaseServiceResult> {
     const { actionId, generation } = request;
     const holder = heldBy === undefined ? {} : { heldBy };
     const event = (outcome: "released" | "idempotent" | "conflict") => this.#audit(actorId, task, { kind: "release", actionId, outcome, ...holder });
     const result = await this.options.repository.releaseTask({
-      actionId, actorId, task, generation, ...holder,
+      actionId, actorId, task, generation, namedPerson, ...holder,
       audit: { released: event("released"), idempotent: event("idempotent"), conflict: event("conflict") },
     });
     await this.deliverEvents();

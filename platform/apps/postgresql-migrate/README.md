@@ -494,6 +494,14 @@ The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM
 - An instance with a task that has a form field and no group is told as one that could not be read until the recovery Workers have read it again, which begins at once. Nothing is lost and nothing has to be done. A server of the version before says the same of an instance that a new Worker has read.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
+### Tasks for one person
+
+A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. No migration belongs to it; replace all servers and recovery Workers together.
+
+- Look at **Claimed tasks** once after the update. Tasks for people who have left, or for a name that nobody has, stand there and wait until an operator frees them.
+- Until the recovery Workers have read an instance again, which begins at once, its task still stands among those that cannot be shown. A server of the version before says of an instance that a new Worker has read that it could not be read.
+- The notice `platform.taskWithoutGroup` has the `detail` `assignee` where the task is for a person.
+
 ## Tests
 
 The ordinary package loop is database-free:

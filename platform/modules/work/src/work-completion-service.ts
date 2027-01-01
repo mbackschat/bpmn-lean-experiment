@@ -25,6 +25,7 @@ import type { WorkCompletionSubmissionOptions } from "./work-completion-submissi
 import { recoverCompletion } from "./work-completion-recovery.js";
 import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
 import type { WorkStructuredTaskReader } from "./work-service.js";
+import { holdingOf } from "./work-task-projection.js";
 import type {
   ActorVisibleWorkTaskDetail,
   WorkTaskDetailService,
@@ -144,13 +145,14 @@ export class WorkCompletionService {
         submittedField,
       };
     }
-    const claim = visible.claim.claim;
+    const { claim } = holdingOf(visible);
     if (claim === null) return { kind: "notFound" };
     if (claim.actorId !== actorId || claim.generation !== request.expectedClaimGeneration) {
       return { kind: "conflict" };
     }
     const reservation = await this.options.repository.reserveCompletion({
       binding,
+      namedPerson: visible.task.namedPerson,
       audit: this.#audit(binding.actorId, binding.task, {
         kind: "completion",
         actionId,

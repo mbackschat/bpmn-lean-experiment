@@ -90,10 +90,14 @@ export class WorkTaskNotRecordedYetError extends WorkTaskNotKnownError {
   }
 }
 
+/** What the contract tells of a task, and whom its model names for it, which nobody is told who may not know who holds the task. */
+export type OpenWorkTask = PublicWorkTask["task"] & Readonly<{ namedPerson?: string }>;
+
 export type SystemWorkTask = Readonly<{
   registration: WorkProcessRegistration;
-  task: PublicWorkTask["task"];
-  claim: WorkClaimSnapshot;
+  task: OpenWorkTask;
+  /** What is stored of the claim. Who holds the task tells `holdingOf`, since one that names a person is held before anything is stored. */
+  storedClaim: WorkClaimSnapshot;
   structuredTask: BoundHumanTaskDefinitionV1 | null;
 }> & LaterActionMark;
 
@@ -137,7 +141,7 @@ export type WorkExactTaskDetailReader = Readonly<{
 }>;
 
 /** Whom to ask for a task: what is stored of it, or only its own instance where nothing is. */
-export type WorkTaskCandidate = SystemWorkTask | (Pick<SystemWorkTask, "registration" | "claim"> & Readonly<{ task: null }>);
+export type WorkTaskCandidate = SystemWorkTask | (Pick<SystemWorkTask, "registration" | "storedClaim"> & Readonly<{ task: null }>);
 
 export type WorkTaskCandidateReader = Readonly<{
   findTaskCandidate(taskId: PublicWorkTaskId): Promise<WorkTaskCandidate | null>;
@@ -313,7 +317,7 @@ export class WorkService {
     return {
       registration: structuredClone(registration),
       task,
-      claim: await this.#options.repository.getClaim({
+      storedClaim: await this.#options.repository.getClaim({
         hostingProcessInstanceId: registration.instance.processInstanceId,
         taskId: task.id,
       }),

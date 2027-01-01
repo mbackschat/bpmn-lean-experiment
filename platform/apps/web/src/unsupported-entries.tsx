@@ -8,7 +8,7 @@ import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx"
 import styles from "./unsupported-entries.module.css";
 
 const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
-  [UnsupportedTaskReason.Assignee]: "It is assigned to one person",
+  [UnsupportedTaskReason.Assignee]: "The name of the person it is for is not supported",
   [UnsupportedTaskReason.CandidateUsers]: "It names candidate users",
   [UnsupportedTaskReason.FormFieldKey]: "The name of its form field is not supported",
   [UnsupportedTaskReason.FormFieldType]: "The type of its form field is not supported",

@@ -24,15 +24,15 @@ export function freeQuestion(task: ClaimedTask): Readonly<{ title: string; conse
   return {
     title: `Free ${taskNameOf(task)}?`,
     consequences: [
-      `${holder} has claimed this task. Once you free it, ${colleaguesOf(task)} can claim it, ${holder} too.`,
-      `What ${holder} has entered but not sent stays on their own page alone. Nobody else sees it, and they can send it only if they claim the task again.`,
+      `${holder} holds this task: they claimed it, or the process model gave it to them. Once you free it, ${colleaguesOf(task)} can claim it, and ${holder} only if they belong there.`,
+      `What ${holder} has entered but not sent stays on their own page alone. Nobody else sees it, and they can send it only if they claim the task.`,
       "The action history records that you freed the task, and whose claim you took away.",
     ],
   };
 }
 
 export const freedText = (task: ClaimedTask): string =>
-  `${taskNameOf(task)} is no longer claimed by ${task.claim.actorId}. Now ${colleaguesOf(task)} can claim it.`;
+  `${task.claim.actorId} no longer holds ${taskNameOf(task)}. Now ${colleaguesOf(task)} can claim it.`;
 
 export function notFreedText(task: ClaimedTask, cause: unknown): string {
   const [name, holder] = [taskNameOf(task), task.claim.actorId];

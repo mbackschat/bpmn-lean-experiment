@@ -245,7 +245,7 @@ export class PostgresqlWorkRepository {
         if (retained !== null) {
           return await applyRetainedClaim(session, input, task, retained);
         }
-        const current = await lockClaim(session, task);
+        const current = await lockClaim(session, task, input.namedPerson);
         const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedClaim(session, input, task, concurrent, current);
@@ -284,7 +284,7 @@ export class PostgresqlWorkRepository {
         if (retained !== null) {
           return await applyRetainedRelease(session, input, task, retained);
         }
-        const current = await lockClaim(session, task);
+        const current = await lockClaim(session, task, input.namedPerson);
         const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedRelease(session, input, task, concurrent);
@@ -332,7 +332,7 @@ export class PostgresqlWorkRepository {
             ? { kind: "retained", action: retained }
             : { kind: "conflict" };
         }
-        const claim = await lockClaim(session, binding.task);
+        const claim = await lockClaim(session, binding.task, input.namedPerson);
         const concurrent = await readCompletion(session, binding.actionId, true);
         if (concurrent !== null) {
           return sameJson(concurrent.binding, binding)
@@ -401,7 +401,8 @@ export class PostgresqlWorkRepository {
       const observed = await readCompletion(session, actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
       // The claim's lock comes before the action's, as everywhere; an action that was sent once needs no claim any more.
-      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task) : null;
+      // Its reservation has stored who holds the task, so nobody has to be named for it.
+      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task, undefined) : null;
       const action = await readCompletion(session, actionId, true);
       if (action === null || !sameJson(action.binding, binding)) return { kind: "conflict" };
       if (action.state === "reserved" && (claim === null || !holdsClaim(claim, binding))) {
@@ -449,7 +450,7 @@ export class PostgresqlWorkRepository {
     return await this.runtime.transaction(async (session) => {
       const observed = await readCompletion(session, binding.actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
-      const claim = await lockClaim(session, binding.task);
+      const claim = await lockClaim(session, binding.task, undefined);
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);

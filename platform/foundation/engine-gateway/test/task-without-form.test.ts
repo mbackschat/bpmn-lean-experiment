@@ -70,7 +70,7 @@ async function started(profile: string, body: string, initialVariables: readonly
 for (const profile of [cib, standard]) {
   test(`${profile}: a task without entries is completed once`, async () => {
     const { tasks, open, complete } = await started(profile, process("P", straight("")));
-    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, namesNoGroup: false, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
+    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, namesNoGroup: false, namesPerson: false, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
     const [only, ...others] = await open();
     assert.ok(only !== undefined && others.length === 0);
     assert.equal(await complete(only), "committed");
@@ -91,7 +91,7 @@ for (const profile of [cib, standard]) {
   test(`${profile}: a task with a Data Output is refused, stays open and is known beforehand`, async () => {
     const { tasks, open, complete, refused } = await started(profile, process("P", straight(output, result)));
     assert.deepEqual(tasks, [{
-      elementId: "T", claimHindrance: null, namesNoGroup: false,
+      elementId: "T", claimHindrance: null, namesNoGroup: false, namesPerson: false,
       expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null, computed: [] }, lostEntries: [], counterFields: [], undeclaredReads: [],
     }]);
     const before = await open();
@@ -132,7 +132,7 @@ for (const profile of [cib, "cibseven-2.2.0-scope-chain"]) {
   test(`${profile}: the item of a repeated task's results is expected of nobody, since the engine does not read it`, async () => {
     for (const isSequential of [true, false]) {
       const { tasks, open, complete } = await started(profile, process("P", collecting(isSequential)));
-      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, namesNoGroup: false, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
+      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, namesNoGroup: false, namesPerson: false, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
       assert.equal(await complete((await open())[0]!), "committed");
     }
   });
@@ -202,28 +202,28 @@ test("a called process with a Data Output is refused or takes over like any othe
   assert.equal(await complete((await open())[0]!), "committed");
 });
 
-test("a definition says why nobody can claim a task, in whatever process of the file, what only an expression decides, and which task names no group", async () => {
+test("a definition says why nobody can claim a task, in whatever process of the file, what only an expression decides, and which task names no group or a person", async () => {
   const reasonsOf = async (attributes: string, inside = "") => {
     const { tasks } = await started(cib, process("P", `<bpmn:startEvent id="S"/><bpmn:userTask id="A" ${attributes}>${inside}</bpmn:userTask>${flow("S", "A")}`), ["group", "person"].map((name) => ({ name, value: { kind: "string", value: name } })));
-    const { claimHindrance, namesNoGroup } = tasks[0]!;
-    return namesNoGroup ? { ...claimHindrance, namesNoGroup } : claimHindrance;
+    const { claimHindrance, namesNoGroup, namesPerson } = tasks[0]!;
+    return namesNoGroup || namesPerson ? { ...claimHindrance, ...(namesNoGroup ? { namesNoGroup } : {}), ...(namesPerson ? { namesPerson } : {}) } : claimHindrance;
   };
   const group = 'camunda:candidateGroups="reviewers"';
   const fields = (...ids: string[]) => `<bpmn:extensionElements><camunda:formData>${ids.map((id) => `<camunda:formField id="${id}" type="string"/>`).join("")}</camunda:formData></bpmn:extensionElements>`;
-  const namesNoGroup = true;
+  const [namesNoGroup, namesPerson] = [true, true];
   assert.deepEqual(await Promise.all([
     reasonsOf(group), reasonsOf('camunda:candidateGroups="${group}"'), reasonsOf(group, fields("a")),
     reasonsOf(""), reasonsOf('camunda:candidateGroups=""'), reasonsOf('camunda:assignee="mary"'),
     reasonsOf(`${group} camunda:assignee="mary"`), reasonsOf(`${group} camunda:candidateUsers="mary,john"`), reasonsOf(`${group} camunda:formKey="app:form"`),
     reasonsOf('camunda:candidateGroups="reviewers,managers"'), reasonsOf(group, fields("a", "b")),
     reasonsOf(`${group} camunda:assignee="\${person}"`), reasonsOf('camunda:candidateGroups="${group}" camunda:candidateUsers="${person}"'), reasonsOf('camunda:assignee="${person}"'),
-    reasonsOf("", fields("a")), reasonsOf("", fields("a", "b")),
+    reasonsOf("", fields("a")), reasonsOf("", fields("a", "b")), reasonsOf('camunda:assignee=" "'),
   ]), [
-    null, null, null, { namesNoGroup }, { namesNoGroup }, { reason: "assignee", always: true, namesNoGroup },
-    { reason: "assignee", always: true }, { reason: "candidateUsers", always: true }, { reason: "formKey", always: true },
+    null, null, null, { namesNoGroup }, { namesNoGroup }, { namesNoGroup, namesPerson },
+    { namesPerson }, { reason: "candidateUsers", always: true }, { reason: "formKey", always: true },
     { reason: "severalGroups", always: true }, { reason: "severalFormFields", always: true },
-    { reason: "assignee", always: false }, { reason: "candidateUsers", always: false }, { reason: "assignee", always: false, namesNoGroup },
-    { namesNoGroup }, { reason: "severalFormFields", always: true, namesNoGroup },
+    { namesPerson }, { reason: "candidateUsers", always: false }, { namesNoGroup, namesPerson },
+    { namesNoGroup }, { reason: "severalFormFields", always: true, namesNoGroup }, { reason: "assignee", always: true, namesNoGroup, namesPerson },
   ]);
 });
 

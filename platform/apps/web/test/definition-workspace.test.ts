@@ -235,14 +235,19 @@ test("a task without a group is told with who can do it and how others can", () 
   assert.match(html, /<li>Task <code>Review<\/code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it\. Name one candidate group for the people who are to do it[^<]*<\/li>/u);
 });
 
+test("a task for one person without a group is told with who sees it, and who does it when that person cannot", () => {
+  const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "assignee" }]);
+  assert.match(html, /<li>Task <code>Review<\/code>: it is for one person, and the model names no group beside them\. Nobody else sees it in Tasks\. [^<]*an operator has to free it under Claimed tasks, and then only members of the operations group can claim it\.[^<]*<\/li>/u);
+});
+
 test("a task that has a group and cannot be claimed all the same is told with the reason, and with every condition for a claim", () => {
   for (const reason of Object.values(UnsupportedTaskReason)) {
     const always = deployedWorkspace([{ code: "platform.taskNotClaimable", element: "Review", detail: reason }]);
-    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs one candidate group, no assignee/u);
+    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs one candidate group or one person as its assignee, no candidate users/u);
     assert.doesNotMatch(always, /no group is named|undefined|its \w+ is not supported/u);
   }
-  assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "assignee" }]),
-    /it is assigned to one person if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
+  assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "candidateUsers" }]),
+    /it names candidate users if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
 });
 
 test("an entry that something of its task writes over is told with the task and the words of the platform", () => {

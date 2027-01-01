@@ -32,7 +32,7 @@ const taskOf = (processInstanceId: string, field = "approved"): Task => ({
 });
 
 const storedItem = (hosting: string, task: Task, observation: Observation = "active"): SystemWorkTask =>
-  ({ registration: registration(hosting, observation), task, claim: { claimGeneration: 0, claim: null }, structuredTask: null });
+  ({ registration: registration(hosting, observation), task, storedClaim: { claimGeneration: 0, claim: null }, structuredTask: null });
 
 type Setup = Readonly<{
   stored?: SystemWorkTask;
@@ -106,7 +106,7 @@ test("a task of a registered instance that is not stored is asked of the engine,
   const task = taskOf("host");
   const registered = registration("host");
   const { exact, details, asked } = tasks({ registered, engine: task });
-  assert.equal((await exact.findVisibleTask(task.id))?.claim.claimGeneration, 3);
+  assert.equal((await exact.findVisibleTask(task.id))?.storedClaim.claimGeneration, 3);
   assert.equal((await details.getTaskDetail(task.id))?.form?.fields[0].key, "approved");
   assert.deepEqual(asked.map(({ names }) => names), [[], [], ["approved"]]);
   for (const engine of ["notFound", "closed"] as const) assert.equal(await tasks({ registered, engine }).exact.findVisibleTask(task.id), null);
@@ -162,7 +162,7 @@ test("one stored task is decoded alone, and damage in its row is told with its c
   };
   const lookup = (rows: readonly object[]) => new PostgresqlWorkTaskLookup({ query: async () => ({ rows }) } as never);
   assert.deepEqual(await lookup([row]).find(task.id),
-    { ...storedItem("caller", task), claim: { claimGeneration: 2, claim: { actorId: "ann", generation: 2 } } });
+    { ...storedItem("caller", task), storedClaim: { claimGeneration: 2, claim: { actorId: "ann", generation: 2 } } });
   assert.equal(await lookup([]).find(task.id), null);
   for (const damaged of [[row, row], [{ ...row, activation: "2" }], [{ ...row, task_json: "{}" }], [{ ...row, public_instance_json: null }]]) {
     await assert.rejects(lookup(damaged).find(task.id), (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause !== undefined);

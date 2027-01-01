@@ -249,7 +249,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       const { value, freshness } = await workReader.read();
       return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId),
         mayBeOver: value.tasks.filter(({ mayBeOver }) => mayBeOver).map(({ registration }) => registration.instance.processInstanceId),
-        claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread, value.unnamedSinceEpochMs)?.causes ?? [], lost: value.lostRecords ?? 0,
+        claims: value.tasks.map(({ storedClaim }) => [storedClaim.claim?.actorId ?? null, storedClaim.claimGeneration]), unread: publicUnreadInstances(value.unread, value.unnamedSinceEpochMs)?.causes ?? [], lost: value.lostRecords ?? 0,
         aged: value.aged, from: freshness!.observedAfterEpochMs, askedSince: value.everyInstanceAskedSinceEpochMs };
     },
   }] as const;

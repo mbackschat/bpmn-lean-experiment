@@ -275,7 +275,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
   const current = {
     registration,
     task: metadataFreeTask,
-    claim: { claimGeneration: 0, claim: null },
+    storedClaim: { claimGeneration: 0, claim: null },
     structuredTask: null,
     publicTask: {
       task: metadataFreeTask,

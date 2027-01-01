@@ -1,5 +1,5 @@
 import { decodeUnsupportedEntries, decodeUnsupportedTask, isFormOfTask, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contracts";
+import type { UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -10,6 +10,7 @@ import { decodePostgresqlRegistration, encodePostgresqlWorkText } from "./postgr
 import type { WorkProcessRegistration } from "./work-contracts.js";
 import { WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
 import { sameJson } from "./work-repository-values.js";
+import type { OpenWorkTask } from "./work-service.js";
 import { encodeStructuredTask, projectEngineOpenWorkTask } from "./work-task-projection.js";
 
 /** What the engine tells of the open tasks of one instance (`ProcessReading.work` of the engine gateway). */
@@ -18,7 +19,7 @@ export type OpenWorkAnswer =
   | Readonly<{ status: "unreadable"; cause: unknown }>
   | Readonly<{ status: "closed" | "unknown" | "unavailable" }>;
 
-type OpenTask = Readonly<{ task: PublicWorkTask["task"]; structuredTask: BoundHumanTaskDefinitionV1 | null }>;
+type OpenTask = Readonly<{ task: OpenWorkTask; structuredTask: BoundHumanTaskDefinitionV1 | null }>;
 
 type PreparedTasks =
   | Readonly<{ kind: "open"; tasks: readonly OpenTask[]; unsupportedTasks: readonly UnsupportedTask[] }>

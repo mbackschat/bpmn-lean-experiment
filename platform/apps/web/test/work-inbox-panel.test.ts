@@ -498,7 +498,7 @@ test("omits the inbox table when the current actor snapshot is empty", () => {
 
 test("an inbox whose only open task cannot be shown says so with step and reason, never that it is empty", () => {
   const client = createQueryClient();
-  const unsupported = { hostingInstance: task.hostingInstance, entry: { processInstanceId: "called-1", elementId: "Approve", reason: "assignee" } };
+  const unsupported = { hostingInstance: task.hostingInstance, entry: { processInstanceId: "called-1", elementId: "Approve", reason: "candidateUsers" } };
   client.setQueryData(["work", "tasks"], { tasks: [], unsupportedTasks: [unsupported, unsupported] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
     client,
@@ -507,8 +507,8 @@ test("an inbox whose only open task cannot be shown says so with step and reason
 
   assert.doesNotMatch(html, /No current tasks/u);
   assert.match(html, /Open tasks that cannot be shown here/u);
-  assert.match(html, /Review_Process.*host-1.*Approve.*in called instance.*called-1.*It is assigned to one person/su);
-  assert.equal(html.match(/It is assigned to one person/gu)?.length, 2);
+  assert.match(html, /Review_Process.*host-1.*Approve.*in called instance.*called-1.*It names candidate users/su);
+  assert.equal(html.match(/It names candidate users/gu)?.length, 2);
 });
 
 test("an incomplete inbox says so beside its tasks, and never that it is empty; it names instances only when it is told them", () => {

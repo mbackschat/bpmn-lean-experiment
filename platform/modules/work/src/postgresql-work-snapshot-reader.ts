@@ -213,7 +213,7 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[], report: (
   const later = new Map<string, LaterAction[]>();
   const ended = new Set<string>();
   const finished = new Set<string>();
-  const claims = new Map<string, SystemWorkTask["claim"]>();
+  const claims = new Map<string, SystemWorkTask["storedClaim"]>();
   for (const row of rows) {
     if (row.event_json !== null) {
       const task = finishedTask(row.event_json);
@@ -254,7 +254,7 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[], report: (
         ...value,
         tasks: value.tasks.flatMap((item) => {
           const key = claimKey(item.registration.instance.processInstanceId, item.task.id);
-          return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, claim: claims.get(key) ?? unclaimed }] : [];
+          return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, storedClaim: claims.get(key) ?? unclaimed }] : [];
         }),
         unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
         unread: value.unread.filter(({ hostingInstance }) => isOpen(hostingInstance)),
@@ -301,7 +301,7 @@ function claimKey(hostingProcessInstanceId: string, { processInstanceId, element
   return JSON.stringify([hostingProcessInstanceId, processInstanceId, elementId, activation]);
 }
 
-const unclaimed: SystemWorkTask["claim"] = { claimGeneration: 0, claim: null };
+const unclaimed: SystemWorkTask["storedClaim"] = { claimGeneration: 0, claim: null };
 
 type DecodedRead = Readonly<{
   /** How many readings of ended instances were deleted before it. */
@@ -485,10 +485,10 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
   if ((structuredTask?.taskDefinition.worklistPriority ?? null) !== nullableNumber(row.worklist_priority)) {
     throw new UndecodableValueError("snapshot priority disagrees with structured task");
   }
-  const claim = row.claim_generation === null
+  const storedClaim = row.claim_generation === null
     ? unclaimed
     : decodePostgresqlClaim(row);
-  return { registration, task, claim, structuredTask };
+  return { registration, task, storedClaim, structuredTask };
 }
 
 function safeCount(value: unknown, label: string): number {

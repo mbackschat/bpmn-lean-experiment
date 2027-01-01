@@ -71,6 +71,19 @@ test("the operations group stands in for the group that a model does not name, a
   for (const groups of [["reviewers"], ["Operators"], []]) assert.equal(decide({ id: "ada", groups }, null, "ada"), TaskAuthorizationDecision.Hidden);
 });
 
+test("the person that the model names sees the task while they hold it, also outside its group, and nobody else does", () => {
+  const decide = (id: string, groups: readonly string[], candidateGroupId: string | null, claimActorId: string | null) =>
+    policy.decideTask({ id, groups: [...groups] }, { candidateGroupId, claimActorId, namedPersonId: "anna" });
+  for (const group of ["reviewers", null]) {
+    for (const groups of [[], ["reviewers"]]) assert.equal(decide("anna", groups, group, "anna"), TaskAuthorizationDecision.VisibleClaimedByCurrentActor);
+    for (const groups of [["reviewers"], ["operators"]]) assert.equal(decide("ben", groups, group, "anna"), TaskAuthorizationDecision.Hidden);
+    assert.equal(decide("anna", [], group, null), TaskAuthorizationDecision.Hidden, "once it is freed, the name gives no right to it");
+    assert.equal(decide("anna", [], group, "ben"), TaskAuthorizationDecision.Hidden);
+  }
+  assert.equal(decide("ben", ["reviewers"], "reviewers", null), TaskAuthorizationDecision.VisibleClaimable);
+  assert.equal(decide("ben", ["operators"], null, null), TaskAuthorizationDecision.VisibleClaimable);
+});
+
 test("uses exact group identifiers without canonicalization", () => {
   assert.equal(policy.decideTask(actor, {
     candidateGroupId: "Reviewers",

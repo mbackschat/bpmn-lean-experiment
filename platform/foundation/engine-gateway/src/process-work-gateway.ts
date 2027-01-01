@@ -29,8 +29,8 @@ import { codeWord, refusalReason } from "./refusal-reason.js";
 export const ProcessWorkObservationStatus = EngineOpenWorkStatus;
 export const ProcessWorkDetailStatus = EngineWorkDetailStatus;
 
-/** One open User Task as the Work contract presents it. */
-export type ProcessWorkTask = PublicWorkTask["task"];
+/** One open User Task as the Work contract presents it, and whom its model names for it, which is for Work alone: it decides who may know. */
+export type ProcessWorkTask = PublicWorkTask["task"] & Readonly<{ namedPerson?: string }>;
 
 export type ProcessWorkObservationResult =
   | Readonly<{
@@ -116,7 +116,9 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
   const id = occurrenceId(wait.id);
-  const task = { id, name: detail.name, state: "active", ...calledProcessOf(wait) } as const;
+  const task = {
+    id, name: detail.name, state: "active", ...calledProcessOf(wait), ...(detail.assignee === null ? {} : { namedPerson: detail.assignee }),
+  } as const;
   const assignment = group === undefined ? null : { assignment: { candidates: [{ kind: "group", id: group }] } } as const;
   const form = field === undefined ? null : { form: { fields: [{ key: field.key, type: field.type as "string" | "boolean" }] } } as const;
   if (form === null) return assignment === null ? task : { ...task, metadata: assignment };

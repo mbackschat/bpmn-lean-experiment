@@ -54,6 +54,9 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   for (const column of ["task_json", "structured_task_json", "unsupported_tasks_json", "public_instance_json"] as const) {
     for (const json of damagedJson(row[column])) await judge({ [column]: json }, `${column} ${json}`);
   }
+  const named = (namedPerson: unknown) => ({ task_json: JSON.stringify({ ...JSON.parse(row.task_json) as object, namedPerson }) });
+  assert.equal((await read({ ...row, ...named("anna") })).tasks, 1);
+  for (const name of ["", " anna", 7, null, {}]) assert.equal((await read({ ...row, ...named(name) })).unread, 1, JSON.stringify(name));
   for (const column of ["task_process_instance_id", "element_id", "activation", "claim_generation", "actor_id", "worklist_priority", "work_locator", "observation"]) {
     for (const value of [undefined, "", "other", "-1", "0.5", Buffer.alloc(0), Buffer.of(0xff)]) await judge({ [column]: value }, `${column} ${String(value)}`);
   }

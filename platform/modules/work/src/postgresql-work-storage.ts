@@ -28,6 +28,7 @@ import {
   snapshotAuditEvent,
 } from "./work-repository-values.js";
 import {
+  claimInForce,
   isStoredClaimAction,
   isStoredReleaseAction,
   releaseBinding,
@@ -94,9 +95,14 @@ export async function readCompletion(
   return result.rows[0] === undefined ? null : decodePostgresqlCompletion(result.rows[0]);
 }
 
+/**
+ * The claim as it stands until the transaction ends. Where the model names a person and nothing was done with the claim yet, it becomes
+ * theirs here, so that nothing that comes later and knows no name, such as a recovery, takes the task for a free one.
+ */
 export async function lockClaim(
   session: PostgresqlSession,
   task: WorkTaskReference,
+  namedPerson: string | undefined,
 ): Promise<WorkClaimSnapshot> {
   await session.query({
     text: `
@@ -114,7 +120,10 @@ export async function lockClaim(
   });
   const row = result.rows[0];
   if (row === undefined) throw new WorkRepositoryIntegrityError("claim row disappeared");
-  return decodePostgresqlClaim(row);
+  const stored = decodePostgresqlClaim(row);
+  const claim = claimInForce(stored, namedPerson);
+  if (claim !== stored) await writeClaim(session, task, claim.claimGeneration, claim.claim?.actorId ?? null);
+  return claim;
 }
 
 /**
@@ -203,7 +212,7 @@ export async function applyRetainedClaim(
     await writeOutbox(session, input.audit.conflict);
     return { kind: "conflict" };
   }
-  const current = lockedCurrent ?? await lockClaim(session, task);
+  const current = lockedCurrent ?? await lockClaim(session, task, input.namedPerson);
   const generation = retained.result.claim.generation;
   if (current.claim === null ||
       current.claim.actorId !== retained.binding.actorId ||

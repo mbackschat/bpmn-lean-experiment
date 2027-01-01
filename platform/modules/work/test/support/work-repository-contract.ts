@@ -424,6 +424,56 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  test(`${label}: a task that names a person begins as held by them, whatever is done with it first`, async () => {
+    const [namedPerson, binding] = ["actor\u0000a", completionBinding("complete")] as const;
+    const held = { claimGeneration: 1, claim: { actorId: namedPerson, generation: 1 } };
+    const inHarness = async (use: (harness: ContractHarness) => Promise<void>) => {
+      const harness = await create();
+      try {
+        await harness.first.recordConfirmedProcessInstance(publication);
+        await use(harness);
+      } finally {
+        await harness.dispose();
+      }
+    };
+    const completed = async ({ first, second }: ContractHarness) => {
+      assert.equal((await first.reserveCompletion({ binding, namedPerson, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+      // From here on nobody hands in the name, as the recovery of a restarted server.
+      assert.equal((await second.beginCompletionSubmission(binding.actionId, binding)).kind, "acquired");
+      assert.deepEqual(await first.releaseTask({ ...releaseInput("free", "olga", 1, "free", namedPerson), namedPerson }), { kind: "completionUnderway" });
+      assert.equal((await second.recordCompletionOutcome({ binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed") })).kind, "recorded");
+      assert.deepEqual(await first.getClaim(task), { claimGeneration: 2, claim: null });
+    };
+    await inHarness(completed);
+    await inHarness(async (harness) => {
+      for (const [actor, generation] of [["actor-b", 0], ["actor-b", 1], [namedPerson, 0], [namedPerson, 1]] as const) {
+        assert.deepEqual(await harness.first.claimTask({ ...claimInput(`claim-${actor}-${String(generation)}`, actor, generation, `claim-${actor}-${String(generation)}`), namedPerson }), { kind: "conflict" });
+        assert.deepEqual(await harness.second.getClaim(task), held);
+      }
+      await completed(harness);
+    });
+    for (const release of [releaseInput("give-back", namedPerson, 1, "give-back"), releaseInput("free", "olga", 1, "free", namedPerson)]) {
+      await inHarness(async ({ first, second }) => {
+        const { heldBy } = release;
+        const result = { taskId: task.taskId, claimGeneration: 2, released: true, ...(heldBy === undefined ? {} : { heldBy }) };
+        assert.deepEqual(await first.releaseTask({ ...release, namedPerson }), { kind: "released", result });
+        assert.deepEqual(await second.releaseTask({ ...release, namedPerson }), { kind: "idempotent", result });
+        assert.deepEqual(await first.reserveCompletion({ binding, namedPerson, audit: completionAudit(binding, "reserved") }), { kind: "notFound" }, "the name does not come back");
+        assert.equal((await second.claimTask({ ...claimInput("claim-b", "actor-b", 2, "claim-b"), namedPerson })).kind, "claimed");
+        assert.deepEqual(await first.getClaim(task), { claimGeneration: 3, claim: { actorId: "actor-b", generation: 3 } });
+      });
+    }
+    await inHarness(async ({ first, second }) => {
+      const reserve = async () => (await first.reserveCompletion({ binding, namedPerson, audit: completionAudit(binding, "reserved") })).kind;
+      const free = async () => (await second.releaseTask({ ...releaseInput("free", "olga", 1, "free", namedPerson), namedPerson })).kind;
+      const [reserved, freed] = await Promise.all([reserve(), free()]);
+      assert.equal(freed, "released", "a completion that was not sent keeps nobody from freeing the task");
+      assert.ok(reserved === "reserved" || reserved === "notFound");
+      if (reserved === "reserved") assert.deepEqual(await first.beginCompletionSubmission(binding.actionId, binding), { kind: "claimLost" });
+      assert.deepEqual(await first.getClaim(task), { claimGeneration: 2, claim: null });
+    });
+  });
+
   test(`${label}: an action ID that is refused again, for another task, person or claim, changes nothing and keeps the first refusal`, async () => {
     const harness = await create();
     const other: WorkTaskReference = { ...task, taskId: { ...task.taskId, activation: 2 } };

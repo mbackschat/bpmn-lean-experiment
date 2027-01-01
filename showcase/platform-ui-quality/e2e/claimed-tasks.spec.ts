@@ -48,7 +48,7 @@ test("an operator sees who holds a task and frees it, only after the question", 
   expect(freed).toEqual([]);
   await free.click();
   await question.getByRole("button", { name: "Free task", exact: true }).click();
-  const told = panel.getByRole("status").filter({ hasText: "is no longer claimed by anna" });
+  const told = panel.getByRole("status").filter({ hasText: "anna no longer holds" });
   await expect(told).toBeFocused();
   await expect(free).toHaveCount(0);
   await expect(panel).toContainText("Nobody has claimed a task.");

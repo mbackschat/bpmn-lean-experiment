@@ -45,6 +45,15 @@ export function isStoredReleaseAction(
   return action.binding.kind === "release";
 }
 
+/**
+ * Who holds the task whose claim is `stored`. One that names a person is theirs from its beginning, without a claim of their own, as CIB
+ * Seven's assignee holds it (CIB-INT-0099), until anything was done with the claim: once it was freed, the name does not come back.
+ */
+export function claimInForce(stored: WorkClaimSnapshot, namedPerson: string | undefined): WorkClaimSnapshot {
+  return namedPerson === undefined || stored.claimGeneration !== 0 || stored.claim !== null ? stored
+    : { claimGeneration: 1, claim: { actorId: namedPerson, generation: 1 } };
+}
+
 /** Whether the claim is still the one the completion was asked for under. */
 export function holdsClaim(
   { claim }: WorkClaimSnapshot,
