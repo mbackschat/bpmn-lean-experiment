@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
+import { isHistoryWhole, unmarkedEntries } from "@bpmn-lean/platform-contracts";
 
 import { damage, event, history } from "./support/two-records.ts";
 
 const head = 10_600;
 /** The last of the newest ten thousand, counted by number from the top. */
 const lastOfNewest = head - 9_999;
-const unchecked = { newestCompared: 10_000, lastCheck: null } as const;
+const unchecked = { newestCompared: 10_000, upTo: head - 10_000, lastCheck: { state: "none", isLate: false } } as const;
 
 test("of the newest ten thousand entries each look finds every damaged one, and of the others only those that it shows", async () => {
   const { records, look } = history(head);
@@ -28,7 +28,7 @@ test("of the newest ten thousand entries each look finds every damaged one, and 
 
 test("a short history is compared whole, and the answer leaves nothing open", async () => {
   assert.equal("older" in (await history(10_000).look()).completeness, false);
-  assert.deepEqual((await history(10_001).look()).completeness.older, unchecked);
+  assert.deepEqual((await history(10_001).look()).completeness.older, { ...unchecked, upTo: 1 });
 });
 
 test("what the daily check found is known to every look and judged anew, so a repaired entry loses its mark at once", async () => {
@@ -40,7 +40,7 @@ test("what the daily check found is known to every look and judged anew, so a re
   await check();
   const { marks, completeness } = await look({ order: "newestFirst" });
   assert.deepEqual([marks, completeness.damaged, completeness.missing], [[], 1, 1]);
-  assert.deepEqual(completeness.older, { newestCompared: 10_000, lastCheck: { through: head, beganAt: "1970-01-01T00:00:00.001Z", isLate: false, unmarked: 0 } });
+  assert.deepEqual(completeness.older, { newestCompared: 10_000, upTo: 600, lastCheck: { state: "compared", through: head, beganAt: "1970-01-01T00:00:00.001Z", isLate: false, unmarked: 0 } });
   const oldest = await look();
   assert.deepEqual(oldest.marks, [{ kind: "oneRecord", position: 39 }]);
   records.first.set(40, kept);
@@ -53,21 +53,66 @@ test("a look names how many entries the check counted and no look marks, because
   unreadable.unreadableEntries.set(unreadable.records.first, 300);
   await unreadable.check();
   const { marks, completeness } = await unreadable.look({ order: "newestFirst" });
-  assert.deepEqual([marks, completeness.comparison, completeness.damaged, completeness.older?.lastCheck?.unmarked], [[], "compared", 0, 1]);
+  assert.deepEqual([marks, completeness.comparison, completeness.damaged, unmarkedEntries(completeness)], [[], "compared", 0, 1]);
   assert.equal(isHistoryWhole(completeness), false);
   const many = history(12_500);
   for (let ordinal = 1; ordinal <= 1_200; ordinal += 1) damage(many.records.first, ordinal, null);
   await many.check();
   const found = (await many.look({ order: "newestFirst" })).completeness;
-  assert.deepEqual([found.damaged, found.older?.lastCheck?.unmarked], [1_000, 200]);
+  assert.deepEqual([found.damaged, unmarkedEntries(found)], [1_000, 200]);
 });
 
-test("a check that could not compare the records says nothing of the older entries", async () => {
+test("a check that could not compare the records is told apart from none at all, and one that never ends is late", async () => {
   const { heads, look, check } = history(head);
   heads.second = head - 1;
   await check();
   heads.second = head;
-  assert.deepEqual((await look()).completeness.older, unchecked);
+  const beganAt = "1970-01-01T00:00:00.001Z";
+  assert.deepEqual((await look()).completeness.older, { ...unchecked, lastCheck: { state: "notComparable", beganAt, isLate: false } });
+  const begun = history(head);
+  await begun.check(0);
+  begun.passDays();
+  assert.deepEqual((await begun.look()).completeness.older, { ...unchecked, lastCheck: { state: "none", isLate: true } });
+});
+
+test("a look during a check that is under way says when the last one went how far, and knows what both found", async () => {
+  const { records, look, check } = history(head);
+  const kept = records.first.get(40)!;
+  for (const ordinal of [40, 5_000]) damage(records.first, ordinal, null);
+  await check();
+  records.first.set(40, kept);
+  damage(records.first, 300, null);
+  // The first thousand entries of the next check.
+  await check(0);
+  const { completeness } = await look({ order: "newestFirst" });
+  assert.deepEqual([completeness.damaged, completeness.older?.lastCheck], [2, { state: "compared", through: head, beganAt: "1970-01-01T00:00:00.001Z", isLate: false, unmarked: 0 }]);
+});
+
+test("where more than ten thousand entries came since the last check, the answer names up to where nobody compared", async () => {
+  const { records, heads, look, check } = history(12_000);
+  for (const record of [records.first, records.second]) for (let ordinal = 501; ordinal <= 12_000; ordinal += 1) record.delete(ordinal);
+  heads.first = heads.second = 500;
+  await check();
+  const grown = history(12_000);
+  for (const [before, now] of [[records.first, grown.records.first], [records.second, grown.records.second]] as const) for (const [ordinal, row] of now) before.set(ordinal, row);
+  heads.first = heads.second = 12_000;
+  damage(records.first, 1_500, null);
+  const { completeness } = await look({ order: "newestFirst" });
+  assert.deepEqual([completeness.damaged, completeness.older?.upTo, completeness.older?.lastCheck], [0, 2_000, { state: "compared", through: 500, beganAt: "1970-01-01T00:00:00.001Z", isLate: false, unmarked: 0 }]);
+});
+
+test("what the daily check found among the newest entries, or of a short history, every look says too", async () => {
+  for (const length of [200, head]) {
+    const { records, look, check } = history(length);
+    const [alike, beside] = [length - 20, length - 10];
+    for (const record of [records.first, records.second]) damage(record, alike, "{}");
+    records.first.set(beside, { ...records.first.get(beside)!, hosting_process_instance_id: Buffer.from("another") });
+    assert.equal((await look()).completeness.damaged, 0, "no look finds these before");
+    assert.equal((await check()).damaged, 2);
+    assert.equal((await look()).completeness.damaged, 2);
+    const { marks } = await look({ order: "newestFirst" });
+    assert.deepEqual(marks.map((mark) => mark.kind), ["inDoubt", "unreadable"]);
+  }
 });
 
 test("damage is told once, whichever pages show it, and again where a repaired entry is damaged anew", async () => {
@@ -89,7 +134,7 @@ test("a look reads the same number of entries however long the history is", asyn
     await seen.look({ order: "newestFirst" });
     return seen.sent();
   };
-  const expected = ["heads", "known", "search", "shown", "entries", "entries"];
+  const expected = ["heads", "search", "known", "shown", "entries", "entries"];
   assert.deepEqual([await read(10_500), await read(30_000)], [expected, expected]);
 });
 

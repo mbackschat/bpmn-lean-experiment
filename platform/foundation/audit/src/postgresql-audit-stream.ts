@@ -5,8 +5,8 @@ import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { historyDisagrees } from "./audit-contracts.js";
-import { auditPageSql, contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql, selectsFirstRecordSql } from "./audit-filter.js";
-import { copyOfRow, damageOf, judgedEntry, readableCopy, mergedEntries, selectedEntry } from "./history-entry.js";
+import { auditPageSql, contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql, selectsByHosting, selectsFirstRecordSql } from "./audit-filter.js";
+import { copyOfRow, damageOf, judgedEntry, mergedEntries, namesItsProcess, readableCopy, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, HistorySelection, HostedEvent } from "./history-entry.js";
 import { differingOrdinals } from "./postgresql-audit-differences.js";
 import { isUnreadableRecord, PostgresqlAuditRecord } from "./postgresql-audit-record.js";
@@ -109,14 +109,15 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const waiting = await this.#first.entriesBehind(selection, copied, throughHead, () => { this.#requireGoingOn(signal); });
     if (waiting === null) throw this.#disagrees("holds too many damaged entries that are not copied yet");
     const newestFrom = Math.max(1, copied - newestLength + 1);
-    const older = newestFrom === 1 ? null : await readKnownDamage(this.#database, this.#stream.history, newestFrom - 1);
     const differing = await this.#differing(selection.filters, newestFrom, copied, signal);
     if (differing === null) throw this.#disagrees("has two records that differ in too many entries");
-    const judged = await this.#entries(selection, inOrder([...older?.ordinals ?? [], ...differing, ...await this.#shown(selection, copied)]));
+    // Among the newest too, since the check judges each entry, and what both records hold alike and damaged does not differ.
+    const known = await readKnownDamage(this.#database, this.#stream.history, copied);
+    const judged = await this.#entries(selection, inOrder([...known.ordinals, ...differing, ...await this.#shown(selection, copied)]));
     const { damaged, missing } = damageOf([...judged.map(({ entry }) => entry), ...waiting.notWhole]);
     const completeness = {
       comparison: HistoryComparison.Compared, damaged, missing, notCopied: Math.max(0, throughHead - copied) - waiting.notWhole.length,
-      ...(older === null ? {} : { older: { newestCompared: newestLength, lastCheck: older.lastCheck } }),
+      ...(newestFrom === 1 ? {} : { older: { newestCompared: newestLength, upTo: newestFrom - 1, lastCheck: known.lastCheck } }),
     };
     const soundNow = new Set(judged.flatMap(({ entry }) => entry.kind === "whole" ? [entry.ordinal] : []));
     this.#tell(completeness, [...judged.map(({ entry }) => entry), ...waiting.notWhole].flatMap(({ kind, ordinal }) => kind === "whole" ? [] : [ordinal]),
@@ -237,8 +238,8 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     { filters }: HistorySelection, ordinals: readonly number[],
   ): Promise<readonly Readonly<{ entry: HistoryEntry<Event>; isSelectedByColumns: boolean }>[]> {
     const { source, sink, columnsSql, decodeRow } = this.#stream;
-    const sources = await this.#database.query<SourceRow>({
-      text: `SELECT ordinal::text AS ordinal, ${sourceColumnsSql} FROM ${source} WHERE ordinal = ANY ($1::bigint[])`,
+    const sources = await this.#database.query<SourceRow & Readonly<{ hosting_process_instance_id: unknown }>>({
+      text: `SELECT ordinal::text AS ordinal, ${sourceColumnsSql}, hosting_process_instance_id FROM ${source} WHERE ordinal = ANY ($1::bigint[])`,
       values: [ordinals],
     });
     const values: unknown[] = [ordinals];
@@ -251,9 +252,14 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const [sourceOf, sinkOf] = [rowsByOrdinal(sources.rows, label), rowsByOrdinal(sinks.rows, label)];
     return ordinals.toSorted((left, right) => left - right).map((ordinal) => {
       const [first, second] = [sourceOf.get(ordinal), sinkOf.get(ordinal)];
+      const entry = judgedEntry(ordinal, copyOfRow(first, (row) => sourceCopy(this.#stream, row)), copyOfRow(second, (row) => readableCopy(() => decodeRow(row).event)));
+      const process = first?.hosting_process_instance_id;
+      if (entry.kind !== "whole" || namesItsProcess(process, entry.event)) return { entry, isSelectedByColumns: second?.selected === true };
+      // Selected by the sink and its event, or by the outbox, whose column says something else.
+      const { event } = entry;
       return {
-        entry: judgedEntry(ordinal, copyOfRow(first, (row) => sourceCopy(this.#stream, row)), copyOfRow(second, (row) => readableCopy(() => decodeRow(row).event))),
-        isSelectedByColumns: second?.selected === true,
+        entry: { ordinal, kind: HistoryMarkKind.InDoubt, versions: [event] },
+        isSelectedByColumns: process instanceof Uint8Array && selectsByHosting(filters, JSON.stringify(event), process),
       };
     });
   }

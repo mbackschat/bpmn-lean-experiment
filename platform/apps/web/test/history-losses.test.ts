@@ -19,7 +19,7 @@ const day = 86_400_000;
 const listed = (count: number): PublicHistoryInstances => ({
   count, first: Array.from({ length: Math.min(count, 50) }, (_, index) => ({ processInstanceId: `order-${index + 1}`, definition: { processId: "Order", version: 3 } })) as unknown as PublicHistoryInstances["first"],
 });
-const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0), actionHistory: null };
+const recovery: Recovery = { atRisk: { instances: 0, oldestReadAt: null }, givenUp: listed(0), actionHistory: { checkedAt: null, isLate: false } };
 const losses = (over: Partial<Recovery> = {}, rest: Partial<PublicHistoryLosses> = {}): PublicHistoryLosses =>
   ({ withGap: listed(0), recovery: { ...recovery, ...over }, retentionMs: 7 * day, ...rest });
 const render = (view: View, openInstance?: (id: string) => void): string =>
@@ -94,6 +94,9 @@ test("the daily check of the action history tells what it found, and nothing whe
   assert.match(text({ isCompared: false }), /could not compare the two records that the platform keeps of each action: how far one of them goes is lost or cannot be read/u);
   assert.match(text({ isLate: true, damaged: 0, missing: 0 }), /was last checked at .*, which should happen every day\. Check that a recovery Worker of the platform is running/u);
   assert.equal(text({ damaged: 0, missing: 0 }), "");
+  const before = (isLate: boolean) => render(losses({ actionHistory: { checkedAt: null, isLate } })).replaceAll(/\s+/gu, " ");
+  assert.equal(before(false), "");
+  assert.match(before(true), /A check of the action history began more than two days ago, and none has ended yet, which should happen every day\. Check that a recovery Worker/u);
 });
 
 test("no loss shows nothing, and a question without an answer is no such answer", () => {

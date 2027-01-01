@@ -384,22 +384,22 @@ if (baseUrl === undefined) {
       const incidentRepository = new PostgresqlIncidentAuditRepository(counting);
       queries = 0;
       await wholeEvents(workRepository.search({ actorId: "actor", limit: 10 }));
-      assert.equal(queries, 5);
+      assert.equal(queries, 6);
       queries = 0;
       await workRepository.snapshotHostingProcessInstance("host", {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 6);
+      assert.equal(queries, 7);
       queries = 0;
       await wholeEvents(incidentRepository.search({ limit: 10 }));
-      assert.equal(queries, 4);
+      assert.equal(queries, 5);
       queries = 0;
       await incidentRepository.snapshotHostingProcessInstance("host", {
         maxEvents: 10,
         maxStoredBytes: 10_000,
       });
-      assert.equal(queries, 6);
+      assert.equal(queries, 7);
       assert.deepEqual((await runtime.query({ text: "SELECT 1 AS alive" })).rows, [{ alive: 1 }]);
     } finally {
       await harness.dispose();

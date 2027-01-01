@@ -33,7 +33,7 @@ function platform(retention: () => Promise<number | null>, reading: () => Promis
   return { ask, asked, damaged, reports: internal.reports };
 }
 const nobody = { count: 0, first: [] };
-const recovery = { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody, actionHistory: null };
+const recovery = { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody, actionHistory: { checkedAtEpochMs: null, isLate: true } };
 const none = async () => ({ withGap: nobody, recovery });
 const { instance } = registration;
 
@@ -57,7 +57,7 @@ test("instances whose record cannot be read are counted in the answer without th
   }));
   const { status, body } = await ask();
   assert.deepEqual([status, body], [200, {
-    withGap: { count: 3, first: [instance], unnamed: 2 }, retentionMs: day, recovery: { atRisk: { instances: 0, oldestReadAt: null }, givenUp: { count: 1, first: [], unnamed: 1 }, actionHistory: null },
+    withGap: { count: 3, first: [instance], unnamed: 2 }, retentionMs: day, recovery: { atRisk: { instances: 0, oldestReadAt: null }, givenUp: { count: 1, first: [], unnamed: 1 }, actionHistory: { checkedAt: null, isLate: true } },
   }]);
   assert.deepEqual([damaged, reports.length], [["a", "b", "c"], 0]);
 });

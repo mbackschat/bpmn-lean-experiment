@@ -188,16 +188,17 @@ async function store(session: PostgresqlSession, history: string, progress: Prog
   });
 }
 
-/** Null before both histories were checked once. */
-export async function readActionHistoryCheck(session: Pick<PostgresqlSession, "query">): Promise<ActionHistoryCheckResult | null> {
+/** What both last checks found, and that they are late. Before both histories were checked once there is only the latter: one of them began long ago and did not end. */
+export async function readActionHistoryCheck(session: Pick<PostgresqlSession, "query">): Promise<ActionHistoryCheckResult | Readonly<{ checkedAtEpochMs: null; isLate: boolean }>> {
   const { rows: [row] } = await session.query<PostgresqlRow>({ text: `
-    SELECT count(*)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, ${isLateSql("min(result_at_epoch_ms)")} AS is_late,
+    SELECT count(result_at_epoch_ms)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, COALESCE(bool_or(${isLateSql("COALESCE(result_at_epoch_ms, began_at_epoch_ms)")}), false) AS is_late,
       sum(result_entries)::text AS entries, sum(result_damaged)::text AS damaged, sum(result_missing)::text AS missing,
       bool_and(result_compared) AS is_compared, sum(${unmarkedSql})::text AS unmarked
-    FROM ${checksTable} AS stored WHERE result_at_epoch_ms IS NOT NULL
+    FROM ${checksTable} AS stored
   ` });
-  if (row === undefined || Number(row.histories) < Object.keys(HistoryName).length) return null;
+  const isLate = row?.is_late === true;
+  if (row === undefined || Number(row.histories) < Object.keys(HistoryName).length) return { checkedAtEpochMs: null, isLate };
   const [checkedAtEpochMs, entries, damaged, missing, unmarked] = [row.checked_at, row.entries, row.damaged, row.missing, row.unmarked]
     .map((value) => decodeAuditInteger(value, "stored check")) as [number, number, number, number, number];
-  return { checkedAtEpochMs, isLate: row.is_late === true, entries, damaged, missing, unmarked, isCompared: row.is_compared === true };
+  return { checkedAtEpochMs, isLate, entries, damaged, missing, unmarked, isCompared: row.is_compared === true };
 }

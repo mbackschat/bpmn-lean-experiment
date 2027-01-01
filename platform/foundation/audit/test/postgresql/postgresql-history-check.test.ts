@@ -33,7 +33,7 @@ if (baseUrl === undefined) {
     };
     const found = async () => {
       const result = await readActionHistoryCheck(runtime);
-      return result === null ? null : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate, result.unmarked];
+      return result.checkedAtEpochMs === null ? [result.isLate] : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate, result.unmarked];
     };
     return { ask, due, step, found, drop, runtime };
   };
@@ -43,11 +43,11 @@ if (baseUrl === undefined) {
     try {
       assert.deepEqual(await due(), ["incident", "work"]);
       assert.equal(await step("work"), false);
-      assert.deepEqual([await due(), await found()], [["incident"], null]);
+      assert.deepEqual([await due(), await found()], [["incident"], [false]]);
       assert.equal(await step("incident"), false);
       assert.deepEqual([await due(), await found()], [[], [6, 0, 0, true, false, 0]]);
       await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms - ${String(day)}, result_at_epoch_ms = result_at_epoch_ms - ${String(2 * day + 1)} WHERE history = 'work'`);
-      assert.deepEqual([await due(), (await found())?.at(4)], [["work"], true]);
+      assert.deepEqual([await due(), (await found()).at(4)], [["work"], true]);
       await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms + ${String(2 * day)} WHERE history = 'incident'`);
       assert.deepEqual(await due(), ["incident", "work"]);
     } finally {
@@ -91,7 +91,7 @@ if (baseUrl === undefined) {
         await step(history === "work" ? "incident" : "work");
         for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 2`);
         assert.equal(await step(history), true);
-        assert.equal((await found())?.[3], false);
+        assert.equal((await found())[3], false);
         await ask(`DELETE FROM ${sinkHead}`);
         assert.equal(await step(history), true);
       } finally {
@@ -118,6 +118,45 @@ if (baseUrl === undefined) {
       assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 4]]);
       assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, is_unreadable FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
         ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, is_unreadable: true }))));
+    } finally {
+      await drop();
+    }
+  });
+
+  test("before the first result a check that began two days ago and never ended is late", async () => {
+    const { ask, step, found, drop } = await histories(2);
+    try {
+      const { source, sink, sourceHead, sinkHead } = storedStreams.work;
+      for (const table of [source, sink]) await ask(`UPDATE ${table} SET ordinal = 1501 WHERE ordinal = 2`);
+      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 1501`);
+      await step("incident");
+      assert.equal(await step("work", 0), false);
+      assert.deepEqual(await found(), [false]);
+      await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms - ${String(2 * day + 1)} WHERE history = 'work'`);
+      assert.deepEqual(await found(), [true]);
+    } finally {
+      await drop();
+    }
+  });
+
+  test("the upgrade to the numbers of damaged entries has an older result and a check under way made anew", async () => {
+    const { runtime, drop, upgrade } = await createOwnDatabase(baseUrl, "known-history-damage");
+    try {
+      const ask = async (text: string) => (await runtime.query({ text })).rows;
+      await ask(`INSERT INTO bpmn_platform.action_history_checks (history, began_at_epoch_ms, through_ordinal, checked_ordinal, found_damaged, found_missing,
+          result_at_epoch_ms, result_entries, result_damaged, result_missing, result_compared)
+        VALUES ('work', 1, 9, 1, 1, 0, 1, 9, 1, 0, true), ('incident', 1, NULL, NULL, NULL, NULL, 1, 9, 0, 0, false)`);
+      await upgrade();
+      assert.deepEqual(await readActionHistoryCheck(runtime), { checkedAtEpochMs: null, isLate: false });
+      assert.equal((await ask(dueActionHistoryChecksSql)).length, 2);
+      for (const history of ["work", "incident"]) {
+        const { apply, damage } = await new ActionHistoryCheck(runtime).step(Buffer.from(history), { deadlineEpochMs: Date.now() + 10_000, signal: new AbortController().signal });
+        assert.equal(damage, null);
+        await runtime.transaction(apply);
+      }
+      const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
+      assert.ok(checkedAtEpochMs! > 1);
+      assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true });
     } finally {
       await drop();
     }

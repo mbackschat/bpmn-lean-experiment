@@ -25,7 +25,8 @@ export type PublicHistoryInstances = DeepReadonly<{
   unnamed?: number;
 }>;
 
-export type PublicActionHistoryCheck = Readonly<{
+/** Before both action histories were checked once, `checkedAt` is null and there is only whether a check began long ago and did not end. */
+export type PublicActionHistoryCheck = Readonly<{ checkedAt: null; isLate: boolean }> | Readonly<{
   checkedAt: string;
   /** Whether a day went by without a check. */
   isLate: boolean;
@@ -53,8 +54,8 @@ export type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
-    /** What the daily check of the action history found last, `null` before the first one ended. */
-    actionHistory: PublicActionHistoryCheck | null;
+    /** What the daily check of the action history found last. */
+    actionHistory: PublicActionHistoryCheck;
   } | null;
   /** For how long Temporal keeps an ended Run, `null` where it did not tell it and `assumedRetentionMs` was taken. */
   retentionMs: number | null;
@@ -121,16 +122,20 @@ function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["rec
   };
 }
 
-function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHistoryCheck | null {
-  if (value === null) return null;
+function decodeActionHistoryCheck(value: unknown, label: string): PublicActionHistoryCheck {
   requireObject(value, label);
+  const isLate = requireBoolean(readOwn(value, "isLate"), `${label}.isLate`);
+  if (readOwn(value, "checkedAt") === null) {
+    requireExactKeys(value, label, ["checkedAt", "isLate"]);
+    return { checkedAt: null, isLate };
+  }
   requireExactKeys(value, label, ["checkedAt", "damaged", "entries", "isCompared", "isLate", "missing", "unmarked"]);
   const [entries, damaged, missing, unmarked] = (["entries", "damaged", "missing", "unmarked"] as const)
     .map((key) => requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`)) as [number, number, number, number];
   if (damaged + missing > entries || unmarked > damaged + missing) throw new TypeError(`${label} counts more damage than there can be`);
   return {
     checkedAt: decodeCanonicalUtcInstant(readOwn(value, "checkedAt"), `${label}.checkedAt`),
-    isLate: requireBoolean(readOwn(value, "isLate"), `${label}.isLate`), isCompared: requireBoolean(readOwn(value, "isCompared"), `${label}.isCompared`),
+    isLate, isCompared: requireBoolean(readOwn(value, "isCompared"), `${label}.isCompared`),
     entries, damaged, missing, unmarked,
   };
 }

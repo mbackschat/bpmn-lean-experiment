@@ -24,6 +24,7 @@ import type {
 } from "@bpmn-lean/platform-work";
 
 import {
+  ActionHistoryCheck,
   AuditEventFactory,
   PostgresqlAuditRepository,
 } from "@bpmn-lean/platform-audit";
@@ -43,6 +44,9 @@ import {
   releaseInput,
   task,
 } from "../../../../modules/work/test/support/work-repository-contract.ts";
+
+const { handleActionHistoryCheck, RecoveryWorkerFamily } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
+  typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -164,6 +168,48 @@ if (baseUrl === undefined) {
       }),
       { name: "WorkRepositoryStoredValueError" },
     );
+  });
+
+  test("of two Workers at one daily check only the holder of the lease stores what it found", async () => {
+    await resetDatabase(runtime);
+    const ask = async (text: string) => (await runtime.query({ text })).rows;
+    await ask("DELETE FROM bpmn_platform.action_history_checks");
+    await ask("DELETE FROM bpmn_platform.action_history_damage");
+    const source = new PostgresqlWorkRepository(runtime);
+    await source.recordConfirmedProcessInstance(publication);
+    for (let ordinal = 1; ordinal <= 3; ordinal += 1) assert.equal((await source.claimTask(workClaim(ordinal))).kind, "claimed");
+    const { apply } = await new PostgresqlWorkAuditRecoveryStep({ source, sink: new PostgresqlAuditRepository(runtime) }).prepare(streamKey, 3);
+    await runtime.transaction(apply);
+    await ask("CREATE TABLE lost_entry AS SELECT * FROM bpmn_platform.work_audit_outbox WHERE ordinal = 2");
+    await ask("DELETE FROM bpmn_platform.work_audit_outbox WHERE ordinal = 2");
+
+    const check = new ActionHistoryCheck(runtime);
+    /** A Worker that does `meanwhile` between its reading and its writing. */
+    const worker = (name: string, meanwhile: () => Promise<void> = async () => undefined) => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+      family: RecoveryWorkerFamily.ActionsHistoryCheck, workerId: new TextEncoder().encode(name), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000,
+      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys: async () => [new TextEncoder().encode("work")], reportFailure: () => undefined,
+      handle: async ({ itemKey }, context) => {
+        const outcome = await handleActionHistoryCheck(check, itemKey, context);
+        await meanwhile();
+        return outcome;
+      },
+    });
+    const nothing = { claimed: 0, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
+    try {
+      const first = worker("first", async () => {
+        assert.deepEqual(await worker("second").runOnce(), nothing, "a check that somebody holds is not taken");
+        // What the first has read is no longer so, and its lease runs out.
+        await ask("INSERT INTO bpmn_platform.work_audit_outbox SELECT * FROM lost_entry");
+        await ask(`UPDATE bpmn_platform.recovery_leases SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE family = '${RecoveryWorkerFamily.ActionsHistoryCheck}'`);
+        assert.deepEqual(await worker("second").runOnce(), { ...nothing, claimed: 1, completed: 1 });
+      });
+      assert.deepEqual(await first.runOnce(), { ...nothing, claimed: 1, leaseLost: 1 });
+      assert.deepEqual(await ask("SELECT result_entries::integer AS entries, result_damaged::integer AS damaged FROM bpmn_platform.action_history_checks"), [{ entries: 3, damaged: 0 }]);
+      assert.deepEqual(await ask("SELECT ordinal FROM bpmn_platform.action_history_damage"), []);
+    } finally {
+      await ask("DROP TABLE lost_entry");
+      await ask("DELETE FROM bpmn_platform.action_history_checks");
+    }
   });
 
   test("the user's request, a second server and the worker give one completion one outcome", async () => {

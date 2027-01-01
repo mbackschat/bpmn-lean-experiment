@@ -8,7 +8,7 @@ const instance = (processInstanceId: string) => ({ processInstanceId, definition
   semanticProfile: "bpmn-2.0.2", sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
 } });
 const listed = (count: number) => ({ count, first: Array.from({ length: Math.min(count, maximumNamedHistories) }, (_, index) => instance(`order-${index}`)) });
-const recovery = { atRisk: { instances: 3, oldestReadAt: "2026-12-28T00:00:00.000Z" }, givenUp: listed(51), actionHistory: null };
+const recovery = { atRisk: { instances: 3, oldestReadAt: "2026-12-28T00:00:00.000Z" }, givenUp: listed(51), actionHistory: { checkedAt: null, isLate: false } };
 const check = { checkedAt: "2027-01-02T03:12:00.000Z", isLate: false, isCompared: true, entries: 1_200, damaged: 2, missing: 1, unmarked: 0 };
 const losses = { withGap: listed(2), recovery, retentionMs: 604_800_000 };
 
@@ -21,11 +21,11 @@ test("counts, the instances named, the oldest reading and the retention period a
 
 test("the last check of the action history is read as it is, and numbers that no check can find are refused", () => {
   const withCheck = (actionHistory: unknown) => ({ ...losses, recovery: { ...recovery, actionHistory } });
-  for (const actionHistory of [check, { ...check, isLate: true, isCompared: false }, { ...check, entries: 0, damaged: 0, missing: 0 }, { ...check, unmarked: 3 }]) {
+  for (const actionHistory of [{ checkedAt: null, isLate: true }, check, { ...check, isLate: true, isCompared: false }, { ...check, entries: 0, damaged: 0, missing: 0 }, { ...check, unmarked: 3 }]) {
     assert.deepEqual(decodePublicHistoryLosses(withCheck(actionHistory)), withCheck(actionHistory));
   }
   const { checkedAt: _, ...withoutTime } = check;
-  for (const wrong of [undefined, withoutTime, { ...check, more: 1 }, { ...check, checkedAt: "today" }, { ...check, isLate: null }, { ...check, damaged: -1 }, { ...check, entries: 2 }, { ...check, unmarked: 4 }, { ...check, unmarked: undefined }]) {
+  for (const wrong of [undefined, null, withoutTime, { ...check, checkedAt: null }, { checkedAt: null }, { ...check, more: 1 }, { ...check, checkedAt: "today" }, { ...check, isLate: null }, { ...check, damaged: -1 }, { ...check, entries: 2 }, { ...check, unmarked: 4 }, { ...check, unmarked: undefined }]) {
     assert.throws(() => decodePublicHistoryLosses(withCheck(wrong)), TypeError);
   }
 });

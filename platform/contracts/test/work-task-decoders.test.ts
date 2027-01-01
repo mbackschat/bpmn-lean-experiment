@@ -473,14 +473,15 @@ test("decodes the marks of a history in their order, and refuses an answer that 
   ];
   const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2, notCopied: 0 } };
   assert.deepEqual(decodeWorkAuditPage(page), page);
-  const older = { newestCompared: 10_000, lastCheck: { through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false, unmarked: 0 } };
-  for (const told of [older, { ...older, lastCheck: null }]) assert.deepEqual(decodeWorkAuditPage({ ...page, completeness: { ...page.completeness, older: told } }).completeness.older, told);
+  const older = { newestCompared: 10_000, upTo: 15_000, lastCheck: { state: "compared", through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false, unmarked: 0 } };
+  for (const told of [older, { ...older, lastCheck: { state: "none", isLate: true } }, { ...older, lastCheck: { state: "notComparable", beganAt: older.lastCheck.beganAt, isLate: false } }]) assert.deepEqual(decodeWorkAuditPage({ ...page, completeness: { ...page.completeness, older: told } }).completeness.older, told);
   const unmarked = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0, older: { ...older, lastCheck: { ...older.lastCheck, unmarked: 1 } } };
   for (const told of [{ marks: [], completeness: unmarked }, { marks: [marks[1]], completeness: unmarked }]) assert.deepEqual(decodeWorkAuditPage({ ...page, ...told }), { ...page, ...told }, "what the check counted makes no history whole");
   for (const wrong of [
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
     { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } },
-    ...[{}, { newestCompared: 0, lastCheck: null }, { newestCompared: 1 }, { ...older, lastCheck: { ...older.lastCheck, beganAt: "yesterday" } }, { ...older, lastCheck: { ...older.lastCheck, damaged: 1 } }]
+    ...[{}, { ...older, newestCompared: 0 }, { ...older, upTo: 0 }, { ...older, lastCheck: null }, { newestCompared: 1, upTo: 1 }, { ...older, lastCheck: { state: "none" } }, { ...older, lastCheck: { ...older.lastCheck, state: "notComparable" } },
+      { ...older, lastCheck: { ...older.lastCheck, state: "begun" } }, { ...older, lastCheck: { ...older.lastCheck, beganAt: "yesterday" } }, { ...older, lastCheck: { ...older.lastCheck, damaged: 1 } }]
       .map((told) => ({ completeness: { ...page.completeness, older: told } })), { marks: [marks[1], marks[0]] }, { marks: [{ kind: "oneRecord", position: 2 }] },
     { marks: [{ kind: "missing", position: 3, count: 1 }] }, { marks: [{ kind: "missing", position: 0, count: 0 }] }, { marks: [{ kind: "lost", position: 0 }] },
     { marks: [{ kind: "inDoubt", position: 0, versions: [{}] }] }, { marks: [{ kind: "oneRecord", position: 0, count: 1 }] },

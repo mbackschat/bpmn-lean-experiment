@@ -28,6 +28,8 @@ export function history(head: number) {
   const following = new Map<string, () => void>();
   let statements: string[] = [];
   let refusals = 0;
+  /** What the database says of the age of the last check. */
+  let isLate = false;
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
   /** The numbers that it stored of damaged and missing entries, and of each whether the database could not read it. */
@@ -53,7 +55,7 @@ export function history(head: number) {
     if (text.includes("AS known")) {
       const through = values[1] as number;
       return answers("known", [{
-        entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: false,
+        entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
         unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named(true).length),
         known: named(false).filter((ordinal) => ordinal <= through).toReversed().map(String),
       }]);
@@ -68,7 +70,7 @@ export function history(head: number) {
       return answers("remember", []);
     }
     if (text.includes("bpmn_platform.action_history_checks")) {
-      if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
+      if (text.includes("INSERT")) check = { ...check, ...Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null])) };
       return answers("check", [{ ...check, now_epoch_ms: "1" }]);
     }
     if (text.includes("AS exceeds")) {
@@ -114,7 +116,9 @@ export function history(head: number) {
       const isOfEntries = text.includes("LIMIT");
       const [from, last] = (isOfEntries ? values.slice(1) : values) as readonly [number, number];
       const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal) || timesIn(first, ordinal) + timesIn(second, ordinal) > 2);
-      return answers("search", isOfEntries ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 ? [{ found: "1" }] : []);
+      const blockOf = (ordinal: number) => Math.floor(ordinal / 1_024) + 1;
+      const found = isOfEntries ? differing.filter((ordinal) => (values[0] as readonly number[]).includes(blockOf(ordinal))) : [...new Set(differing.map(blockOf))];
+      return answers("search", found.map((place) => ({ found: String(place) })));
     }
     /** Whether a row has the values that the statement compares two of its columns with. */
     const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
@@ -143,6 +147,7 @@ export function history(head: number) {
     records: { first, second }, heads, unreadable, unreadableEntries, twice, late, following, told,
     sent: () => statements,
     refusals: () => refusals,
+    passDays: () => { isLate = true; },
     known: () => named(false),
     unreadableToTheCheck: () => named(true),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */

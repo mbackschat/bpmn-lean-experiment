@@ -1,4 +1,4 @@
-import { HistoryComparison, HistoryMarkKind, isEventMark } from "@bpmn-lean/platform-contracts";
+import { HistoryCheckState, HistoryComparison, HistoryMarkKind, isEventMark, isHistoryWhole, unmarkedEntries } from "@bpmn-lean/platform-contracts";
 import type { EventMarkKind, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
 import { momentText } from "./moment-text.ts";
@@ -67,7 +67,7 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
 export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
   const { comparison, damaged, missing, notCopied, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);
-  const unmarked = older?.lastCheck?.unmarked ?? 0;
+  const unmarked = unmarkedEntries(completeness);
   const found = unmarked === 0 ? null
     : `the last check found ${unmarked.toLocaleString("en")}${counts.length === 0 ? "" : " more"} damaged or missing ${unmarked === 1 ? "entry, which is" : "entries, which are"} marked only where a page reaches ${unmarked === 1 ? "it" : "them"}`;
   const marked = counts.length === 0 ? null
@@ -92,12 +92,38 @@ export function completenessText(completeness: HistoryCompleteness, isFiltered: 
 }
 
 /** What was compared of a history that is too long to compare whole, and when. */
-function olderText({ newestCompared, lastCheck }: NonNullable<HistoryCompleteness["older"]>, isFiltered: boolean): string {
-  const now = `The newest ${newestCompared.toLocaleString("en")} entries and those shown here were compared with their second record now`;
-  if (lastCheck === null) return `${now}. The older ones were not checked yet.${isFiltered ? " One of them that was lost would not show here." : ""}`;
-  const at = momentText(new Date(lastCheck.beganAt));
+function olderText({ newestCompared, upTo, lastCheck }: NonNullable<HistoryCompleteness["older"]>, isFiltered: boolean): string {
+  const number = (value: number) => value.toLocaleString("en");
+  const now = `The newest ${number(newestCompared)} entries and those shown here were compared with their second record now`;
   const late = lastCheck.isLate ? " That should happen every day. Tell whoever runs the platform." : "";
-  return `${now}, all others up to number ${lastCheck.through.toLocaleString("en")} on ${at}.${late}${isFiltered ? ` An entry lost since ${at} would not show here yet.` : ""}`;
+  const hidden = isFiltered ? " One of them that was lost would not show here." : "";
+  if (lastCheck.state === HistoryCheckState.NotComparable) {
+    return `${now}. The last check of the older ones, on ${momentText(new Date(lastCheck.beganAt))}, could not compare the two records.${late === "" ? " Tell whoever runs the platform." : late}${hidden}`;
+  }
+  if (!comparedSome(lastCheck)) return `${now}. The older ones, numbers 1 to ${number(upTo)}, were not checked yet.${late}${hidden}`;
+  const at = momentText(new Date(lastCheck.beganAt));
+  const open = lastCheck.through >= upTo ? "" : ` Numbers ${number(lastCheck.through + 1)} to ${number(upTo)} are not checked yet.`;
+  return `${now}, all others up to number ${number(lastCheck.through)} on ${at}.${open}${late}${isFiltered ? ` An entry lost since ${at} would not show here yet.` : ""}`;
+}
+
+type LastCheck = NonNullable<HistoryCompleteness["older"]>["lastCheck"];
+
+/** The first check of a new platform finds an empty history, which says nothing of what came after it. */
+function comparedSome(lastCheck: LastCheck): lastCheck is Extract<LastCheck, Readonly<{ state: typeof HistoryCheckState.Compared }>> {
+  return lastCheck.state === HistoryCheckState.Compared && lastCheck.through > 0;
+}
+
+/** How the sentence on top of a history stands out. */
+export const HistoryTone = { Sound: "sound", Open: "open", Alarm: "alarm" } as const;
+export type HistoryTone = typeof HistoryTone[keyof typeof HistoryTone];
+
+/** `Sound` takes a check of the older entries that ended, compared and is not late. `Open` is where none could be expected yet, and all else asks for somebody. */
+export function historyTone(completeness: HistoryCompleteness): HistoryTone {
+  if (!isHistoryWhole(completeness)) return HistoryTone.Alarm;
+  const lastCheck = completeness.older?.lastCheck;
+  if (lastCheck === undefined) return HistoryTone.Sound;
+  if (lastCheck.isLate || lastCheck.state === HistoryCheckState.NotComparable) return HistoryTone.Alarm;
+  return comparedSome(lastCheck) ? HistoryTone.Sound : HistoryTone.Open;
 }
 
 function counted(count: number, what: string): string | null {

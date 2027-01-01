@@ -169,15 +169,15 @@ if (baseUrl === undefined) {
       }
     });
 
-    test(`${name}: an entry beside which the first record names another process is in doubt where nothing else tells of it`, async () => {
+    test(`${name}: an entry beside which the first record names another process is in doubt`, async () => {
       const another = `UPDATE ${source} SET hosting_process_instance_id = 'another'::bytea WHERE ordinal = 2`;
-      for (const statements of [[`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`], [`UPDATE ${sinkHead} SET head = 1`]]) {
+      for (const statements of [[`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`], [`UPDATE ${sinkHead} SET head = 1`], []]) {
         const harness = await damagedBy([...statements, another]);
         const { marks, completeness } = await instance(harness);
-        assert.deepEqual([marks[0]?.kind, marks[0]?.position, completeness.damaged], ["inDoubt", 1, 1], statements[0]);
+        assert.deepEqual([marks[0]?.kind, marks[0]?.position, completeness.damaged], ["inDoubt", 1, 1], String(statements));
         // Nothing but the column leads to it from there.
         const ofAnother = await instance(harness, "another");
-        assert.deepEqual([ofAnother.events, ofAnother.marks.map(({ kind, position }) => [kind, position]), ofAnother.completeness.damaged], [[], [["inDoubt", 0]], 1], statements[0]);
+        assert.deepEqual([ofAnother.events, ofAnother.marks.map(({ kind, position }) => [kind, position]), ofAnother.completeness.damaged], [[], [["inDoubt", 0]], 1], String(statements));
       }
     });
 
@@ -259,7 +259,7 @@ if (baseUrl === undefined) {
       await database.runtime.transaction(apply);
       assert.deepEqual((await run("SELECT result_entries::integer AS entries, result_compared AS compared FROM bpmn_platform.action_history_checks WHERE history = 'work'")).rows, [{ entries: last, compared: true }]);
     };
-    const unchecked = { newestCompared: 10_000, lastCheck: null };
+    const unchecked = { newestCompared: 10_000, upTo: last - 10_000, lastCheck: { state: "none", isLate: false } };
     assert.equal((await wholeEvents(look())).length, 20);
 
     await run(`CREATE TABLE put_aside AS SELECT * FROM ${source} WHERE ordinal > 999`);
@@ -317,7 +317,7 @@ if (baseUrl === undefined) {
     await checked();
     const known = await look({ afterOrdinal: 65_540 });
     assert.deepEqual([places(known).slice(2, 5), known.completeness.missing], [[65_537, [65_536, "missing"], [65_535, "missing"]], damaged.length]);
-    assert.deepEqual({ ...known.completeness.older?.lastCheck, beganAt: null }, { through: last, beganAt: null, isLate: false, unmarked: 0 });
+    assert.deepEqual({ ...known.completeness.older?.lastCheck, beganAt: null }, { state: "compared", through: last, beganAt: null, isLate: false, unmarked: 0 });
     await run(`INSERT INTO ${source} SELECT * FROM put_aside WHERE ordinal = 65535`);
     await run(`INSERT INTO ${sink} SELECT * FROM copied WHERE ordinal = 65535`);
     assert.deepEqual(places(await look({ afterOrdinal: 65_540 })).slice(2, 5), [65_537, [65_536, "missing"], 65_535], "a repaired entry loses its mark at once");

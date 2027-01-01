@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { HistoryMark } from "@bpmn-lean/platform-contracts";
+import type { HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
-import { completenessText, historyRows, joinedHistory, mappedHistory } from "../src/history-rows.ts";
+import { completenessText, historyRows, historyTone, joinedHistory, mappedHistory } from "../src/history-rows.ts";
 import { momentText } from "../src/moment-text.ts";
 
 type Event = Readonly<{ eventId: string }>;
@@ -45,15 +45,26 @@ test("of a long history the sentence says what was compared now and when the res
   const whole = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } as const;
   const beganAt = "2027-01-02T05:10:00.000Z";
   const at = momentText(new Date(beganAt));
-  const older = { newestCompared: 10_000, lastCheck: { through: 99_000, beganAt, isLate: false, unmarked: 0 } } as const;
+  const older = { newestCompared: 10_000, upTo: 90_000, lastCheck: { state: "compared", through: 99_000, beganAt, isLate: false, unmarked: 0 } } as const;
   const now = "The newest 10,000 entries and those shown here were compared with their second record now";
   const complete = `This history is complete, as far as it was checked. ${now}, all others up to number 99,000 on ${at}.`;
   assert.equal(completenessText({ ...whole, older }, false), complete);
   assert.equal(completenessText({ ...whole, older }, true), `${complete} An entry lost since ${at} would not show here yet.`);
   assert.equal(completenessText({ ...whole, older: { ...older, lastCheck: { ...older.lastCheck, isLate: true } } }, false), `${complete} That should happen every day. Tell whoever runs the platform.`);
-  assert.equal(completenessText({ ...whole, older: { ...older, lastCheck: null } }, true),
-    `This history is complete, as far as it was checked. ${now}. The older ones were not checked yet. One of them that was lost would not show here.`);
+  const sentence = (lastCheck: NonNullable<HistoryCompleteness["older"]>["lastCheck"], isFiltered = false, upTo = 90_000) =>
+    completenessText({ ...whole, older: { ...older, upTo, lastCheck } }, isFiltered).replace(`This history is complete, as far as it was checked. ${now}`, "");
+  assert.equal(sentence({ state: "none", isLate: false }, true), ". The older ones, numbers 1 to 90,000, were not checked yet. One of them that was lost would not show here.");
+  assert.equal(sentence({ state: "none", isLate: true }), ". The older ones, numbers 1 to 90,000, were not checked yet. That should happen every day. Tell whoever runs the platform.");
+  assert.equal(sentence({ state: "notComparable", beganAt, isLate: false }, true), `. The last check of the older ones, on ${at}, could not compare the two records. Tell whoever runs the platform. One of them that was lost would not show here.`);
+  assert.equal(sentence(older.lastCheck, true, 120_500), `, all others up to number 99,000 on ${at}. Numbers 99,001 to 120,500 are not checked yet. An entry lost since ${at} would not show here yet.`);
+  assert.equal(sentence({ ...older.lastCheck, through: 0 }, true), ". The older ones, numbers 1 to 90,000, were not checked yet. One of them that was lost would not show here.");
   assert.ok(completenessText({ ...whole, damaged: 1, older }, false).endsWith(`Tell whoever runs the platform. ${now}, all others up to number 99,000 on ${at}.`));
+  assert.deepEqual([historyTone(whole), historyTone({ ...whole, damaged: 1 })], ["sound", "alarm"]);
+  const tones = [
+    [older.lastCheck, "sound"], [{ state: "none", isLate: false }, "open"], [{ ...older.lastCheck, through: 0 }, "open"],
+    [{ state: "none", isLate: true }, "alarm"], [{ state: "notComparable", beganAt, isLate: false }, "alarm"], [{ ...older.lastCheck, isLate: true }, "alarm"], [{ ...older.lastCheck, unmarked: 1 }, "alarm"],
+  ] as const;
+  for (const [lastCheck, tone] of tones) assert.equal(historyTone({ ...whole, older: { ...older, lastCheck } }), tone, JSON.stringify(lastCheck));
   const counted = (unmarked: number, damaged = 0) => completenessText({ ...whole, damaged, older: { ...older, lastCheck: { ...older.lastCheck, unmarked } } }, false);
   assert.ok(counted(1).startsWith("This history is incomplete: the last check found 1 damaged or missing entry, which is marked only where a page reaches it. Tell whoever runs the platform. "), counted(1));
   assert.ok(counted(1_200, 1).startsWith("This history is incomplete: 1 entry is damaged. Each is marked in its place, also where only some entries are shown. Besides, the last check found 1,200 more damaged or missing entries, which are marked only where a page reaches them. Tell"), counted(1_200, 1));

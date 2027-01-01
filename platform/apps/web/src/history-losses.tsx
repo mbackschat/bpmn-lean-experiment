@@ -40,7 +40,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
   const { givenUp, actionHistory } = recovery ?? withoutRecovery;
-  const isHistoryDamaged = actionHistory !== null && (actionHistory.isLate || !actionHistory.isCompared || actionHistory.damaged + actionHistory.missing > 0);
+  const isHistoryDamaged = actionHistory.isLate || (actionHistory.checkedAt !== null && (!actionHistory.isCompared || actionHistory.damaged + actionHistory.missing > 0));
   if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0 && !isHistoryDamaged) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
@@ -73,10 +73,19 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
 
 type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 
-const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: null };
+const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: { count: 0, first: [] }, actionHistory: { checkedAt: null, isLate: false } };
 
 /** What the daily check of who did what found, and that it is late. */
-function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked } }: Readonly<{ check: PublicActionHistoryCheck }>) {
+function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>) {
+  if (check.checkedAt === null) {
+    return (
+      <p role="status">
+        A check of the action history began more than two days ago, and none has ended yet, which should happen every day. Check that a recovery Worker of
+        the platform is running and reaches the database.
+      </p>
+    );
+  }
+  const { checkedAt, isLate, isCompared, entries, damaged, missing, unmarked } = check;
   const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>

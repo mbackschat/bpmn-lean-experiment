@@ -874,8 +874,12 @@ type PublicHistoryLosses = DeepReadonly<{
     };
     /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
-    /** What the last daily check of the two action histories found together, `null` before the first has ended for both. */
+    /** What the last daily check of the two action histories found together. */
     actionHistory: {
+      /** Before the first has ended for both. `isLate` then says whether one began two days ago and did not end. */
+      checkedAt: null;
+      isLate: boolean;
+    } | {
       /** The older of the two times. */
       checkedAt: string;
       /** Whether none has ended for two days. */
@@ -887,7 +891,7 @@ type PublicHistoryLosses = DeepReadonly<{
       missing: number;
       /** How many of these the history marks only where a page reaches them: more than the check names, or such that the database cannot read. */
       unmarked: number;
-    } | null;
+    };
   } | null;
   /** `null` where Temporal did not tell it; one day is taken then, the shortest it can be set to. */
   retentionMs: number | null;

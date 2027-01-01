@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
@@ -11,22 +14,40 @@ import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/
 
 import type { AuditRepositoryHarness, workItem } from "./audit-repository-contract.ts";
 
+const migrationDirectories = [
+  fileURLToPath(new URL("../../../artifact-store/migrations", import.meta.url)),
+  fileURLToPath(new URL("../../../../modules/definitions/migrations", import.meta.url)),
+  fileURLToPath(new URL("../../../../modules/operate/migrations", import.meta.url)),
+  fileURLToPath(new URL("../../../../modules/work/migrations", import.meta.url)),
+  fileURLToPath(new URL("../../migrations", import.meta.url)),
+  fileURLToPath(new URL("../../../recovery-runtime/migrations", import.meta.url)),
+];
+
 export async function migrateAuditDatabase(connectionString: string): Promise<void> {
-  await runPostgresqlMigrations({
-    connectionString,
-    migrationDirectories: [
-      fileURLToPath(new URL("../../../artifact-store/migrations", import.meta.url)),
-      fileURLToPath(new URL("../../../../modules/definitions/migrations", import.meta.url)),
-      fileURLToPath(new URL("../../../../modules/operate/migrations", import.meta.url)),
-      fileURLToPath(new URL("../../../../modules/work/migrations", import.meta.url)),
-      fileURLToPath(new URL("../../migrations", import.meta.url)),
-      fileURLToPath(new URL("../../../recovery-runtime/migrations", import.meta.url)),
-    ],
-  });
+  await runPostgresqlMigrations({ connectionString, migrationDirectories });
 }
 
-/** A migrated database of its own beside that of `baseUrl`, for a test that changes what others rely on. */
-export async function createOwnDatabase(baseUrl: string): Promise<Readonly<{ runtime: PostgresqlRuntime; drop: () => Promise<void> }>> {
+/** Runs the migrations that come before the one called `name`. */
+async function migrateBefore(connectionString: string, name: string): Promise<void> {
+  const files = (await Promise.all(migrationDirectories.map(async (directory) => (await readdir(directory)).map((file) => ({ directory, file }))))).flat();
+  const end = files.find(({ file }) => file.includes(`_${name}__`))?.file.slice(0, 4);
+  assert.ok(end !== undefined, name);
+  const prefix = await mkdtemp(join(tmpdir(), "audit-migrations-"));
+  try {
+    for (const { directory, file } of files) if (file.slice(0, 4) < end) await copyFile(join(directory, file), join(prefix, file));
+    await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
+  } finally {
+    await rm(prefix, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A migrated database of its own beside that of `baseUrl`, for a test that changes what others rely on. With `before` it stands where the
+ * migration of that name comes next, and `upgrade` runs the rest.
+ */
+export async function createOwnDatabase(
+  baseUrl: string, before?: string,
+): Promise<Readonly<{ runtime: PostgresqlRuntime; drop: () => Promise<void>; upgrade: () => Promise<void> }>> {
   const name = `bpmn_audit_${randomUUID().replaceAll("-", "")}`;
   const admin = createTestRuntime(baseUrl);
   await admin.query({ text: `CREATE DATABASE "${name}"` });
@@ -39,12 +60,12 @@ export async function createOwnDatabase(baseUrl: string): Promise<Readonly<{ run
     await admin.close();
   };
   try {
-    await migrateAuditDatabase(url.toString());
+    await (before === undefined ? migrateAuditDatabase(url.toString()) : migrateBefore(url.toString(), before));
   } catch (error: unknown) {
     await drop();
     throw error;
   }
-  return { runtime, drop };
+  return { runtime, drop, upgrade: async () => { await migrateAuditDatabase(url.toString()); } };
 }
 
 export function createTestRuntime(connectionString: string): PostgresqlRuntime {

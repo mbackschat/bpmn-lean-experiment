@@ -1,4 +1,5 @@
-import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
+import { HistoryCheckState } from "@bpmn-lean/platform-contracts";
+import type { LastHistoryCheck } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { maximumDifferingEntries } from "./history-entry.js";
@@ -28,12 +29,12 @@ export const isLateSql = (endedAt: string) => `${endedAt} < ${nowSql} - ${String
 export const unmarkedSql = `least(stored.result_damaged + stored.result_missing, greatest(0, stored.result_damaged + stored.result_missing - ${String(maximumDifferingEntries)})
   + (SELECT count(*) FROM ${damageTable} AS unread WHERE unread.history = stored.history AND unread.is_unreadable))`;
 
-/** The newest of the entries up to `through` that the daily check found damaged or missing, and what it read last. It is null where no check ended, or the last one could not compare the two records. */
+/** The newest of the entries up to `through` that the daily check found damaged or missing, and what came of the last one. One that began and never ended is late as well, from its begin on. */
 export async function readKnownDamage(
   database: Pick<PostgresqlRuntime, "query">, history: HistoryName, through: number,
-): Promise<Readonly<{ ordinals: readonly number[]; lastCheck: NonNullable<HistoryCompleteness["older"]>["lastCheck"] }>> {
+): Promise<Readonly<{ ordinals: readonly number[]; lastCheck: LastHistoryCheck }>> {
   const { rows: [row] } = await database.query<PostgresqlRow>({
-    text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql("stored.result_at_epoch_ms")} AS is_late, ${unmarkedSql}::text AS unmarked,
+    text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql("COALESCE(stored.result_at_epoch_ms, stored.began_at_epoch_ms)")} AS is_late, ${unmarkedSql}::text AS unmarked,
         ARRAY(SELECT ordinal::text FROM ${damageTable} AS damage WHERE damage.history = $1 AND damage.ordinal <= $2::bigint AND NOT damage.is_unreadable ORDER BY damage.ordinal DESC LIMIT ${String(maximumDifferingEntries)}) AS known
       FROM (SELECT $1::text AS name) AS asked LEFT JOIN ${checksTable} AS stored ON stored.history = asked.name`,
     values: [history, through],
@@ -42,9 +43,15 @@ export async function readKnownDamage(
   if (!Array.isArray(known)) throw new TypeError("the numbers of the damaged entries are no list");
   return {
     ordinals: known.map((ordinal: unknown) => requireAuditOrdinal(ordinal, "number of a damaged entry")),
-    lastCheck: row?.is_compared !== true ? null : {
-      through: decodeAuditInteger(row.entries, "entries checked"), beganAt: new Date(decodeAuditInteger(row.began_at, "begin of a check")).toISOString(), isLate: row.is_late === true,
-      unmarked: decodeAuditInteger(row.unmarked, "entries without a mark"),
-    },
+    lastCheck: lastCheckOf(row!),
+  };
+}
+
+function lastCheckOf(row: PostgresqlRow): LastHistoryCheck {
+  const isLate = row.is_late === true;
+  if (row.is_compared === null) return { state: HistoryCheckState.None, isLate };
+  const beganAt = new Date(decodeAuditInteger(row.began_at, "begin of a check")).toISOString();
+  return row.is_compared !== true ? { state: HistoryCheckState.NotComparable, beganAt, isLate } : {
+    state: HistoryCheckState.Compared, through: decodeAuditInteger(row.entries, "entries checked"), beganAt, isLate, unmarked: decodeAuditInteger(row.unmarked, "entries without a mark"),
   };
 }
