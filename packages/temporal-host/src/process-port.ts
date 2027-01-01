@@ -10,7 +10,7 @@ import type {
   CommandAnswer,
   DeploymentRequest,
   PopulationRefusal,
-  PopulationResult,
+  CommandReading,
   PopulationScope,
   LabelledDeployment,
   NewestVersions,
@@ -301,9 +301,11 @@ export interface PopulationHost {
   /**
    * A command's recorded answer, from a population that ended as well; `unknown` when never submitted or no longer retained.
    * A settled answer is read from its record and takes no Worker. Any other is the ingress's: while no Worker runs it, nobody
-   * can tell whether it holds the command, so the call fails after its client's deadline and never says `unknown`.
+   * can tell whether it holds the command, so the call fails after its client's deadline and never says `unknown`. With
+   * `digest` (`populationCommandDigest`) the command of that content alone is meant: another one under the identifier is
+   * `unknown` while it is open, and `otherContent` once it settled.
    */
-  result(commandId: string): Promise<PopulationResult>;
+  result(commandId: string, digest?: string): Promise<CommandReading>;
   /**
    * Why the population does not go on, how near it is to taking no further instance that waits, and which Signals did not reach everybody. The ingress answers from what it does now, so a Workflow that
    * cannot be replayed is found by the step that waits for it, once that took fifteen minutes, and one nobody asks is not. An

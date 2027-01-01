@@ -22,6 +22,7 @@ import {
   engineDefinitionNotDeployedCode,
   engineProcessLocatorForCanonicalProcess,
   engineProcessLocatorForWorkflowId,
+  engineMessageContentSha256,
   observeEnginePopulationResult,
   observeEngineProcessExecution,
   publishEngineMessage,
@@ -348,6 +349,25 @@ test("a settled publication is read back by its command identifier; an unknown i
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-1" }),
     { status: EnginePopulationResultStatus.Settled, result: published.result });
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-2" }), { status: EnginePopulationResultStatus.Unknown });
+});
+
+test("a publication is asked for by its content too, and another one's answer under the same identifier is not taken for its own", async () => {
+  const host = await waitingOrders();
+  const own = request(host, { criteria: onOrder("A-1") });
+  const asked = (publication: EngineMessagePublicationRequest, commandId = publication.commandId) =>
+    observeEnginePopulationResult({ host, commandId, contentSha256: engineMessageContentSha256(publication) });
+  assert.deepEqual(await asked(own), { status: EnginePopulationResultStatus.Unknown });
+  const published = await publishEngineMessage(own);
+  assert.ok(published.status === EnginePopulationCommandStatus.Resolved);
+  assert.deepEqual(await asked(own), { status: EnginePopulationResultStatus.Settled, result: published.result });
+  const others = [{ criteria: onOrder("B-1") }, { variables: [{ name: "paid", value: text("yes") }] }, { businessKey: "k" }, { payload: text("p") },
+    { mode: EngineMessagePublicationMode.Any }, { message: { kind: "name", name: "other" } as const }];
+  for (const other of others) {
+    assert.deepEqual(await asked({ ...own, ...other }), { status: EnginePopulationResultStatus.OtherContent }, JSON.stringify(other));
+  }
+  const refused = { kind: "settled", answer: { commandId: "m", ordinal: 2, atMs: 0, chain: null, resolution: { kind: "rejected", code: "command-content-mismatch" } } };
+  assert.deepEqual(await observeEnginePopulationResult({ host: { ...host, population: { ...host.population, result: async () => refused as never } }, commandId: "m", contentSha256: "0" }),
+    { status: EnginePopulationResultStatus.OtherContent });
 });
 
 test("a channel publication delivers by the modeled correlation key at delivery time", async () => {

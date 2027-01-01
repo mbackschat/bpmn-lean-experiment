@@ -9,7 +9,7 @@
  * never submitted.
  */
 import { compareStrings } from "@bpmn-lean/kernel";
-import { canonicalJson, type CommandAnswer, type PopulationResult } from "@bpmn-lean/temporal-host/host";
+import { canonicalJson, type CommandAnswer, type CommandReading } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineOccurrenceId } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -108,9 +108,12 @@ export enum EnginePopulationResultStatus {
   Pending = "pending",
   /** Never submitted to this population, or no longer retained. */
   Unknown = "unknown",
+  /** The identifier belongs to a settled command of another content than the one asked for, which the population never took. */
+  OtherContent = "otherContent",
 }
 
-export type EnginePopulationResultRequest = Readonly<{ host: EngineHost; commandId: string }>;
+/** With `contentSha256` (`engineMessageContentSha256`) only the command of that content is meant; without, whichever the identifier belongs to. */
+export type EnginePopulationResultRequest = Readonly<{ host: EngineHost; commandId: string; contentSha256?: string }>;
 
 export type EnginePopulationResultObservation =
   | Readonly<{ status: EnginePopulationResultStatus.Settled; result: EnginePopulationCommandResult }>
@@ -119,7 +122,12 @@ export type EnginePopulationResultObservation =
    * minutes and more where one of their receivers does not answer. It names none of those they reached.
    */
   | Readonly<{ status: EnginePopulationResultStatus.Pending; reached?: EnginePopulationResolution }>
-  | Readonly<{ status: EnginePopulationResultStatus.Unknown }>;
+  | Readonly<{ status: EnginePopulationResultStatus.Unknown | EnginePopulationResultStatus.OtherContent }>;
+
+/** Whether the population answered so because the command's identifier belongs to one of another content. */
+export function isOfOtherContent(resolution: EnginePopulationResolution): boolean {
+  return resolution.kind === EnginePopulationResolutionKind.Rejected && resolution.code === "command-content-mismatch";
+}
 
 /**
  * The result of the population command `commandId` of `host`'s population, as it is recorded. A settled one is read without a
@@ -130,14 +138,18 @@ export async function observeEnginePopulationResult(
   request: EnginePopulationResultRequest,
 ): Promise<EnginePopulationResultObservation> {
   const { host } = request;
-  const recorded: PopulationResult = await host.population.result(requireWireString(request.commandId, "commandId"));
+  const recorded: CommandReading = await host.population.result(requireWireString(request.commandId, "commandId"), request.contentSha256);
   switch (recorded.kind) {
-    case "settled":
-      return { status: EnginePopulationResultStatus.Settled, result: populationCommandResult(host, recorded.answer) };
+    case "settled": {
+      const result = populationCommandResult(host, recorded.answer);
+      return isOfOtherContent(result.resolution) ? { status: EnginePopulationResultStatus.OtherContent } : { status: EnginePopulationResultStatus.Settled, result };
+    }
     case "pending":
       return { status: EnginePopulationResultStatus.Pending, ...recorded.reached === undefined ? {} : { reached: resolutionOf(host.population.population, recorded.reached) } };
     case "unknown":
       return { status: EnginePopulationResultStatus.Unknown };
+    case "otherContent":
+      return { status: EnginePopulationResultStatus.OtherContent };
   }
 }
 

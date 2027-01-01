@@ -18,7 +18,7 @@
  * (`NotTakenError`), never in a resolution (`rejected` in `population.ts`). And a record outlives the version that wrote
  * it, so a changed `CommandRecord` or resolution form must still read the records written before.
  */
-import type { OwnPart } from "./population-contract.js";
+import type { CommandReading, OwnPart } from "./population-contract.js";
 import type { LostDeployments } from "./population-lost.js";
 import { itemsInFlight, type Answer, type IngressState, type Queued } from "./population.js";
 import type { JsonValue, PopulationPort } from "./port.js";
@@ -136,6 +136,11 @@ export function populationResult<M>(state: IngressState<M>, commandId: string, d
   if (at === null) return { kind: "pending" };
   return { kind: "pending", stepSinceMs: at.stepSinceMs, ...at.standing === null ? {} : { standing: at.standing },
     ...at.reached === null ? {} : { reached: { resolution: at.reached.resolution, chain: at.reached.chain } } };
+}
+
+/** What `record` tells whoever asks for the command of its identifier, and with `digest` for the one of that content. */
+export function readingOf(record: CommandRecord, digest: string | null): CommandReading {
+  return digest === null || record.digest === digest ? { kind: "settled", answer: record.answer } : { kind: "otherContent" };
 }
 
 /** The command of `commandId`, and with `digest` of that content only, that is in flight or, first in the queue, waits; `null` for none. */

@@ -178,6 +178,9 @@ export type OwnPart = Pick<CommandAnswer, "resolution" | "chain">;
 /** What became of a command, `unknown` when neither the ingress nor a record holds it. */
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
 
+/** What is told of a command asked for by its identifier and, as the caller chose, by the digest of its content: `otherContent` where the identifier is known to belong to another one. */
+export type CommandReading = PopulationResult | { readonly kind: "otherContent" };
+
 /**
  * What the ingress says of itself: every code with which it stands, and since when it does what it does now and the oldest
  * deployment under way is, one whose program is still judged included, each `null` while there is none. Its reader judges whether that takes too long.

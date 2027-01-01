@@ -7,6 +7,7 @@
  * target's recheck are the kernel's ([population semantics](../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
 import { startedInstanceId } from "@bpmn-lean/kernel";
+import { populationCommandDigest } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, snapshotValue, type EngineBinding, type EngineValue, type JsonValue } from "./common.js";
 import type { EngineMessageChannel } from "./definition-capabilities.js";
@@ -74,7 +75,7 @@ export type EngineMessagePublicationRequest = Readonly<{
 }>;
 
 export async function publishEngineMessage(request: EngineMessagePublicationRequest): Promise<EnginePopulationCommandAnswer> {
-  const commandId = requireWireString(request.commandId, "commandId");
+  requireWireString(request.commandId, "commandId");
   if (!request.host.served.messages) {
     return {
       status: EnginePopulationCommandStatus.Refused,
@@ -83,20 +84,35 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   }
   const { host } = request;
   // The caller may change its objects while the version's registration is read.
-  const address = request.message.kind === "channel"
+  const { address, ...content } = publicationContent(request);
+  const selector = await selectorJson(host, request.definition);
+  if (selector === null) return versionNotDeployed;
+  return submitPopulationCommand(host, publishKind, "publication", { ...content, address: { ...address, ...selector } });
+}
+
+/**
+ * The digest of a publication that selects no definition, by which its answer is told from that of another one under the same identifier
+ * (`observeEnginePopulationResult`). A release that changes the form of a command changes it: whoever keeps it keeps it from the sending.
+ */
+export function engineMessageContentSha256(publication: Omit<EngineMessagePublicationRequest, "host" | "definition">): string {
+  return populationCommandDigest(publishKind, publicationContent(publication));
+}
+
+const publishKind = "publish";
+
+function publicationContent(request: Omit<EngineMessagePublicationRequest, "host" | "definition">) {
+  const address: Readonly<Record<string, JsonValue>> = request.message.kind === "channel"
     ? { channel: snapshotValue(request.message.channel, "message.channel") as JsonValue }
     : { name: requireWireString(request.message.name, "message.name") };
-  const content = {
-    commandId,
+  return {
+    commandId: requireWireString(request.commandId, "commandId"),
+    address,
     criteria: snapshotValue(request.criteria, "criteria") as unknown as JsonValue,
     ...(request.payload === null ? {} : { payload: snapshotValue(request.payload, "payload") as JsonValue }),
     variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
     ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
     mode: request.mode,
   };
-  const selector = await selectorJson(host, request.definition);
-  if (selector === null) return versionNotDeployed;
-  return submitPopulationCommand(host, "publish", "publication", { ...content, address: { ...address, ...selector } });
 }
 
 /**

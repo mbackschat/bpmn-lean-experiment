@@ -38,7 +38,7 @@ export {
   type CommandAnswer,
   type DeploymentAnswer,
   type PopulationRefusal,
-  type PopulationResult,
+  type CommandReading,
   type PopulationScope,
   type LabelledDeployment,
   type NewestVersions,
@@ -49,7 +49,7 @@ export { PopulationGoneError, PopulationStandsError, populationAbsentCode, popul
 export { actionFailedCode, chainGoneCode, instanceIdentityBoundCode, instanceIdentityInUseCode, startRefusalCodes } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
-export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
+export { configurationConflictCode, handOffsWaitingCode, historyBudgetCode, populationCapacity, queueFullCode } from "./population.js";
 export {
   calledOvertakenCode, deploymentCapacityCode, deploymentContentCodes, deploymentKeysBoundCode, deploymentMessageStartsBoundCode, deploymentRequestConflictCode, messageStartNameBoundCode,
   messageStartSubscribersBoundCode, modelRefusal, processKeyBoundCode, registrationCapacityCode,
@@ -60,7 +60,7 @@ export { keyShardCapacity, type DeploymentRequestRecord, type NameRecord, type N
 export { addressKeyCapacityCode, registrationSupersededCode, registryCapacity, registryShardFullCode, type RegistrationRefusalCode } from "./population-registry.js";
 export { noNotices, type CutSignal, type FailedReceiver, type FailedSignal, type SignalNotices } from "./signal-notices.js";
 export { historyBudget } from "./population-history.js";
-export { inputUpdateId, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";
+export { inputUpdateId, populationCommandDigest, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export { TemporalSettingsError, readTemporalTls, type TemporalServer, type TemporalSettingsPrefix, type TemporalTls } from "./temporal-server.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
