@@ -295,7 +295,17 @@ An old reading decides nothing. Every action and every opened entry goes [by its
 
 `aged` tells how old a list was when the server gave it. Where no newer answer comes, the list grows older on the page, and the page says so itself as soon as its oldest reading passes the permitted age: since when what it shows may have changed, without the number of instances, which only the server can count. The time and the permitted age come [with the answer](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#projection-backed-read-contract), and the page counts on from the server's own time, so a computer whose time is wrong all along changes nothing. It looks once a second and takes the clock that shows more time since the answer, because one of the two may stand still while the computer sleeps. Where somebody sets the time of the computer forward meanwhile, the page therefore says too early that a list is old, until the next answer. The line stands only where no other line tells that the list is old.
 
-The page of a Process instance that still runs and the metrics of a version are not read again by themselves while they are open. They say from the same moment as of when they are shown, with a button that reads them again. Nothing is said of an instance that is over. In local mode an answer carries no such time, because the server reads the engine for it, and the pages say nothing of the kind.
+The page of a Process instance that still runs and the metrics of a version are not read again by themselves while they are open. They say from the same moment as of when they are shown and how long ago that was, with a button that reads them again. Nothing is said of an instance that is over. In local mode an answer carries no such time, because the server reads the engine for it, and the pages say nothing of the kind; while the engine is silent they cannot show an instance that still runs.
+
+#### An instance and step metrics while nothing newer comes
+
+While the engine is silent, or the platform is behind with its reading, the page of an instance and the metrics of a version show the last known state (owner, 2027-01-01). The line with the age stands at the top, above all tabs: as of when, and for example `6 minutes ago`, which goes on counting. The Overview then calls the state the last known one and not the present one.
+
+- **Why nothing newer comes** is not claimed for one instance: the server cannot tell a silent engine from a reading that is late for this instance alone, so the page names both. The metrics say that nothing was read from the engine since a time exactly where that is so (`nothingReadSinceEpochMs`).
+- **The page of an instance reads it again** every 5 seconds while the server has nothing newer, and the line goes with the first fresh answer. The metrics have the button alone.
+- **Assistive technology** is told once that nothing newer can be read, and never the age, which changes every minute.
+- **An old state decides nothing.** `Cancel Process` stays offered, and the server and the engine decide it by the state the instance then has. Where it was over already, the answer says so.
+- **The export is refused** above the permitted age and says why, because a file is kept without its age.
 
 ### Incidents Product 2 cannot present
 

@@ -413,6 +413,13 @@ The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFO
 - Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
 - `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `asked` and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
 
+### Instances and step metrics while the engine is silent
+
+With a shared database `GET` of the execution of an instance and of the step metrics answer 200 with the last state that was read, however old it is. Above `PLATFORM_PROJECTION_MAX_AGE_MS` that was 503. No migration belongs to it.
+
+- A program that took a 200 for a present state must now compare the three headers `Bpmn-Projection-Now-Epoch-Ms`, `Bpmn-Projection-Observed-After-Epoch-Ms` and `Bpmn-Projection-Max-Age-Ms`, which each such answer had before too ([contract](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#projection-backed-read-contract)). An export is still refused above that age, and so is a history that was never read whole.
+- The step metrics have the new optional field `aged` in their snapshot while an instance that goes on is so old. A strict reader of the former answer refuses it, and so does a page that was opened before the update until it is reloaded.
+
 ## Tests
 
 The ordinary package loop is database-free:
