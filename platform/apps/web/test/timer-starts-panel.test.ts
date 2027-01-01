@@ -179,3 +179,30 @@ test("a quick second click marks no other date as done, where the entry that wen
   page.leave();
   assert.deepEqual(done, ["skipped", "refused"]);
 });
+
+test("a quick second click asks the engine nothing again, where a date that went has moved that button up", async () => {
+  const held: PublicTimerStart = { ...timer, state: "held", pending: true, notMade: [{ ...timer.notMade[0]!, done: null }] };
+  let list: TimerStartListResponse = { timerStarts: [held], more: false };
+  const asked: string[] = [];
+  const page = pageOf(() => (TimerStarts as unknown as (props: object) => ReactElement)({
+    list, nowMs: Date.parse(at), notice: null, unread: null, busy: false, onReload: () => undefined, onDone: () => undefined,
+    onChange: (_timer: unknown, wish: string) => { asked.push(wish); },
+  }));
+  await page.settle();
+  list = { timerStarts: [{ ...held, notMade: [] }], more: false };
+  page.draw();
+  await page.settle();
+  const click = (detail: number, timeStamp: number): void => {
+    const table = elementsOf(page.result).find((props) => (props as { "aria-label"?: string })["aria-label"] === "Timers")!;
+    const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
+    const { onClick, onPress } = elementsOf(cell as ReactNode)
+      .find((props) => (props as { children?: unknown }).children === "Ask the engine again") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
+    (onClick ?? onPress)!({ detail, timeStamp });
+  };
+  click(2, performance.now() + 600);
+  click(1, 0);
+  assert.deepEqual(asked, []);
+  click(1, performance.now() + 600);
+  page.leave();
+  assert.deepEqual(asked, ["held"]);
+});

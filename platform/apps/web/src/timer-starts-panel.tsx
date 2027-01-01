@@ -160,7 +160,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   const timers = list?.timerStarts ?? [];
   const missed = timers.flatMap((timer) => timer.notMade.filter((entry) => openNotMade(entry) > 0).map((entry): MissedDates => ({ timer, entry })));
   const question = asked === null ? null : changeQuestion(asked.timer, asked.wish);
-  /* The dates, and what stands above them: “Mark as done” acts at once. */
+  /* The dates, and what stands above them: “Mark as done” and, in the timers below, “Ask the engine again” act at once. */
   const movedAt = useMovedAt(list === null ? undefined
     : JSON.stringify([notice?.message, unread, missed.map(({ timer, entry }) => [timerName(timer), entry.reason, entry.refusal])]));
   return (
@@ -191,7 +191,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
       {timers.length === 0 ? null : (
         <DataTable
           aria-label="Timers"
-          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); }, (timer) => { onChange(timer, TimerStartWish.Held); })}
+          columns={timerColumns(nowMs, busy, openInstance, (timer, wish) => { setAsked({ timer, wish }); }, (timer, click) => { if (isMeantClick(click, movedAt.current)) onChange(timer, TimerStartWish.Held); })}
           responsiveMode={DataTableResponsiveMode.Cards}
           rowDetails={{ title: "details", content: (timer) => <TimerDetails timer={timer} /> }}
           rowId={timerName}
@@ -238,7 +238,7 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"], movedA
 
 function timerColumns(
   nowMs: number, busy: boolean, openInstance: TimerStartsProps["openInstance"], ask: (timer: PublicTimerStart, wish: TimerStartWish) => void,
-  onHoldAgain: (timer: PublicTimerStart) => void,
+  onHoldAgain: (timer: PublicTimerStart, click: Readonly<{ detail: number; timeStamp: number }>) => void,
 ): readonly DataTableColumn<PublicTimerStart>[] {
   const instance = (processInstanceId: string) => openInstance === undefined ? <code>{processInstanceId}</code> : (
     <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
@@ -289,7 +289,7 @@ function timerColumns(
             ? (
               <div className={styles.cell}>
                 <span>Can be released once the engine has confirmed that it is held</span>
-                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onHoldAgain(timer); }}>
+                <Button aria-label={`Ask the engine again to hold the timer of ${timerName(timer)}`} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { onHoldAgain(timer, click); }}>
                   Ask the engine again
                 </Button>
               </div>
