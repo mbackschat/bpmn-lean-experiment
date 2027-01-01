@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { recordLook, recordPage } from "@bpmn-lean/platform-recovery-runtime";
+import { recordLook, recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -139,6 +139,23 @@ if (baseUrl === undefined) {
       assert.deepEqual(tooMuch, []);
     });
   }
+
+  test("a reading finds the events that it settles among all others by their instance", async (context) => {
+    const sent: PostgresqlQuery[] = [];
+    const over = { query: async (query: PostgresqlQuery) => { sent.push(query); return { rows: [], rowCount: 0 }; } } as unknown as Parameters<typeof settleOwedReading>[0];
+    await settleOwedReading(over, Buffer.from(actedOn), { work: committed, operate: committed });
+    assert.equal(sent.length, histories.length);
+    const tooMuch: string[] = [];
+    for (const [setting, statement] of Object.entries(settings)) {
+      for (const query of sent) {
+        const { rows, told } = await seenBy(query, setting, statement);
+        context.diagnostic(told);
+        // The index, the table and the rows that are written each count them once.
+        if ([...rows.values()].some((seen) => seen > 3 * ofOpen)) tooMuch.push(told);
+      }
+    }
+    assert.deepEqual(tooMuch, []);
+  });
 
   test("what a look or a page of it tells is stored without going through all instances for each of them", async (context) => {
     const { rows: [stored] } = await runtime.query({ text: "SELECT began_at_epoch_ms::text AS began FROM bpmn_platform.instance_look" });

@@ -121,7 +121,7 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
       for (const row of arrays[0]!.keys()) {
         database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
-      statement = statement.replace(/unnest\([^)]*\)/u, "temp.given");
+      statement = statement.replace(/unnest\([^)]*\)/u, "temp.given").replace(/= ANY \(\$\d+[^)]*\)/u, "IN (SELECT c0 FROM temp.given)");
     }
     const prepared = database.prepare(statement);
     if (!/^\s*(?:SELECT|WITH)|RETURNING/u.test(statement) || /^\s*WITH[\s\S]*\bUPDATE bpmn/u.test(statement)) return { rows: [], rowCount: Number(prepared.run(parameters).changes) };

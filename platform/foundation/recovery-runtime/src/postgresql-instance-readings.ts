@@ -236,20 +236,24 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
 }
 
 /**
- * Which of the ended ones the list still shows is compared here and not in PostgreSQL. There a `NOT IN` over the list compares every reading
- * with every entry as soon as the list does not fit into `work_mem`, by its source at about 150,000 entries, and a join may do so
- * wherever PostgreSQL expects few ended ones.
+ * Nothing here is a join, since PostgreSQL may carry out each one by comparing every row with every other wherever it expects few: without
+ * statistics it compared 100 keys with each of 5,000 open instances (2027-01-01). EXCEPT sorts or hashes, `= ANY` and `isOpenSql` look up by
+ * key. Which of the ended ones the list still shows is compared in this program, as a `NOT IN` over the list compares every reading with
+ * every entry as soon as the list does not fit into `work_mem`, by its source at about 150,000 entries.
  */
 async function deleteEnded(session: Pick<PostgresqlSession, "query">, { listed }: WholeLook): Promise<void> {
-  const isEnded = `stored.history_again_at_epoch_ms IS NULL
-        AND NOT EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = stored.process_instance_id)`;
-  const { rows } = await session.query({ text: `SELECT stored.process_instance_id FROM ${readingsTable} AS stored WHERE ${isEnded}` });
+  const { rows } = await session.query({
+    text: `SELECT process_instance_id FROM ${readingsTable} WHERE history_again_at_epoch_ms IS NULL EXCEPT SELECT process_instance_id FROM ${openInstances}`,
+  });
   if (rows.length === 0) return;
   const shown = new Set(listed.map(({ processInstanceId }) => processInstanceId));
   const gone = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array)).filter((id) => !shown.has(id.toString("utf8")));
   if (gone.length === 0) return;
   const { rowCount: deleted } = await session.query({
-    text: `DELETE FROM ${readingsTable} AS stored WHERE stored.process_instance_id IN (SELECT * FROM unnest($1::bytea[])) AND ${isEnded}`,
+    text: `
+      DELETE FROM ${readingsTable} AS stored
+      WHERE stored.process_instance_id = ANY ($1::bytea[]) AND stored.history_again_at_epoch_ms IS NULL AND NOT ${isOpenSql("stored.process_instance_id")}
+    `,
     values: [gone],
   });
   if (deleted !== null && deleted > 0) {

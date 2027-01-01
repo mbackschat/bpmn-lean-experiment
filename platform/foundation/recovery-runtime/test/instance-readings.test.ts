@@ -19,7 +19,8 @@ const inSqlite = (text: string) => text
   // SQLite knows no such subquery and needs none: it finds the rows by their key.
   .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
   .replaceAll(" OFFSET 0)", ")")
-  .replace(/unnest\([^)]*\)/u, "temp.given");
+  .replace(/unnest\([^)]*\)/u, "temp.given")
+  .replace(/= ANY \(\$\d+::bytea\[\]\)/u, "IN (SELECT c0 FROM temp.given)");
 const created = (await migrationOf("0052")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
   // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
   .map((statement) => inSqlite(statement).replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
