@@ -1,15 +1,13 @@
 /**
- * Measures looks at a long action history with the reader of before the cures (2d28b2569) and the one under test in turns, and shows on a real
- * database that PostgreSQL counts a record in its index while it cannot read a page of it. It never goes to the main branch. Every line of a
- * result begins with READING. 1,050,000 entries are 700,000 actions.
+ * Measures looks at a long action history of which only one record can be used, with the reader of before the cures (2d28b2569) and the one
+ * under test in turns. It never goes to the main branch. Every line of a result begins with READING. 1,050,000 entries are 700,000 actions.
  *
- * Expected, written before the first run: an undamaged look takes 0.98 to 1.03 times as long as before, since it sends the same one
- * statement. With entries that wait for their copy each look reads and decodes all of them: nothing to notice for 10, 0.1 to 0.3 s for
- * 10,000, 1 to 3 s for 100,000. With one usable record a look takes 1 to 2 times as long as before, 4 to 12 s, since the texts of both
- * records are read. Where the shorter record is the beginning of the longer, before refuses and now shows, in 5 to 15 s.
- * The question for an entry behind the head takes under 20 ms, and read whole tables before.
+ * Expected, written before the first run, from memory: with the first record alone 2 to 4 s and at most 1.0 times as long as before, since
+ * neither the comparison nor the entries of the other record are read any more (10.6 to 14.9 s in the trial before this one); with the
+ * second alone 2.5 to 4.5 s, 0.8 to 1.3 times; where the first is the beginning of the second 3 to 4.5 s, and before refuses. 400,000 entries
+ * that wait take 1 to 2.5 s more than before. An undamaged look takes 0.98 to 1.03 times as long.
  *
- * STOP: an undamaged look above 1.10, a statement above 5 s from memory, or a look above 30 s.
+ * STOP: more than 1.3 times as long as before with one usable record, an undamaged look above 1.10, or a statement above 4 s, also from disk.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -25,7 +23,7 @@ import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const isAsked = process.env.BPMN_MEASURE_ACTION_HISTORY === "yes";
 const length = 1_050_000;
-const limitMs = 18 * 60_000;
+const limitMs = 10 * 60_000;
 const portion = 5_000;
 const source = "bpmn_platform.work_audit_outbox";
 const sink = "bpmn_platform.audit_work_events";
@@ -189,64 +187,36 @@ if (baseUrl === undefined || !isAsked) {
     await comparedOnce(entries, turns).catch((error: unknown) => { read(`whole look, ${String(entries)} entries: NOT COMPARED, ${String(error).slice(0, 300)}`); });
   };
 
-  /** PostgreSQL's own word on a statement: its plan, or what it refuses. */
-  const explained = async (what: string, text: string) => {
-    const [lines, ms] = await timed(async () => await ask(`EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF) ${text}`).catch((error: unknown) => [{ "QUERY PLAN": `REFUSED ${told(error)} ${String((error as { code?: unknown }).code)}` }]));
-    read(`${what}: ${ms.toFixed(0)} ms`);
-    for (const line of lines) read(`  ${String(line["QUERY PLAN"])}`);
-  };
   const setHead = async (table: "work_audit_source_head" | "audit_work_sink_head", head: number) => { await ask(`UPDATE bpmn_platform.${table} SET head = $1`, [head]); };
-  const heads = "bpmn_platform.work_audit_source_head AS source_head CROSS JOIN bpmn_platform.audit_work_sink_head AS sink_head";
-
   test("what a look at a long history costs in each of its states, before and now", { timeout: limitMs + 120_000 }, async () => {
     await ask("ALTER SYSTEM SET max_wal_size = '8GB'");
     await ask("SELECT pg_reload_conf()");
-    await fillTo(1_000);
-    for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
-    await compared(1_000, 201);
     await fillTo(length);
     for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
     await (await readerOf("dist", true))(true, {}).catch(() => undefined);
     await compared(length, 15);
 
-    const behind = (isNow: boolean) => `SELECT ${[[source, "source_head"], [sink, "sink_head"]].map(([table, head]) => isNow
-      ? `COALESCE((SELECT max(ordinal) FROM ${table}) > ${head}.head, false)` : `EXISTS (SELECT 1 FROM ${table} WHERE ordinal > ${head}.head)`).join(" OR ")} AS exceeds FROM ${heads}`;
-    for (const from of ["memory", "disk"]) {
-      for (const isNow of [false, true]) {
-        if (from === "disk") await evict();
-        await explained(`an entry behind the head, ${from}, ${isNow ? "now" : "before"}`, behind(isNow));
-      }
-    }
-
-    for (const waiting of [10, 10_000, 100_000]) {
-      await ask(`DELETE FROM ${sink} WHERE ordinal > $1`, [length - waiting]);
-      await setHead("audit_work_sink_head", length - waiting);
-      await states(`${String(waiting)} entries wait for their copy`, 3);
-    }
-    await ask(`VACUUM (ANALYZE) ${sink}`);
-    const kept = length - 100_000;
+    const both = async (state: string, turns: number) => {
+      // What was evicted is read once, so that the first look finds it in memory like all others.
+      for (const table of [source, sink]) await ask(`SELECT sum(length(event_json)) FROM ${table}`);
+      await states(`${state}, memory`, turns);
+      await states(`${state}, disk`, 1, true);
+    };
     await setHead("audit_work_sink_head", 1);
-    await states("only the first record can be used", 3);
-    await states("only the first record can be used, from disk", 1, true);
-    await setHead("audit_work_sink_head", kept);
+    await both("only the first record can be used", 3);
+    await setHead("audit_work_sink_head", length);
     await setHead("work_audit_source_head", 1);
-    await states("only the second record can be used", 3);
+    await both("only the second record can be used", 3);
 
     await ask(`DELETE FROM ${source} WHERE ordinal > 500000`);
     await setHead("work_audit_source_head", 500_000);
     for (const table of [source, sink]) await ask(`VACUUM (ANALYZE) ${table}`);
-    await states("the first record is the beginning of the second", 2);
+    await both("the first record is the beginning of the second", 2);
 
-    // One page of the second record is overwritten beneath the database, as a failing disk does.
-    const count = `SELECT count(*), min(ordinal), max(ordinal), sum(ordinal) FROM ${sink}`;
-    await explained("the count of the second record, whole", count);
-    const [{ path } = { path: undefined }] = await ask("SELECT pg_relation_filepath($1::regclass) AS path", [sink]);
-    assert.match(String(path), /^base\/\d+\/\d+$/u);
-    await evict();
-    await ask(`COPY (SELECT 1) TO PROGRAM 'dd if=/dev/urandom of=${String(path)} bs=8192 seek=1000 count=1 conv=notrunc status=none'`);
-    await explained("the count of the second record with a page that cannot be read", count);
-    await explained("the texts of the second record with that page", `SELECT count(*) FROM ${sink} WHERE strpos(event_json, 'nothing') > 0`);
-    await states("a page of the second record cannot be read", 2);
+    await ask(`DELETE FROM ${sink} WHERE ordinal > 100000`);
+    await setHead("audit_work_sink_head", 100_000);
+    await ask(`VACUUM (ANALYZE) ${sink}`);
+    await states("400000 entries wait for their copy, memory", 2);
   });
 }
 
