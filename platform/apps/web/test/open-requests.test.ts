@@ -47,7 +47,8 @@ async function bundled(...sources: readonly string[]): Promise<Record<string, Co
 
 const { MessageStartPublicationPanel, DefinitionApiError: AnswerOfPanel } = await bundled("../src/message-start-publication-panel.tsx", "../src/definitions-api.ts") as unknown as
   Readonly<{ MessageStartPublicationPanel: ComponentType<object>; DefinitionApiError: typeof DefinitionApiError }>;
-const { CorrelatedMessagePanel } = await bundled("../src/correlated-message-panel.tsx");
+const { CorrelatedMessagePanel, DefinitionApiError: AnswerOfCorrelated } = await bundled("../src/correlated-message-panel.tsx", "../src/definitions-api.ts") as unknown as
+  Readonly<{ CorrelatedMessagePanel: ComponentType<object>; DefinitionApiError: typeof DefinitionApiError }>;
 const { OpenRequestNotice } = await bundled("../src/open-request-notice.tsx");
 
 const definition = {
@@ -365,6 +366,21 @@ test("a Message to waiting instances without an answer goes under its command ID
   assert.notEqual(sent[3], sent[0]);
   assert.equal(sent[4], sent[3]);
   assert.doesNotMatch(storage.read(), /Order-1|Order-2/u);
+});
+
+test("after a conflict a Message to waiting instances is told as used up by its ID, without the advice to send it again", async () => {
+  const storage = tab();
+  const answers: Error[] = [unanswered, new AnswerOfCorrelated(409, "conflict", "The command identity conflicts with another correlated Message publication.")];
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async () => { throw answers.shift()!; } };
+  const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(storage) });
+  await panel.settle();
+  await panel.enter("messageValue", "Order-1");
+  await panel.submit();
+  assert.match(panel.markup(), /asks what became of it/u);
+  await panel.submit();
+  const [{ id }] = new OpenRequests(storage).open(OpenRequestKind.CorrelatedMessage, definition) as [OpenRequest];
+  assert.match(panel.markup(), new RegExp(`The ID <code>${id}</code> of the Message sent at <time[^>]*>[^<]*</time> is used up\\. Sending the same again brings the same answer and delivers nothing\\.`, "u"));
+  assert.doesNotMatch(panel.markup(), /asks what became of it/u);
 });
 
 test("an ID that the person chose is chosen for one sending: the next values get one by the same rules as ever", async () => {
