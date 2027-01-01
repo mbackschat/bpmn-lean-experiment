@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { Leaving, leavingFor } from "../src/leaving.ts";
+import { Leaving, leavingFor, ownMoves } from "../src/leaving.ts";
 import { TypedEntries } from "../src/typed-entries.ts";
 
 const task = JSON.stringify(["I-1", "I-1", "Check", 1]);
@@ -87,6 +87,35 @@ test("the page's own move after a completed task or a deployment asks nothing, a
   }
 });
 
+test("a part that moves on by itself while another one is shown is not asked about its entries, neither on the way back to it nor when the page goes", () => {
+  for (const [mark, pathname, before, after] of [
+    [inTask, "/work", { task, view: "form" }, {}],
+    [inVersion, "/definitions", { process: "Order", version: 2 }, { process: "Order", version: 3 }],
+  ] as const) {
+    for (const replace of [true, false]) {
+      const { entries, go, page, type } = pageWith(mark);
+      const kept: object[] = [];
+      const shown: object[] = [];
+      let path = "/about";
+      const move = ownMoves({ pathname, shownPath: () => path, show: (search) => { shown.push(search); }, keep: (search) => { kept.push(search); }, entries });
+      type("4711");
+      move({ ...before, tab: "start" }, replace);
+      assert.equal(entries.isOpen(), true, "the form stays");
+      move(after, replace);
+      assert.deepEqual([kept, shown], [[{ ...before, tab: "start" }, after], []]);
+      // The form is drawn away only once the browser has nothing else to do.
+      assert.equal(entries.isOpen(), false);
+      assert.equal(go(pathname, after), Leaving.Goes);
+      assert.equal(page.asked, 0);
+      path = pathname;
+      type("4712");
+      move(before, replace);
+      assert.deepEqual([kept.length, shown], [2, [before]]);
+      assert.equal(entries.isOpen(), true, "the router asks about a move that the person sees");
+    }
+  }
+});
+
 test("an action whose outcome is open holds the page before any question", () => {
   const { go, page, type } = pageWith(inTask, { retained: { work: task } });
   type("4711");
@@ -107,4 +136,5 @@ test("the forms of a task and of a version name what they belong to, and every m
   assert.match(await source("work-task-detail-workspace.tsx"), /data-form-of-task=\{workTaskRowId\(task\)\}/u);
   assert.match(await source("definition-workspace.tsx"), /data-form-of-version=\{versionFormKey\(definition\.processId, definition\.version\)\}/u);
   assert.match(await source("app.tsx"), /const leaving = leavingFor\(\{ action, next, retained: retainedRef\.current \}\);/u);
+  assert.equal((await source("app.tsx")).match(/navigate: ownMoves\(\{/gu)?.length, 3);
 });

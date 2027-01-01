@@ -458,7 +458,7 @@ With migration 0056 the recovery Workers find the open instances that have to be
 
 Stop all servers and recovery Workers, as always. The migration writes the table of the readings anew, with one short row for each open instance, and builds nine small indexes; the tables of the instances and of the audit events are not written. It holds all of them until it is done, which took 1 second with 50,000 open instances, 4.4 with 450,000 and 4.7 with 900,000 on a small machine (measured on 2027-01-01). An earlier recovery Worker that still runs then reads nothing any more and reports that `open_instances_without_part` does not exist.
 
-If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
+If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, and they do not count as old for it: only the last line below a list, "Every Process instance behind this list was checked by itself at … or later", tells. Once it names a time after the update, all have been read anew.
 
 ### Processes that begin with a Message
 
@@ -484,22 +484,23 @@ Stop all servers and recovery Workers, as always. An earlier server refuses to r
 An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#who-holds-a-task-and-how-an-operator-frees-it). No migration belongs to it.
 
 - **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
-- The action `release` in the audit can have the new member `heldBy`, and a refused release or freeing the code `completionUnderway`. A strict reader of the former answers refuses them.
+- The action `release` in the audit can have the new member `heldBy`, and a release that is refused while a completion is on its way has the code `completionUnderway`, with the status 409 as before, where it was `conflict`. A strict reader of the former answers refuses them.
 
 ### Tasks for which the model names no group
 
-The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. No migration belongs to it; replace all servers and recovery Workers together.
+The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. Migration 0059 belongs to it. Stop all servers and recovery Workers, as always.
 
 - Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
-- An instance with a task that has a form field and no group is told as one that could not be read until the recovery Workers have read it again, which begins at once. Nothing is lost and nothing has to be done. A server of the version before says the same of an instance that a new Worker has read.
+- A task that has a form field and no group was only a notice so far. The migration takes these notices out of the stored readings, as a server of this version would take the whole instance for unreadable. The task itself appears once the recovery Workers have read its instance anew, as they do with every open instance after an update. Until then an instance that had no other task and no other notice counts among those that the list says were not read yet. Of one that had others, these stay in the list, which neither names the missing task nor counts as old. The operators' new tasks are all there once the last line below the work list, "Every Process instance behind this list was checked by itself at … or later", names a time after the update. The list of claimed tasks has no such line. Nothing is lost and nothing has to be done.
+- That takes as long as reading all open instances, in the order of their identities and not by urgency. One recovery Worker reads four at a time: 300,000 take about an hour where a reading takes 50 ms, and about four hours where it takes 200 ms (derived). Another recovery Worker reads four more at a time.
 - In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
 
 ### Tasks for one person
 
-A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. No migration belongs to it; replace all servers and recovery Workers together.
+A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-whose-model-names-a-person) from its beginning: they see and complete it, and nobody could before. No migration of its own belongs to it. Stop all servers and recovery Workers, as always.
 
 - Look at **Claimed tasks** once after the update. Tasks for people who have left, or for a name that nobody has, stand there and wait until an operator frees them.
-- Until the recovery Workers have read an instance again, which begins at once, its task still stands among those that cannot be shown. A server of the version before says of an instance that a new Worker has read that it could not be read.
+- Until the recovery Workers have read an instance anew, which takes as long as for the tasks without a group, its task still stands among those that cannot be shown. A server of the version before says of an instance that a new Worker has read that it could not be read.
 - The notice `platform.taskWithoutGroup` has the `detail` `assignee` where the task is for a person.
 
 ## Tests

@@ -56,6 +56,28 @@ export function leavingFor({
   return entries.giveUp(isGivenUp, () => action === "REPLACE" || ask()) ? Leaving.Goes : Leaving.Stays;
 }
 
+/**
+ * How a part of the page moves to another address of its own. While another part is shown, the router hears nothing of it, and the part keeps the
+ * address for the next time that it is shown. Nobody is asked then, as it is the page's own move, as after a task that was completed meanwhile.
+ * The entries that it leaves behind are given up with it: React draws a hidden part anew only once nothing else is to do, and until then the
+ * way back to it would ask about them.
+ */
+export function ownMoves<Search extends Record<string, unknown>>({ pathname, shownPath, show, keep, entries = typedEntries }: Readonly<{
+  pathname: "/work" | "/definitions" | "/operations";
+  shownPath: () => string;
+  show: (search: Search, replace: boolean) => void;
+  keep: (search: Search) => void;
+  entries?: TypedEntries;
+}>): (search: Search, replace?: boolean) => void {
+  return (search, replace = false) => {
+    if (shownPath() === pathname) show(search, replace);
+    else {
+      leavingFor({ action: "REPLACE", next: { pathname, search }, retained: {}, entries });
+      keep(search);
+    }
+  };
+}
+
 const showsAnother = (attribute: string, next: string | undefined) => (field: Pick<Element, "closest">): boolean => {
   const part = field.closest(`[${attribute}]`);
   return part !== null && part.getAttribute(attribute) !== next;

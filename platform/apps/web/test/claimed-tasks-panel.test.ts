@@ -148,8 +148,9 @@ test("the action history tells a freed task from one that its holder gave back",
   assert.deepEqual([taskHistoryRow({ ...event, action: { ...release, heldBy: "anna" } }).action, taskHistoryRow({ ...event, action: release }).action], ["Free task held by anna", "Release task"]);
 });
 
-test("a refusal says that nothing was changed, and a lost answer that nobody knows", () => {
-  assert.match(notFreedText(held, new WorkApiError(409, "conflict", "private")), /^Nothing was changed: anna no longer holds Check invoice as this page showed it\./u);
+test("a refusal says that this try changed nothing, as an earlier one may have freed the task, and a lost answer that nobody knows", () => {
+  assert.equal(notFreedText(held, new WorkApiError(409, "conflict", "private")),
+    "This try changed nothing, as anna no longer holds Check invoice as this page showed it. You may have freed it already, or the task was done, given back or claimed again.");
   assert.equal(notFreedText(held, new WorkApiError(409, "completionUnderway", "A completion is on its way.")), "A completion is on its way.");
   assert.equal(notFreedText(held, new WorkApiError(403, "forbidden", "Only operators may.")), "Only operators may.");
   assert.match(notFreedText(held, new TypeError("fetch failed")), /^It is not known whether Check invoice was freed: fetch failed\. Look at the list/u);
