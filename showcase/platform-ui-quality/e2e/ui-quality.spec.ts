@@ -120,6 +120,7 @@ test("selected task form preserves keyboard navigation and focus return @respons
   await assertNoOverflow(page.getByRole("tabpanel"), "selected form");
   await assertOwnedActionsFit(page.getByRole("tabpanel"));
 
+  page.once("dialog", (question) => { void question.accept(); });
   await page.getByRole("button", { name: "Back to tasks" }).click();
   await expect(taskButton).toBeFocused();
 });
@@ -478,6 +479,7 @@ test("rejected completion focuses its alert and missing work returns focus to th
   await page.getByRole("button", { name: "Complete task" }).click();
   const rejection = page.getByRole("alert");
   await expect(rejection).toBeFocused();
+  page.once("dialog", (question) => { void question.accept(); });
   await page.getByRole("button", { name: "Back to tasks" }).click();
   await expect(page.getByRole("heading", { name: "Tasks" })).toBeFocused();
 });

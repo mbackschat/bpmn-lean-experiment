@@ -52,6 +52,9 @@ export type OperationsSearch = Readonly<{
   find?: string;
 }>;
 
+/** What the forms of a version are kept under for as long as the address names it. */
+export const versionFormKey = (process: string | undefined, version: number | undefined): string => JSON.stringify([process, version]);
+
 export type WorkspaceNavigation<Search> = Readonly<{
   search: Search;
   navigate: (search: Search, replace?: boolean) => void;

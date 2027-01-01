@@ -19,6 +19,7 @@ import type {
 import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
+import { workTaskRowId } from "./work-task-row.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
@@ -88,7 +89,7 @@ export function WorkTaskDetailWorkspace({
     content: <WorkTaskFacts task={task} />,
   }], [completionView, currentness, definitionApi, detail, onComplete, onReadAgain, task]);
   return (
-    <div className={styles.detail}>
+    <div data-form-of-task={workTaskRowId(task)} className={styles.detail}>
       <div className={styles.detailHeading}>
         <div>
           <p className={styles.eyebrow}>Active User Task</p>

@@ -27,6 +27,7 @@ import { LostVersionsQuestion } from "./lost-versions.tsx";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { MessageStartPublicationPanel } from "./message-start-publication-panel";
+import { versionFormKey } from "./navigation/route-search.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
@@ -255,7 +256,7 @@ function DefinitionDetails({
     else if (section === "triggers") triggers.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [section, definition.version]);
   return (
-    <section ref={details} className={styles.details} aria-label={`${definition.processId}, version ${definition.version}`}>
+    <section ref={details} data-form-of-version={versionFormKey(definition.processId, definition.version)} className={styles.details} aria-label={`${definition.processId}, version ${definition.version}`}>
       <div className={styles.contextLinks}>
         {navigation === undefined ? null : <ProcessDescriptionLink definition={definition} search={navigation.search} />}
         <Link className={styles.metricsLink} to="/operations" search={{ tab: "metrics", process: definition.processId, version: definition.version }}>View process metrics</Link>
