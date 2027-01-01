@@ -123,6 +123,24 @@ test("metrics that never came tell so, and are read once more for whoever asks",
   leave();
 });
 
+test("whoever asks for old metrics again sees that they are read, and not at each reading that the page makes by itself", async (t) => {
+  const { asked, settle, shown, readNow, leave } = opened(t);
+  await settle();
+  asked[0]!.resolve({ ...available(first), age: { oldestEpochMs: 1, ageMs: 360_000, freshForMs: -330_000, cameAt: { steadyMs: 0, dateMs: 0 } } });
+  await settle();
+  await settle(30_000);
+  assert.deepEqual([asked.length, shown().isRefreshing], [2, false]);
+  readNow();
+  await settle();
+  readNow();
+  await settle();
+  assert.deepEqual([asked.length, shown().isRefreshing], [4, true]);
+  asked[3]!.reject(new Error("away"));
+  await settle();
+  assert.equal(shown().isRefreshing, false);
+  leave();
+});
+
 test("what is minutes old is told so from the first moment of its reading, and as not read again from the first failure", async (t) => {
   const { asked, settle, shown, look, leave } = opened(t);
   await settle();

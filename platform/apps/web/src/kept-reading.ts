@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
 
@@ -12,7 +12,7 @@ export type KeptReading<Answer> = Readonly<{
   failure: Error | null;
   /** The failure is the platform's own refusal, whose words are the reason to tell. */
   isRefused: boolean;
-  /** What is shown is being read anew for whoever came to it. */
+  /** What is shown is being read anew for whoever came to it or asked for it. */
   isRefreshing: boolean;
   /** Since when `shown` is as it is, where it is old and being read anew. It is told in the place of `isRefreshing`. */
   oldSinceMs: number | null;
@@ -48,15 +48,22 @@ export function useKeptReading<Answer extends object>(
   // Whoever leaves may act elsewhere, and a reading that began before would answer the return without that action.
   const key = hashKey(question);
   useEffect(() => isActive ? () => { void client.cancelQueries({ predicate: ({ queryHash }) => queryHash === key }); } : undefined, [client, isActive, key]);
+  const requests = useRef(0);
+  const [isAsked, setIsAsked] = useState(false);
+  const readNow = (): void => {
+    const request = ++requests.current;
+    setIsAsked(true);
+    void refetch().finally(() => { if (request === requests.current) setIsAsked(false); });
+  };
   return {
     shown,
     failure: isShown ? null : refusal ?? error,
     isRefused: refusal !== null,
     // What is read again by itself is not told at each reading, which would be announced every time.
-    isRefreshing: isShown && isFetching && !isError && !isReadingOld && quietMs === null,
+    isRefreshing: isShown && isFetching && (isAsked || (!isError && !isReadingOld && quietMs === null)),
     oldSinceMs: isReadingOld && !isError ? dataUpdatedAt : null,
     notReadSinceMs: isShown && isError && isFailing ? dataUpdatedAt : null,
-    readNow: () => { void refetch(); },
+    readNow,
   };
 }
 
