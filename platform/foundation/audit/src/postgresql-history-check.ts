@@ -189,19 +189,26 @@ async function store(session: PostgresqlSession, history: string, progress: Prog
   });
 }
 
-/** What both last checks found, and that they are late. Before both histories were checked once there is only the latter: one of them began long ago and did not end. */
+/** What both last checks found, and that they are late. Before both histories were checked once there is only the latter. Nothing is late for a history without entries: nobody misses a check of it. */
 export async function readActionHistoryCheck(session: Pick<PostgresqlSession, "query">): Promise<ActionHistoryCheckResult | Readonly<{ checkedAtEpochMs: null; isLate: boolean }>> {
   const { rows: [row] } = await session.query<PostgresqlRow>({ text: `
-    SELECT count(result_at_epoch_ms)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, COALESCE(bool_or(${isLateSql("COALESCE(result_at_epoch_ms, began_at_epoch_ms)")}), false) AS is_late,
+    SELECT count(result_at_epoch_ms)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, bool_or(history.has_entries AND ${isLateSql}) AS is_late,
       sum(result_entries)::text AS entries, sum(result_damaged)::text AS damaged, sum(result_missing)::text AS missing,
       bool_and(result_compared) AS is_compared, sum(${unmarkedSql})::text AS unmarked,
       (SELECT COALESCE(jsonb_agg(loss.value ORDER BY loss.value ->> 'index'), '[]') FROM ${checksTable} AS of_history CROSS JOIN LATERAL jsonb_array_elements(of_history.result_index_losses) AS loss) AS index_losses,
       (SELECT COALESCE(jsonb_agg(uncounted.name ORDER BY uncounted.name), '[]') FROM ${checksTable} AS of_history CROSS JOIN LATERAL jsonb_array_elements_text(of_history.result_uncounted_tables) AS uncounted (name)) AS uncounted_tables
-    FROM ${checksTable} AS stored
+    FROM (VALUES ${hasEntriesSql(HistoryName.Work, workStream)}, ${hasEntriesSql(HistoryName.Incident, incidentStream)}) AS history (name, has_entries)
+    LEFT JOIN ${checksTable} AS stored ON stored.history = history.name
   ` });
   const isLate = row?.is_late === true;
   if (row === undefined || Number(row.histories) < Object.keys(HistoryName).length) return { checkedAtEpochMs: null, isLate };
   const [checkedAtEpochMs, entries, damaged, missing, unmarked] = [row.checked_at, row.entries, row.damaged, row.missing, row.unmarked]
     .map((value) => decodeAuditInteger(value, "stored check")) as [number, number, number, number, number];
   return { checkedAtEpochMs, isLate, entries, damaged, missing, unmarked, isCompared: row.is_compared === true, indexLosses: row.index_losses as readonly ActionHistoryIndexLoss[], uncountedTables: row.uncounted_tables as readonly string[] };
+}
+
+/** The history with whether it has entries, as a row of VALUES. A head that is lost says nothing of its entries, so they count as there. */
+function hasEntriesSql(history: HistoryName, { sourceHead, sinkHead }: PostgresqlAuditTables): string {
+  const isBegun = (head: string) => `COALESCE((SELECT max(head) FROM ${head}), 1) > 0`;
+  return `('${history}', ${isBegun(sourceHead)} OR ${isBegun(sinkHead)})`;
 }

@@ -1,5 +1,6 @@
 /** The daily check of both action histories against PostgreSQL: when it is due, what it finds and how it goes on. */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
@@ -221,6 +222,56 @@ if (baseUrl === undefined) {
       const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
       assert.ok(checkedAtEpochMs !== null);
       assert.deepEqual(found, { isLate: false, entries, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [], uncountedTables: [] });
+    } finally {
+      await drop();
+    }
+  });
+
+  test("a check that never begins is late once a history has entries and two days went by, and never before, also in a new installation", async () => {
+    const { runtime, drop } = await createOwnDatabase(baseUrl);
+    const ask = async (text: string) => (await runtime.query({ text })).rows;
+    const isLate = async () => {
+      const result = await readActionHistoryCheck(runtime);
+      assert.equal(result.checkedAtEpochMs, null);
+      return result.isLate;
+    };
+    try {
+      assert.equal((await ask(dueActionHistoryChecksSql)).length, 2);
+      assert.equal(await isLate(), false);
+      const { sourceHead, sinkHead } = storedStreams.incident;
+      await ask(`UPDATE ${sourceHead} SET head = 1`);
+      assert.equal(await isLate(), false, "not at the first entry, since the migration was not two days ago");
+      await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms - ${String(day + 1)}`);
+      assert.equal(await isLate(), true);
+      await ask(`UPDATE ${sourceHead} SET head = 0`);
+      assert.equal(await isLate(), false, "nobody misses the check of a history without entries");
+      // The other history has ended its check, and hides the silence of this one no more.
+      const { apply } = await new ActionHistoryCheck(runtime).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + 10_000, signal: new AbortController().signal });
+      await runtime.transaction(apply);
+      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 1`);
+      assert.equal(await isLate(), true);
+      await ask("DELETE FROM bpmn_platform.action_history_checks WHERE history = 'incident'");
+      assert.equal(await isLate(), true, "without its row nobody knows of any check");
+    } finally {
+      await drop();
+    }
+  });
+
+  test("the command of the guide has both histories checked anew from their first entry, and keeps what the last check found until then", async () => {
+    const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
+    const [command] = /UPDATE bpmn_platform\.action_history_checks [^;]*;/u.exec(guide) ?? [];
+    assert.ok(command !== undefined);
+    const { ask, due, step, found, drop } = await histories(3);
+    try {
+      for (const history of ["work", "incident"]) await step(history);
+      assert.deepEqual(await due(), []);
+      await ask(command);
+      assert.deepEqual([await due(), await found()], [["incident", "work"], [6, 0, 0, true, false, 0]]);
+      await ask("UPDATE bpmn_platform.action_history_checks SET through_ordinal = 3, checked_ordinal = 3, found_damaged = 0, found_missing = 0, counting = '{}'");
+      await ask(`DELETE FROM ${storedStreams.work.source} WHERE ordinal = 2`);
+      await ask(command);
+      for (const history of ["work", "incident"]) await step(history);
+      assert.deepEqual([await due(), await found()], [[], [6, 1, 0, true, false, 0]]);
     } finally {
       await drop();
     }

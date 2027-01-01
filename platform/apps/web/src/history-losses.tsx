@@ -80,8 +80,8 @@ function ActionHistory({ check }: Readonly<{ check: PublicActionHistoryCheck }>)
   if (check.checkedAt === null) {
     return (
       <p role="status">
-        A check of the action history began more than two days ago, and none has ended yet, which should happen every day. Check that a recovery Worker of
-        the platform is running and reaches the database.
+        No check of the action history has ended yet, which should happen every day. Check that a recovery Worker of the platform is running and reaches
+        the database.
       </p>
     );
   }

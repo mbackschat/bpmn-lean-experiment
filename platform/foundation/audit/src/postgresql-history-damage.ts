@@ -23,8 +23,8 @@ export const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::
 /** A check begins this long after the one before began. */
 export const checkEveryMs = 86_400_000;
 
-/** Whether a day went by without a check that ended, where the last one ended at `endedAt`. */
-export const isLateSql = (endedAt: string) => `${endedAt} < ${nowSql} - ${String(2 * checkEveryMs)}`;
+/** Whether a day went by without a check that ended, by the row `stored`. Before the first one ended it counts from the begin, as which the migration stored the day before it. Without a row nobody knows of any check. */
+export const isLateSql = `COALESCE(COALESCE(stored.result_at_epoch_ms, stored.began_at_epoch_ms) < ${nowSql} - ${String(2 * checkEveryMs)}, true)`;
 
 /** How many entries the last check of the row `stored` counted beyond those that it names, which no look marks unless its page reaches them. */
 export const unmarkedSql = `greatest(0, stored.result_damaged + stored.result_missing - ${String(maximumDifferingEntries)})`;
@@ -35,7 +35,7 @@ export async function readKnownDamage(
 ): Promise<Readonly<{ damaged: readonly number[]; missing: readonly number[]; indexLosses: readonly ActionHistoryIndexLoss[]; lastCheck: LastHistoryCheck }>> {
   const upTo = (kind: KnownDamage) => `ARRAY(SELECT ordinal::text FROM ${damageTable} AS damage WHERE damage.history = $1 AND damage.ordinal <= $2::bigint AND damage.kind = '${kind}' ORDER BY damage.ordinal LIMIT ${String(maximumDifferingEntries)})`;
   const { rows: [row] } = await database.query<PostgresqlRow>({
-    text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql("COALESCE(stored.result_at_epoch_ms, stored.began_at_epoch_ms)")} AS is_late, ${unmarkedSql}::text AS unmarked,
+    text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql} AS is_late, ${unmarkedSql}::text AS unmarked,
         ${upTo(KnownDamage.Damaged)} AS known_damaged, ${upTo(KnownDamage.Missing)} AS known_missing,
         stored.result_index_losses AS index_losses
       FROM (SELECT $1::text AS name) AS asked LEFT JOIN ${checksTable} AS stored ON stored.history = asked.name`,

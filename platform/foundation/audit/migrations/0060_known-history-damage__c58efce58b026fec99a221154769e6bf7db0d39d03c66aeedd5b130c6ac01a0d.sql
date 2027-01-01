@@ -18,8 +18,11 @@ ALTER TABLE bpmn_platform.action_history_checks
   -- The tables with an entry that the database cannot read, so that some of their indexes could not be counted.
   ADD COLUMN result_uncounted_tables jsonb CHECK (jsonb_typeof(result_uncounted_tables) = 'array');
 
--- Both histories are checked anew at once, since the checks of before did not store which entries they found.
+-- Both histories are checked anew at once, since the checks of before did not store which entries they found. Each keeps a row that says when one was
+-- due, here as if it had begun a day ago, so that a check that never begins is noticed like one that never ends.
 DELETE FROM bpmn_platform.action_history_checks;
+INSERT INTO bpmn_platform.action_history_checks (history, began_at_epoch_ms)
+SELECT history, floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint - 86400000 FROM (VALUES ('work'), ('incident')) AS named (history);
 
 ALTER TABLE bpmn_platform.action_history_checks
   ADD CONSTRAINT action_history_checks_counting_check CHECK (num_nulls(through_ordinal, counting) IN (0, 2)),

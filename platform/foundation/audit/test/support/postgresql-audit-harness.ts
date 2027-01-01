@@ -249,6 +249,7 @@ async function requireAndAdvanceSourceHead(
   assert.equal(advanced.rowCount, 1);
 }
 
+/** Empties both histories, and leaves their checks as the migration does. */
 export async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
   await runtime.query({
     text: `
@@ -269,7 +270,9 @@ export async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
       UPDATE bpmn_platform.audit_work_sink_head SET head = 0 WHERE singleton = true;
       UPDATE bpmn_platform.audit_incident_sink_head SET head = 0 WHERE singleton = true;
       UPDATE bpmn_platform.work_audit_source_head SET head = 0 WHERE singleton = true;
-      UPDATE bpmn_platform.operate_incident_action_audit_source_head SET head = 0 WHERE singleton = true
+      UPDATE bpmn_platform.operate_incident_action_audit_source_head SET head = 0 WHERE singleton = true;
+      INSERT INTO bpmn_platform.action_history_checks (history, began_at_epoch_ms)
+      SELECT history, floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint - 86400000 FROM (VALUES ('work'), ('incident')) AS named (history)
     `,
   });
 }

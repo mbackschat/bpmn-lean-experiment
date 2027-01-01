@@ -107,7 +107,7 @@ test("the daily check of the action history tells what it found, and nothing whe
   assert.ok(uncounted.includes("Have the disk of the database checked"), uncounted);
   const before = (isLate: boolean) => render(losses({ actionHistory: { checkedAt: null, isLate } })).replaceAll(/\s+/gu, " ");
   assert.equal(before(false), "");
-  assert.match(before(true), /A check of the action history began more than two days ago, and none has ended yet, which should happen every day\. Check that a recovery Worker/u);
+  assert.match(before(true), /No check of the action history has ended yet, which should happen every day\. Check that a recovery Worker/u);
 });
 
 test("no loss shows nothing, and a question without an answer is no such answer", () => {

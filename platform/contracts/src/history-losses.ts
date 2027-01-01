@@ -34,7 +34,7 @@ export type ActionHistoryIndexLoss = Readonly<{
   entries: number | null;
 }>;
 
-/** Before both action histories were checked once, `checkedAt` is null and there is only whether a check began long ago and did not end. */
+/** Before both action histories were checked once, `checkedAt` is null and there is only whether the first check is long overdue, also one that never began. */
 export type PublicActionHistoryCheck = Readonly<{ checkedAt: null; isLate: boolean }> | Readonly<{
   checkedAt: string;
   /** Whether a day went by without a check. */
