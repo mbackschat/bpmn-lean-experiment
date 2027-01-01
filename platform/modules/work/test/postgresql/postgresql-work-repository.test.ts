@@ -297,7 +297,7 @@ if (baseUrl === undefined) {
         repositories[0].beginCompletionSubmission(binding.actionId, binding),
         repositories[1].releaseTask(releaseInput("release", "actor\u0000a", 1, "release")),
       ]);
-      assert.ok(["acquired conflict", "claimLost released"].includes(`${submission.kind} ${release.kind}`));
+      assert.ok(["acquired completionUnderway", "claimLost released"].includes(`${submission.kind} ${release.kind}`), `${submission.kind} ${release.kind}`);
     }
     for (const other of ["indeterminate", "rejected"] as const) {
       for (let round = 0; round < 5; round += 1) {
