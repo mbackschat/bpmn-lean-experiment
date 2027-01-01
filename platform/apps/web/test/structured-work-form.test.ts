@@ -8,7 +8,7 @@ import type {
   PublicStructuredTaskFormV1,
 } from "@bpmn-lean/platform-contracts";
 import { createElement, isValidElement } from "react";
-import type { ComponentProps, ComponentType, ReactNode } from "react";
+import type { ComponentProps, ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
@@ -356,12 +356,12 @@ function opened(of: PublicStructuredTaskFormV1) {
     enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
     /** Takes the stored value in place of the entry that would replace it. */
     keep: () => { props(({ onKeep }) => onKeep !== undefined).onKeep!(); page.draw(); },
-    /** Presses a button that a note beside a field draws itself. */
-    choose: (label: string) => {
-      const note = props(({ reason }) => reason !== undefined);
-      const [, value] = [["Keep what is stored now", undefined], ["Remove the stored value", null], ["Replace what is stored now with my entry", note.entry]].find(([name]) => name === label)!;
-      assert.ok(renderToStaticMarkup(createElement("div", null, page.result)).includes(`>${label}</button>`));
-      note.onChange!(value);
+    /** Presses a button that a note beside a field draws itself; `detail` 2 is the second of a pair. */
+    choose: (label: string, detail = 1) => {
+      const note = noteIn(page.result) ?? assert.fail("no note stands beside a field");
+      const drawn = elements((note.type as (own: ElementProps) => ReactNode)(note.props));
+      clickButton(drawn.find((candidate) => candidate.children === label && candidate.onPress !== undefined) ?? assert.fail(`no button ${label}`),
+        { detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
       page.draw();
     },
     /** Puts characters into a field that the browser cannot read as its kind of value, and so reports as empty. */
@@ -378,6 +378,13 @@ function opened(of: PublicStructuredTaskFormV1) {
 }
 
 type ElementProps = Readonly<{ children?: ReactNode; entry?: unknown; reason?: string; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+
+/** The note beside a field, which is a component that draws its buttons itself. */
+function noteIn(node: ReactNode): ReactElement<ElementProps> | undefined {
+  if (Array.isArray(node)) return node.map(noteIn).find((found) => found !== undefined);
+  if (!isValidElement<ElementProps>(node)) return undefined;
+  return node.props.reason !== undefined ? node : noteIn(node.props.children);
+}
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {
@@ -505,12 +512,14 @@ test("two choices with one label are told apart by their own values, and no entr
   assert.match(page.html, /Submitting replaces what is stored now with your entry\./u);
 });
 
+/** An amount that the form cannot show, in the version with this name. */
+const hidden = (version: string): PublicStructuredTaskFormV1 => {
+  const of = storing({});
+  return { ...of, fields: of.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field),
+    valueVersions: of.valueVersions.map((held, index) => of.fields[index]!.key === "approvedAmount" ? version : held) };
+};
+
 test("a change between two values that no form can show is submitted only after a choice at the field", () => {
-  const hidden = (version: string) => {
-    const of = storing({});
-    return { ...of, fields: of.fields.map((field) => field.key === "approvedAmount" ? { ...field, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field),
-      valueVersions: of.valueVersions.map((held, index) => of.fields[index]!.key === "approvedAmount" ? version : held) };
-  };
   for (const [entered, label, submitted] of [
     [undefined, "Keep what is stored now", "left out"], [undefined, "Remove the stored value", null], ["7", "Replace what is stored now with my entry", 7],
   ] as const) {
@@ -524,6 +533,24 @@ test("a change between two values that no form can show is submitted only after 
     page.choose(label);
     page.press("Approve");
     assert.deepEqual(page.sent.map(({ fields }) => Object.hasOwn(fields, "approvedAmount") ? fields.approvedAmount : "left out"), [submitted]);
+  }
+});
+
+test("a double click on a choice at such a field does not go on to remove what is stored", () => {
+  for (const [entered, label, submitted] of [[undefined, "Keep what is stored now", "left out"], ["7", "Replace what is stored now with my entry", 7]] as const) {
+    const page = opened(hidden("1"));
+    if (entered !== undefined) page.enter("approvedAmount", entered);
+    page.read(hidden("2"));
+    // The stop that tells of the change, before the choice.
+    page.press("Approve");
+    page.choose(label);
+    // The button that removes the stored value now stands where the one just pressed was.
+    page.choose("Remove the stored value", 2);
+    page.press("Approve");
+    assert.deepEqual(page.sent.map(({ fields }) => Object.hasOwn(fields, "approvedAmount") ? fields.approvedAmount : "left out"), [submitted]);
+    page.choose("Remove the stored value");
+    page.press("Approve");
+    assert.equal(page.sent.at(-1)!.fields.approvedAmount, null, "a single click counts");
   }
 });
 
