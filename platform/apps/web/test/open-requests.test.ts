@@ -529,3 +529,17 @@ test("the second click of a pair forgets nothing, also where its button has only
   notice.leave();
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
 });
+
+test("a “Forget it” that has only just come or moved takes a pointer press half a second later", async () => {
+  const requests = new OpenRequests(tab());
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
+  await notice.settle();
+  (await requests.send(start("one"), () => "first")).unanswered();
+  await notice.settle();
+  const forget = "Forget it: a further start is a new one";
+  await notice.press(forget, 1, performance.now() + 100);
+  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
+  await notice.press(forget, 1, performance.now() + 600);
+  notice.leave();
+  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
+});

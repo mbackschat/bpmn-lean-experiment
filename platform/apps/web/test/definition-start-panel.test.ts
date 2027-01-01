@@ -96,7 +96,7 @@ type Drawn = Readonly<{
   children?: ReactNode;
   onChange?: (event: object) => void;
   onPress?: () => void;
-  onClick?: (event: Readonly<{ detail: number }>) => void;
+  onClick?: (event: Readonly<{ detail: number; timeStamp?: number }>) => void;
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
@@ -271,5 +271,23 @@ test("the start panel gives the notice the business key field to go on to", () =
   const { page } = startPage();
   const drawn = elementsOf(page.result);
   assert.equal(drawn.find((element) => element.afterwards !== undefined)!.afterwards, drawn.find((element) => element.type === "text" && element.ref !== undefined)!.ref);
+  page.leave();
+});
+
+test("“Start another” takes a second pointer press only half a second after the last, also where a tap comes without a count", async () => {
+  const { page, sent, button, press } = startPage();
+  await press("Start version 1");
+  const click = async (detail: number, timeStamp: number): Promise<void> => {
+    button("Start another")!.onClick!({ detail, timeStamp });
+    await page.settle();
+  };
+  await click(1, 10_000);
+  await click(1, 10_400);
+  assert.equal(sent.length, 2);
+  await click(1, 10_600);
+  assert.equal(sent.length, 3);
+  // A key has no count and waits for nothing.
+  await click(0, 10_650);
+  assert.equal(sent.length, 4);
   page.leave();
 });

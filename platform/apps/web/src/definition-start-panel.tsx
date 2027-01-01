@@ -19,7 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { useSpentPress } from "./use-spent-press.ts";
+import { isMeantClick, useSpentPress } from "./use-spent-press.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -52,6 +52,8 @@ export function DefinitionStartPanel({
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const anotherButton = useRef<HTMLButtonElement>(null);
+  /** When “Start another” last took a click, by the clock of the events. */
+  const anotherTakenAt = useRef(-Infinity);
   const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
@@ -117,9 +119,11 @@ export function DefinitionStartPanel({
       <div className={styles.waiting} role="status">
         {isSpent ? <>
           <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits. “Start another” starts one more instance with the same business key and values. Quick clicks on it count as one.</p>
-          {/* A click and not a press, since only a click says which of a quick series it is; a key has no count. */}
+          {/* A click and not a press, since only a click says which of a quick series it is. */}
           <Button ref={anotherButton} variant={ButtonVariant.Secondary} {...(starting ? { "aria-disabled": true } : {})} onClick={(event) => {
-            if (event.detail <= 1) void start(true);
+            if (!isMeantClick(event, anotherTakenAt.current)) return;
+            anotherTakenAt.current = event.timeStamp;
+            void start(true);
           }}>Start another</Button>
         </> : null}
       </div>

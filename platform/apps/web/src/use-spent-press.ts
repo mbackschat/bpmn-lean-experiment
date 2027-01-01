@@ -26,3 +26,14 @@ export function useSpentPress() {
     },
   };
 }
+
+/** Two taps of a finger can reach the page as two single clicks, which only the time between them sets apart. */
+const pairMs = 500;
+
+/**
+ * Whether a click on a button that acts at once is meant by itself. The second click of a pair is not, which the browser counts by
+ * the person's own setting. Since a tap may come without that count, a pointer also has to leave half a second after `since`, when
+ * the button last took a click or came to where it is. A key has no count and does not repeat while it is held.
+ */
+export const isMeantClick = ({ detail, timeStamp }: Readonly<{ detail: number; timeStamp: number }>, since: number): boolean =>
+  detail === 0 || (detail === 1 && !(timeStamp - since < pairMs));
