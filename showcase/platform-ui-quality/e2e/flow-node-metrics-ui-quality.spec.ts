@@ -117,7 +117,7 @@ test("Process metrics keeps its numbers while instances are not counted yet, and
   await installFlowNodeMetricsFixtures(page, { withoutSteps: true, notYetCounted: true });
   await openMetrics(page);
   const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
-  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 Process instances, whose steps the platform has not read in full so far.";
+  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 Process instances, whose steps the platform does not know in full or cannot date.";
   await expect(detail.getByRole("status").getByText(notice, { exact: true })).toBeVisible();
   const table = detail.getByRole("table", { name: "Process metric values" });
   await expect(table).toHaveAccessibleDescription(notice);

@@ -69,7 +69,7 @@ function leftOutText({ population: { processInstances, withoutSteps, notYetCount
   }
   const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
   const stopped = withoutSteps === 0 ? null : `${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`;
-  const unread = notYetCounted === 0 ? null : `${notYetCounted} Process instance${notYetCounted === 1 ? "" : "s"}, whose steps the platform has not read in full so far`;
+  const unread = notYetCounted === 0 ? null : `${notYetCounted} Process instance${notYetCounted === 1 ? "" : "s"}, whose steps the platform does not know in full or cannot date`;
   const unknown = released === 0 ? "" : ` (${released} of them ${released === 1 ? "was" : "were"} unknown to Temporal and released by an operator)`;
   const gap = withGap === 0 ? null : `${withGap} Process instance${withGap === 1 ? "" : "s"}, whose steps the platform could not count in full${unknown}`;
   const left = [stopped, gap, unread].filter((text) => text !== null);
