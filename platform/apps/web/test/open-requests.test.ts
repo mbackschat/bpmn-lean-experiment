@@ -12,7 +12,7 @@ import { build } from "vite";
 import { DefinitionStartAttempts } from "../src/definition-start-attempt.ts";
 import { DefinitionApiError } from "../src/definitions-api.ts";
 import { OpenRequestKind, OpenRequests, rememberedRequests, tabStorage } from "../src/open-requests.ts";
-import type { RequestStorage } from "../src/open-requests.ts";
+import type { OpenRequest, RequestStorage } from "../src/open-requests.ts";
 import { pageOf } from "./hook-page.ts";
 import { clickButton } from "./shared-button.ts";
 
@@ -266,21 +266,24 @@ test("a publication without an answer goes under its ID again after another vers
   assert.notEqual(sent[4], sent[0], "an accepted one is over");
 });
 
-test("of a request whose ID belongs to another one the page says what sending it again brings, and forgets it at the person's word", async () => {
+// The same answer is told of somebody else's start and of the person's own that the engine refused or no longer keeps, and only operations can look it up, by its ID.
+for (const message of ["This publication ID was already used by another person.", "The engine refused the start with this publication ID, and nothing runs under it.",
+  "This publication ID belongs to an earlier start that the engine no longer keeps."]) test(`after the answer "${message}" the page says by its ID that the request is used up, also over a reload, and forgets it at the person's word`, async () => {
   const storage = tab();
-  const answers: Error[] = [unanswered, new AnswerOfPanel(409, "conflict", "This publication ID was already used by another person."), unanswered];
+  const answers: Error[] = [unanswered, new AnswerOfPanel(409, "conflict", message), unanswered];
   const api = { publish: async () => { throw answers.shift()!; } };
   const panel = mounted(MessageStartPublicationPanel!, { api, definition, requests: new OpenRequests(storage) });
   const sentAgain = /asks what became of it/u;
-  const belongs = /The ID of the publication sent at <time[^>]*>[^<]*<\/time> belongs to another publication\. Sending the same again brings the same answer and starts nothing\./u;
   await panel.submit();
+  const [{ id }] = new OpenRequests(storage).open(OpenRequestKind.MessageStart, definition) as [OpenRequest];
+  const usedUp = new RegExp(`The ID <code>${id}</code> of the publication sent at <time[^>]*>[^<]*</time> is used up\\. Sending the same again brings the same answer and starts nothing\\.`, "u");
   assert.match(panel.markup(), sentAgain);
   await panel.submit();
   for (const markup of [panel.markup(), mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } }).markup()]) {
-    assert.match(markup, belongs);
+    assert.match(markup, usedUp);
     assert.doesNotMatch(markup, sentAgain);
   }
-  assert.match(panel.markup(), /already used by another person/u);
+  assert.ok(panel.markup().includes(message));
   panel.leave();
   const notice = mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } });
   await notice.press("Forget it: a further publication is a new one");

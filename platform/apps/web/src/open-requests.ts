@@ -33,7 +33,7 @@ export type OpenRequest = Readonly<{
   id: string;
   sentAt: string;
   digest: string;
-  /** The server told that the ID belongs to another request, so that sending this one again brings the same answer. */
+  /** The server told that the ID is used up, by another request or by this one without success, so that sending it again brings the same answer. */
   taken?: true;
 }>;
 
@@ -51,7 +51,7 @@ export type Sending = Readonly<{
   sentBefore: boolean;
   /** No answer decided it: it stays open. */
   unanswered: () => void;
-  /** An answer told that the ID belongs to another request. It stays, since an earlier sending of it may have been this person's. */
+  /** An answer told that the ID is used up. It stays, since an earlier sending of it may have been this person's, which operations find by its ID. */
   taken: () => void;
   /** An answer told that nothing was done, under an identity that serves on as long as the page does. */
   answered: () => void;
@@ -70,7 +70,7 @@ const storageKey = "bpmnLean.openRequests";
 export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
   !sentBefore && (cause instanceof NotAdmittedError || (cause instanceof DefinitionApiError && (cause.status < 500 || refusesSubmission(cause, false))));
 
-/** Whether an error answer says that the ID belongs to another request, which every further sending under it is told too. */
+/** Whether an error answer says that the ID is used up, which every further sending under it is told too. */
 export const isTaken = (cause: unknown): boolean => cause instanceof DefinitionApiError && cause.status === 409 && cause.code === PublicApiErrorCode.Conflict;
 
 /**
