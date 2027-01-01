@@ -342,6 +342,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const { driver } = held();
         return { ordinals: driver.ingress.deployments, newest: driver.newestVersions(keys) };
       },
+      messageStarters: async (names) => held().driver.messageStarters(names),
       deploymentIds: async (): Promise<readonly number[]> => registeredDeploymentIds(held().driver.ingress),
       labelled: async (deploymentId): Promise<LabelledDeployment | null> => {
         const deployment = this.#populations.get(name)?.programs.get(deploymentId);

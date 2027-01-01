@@ -224,3 +224,24 @@ test("the memory host refuses, records and answers alike", async () => {
     assert.deepEqual(await read(memory), await ask(() => read(population)));
   }
 });
+
+test("the processes that begin with a Message are read alike of Temporal and of the memory host, and a newer version without it is one no more", async () => {
+  const begun = (key: string, name: string): Promise<JsonValue> => programOf(new TextEncoder().encode(
+    `<?xml version="1.0" encoding="UTF-8"?><definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:test"><message id="M" name="${name}"/>
+    <process id="${key}" isExecutable="true"><startEvent id="S"><messageEventDefinition id="By" messageRef="M"/></startEvent><endEvent id="E"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/></process></definitions>`));
+  const { deploy, population, ask } = hosted();
+  const memory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 }).createPopulation("P", config);
+  const readBy = async (names: readonly string[]) => {
+    const [held, told] = [await memory.messageStarters(names), await ask(() => population.messageStarters(names))];
+    assert.deepEqual(told, held);
+    return Object.fromEntries(told.map(({ name, keys }) => [name, keys]));
+  };
+  assert.deepEqual(await readBy(["paid", "sent"]), {});
+  for (const [id, program] of [["a", await begun("A", "paid")], ["b", await begun("B", "paid")], ["c", await begun("C", "sent")]] as const) {
+    assert.equal(numbered(await deploy(request(id, program))), numbered(await memory.registerDeployment(request(id, program))));
+  }
+  assert.deepEqual(await readBy(["paid", "sent", "never"]), { paid: ["A", "B"], sent: ["C"] });
+  const changed = request("a 2", await begun("A", "sent"));
+  assert.equal(numbered(await deploy(changed)), numbered(await memory.registerDeployment(changed)));
+  assert.deepEqual(await readBy(["paid", "sent"]), { paid: ["B"], sent: ["C", "A"] });
+});

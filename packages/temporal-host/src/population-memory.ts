@@ -43,7 +43,7 @@ import {
 import { keyedLookup, keyedRegistration } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardNewest, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
-  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type NewestVersion, type RecordSpread, type RegistryAsk, type RegistryRecords,
+  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type NameRecord, type NewestVersion, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
@@ -182,6 +182,11 @@ export class MemoryPopulation<P, S, M> {
   /** The newest version of each of `keys`, as the read Activity finds it. */
   newestVersions(keys: readonly string[]): readonly NewestVersion[] {
     return askByShard({ keys, names: [] }, this.keySpread).flatMap(([shard, asked]) => keyShardNewest(this.keyShards[shard]!, asked.keys));
+  }
+
+  /** The processes that begin with a Message of each of `names`, as the client reads them of the key shards. */
+  messageStarters(names: readonly string[]): readonly NameRecord[] {
+    return askByShard({ keys: [], names }, this.keySpread).flatMap(([shard, asked]) => keyShardRead(this.keyShards[shard]!, asked).names);
   }
 
   /** The version the registered deployment `deploymentId` gave each process of its own document, `null` for none. */
