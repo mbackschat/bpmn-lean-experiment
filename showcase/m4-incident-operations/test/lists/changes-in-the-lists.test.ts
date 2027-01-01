@@ -15,15 +15,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createEngineHostRuntime, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import {
-  FailureDiagnosis, PublicApiErrorCode, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath,
-  undecidedStartRetrySeconds, workTasksPath,
+  FailureDiagnosis, PublicApiErrorCode, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, executionPublicationPath,
+  incidentsPath, undecidedStartRetrySeconds, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 
 import type { EffectRegistration } from "../../src/host-worker.ts";
 import { migrate, startTemporal, withDatabase, withPlatform } from "../restore/restore-support.ts";
 import type { Platform, Temporal } from "../restore/restore-support.ts";
-import { lostFirstStep, othersWentOn } from "./lost-first-step.ts";
+import { lostFirstStep, workersWentOn } from "./lost-first-step.ts";
 import type { LostFirstStep } from "./lost-first-step.ts";
 import { againField, allOf, spreadOf, taskElement, WatchedSteps } from "./watched-steps.ts";
 import type { SeenSteps } from "./watched-steps.ts";
@@ -46,9 +46,12 @@ const startRepeats = 3;
  * were seen, on 2027-01-01. Each must show that cause, while the Workers went on with others; a step that we lose now and then would pass this count.
  */
 const lateStartsAtMost = 3;
-/** The starts that were late for that, and when each other start was answered, by the clock that Temporal's Events go by. */
+/** The starts that were late for that, and when each question was asked that a Worker answered at once, by the clock that Temporal's Events go by. */
 const lateStarts: (LostFirstStep & Readonly<{ startId: string }>)[] = [];
-const answeredMs: number[] = [];
+const askedMs: number[] = [];
+const [workerAskedEveryMs, workerAnswersWithinMs] = [1_000, 5_000];
+/** The instance that is asked for: any that has begun. */
+let begunInstance: string | null = null;
 /** From here on a time is worth a look, though it breaks nothing: about twice what is expected in the median, and three times in 95 %. */
 const slowFrom = { shownMedianMs: 10_000, shownP95Ms: 20_000, listedP95Ms: 3_000, firstFillingMs: 90_000 };
 /** By how much a list may claim to be newer than a step that it lacks. Temporal writes its list after the step: 871 ms at most when measured on 2026-12-31. */
@@ -161,7 +164,9 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   const lanes = allOf(Array.from({ length: pauseMs === 0 ? startsAtOnce : 1 }, async () => {
     while (next < count) {
       try {
-        startedMs.set(await startOne(platform, `${name}-${String(next++)}`), performance.now());
+        const id = await startOne(platform, `${name}-${String(next++)}`);
+        startedMs.set(id, performance.now());
+        begunInstance ??= id;
       } catch (error: unknown) {
         next = count;
         throw error;
@@ -178,6 +183,14 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   };
   const isFound = () => startedInMs !== null && [...startedMs.keys()].every((id) => listedAfterMs.has(id));
   const failed = lanes.then(() => null, (error: unknown) => ({ error }));
+  let isStarting = true;
+  const asking = failed.then(() => { isStarting = false; });
+  const askWorkers = async () => {
+    for (; isStarting; await Promise.race([asking, delay(workerAskedEveryMs)])) {
+      if (begunInstance !== null) await askWorker(platform, begunInstance);
+    }
+  };
+  const workersAsked = askWorkers();
   try {
     for (let endsMs = performance.now() + 120_000; !isFound(); await delay(250)) {
       const settled = await Promise.race([failed, Promise.resolve(undefined)]);
@@ -189,13 +202,21 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   } finally {
     next = count;
     await failed;
+    await workersAsked;
   }
-  for (const late of lateStarts) assert.ok(othersWentOn(late, answeredMs), `no other start was answered while ${late.startId} was late, so a Worker may have hung`);
+  for (const late of lateStarts) assert.ok(workersWentOn(late, askedMs), `no Worker answered while ${late.startId} was late, so one may have hung`);
   assert.ok(lateStarts.length <= lateStartsAtMost, `${String(lateStarts.length)} starts were late: ${lateStarts.map(({ startId }) => startId).join(", ")}`);
   return {
     ids: [...startedMs.keys()], startedInMs: startedInMs!, firstListedInMs: Math.round(Math.min(...listedAfterMs.values()) - begunMs), allListedInMs: Math.round(Math.max(...listedAfterMs.values()) - begunMs),
     listedAfterMs: [...startedMs].map(([id, ms]) => Math.max(0, listedAfterMs.get(id)! - ms)),
   };
+}
+
+/** Asks for one instance as its page does. The engine's answer comes from a Worker, so it shows that none hangs, also where no other start is left. */
+async function askWorker(platform: Platform, processInstanceId: string): Promise<void> {
+  const [beganMs, begunMs] = [Date.now(), performance.now()];
+  const status = await platform.ask("GET", executionPublicationPath({ processInstanceId, afterRevision: 0 })).then((answer) => answer.status, () => null);
+  if (status === 200 && performance.now() - begunMs < workerAnswersWithinMs) askedMs.push(beganMs);
 }
 
 /**
@@ -216,7 +237,7 @@ async function startOne(platform: Platform, startId: string): Promise<string> {
         const lost = lostFirstStep(events!);
         assert.ok(lost !== null, `the start ${startId} was late, and its Events, which are in the log, do not show a first step that Temporal lost`);
         lateStarts.push({ ...lost, startId });
-      } else answeredMs.push(Date.now());
+      }
       return processInstanceId;
     }
     const isUndecided = status === 503 && (body as Readonly<{ error?: Readonly<{ code?: unknown }> }>).error?.code === PublicApiErrorCode.StartUndecided;
