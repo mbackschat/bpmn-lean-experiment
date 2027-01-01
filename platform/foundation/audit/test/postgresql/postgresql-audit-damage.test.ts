@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import { AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryEntry, HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { incidentItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
+import { cancellationItem, incidentItem, releaseItem, wholeEvents, workItem } from "../support/audit-repository-contract.ts";
 import type { AuditRepositoryHarness } from "../support/audit-repository-contract.ts";
 import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
 
@@ -20,13 +20,13 @@ const streams = [
     ...storedStreams.work, name: "task actions", unavailable: AuditStreamUnavailableError, actor: "actor", item: workItem, seesOthers: false,
     first: ({ work }: AuditRepositoryHarness): Promise<Shown> => work.search({ actorId: "actor", limit: 1 }),
     all: ({ work }: AuditRepositoryHarness, person = "actor"): Promise<Shown> => work.search({ actorId: person, limit: 10 }),
-    instance: ({ work }: AuditRepositoryHarness) => work.snapshotHostingProcessInstance("host", limits),
+    instance: ({ work }: AuditRepositoryHarness, id = "host") => work.snapshotHostingProcessInstance(id, limits),
   },
   {
     ...storedStreams.incident, name: "operator actions", unavailable: IncidentAuditStreamUnavailableError, actor: "operator", item: incidentItem, seesOthers: true,
     first: ({ incident }: AuditRepositoryHarness): Promise<Shown> => incident.search({ limit: 1 }),
     all: ({ incident }: AuditRepositoryHarness, person = "operator"): Promise<Shown> => incident.search({ actorId: person, limit: 10 }),
-    instance: ({ incident }: AuditRepositoryHarness) => incident.snapshotHostingProcessInstance("host", limits),
+    instance: ({ incident }: AuditRepositoryHarness, id = "host") => incident.snapshotHostingProcessInstance(id, limits),
   },
 ] as const;
 
@@ -171,8 +171,12 @@ if (baseUrl === undefined) {
     test(`${name}: an entry beside which the first record names another process is in doubt where nothing else tells of it`, async () => {
       const another = `UPDATE ${source} SET hosting_process_instance_id = 'another'::bytea WHERE ordinal = 2`;
       for (const statements of [[`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`], [`UPDATE ${sinkHead} SET head = 1`]]) {
-        const { marks, completeness } = await instance(await damagedBy([...statements, another]));
+        const harness = await damagedBy([...statements, another]);
+        const { marks, completeness } = await instance(harness);
         assert.deepEqual([marks[0]?.kind, marks[0]?.position, completeness.damaged], ["inDoubt", 1, 1], statements[0]);
+        // Nothing but the column leads to it from there.
+        const ofAnother = await instance(harness, "another");
+        assert.deepEqual([ofAnother.events, ofAnother.marks.map(({ kind, position }) => [kind, position]), ofAnother.completeness.damaged], [[], [["inDoubt", 0]], 1], statements[0]);
       }
     });
 
@@ -187,6 +191,47 @@ if (baseUrl === undefined) {
       await assert.rejects(all(await damagedBy([sourceHead, sinkHead].map((head) => `UPDATE ${head} SET head = 1`))), unavailable);
     });
   }
+
+  test("with one usable record a damaged entry that lacks what a filter asks for is found under each filter, and no whole entry is taken for it", async () => {
+    /** How many entries PostgreSQL could not judge in the last look. */
+    let unjudged = 0;
+    const watched = {
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
+        const result = await database.runtime.query<Row>(query);
+        if (query.text.includes("IS NOT JSON OBJECT")) unjudged = result.rows.length;
+        return result;
+      },
+    } as unknown as PostgresqlRuntime;
+    const wait = { limitMs: 100, intervalMs: 50 };
+    const [work, incident] = [new PostgresqlAuditRepository(watched, wait), new PostgresqlIncidentAuditRepository(watched, wait)];
+    const release = workItem(3, { action: { kind: "release", actionId: "work-action-3", outcome: "released" } });
+    // Each filter, the member that the second entry then lacks, and the whole entries that the filter selects.
+    const filters: readonly (readonly [keyof typeof storedStreams, string, () => Promise<Shown>, readonly number[]])[] = [
+      ["work", "taskId", async () => await work.search({ actorId: "actor", taskProcessInstanceId: "task-1", limit: 10 }), [1]],
+      ["work", "kind", async () => await work.search({ actorId: "actor", actionKind: "release", limit: 10 }), [3]],
+      ["incident", "incidentId", async () => await incident.search({ incidentId: incidentItem(1).event.incidentId, limit: 10 }), [1]],
+      ["incident", "actionKind", async () => await incident.search({ actionKind: "cancelInstance", limit: 10 }), [4]],
+    ];
+    for (const [history, lacking, look, whole] of filters) {
+      const { source, sink, sourceHead, sinkHead } = storedStreams[history];
+      for (const [head, kept] of [[sinkHead, source], [sourceHead, sink]] as const) {
+        const harness = await createHarness(database.runtime);
+        for (const item of [workItem(1), workItem(2), release]) {
+          await harness.publishWork(item);
+          await harness.work.record(item);
+        }
+        for (const item of [incidentItem(1), incidentItem(2), releaseItem(3, 3), cancellationItem(4)]) {
+          await harness.publishIncident(item);
+          await harness.incident.record(item);
+        }
+        await run(`UPDATE ${head} SET head = 1`);
+        assert.deepEqual([places(await look()), unjudged], [whole, 0], `${kept}: ${lacking}`);
+        assert.equal((await run(`UPDATE ${kept} SET event_json = replace(event_json, '"${lacking}"', '"another"') WHERE ordinal = 2`)).rowCount, 1);
+        const { entries, completeness } = await look();
+        assert.deepEqual([entries.filter(({ kind }) => kind !== "whole"), unjudged, completeness.damaged], [[{ ordinal: 2, kind: "unreadable" }], 1, 1], `${kept}: ${lacking}`);
+      }
+    }
+  });
 
   test("damaged entries are found in every part of a long history, and looked for once", async () => {
     await damagedBy([]);
@@ -229,6 +274,21 @@ if (baseUrl === undefined) {
     await run(`UPDATE ${source} SET event_json = rtrim(event_json) WHERE ordinal = 500`);
     await run(`INSERT INTO ${source} SELECT * FROM put_aside`);
     await run(`UPDATE ${sourceHead} SET head = ${last}`);
+    assert.equal((await wholeEvents(look())).length, 20);
+
+    // Far more entries wait than are read one by one.
+    await run(`CREATE TABLE copied AS SELECT * FROM ${sink} WHERE ordinal > 1000`);
+    await run(`DELETE FROM ${sink} WHERE ordinal > 1000`);
+    await run(`UPDATE ${sinkHead} SET head = 1000`);
+    await run(`UPDATE ${source} SET event_json = '{}' WHERE ordinal = 120000`);
+    await run(`DELETE FROM ${source} WHERE ordinal = 120002`);
+    const waiting = await repository.search({ actorId: "actor", afterOrdinal: 119_998, limit: 5 });
+    assert.deepEqual(places(waiting), [[119_999, "notCopied"], [120_000, "unreadable"], [120_001, "notCopied"], [120_002, "missing"], [120_003, "notCopied"]]);
+    assert.deepEqual(waiting.completeness, { comparison: "compared", damaged: 1, missing: 1, notCopied: last - 1_002 });
+    await run(`DELETE FROM ${source} WHERE ordinal = 120000`);
+    await run(`INSERT INTO ${source} SELECT * FROM put_aside WHERE ordinal IN (120000, 120002)`);
+    await run(`INSERT INTO ${sink} SELECT * FROM copied`);
+    await run(`UPDATE ${sinkHead} SET head = ${last}`);
     assert.equal((await wholeEvents(look())).length, 20);
 
     const damaged = [1_023, 1_024, 65_535, 65_536, 131_071, 131_072, last];

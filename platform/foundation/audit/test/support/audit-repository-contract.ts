@@ -405,7 +405,7 @@ type IncidentAuditEventOf<Id> = Extract<IncidentAuditEvent, Readonly<{ incidentI
 
 const heldOccurrence = { processInstanceId: "called", elementId: "Service", activation: 1 } as const;
 
-function releaseItem(ordinal: number, number: PublicHeldStepId["number"]): StoredIncidentAuditEvent {
+export function releaseItem(ordinal: number, number: PublicHeldStepId["number"]): StoredIncidentAuditEvent {
   return { ordinal, event: {
     eventId: `release-event-${ordinal}`, actorId: "operator", recordedAt: "2026-12-28T00:00:00.000Z", hostingProcessInstanceId: "host",
     heldStepId: { life: "life-1", number, occurrence: { ...heldOccurrence, role: "job" } },
@@ -413,7 +413,7 @@ function releaseItem(ordinal: number, number: PublicHeldStepId["number"]): Store
   } };
 }
 
-function cancellationItem(ordinal: number): StoredIncidentAuditEvent {
+export function cancellationItem(ordinal: number): StoredIncidentAuditEvent {
   return { ordinal, event: {
     eventId: `cancellation-event-${ordinal}`, actorId: "operator", recordedAt: "2026-12-28T00:00:00.000Z", hostingProcessInstanceId: "host",
     actionId: `cancellation-${ordinal}`, actionKind: "cancelInstance", outcome: "reserved",
