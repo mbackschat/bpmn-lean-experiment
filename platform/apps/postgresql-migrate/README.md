@@ -404,7 +404,18 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 
 ### A look at the action history that cannot be answered
 
-`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds, and where it is damaged or says something else than the stored actions. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history [cannot be shown](#damaged-entries-of-the-action-history-are-marked) because nobody can tell which of its records is right, and in local mode while an event that cannot be read waits for its delivery. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+
+### Damaged entries of the action history are marked
+
+One damaged entry no longer closes the action history, the operator history of an instance and its export. Every whole entry is shown, [each damaged or missing one is marked](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#when-entries-of-the-action-history-are-damaged) and a sentence on top counts them. Entries that the recovery Worker has not copied in time are shown and marked too, where 503 came before.
+
+Migration 0054 adds the small table `action_history_checks` for the daily check. It touches no table of the history and locks none. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. The recovery Workers begin the first check as soon as they start, and it reads the whole history once.
+
+- `GET` of the incident audit and of the Work audit, and both lists of the operator audit export, have the new mandatory members `marks` and `completeness`. A strict reader of the former answers refuses them, and a reader that ignores them takes an incomplete history for a whole one.
+- The name of an export with gaps begins with `operator-audit-INCOMPLETE-`.
+- `recovery` in `GET /api/v1/history-losses` has the new mandatory member `actionHistory`.
+- Reload the pages that are open, since one from before the update refuses these answers.
 
 ### Messages refused because an instance did not answer
 

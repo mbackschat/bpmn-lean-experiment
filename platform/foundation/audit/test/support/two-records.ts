@@ -1,7 +1,7 @@
 /** The statements of the shared mode's history answered from two lists, for tests without a database. */
 import { createHash } from "node:crypto";
 
-import { AuditSearchService, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, AuditSearchService, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryCompleteness, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -16,11 +16,13 @@ export const event = (ordinal: number): WorkAuditEvent => workItem(ordinal).even
 export function history(head: number) {
   const second: Stored = new Map(workRows(head).map((row) => [Number(row.ordinal), row]));
   const first: Stored = new Map([...second].map(([ordinal, { event_id, action_id, action_outcome, event_json }]) =>
-    [ordinal, { ordinal: String(ordinal), event_id, action_id, action_outcome, event_json }]));
+    [ordinal, { ordinal: String(ordinal), event_id, action_id, action_outcome, event_json, hosting_process_instance_id: Buffer.from(event(ordinal).hostingProcessInstanceId) }]));
   const heads = { first: head, second: head };
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
   let statements: string[] = [];
+  /** What the daily check stored, by the column. */
+  let check: PostgresqlRow | undefined;
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
     return { rows, rowCount: rows.length };
@@ -32,11 +34,23 @@ export function history(head: number) {
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
+    if (text.includes("bpmn_platform.action_history_checks")) {
+      if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
+      return answers("check", [{ ...check, now_epoch_ms: "1" }]);
+    }
+    if (text.includes("AS exceeds")) {
+      const exceeds = [...first.keys()].some((ordinal) => ordinal > heads.first) || [...second.keys()].some((ordinal) => ordinal > heads.second);
+      return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
+    }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
     if ((ofFirst && unreadable.has(first)) || (ofSecond && unreadable.has(second))) {
       throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" });
     }
     const [record, recordHead] = ofFirst ? [first, heads.first] : [second, heads.second];
+    if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
+      const [from, to] = values as readonly [number, number];
+      return answers("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
+    }
     if (/AS own_head\b/u.test(text)) return answers("head", [{ own_head: String(text.includes("source_head") ? heads.first : heads.second) }]);
     if (/AS own_count\b/u.test(text)) {
       const { count, ...totals } = totalsOf(record);
@@ -85,6 +99,13 @@ export function history(head: number) {
   return {
     records: { first, second }, heads, unreadable, told,
     sent: () => statements,
+    /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
+    check: async (leftMs = 10_000) => {
+      const session = { query } as unknown as PostgresqlRuntime;
+      const { apply, damage } = await new ActionHistoryCheck(session).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
+      await apply(session);
+      return { isOver: check!.through_ordinal === null, entries: check!.result_entries, damaged: check!.result_damaged, missing: check!.result_missing, isCompared: check!.result_compared, isTold: damage !== null };
+    },
     look: async (query: Readonly<{ order?: "newestFirst" }> = {}) => {
       statements = [];
       return await service.search({ actorId: "actor", limit: 50, ...query });

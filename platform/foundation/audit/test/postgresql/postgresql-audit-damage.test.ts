@@ -65,15 +65,20 @@ if (baseUrl === undefined) {
   for (const stream of streams) {
     const { name, source, sink, sourceHead, sinkHead, sinkOutcome, unavailable, actor, item, seesOthers, first, all, instance } = stream;
     const second = item(2).event;
-    /** What the damage of the second entry leads to on each look. */
-    const shows = async (statements: readonly string[], entry: HistoryEntry<unknown>, counts: Readonly<{ damaged: number; missing: number }> = { damaged: 1, missing: 0 }) => {
+    /**
+     * What the damage of the second entry leads to on each look. `isInTotals` is false for damage that the totals of the two records do not
+     * tell: a look finds it only where it shows the entry or selects by it, and otherwise the daily check does.
+     */
+    const shows = async (statements: readonly string[], entry: HistoryEntry<unknown>, { damaged, missing, isInTotals }: Readonly<{ damaged: number; missing: number; isInTotals: boolean }>) => {
+      const counts = { damaged, missing };
       const harness = await damagedBy(statements);
       const why = String(statements);
       const seen = [await first(harness), await all(harness)] as const;
       assert.deepEqual(places(seen[0]), [1], why);
       assert.deepEqual(places(seen[1]), [1, [2, entry.kind], 3], why);
       assert.deepEqual(seen[1].entries[1], entry, why);
-      for (const { completeness } of seen) assert.deepEqual(completeness, { comparison: "compared", ...counts, notCopied: 0 }, why);
+      const ofFirst = seesOthers && !isInTotals ? { damaged: 0, missing: 0 } : counts;
+      assert.deepEqual(seen.map(({ completeness }) => completeness), [ofFirst, counts].map((found) => ({ comparison: "compared", ...found, notCopied: 0 })), why);
       const { events, marks, completeness } = await instance(harness);
       assert.deepEqual(completeness, { comparison: "compared", ...counts, notCopied: 0 }, why);
       assert.equal(events.length, entry.kind === "oneRecord" ? 3 : 2, why);
@@ -81,6 +86,7 @@ if (baseUrl === undefined) {
     };
 
     test(`${name}: an entry that one of its records does not hold whole is shown from the other`, async () => {
+      const event = { ordinal: 2, kind: "oneRecord", event: second } as const;
       for (const statement of [
         ...[source, sink].flatMap((table) => [
           `UPDATE ${table} SET event_json = event_json || ' ' WHERE ordinal = 2`,
@@ -90,21 +96,21 @@ if (baseUrl === undefined) {
           `DELETE FROM ${table} WHERE ordinal = 2`,
         ]),
         `UPDATE ${sink} SET action_id = 'another'::bytea WHERE ordinal = 2`,
-        `UPDATE ${sink} SET actor_id = 'another'::bytea WHERE ordinal = 2`,
-      ]) await shows([statement], { ordinal: 2, kind: "oneRecord", event: second });
+      ]) await shows([statement], event, { damaged: 1, missing: 0, isInTotals: true });
+      await shows([`UPDATE ${sink} SET actor_id = 'another'::bytea WHERE ordinal = 2`], event, { damaged: 1, missing: 0, isInTotals: false });
     });
 
     test(`${name}: an entry that is in neither record is marked as missing, and one that neither holds whole as unreadable`, async () => {
-      await shows([source, sink].map((table) => `DELETE FROM ${table} WHERE ordinal = 2`), { ordinal: 2, kind: "missing" }, { damaged: 0, missing: 1 });
-      await shows([source, sink].map((table) => `UPDATE ${table} SET event_json = '{' WHERE ordinal = 2`), { ordinal: 2, kind: "unreadable" });
-      await shows([`UPDATE ${source} SET event_json = '{' WHERE ordinal = 2`, `DELETE FROM ${sink} WHERE ordinal = 2`], { ordinal: 2, kind: "unreadable" });
+      await shows([source, sink].map((table) => `DELETE FROM ${table} WHERE ordinal = 2`), { ordinal: 2, kind: "missing" }, { damaged: 0, missing: 1, isInTotals: true });
+      await shows([source, sink].map((table) => `UPDATE ${table} SET event_json = '{' WHERE ordinal = 2`), { ordinal: 2, kind: "unreadable" }, { damaged: 1, missing: 0, isInTotals: false });
+      await shows([`UPDATE ${source} SET event_json = '{' WHERE ordinal = 2`, `DELETE FROM ${sink} WHERE ordinal = 2`], { ordinal: 2, kind: "unreadable" }, { damaged: 1, missing: 0, isInTotals: true });
     });
 
     test(`${name}: nobody decides between two whole records that differ`, async () => {
       const recordedAt = "2001-01-01T00:00:00.000Z";
       await shows(
         [`UPDATE ${sink} SET event_json = replace(event_json, '${second.recordedAt}', '${recordedAt}') WHERE ordinal = 2`],
-        { ordinal: 2, kind: "inDoubt", versions: [second, { ...second, recordedAt }] },
+        { ordinal: 2, kind: "inDoubt", versions: [second, { ...second, recordedAt }] }, { damaged: 1, missing: 0, isInTotals: true },
       );
     });
 

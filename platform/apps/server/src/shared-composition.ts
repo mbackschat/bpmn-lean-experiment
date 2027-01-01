@@ -8,6 +8,7 @@ import {
   IncidentAuditSearchService,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
+  readActionHistoryCheck,
   historyFailure,
 } from "@bpmn-lean/platform-audit";
 import type { HistoryDamageReport } from "@bpmn-lean/platform-audit";
@@ -664,7 +665,10 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     engine: dependencies.processOperations,
-    read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
+    read: async (atRiskAfterMs) => {
+      const { withGap, recovery } = await readPostgresqlHistoryLosses(database, atRiskAfterMs);
+      return { withGap, recovery: { ...recovery, actionHistory: await readActionHistoryCheck(database) } };
+    },
     reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });

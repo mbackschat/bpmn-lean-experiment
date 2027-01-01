@@ -2,6 +2,7 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
+import type { ActionHistoryCheck } from "@bpmn-lean/platform-audit";
 import type {
   EnginePopulationService,
   InstanceSearchService,
@@ -50,6 +51,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   WorkCompletion: "work.completion",
   InstancesLook: "instances.look",
   InstancesReading: "instances.reading",
+  ActionsHistoryCheck: "actions.history-check",
 } as const);
 
 export type RecoveryWorkerFamily = typeof RecoveryWorkerFamily[
@@ -72,6 +74,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.InstancesLook,
   RecoveryWorkerFamily.InstancesReading,
+  RecoveryWorkerFamily.ActionsHistoryCheck,
 ]);
 
 /**
@@ -277,6 +280,14 @@ export async function handleInstanceSearch(search: Pick<InstanceSearchService, "
 export async function handleInstanceLook(look: Pick<InstanceLookService, "step">, context: Pick<RecoveryHandlerContext, "deadlineEpochMs">): Promise<RecoveryHandlerOutcome> {
   const cause = await look.step(context.deadlineEpochMs);
   return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
+}
+
+/** Takes the daily check of an action history further. The next poll goes on with it until it has come to its end, where it tells the damage. */
+export async function handleActionHistoryCheck(
+  check: Pick<ActionHistoryCheck, "step">, itemKey: Uint8Array, context: Pick<RecoveryHandlerContext, "deadlineEpochMs" | "signal">,
+): Promise<RecoveryHandlerOutcome> {
+  const { apply, damage } = await check.step(itemKey, context);
+  return { kind: RecoveryHandlerOutcomeKind.Complete, apply, cause: damage === null ? null : { error: damage } };
 }
 
 function mapDefinitionsResult(

@@ -4,7 +4,9 @@
 
 **Implemented, closure-reviewed, and evidence-closed on 2026-08-15.** Context-cold proposal review target `e4bd44520b6099a353e853113847b12716008d6b` required three bounded correction groups, closed at `25c4b6d`. Context-cold closure review target `46bde82ac014682d2bec1f13444764fce458f5e5` required four evidence and transport corrections, closed and approved at `cb2a026`. The Product 2 contract is implemented through strict public bytes, bounded source-local snapshots, authorization-first reconciliation, server composition, the independent Process-instance Operator history surface, canonical download, restart evidence, and two-width browser acceptance. The increment changes no BPMN meaning, semantic profile, CIB relationship, checked graph, Semantic Process IL, semantic runtime state, Product 1 observation, Temporal Workflow behavior, or existing Work and incident-audit API.
 
-The implemented [shared-persistence addendum](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md) retains the two independently ordered streams in PostgreSQL with transactional source heads, sink heads, and bounded leased delivery. Shared reads capture each source head, one stream after the other, wait up to two seconds for the corresponding sink to cover it, and fail unavailable where it does not; requests perform no delivery. Canonical bytes, authorization, filters, ceilings, and the no-merged-chronology rule remain unchanged. The SQLite reconciliation passages below describe local mode only.
+The implemented [shared-persistence addendum](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md) retains the two independently ordered streams in PostgreSQL with transactional source heads, sink heads, and bounded leased delivery. Shared reads capture each source head, one stream after the other, wait up to two seconds for the corresponding sink to cover it, and mark what is not covered then; requests perform no delivery.
+
+Since 2027-01-01 (owner) damage no longer closes an export. Every whole entry is issued with [marks and a completeness](BPM-PLATFORM-HUMAN-WORK-SPEC.md#marks-and-completeness) beside it, and the name of a file with gaps says `INCOMPLETE`. Canonical bytes, authorization, filters, ceilings, and the no-merged-chronology rule remain unchanged. The SQLite reconciliation passages below describe local mode only.
 
 [PLAN.md](PLAN.md) owns sequencing. The [human-work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md) owns Work action audit, the [incident-operations specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md) owns incident-action audit, and the [committed execution publication specification](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md) owns semantic History and its separate canonical export. The [source-grounded UI/UX research](research/BPM-PLATFORM-UI-UX-INFORMATION-ARCHITECTURE-RESEARCH.md#pattern-12-operator-audit-is-instance-context-not-semantic-history) owns the external product comparison behind this specification.
 
@@ -47,6 +49,10 @@ The export reuses the existing strict `PublicProcessInstanceIdentity`, `WorkAudi
 type OperatorAuditStream<Event> = DeepReadonly<{
   headEventId: string | null;
   events: Event[];
+  /** An entry that is missing or that nobody can read stands in every export, since it may concern any instance. */
+  marks: HistoryMark<Event>[];
+  /** Counts the entries that concern the instance, and those of which nobody can tell whom they concern. */
+  completeness: HistoryCompleteness;
 }>;
 
 type OperatorAuditExport = DeepReadonly<{
@@ -67,7 +73,7 @@ type OperatorAuditExport = DeepReadonly<{
 
 `instance` is the exact immutable confirmed Product 2 identity addressed by the route. Every event's `hostingProcessInstanceId` equals `instance.processInstanceId`. A Work event's `taskId.processInstanceId` may name the semantic Process instance that owns the task and is not rewritten to the hosting identity. An incident event retains its exact incident occurrence without reinterpretation.
 
-Within each stream, `events` contains every decoded matching event through that stream's captured private insertion head in strict ascending insertion order. Event IDs are unique within and across the two arrays. `headEventId` is null exactly when `events` is empty; otherwise it equals the last event's ID. The head publishes a stable content identity for that independently captured stream without exposing its private ordinal.
+Within each stream, `events` contains every decoded matching event without the ones that only a mark stands for, through that stream's captured private insertion head in strict ascending insertion order. Event IDs are unique within and across the two arrays. `headEventId` is null exactly when `events` is empty; otherwise it equals the last event's ID. The head publishes a stable content identity for that independently captured stream without exposing its private ordinal.
 
 There is no relation between `work.headEventId` and `incidentActions.headEventId`. Array position, `recordedAt`, event ID, action ID, Process identity, and occurrence identity establish no cross-stream order. Equal or regressing timestamps across the arrays are valid. Clients must not merge the arrays into one chronology.
 
@@ -94,7 +100,7 @@ Authorization and confirmed-instance lookup precede reconciliation or audit read
 
 The sequence does not create a common atomic cut. Each repository snapshot begins and ends independently. An action committed after its stream's outbox reconciliation may appear only on a later request. The export is nevertheless complete through each published source-local head. A later request may extend either or both streams but must preserve every prior event prefix byte-for-byte.
 
-Each repository snapshot runs inside one read transaction. It first captures matching count, stored JSON byte total, and maximum matching ordinal, checks the ceilings, then reads every matching row through that exact maximum ordinal in ascending order before committing. Changed or undecodable stored content is integrity failure. The private ordinal never leaves the repository.
+Each repository snapshot runs inside one read transaction. It first captures matching count, stored JSON byte total, and maximum matching ordinal, checks the ceilings, then reads every matching row through that exact maximum ordinal in ascending order before committing. Changed or undecodable stored content is marked in its place. The private ordinal never leaves the repository.
 
 The fixed v1 ceilings are:
 
@@ -122,7 +128,7 @@ GET /api/v1/process-instances/{processInstanceId}/operator-audit/export
 
 The path has one canonically encoded nonempty identifier segment, no query, and no fragment. The builder applies JavaScript `encodeURIComponent` exactly once to a well-formed Process-instance ID. The matcher percent-decodes exactly once, requires a nonempty well-formed result, and accepts the segment only when reapplying `encodeURIComponent` produces the byte-identical segment; alternate percent-escape case, escaped unreserved characters, and malformed encoding fail. `%252F` is therefore the canonical segment for the legal literal Process-instance ID `%2F`. GET is bodyless and must not declare a content type.
 
-Success is HTTP 200 with `application/json; charset=utf-8` and `Content-Disposition: attachment; filename="operator-audit-{sanitized-process-instance-id}.json"`. Filename sanitization replaces every maximal run outside ASCII letters, digits, `.`, `_`, and `-` with one `_`, retains leading and trailing underscores, truncates the resulting ASCII identity component to 80 characters, and uses `process-instance` only when the result is empty. This reuses the execution-export algorithm with only the `operator-audit-` prefix changed.
+Success is HTTP 200 with `application/json; charset=utf-8` and `Content-Disposition: attachment; filename="operator-audit-{sanitized-process-instance-id}.json"`. Filename sanitization replaces every maximal run outside ASCII letters, digits, `.`, `_`, and `-` with one `_`, retains leading and trailing underscores, truncates the resulting ASCII identity component to 80 characters, and uses `process-instance` only when the result is empty. This reuses the execution-export algorithm with only the `operator-audit-` prefix changed. Where `work` or `incidentActions` lacks something, or was read from the only usable record, the prefix is `operator-audit-INCOMPLETE-`, since a file is passed on without the page that explains it. Entries that are only not copied yet leave the name as it is.
 
 The route-owned error set is:
 
@@ -149,6 +155,8 @@ When committed execution publication is available, the detail tabs are Overview,
 - `Work actions` shows recorded time, actor, complete task occurrence, action kind, action ID, and outcome;
 - `Operator actions` shows recorded time, actor, complete incident occurrence, action kind, action ID, and outcome.
 
+Above its rows each section says whether it is whole, and a note stands at each marked entry. Where the export is incomplete, the button says so too.
+
 The sections never interleave rows and never show a global sequence number. Each heading states its event count and whether the captured head is empty or names the last event ID. Empty streams have independent empty states. Equal or regressing cross-stream times do not change presentation order. Existing source-local order is rendered exactly.
 
 The tab owns loading, empty, current, and unavailable states. A failure with nothing to show receives focus in an alert region. On a return to the tab the last export of the same instance stays shown and downloadable until the new one is there, and when it cannot be read [a line says since when](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-a-page-keeps-up). A 403 or 404 of the platform takes it away and gives the reason. A manual reload, if present, invalidates only the operator-audit request and retains the selected Process context. Leaving detail aborts or invalidates both execution and operator requests and returning restores focus to the exact Process-instance row when still present.
@@ -167,8 +175,7 @@ The route returns 500 `internalFailure` when any one of these conditions holds:
 The route returns 503 `operatorAuditUnavailable` and no export when any one of these conditions holds:
 
 - either outbox reconciliation fails;
-- either repository cannot establish one bounded atomic source-local snapshot;
-- a stored row conflicts with its indexed identity or fails its existing strict event decoder;
+- either repository cannot establish one bounded atomic source-local snapshot, because neither of its records can be used or nobody can tell which is right;
 - count, stored-byte, or canonical-response ceiling is exceeded;
 - the two arrays share an event ID;
 - any event addresses another hosting Process instance;
@@ -185,7 +192,8 @@ Authorization denial is not unavailability and occurs first. Unknown confirmed i
 | Independent ordering | Reverse each source array independently and prove rejection or byte mismatch; equal and regressing cross-stream timestamps remain valid without merging |
 | Source-local completeness | Plant a pending row in each outbox and prove reconciliation precedes its source read; append after one captured head and prove the prior export remains an exact prefix in that stream |
 | No common snapshot claim | Add an incident event between the Work and incident snapshots and prove only the incident stream advances without rewriting Work order or head |
-| All-or-unavailable | Fail each reconciliation and snapshot independently, corrupt one row, and exceed each count, stored-byte, and response-byte ceiling; every case suppresses both streams |
+| All-or-unavailable | Fail each reconciliation and snapshot independently, replace more than 1,000 rows of one record, and exceed each count, stored-byte, and response-byte ceiling; every case suppresses both streams |
+| Gaps told | Corrupt, change and delete one row in one record and in both: every other event stays in its order, each such row has its mark, and the file name says `INCOMPLETE` |
 | Authorization first | Use an actor outside the Operations group and prove zero confirmed-instance lookup, reconciliation, snapshot, or canonicalization |
 | Exact confirmed identity | Address an unknown instance and substitute an event or caller identity for the retained registration; no audit read or successful export is allowed |
 | Strict wire | Mutate format, instance, hosting identity, event variant, outcome, head, duplicate ID, extra field, whitespace, key order, escape form, and trailing byte independently |

@@ -91,7 +91,7 @@ export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
     this.#reportDamage = reportDamage;
     const { name, source, sourceHead, sink, sinkHead, columnsSql, decodeRow } = stream;
     this.#first = new PostgresqlAuditRecord(database, {
-      name: `${name} source`, table: source, headTable: sourceHead, columnsSql: sourceColumnsSql, copyOf: (row) => this.#sourceCopy(row as SourceRow),
+      name: `${name} source`, table: source, headTable: sourceHead, columnsSql: sourceColumnsSql, copyOf: (row) => sourceCopy(stream, row as SourceRow),
     });
     this.#second = new PostgresqlAuditRecord(database, {
       name: `${name} sink`, table: sink, headTable: sinkHead, columnsSql, copyOf: (row) => readableCopy(() => decodeRow(row as Row).event),
@@ -248,26 +248,27 @@ export class PostgresqlHistoryReader<Event, Row extends PostgresqlRow> {
     return ordinals.toSorted((left, right) => left - right).map((ordinal) => {
       const [first, second] = [sourceOf.get(ordinal), sinkOf.get(ordinal)];
       return {
-        entry: judgedEntry(ordinal, first === undefined ? undefined : this.#sourceCopy(first), second === undefined ? undefined : readableCopy(() => decodeRow(second).event)),
+        entry: judgedEntry(ordinal, first === undefined ? undefined : sourceCopy(this.#stream, first), second === undefined ? undefined : readableCopy(() => decodeRow(second).event)),
         isSelectedByColumns: second?.selected === true,
       };
     });
   }
-
-  #sourceCopy(row: SourceRow): HistoryCopy<Event> {
-    return readableCopy(() => {
-      const event = this.#stream.decodeEvent(JSON.parse(String(row.event_json)));
-      const { eventId, actionId, outcome } = this.#stream.identityOf(event);
-      if (
-        JSON.stringify(event) !== row.event_json || outcome !== row.action_outcome ||
-        !equalAuditBytes(row.event_id, Buffer.from(eventId)) || !equalAuditBytes(row.action_id, Buffer.from(actionId))
-      ) throw new TypeError("the columns of the source disagree with the event");
-      return event;
-    });
-  }
 }
 
-const sourceColumnsSql = "event_id, action_id, action_outcome, event_json";
+/** What the source holds of an event, null where its text is none or its columns say otherwise. */
+export function sourceCopy<Event, Row extends PostgresqlRow>(stream: PostgresqlAuditStream<Event, Row>, row: SourceRow): HistoryCopy<Event> {
+  return readableCopy(() => {
+    const event = stream.decodeEvent(JSON.parse(String(row.event_json)));
+    const { eventId, actionId, outcome } = stream.identityOf(event);
+    if (
+      JSON.stringify(event) !== row.event_json || outcome !== row.action_outcome ||
+      !equalAuditBytes(row.event_id, Buffer.from(eventId)) || !equalAuditBytes(row.action_id, Buffer.from(actionId))
+    ) throw new TypeError("the columns of the source disagree with the event");
+    return event;
+  });
+}
+
+export const sourceColumnsSql = "event_id, action_id, action_outcome, event_json";
 const soundState = JSON.stringify([HistoryComparison.Compared, [], false]);
 
 /** `read`, or `instead` where the database cannot read what is stored, or what it read is of no use. */
@@ -288,7 +289,7 @@ function inOrder(ordinals: readonly number[]): readonly number[] {
   return [...new Set(ordinals)].toSorted((left, right) => left - right);
 }
 
-type SourceRow = PostgresqlRow & Readonly<{ ordinal: unknown; event_id: unknown; action_id: unknown; action_outcome: unknown; event_json: unknown }>;
+export type SourceRow = PostgresqlRow & Readonly<{ ordinal: unknown; event_id: unknown; action_id: unknown; action_outcome: unknown; event_json: unknown }>;
 
 /** The hashes of one stored event, for a sum over many. `contentHashesSql` of source and sink are equal exactly where their contents are. */
 export function contentHashesSql(outcomeColumn: string): Readonly<{ events: string; identities: string }> {

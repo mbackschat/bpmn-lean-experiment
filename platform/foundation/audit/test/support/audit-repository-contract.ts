@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { InvalidAuditCursorError } from "@bpmn-lean/platform-contracts";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, InvalidAuditCursorError } from "@bpmn-lean/platform-contracts";
 import type {
+  HistoryComparison,
   IncidentAuditEvent,
   PublicEffectIncidentId,
   PublicHeldStepId,
@@ -40,9 +40,11 @@ export async function wholeEvents<Event>(look: Promise<HistoryReading<Event>>): 
   });
 }
 
+/** `withoutHead` is what a look gives of a history whose own record lost its head: the other record alone, or why it is refused. */
 export function registerAuditRepositoryContract(
   name: string,
   createHarness: () => Promise<AuditRepositoryHarness>,
+  withoutHead: typeof HistoryComparison.OneRecordUsable | typeof FailureDiagnosis.ActionHistoryDisagrees,
 ): void {
   registerDeceptiveNames(name, createHarness);
   registerNewestFirst(name, createHarness);
@@ -55,8 +57,11 @@ export function registerAuditRepositoryContract(
       for (const head of heads) await ask(`DELETE FROM bpmn_platform.${head}`);
       try {
         for (const step of [
-          () => work.record(workItem(1)), () => incident.record(incidentItem(1)), () => wholeEvents(work.search({ actorId: "actor", limit: 1 })), () => wholeEvents(incident.search({ limit: 1 })),
+          () => work.record(workItem(1)), () => incident.record(incidentItem(1)),
         ]) await assert.rejects(step, ({ cause }: Error) => cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees);
+        for (const look of [() => work.search({ actorId: "actor", limit: 1 }), () => incident.search({ limit: 1 })]) {
+          assert.equal(await look().then(({ completeness }) => completeness.comparison, ({ cause }: Error) => (cause as DiagnosedFailure).diagnosis), withoutHead);
+        }
       } finally {
         for (const head of heads) await ask(`INSERT INTO bpmn_platform.${head} (singleton, head) VALUES (true, 0)`);
       }
@@ -354,7 +359,7 @@ export function workItem(
   const event: WorkAuditEvent = {
     eventId: `work-event-${ordinal}`,
     actorId: "actor",
-    recordedAt: `2026-08-17T10:00:${String(ordinal).padStart(2, "0")}.000Z`,
+    recordedAt: new Date(Date.UTC(2026, 7, 17, 10, 0, ordinal)).toISOString(),
     hostingProcessInstanceId: "host",
     taskId: {
       processInstanceId: `task-${ordinal}`,
@@ -378,7 +383,7 @@ export function incidentItem(
   const event: IncidentAuditEventOf<PublicEffectIncidentId> = {
     eventId: `incident-event-${ordinal}`,
     actorId: "operator",
-    recordedAt: `2026-08-17T11:00:${String(ordinal).padStart(2, "0")}.000Z`,
+    recordedAt: new Date(Date.UTC(2026, 7, 17, 11, 0, ordinal)).toISOString(),
     hostingProcessInstanceId: "host",
     incidentId: {
       effectId: {

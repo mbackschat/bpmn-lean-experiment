@@ -5,7 +5,7 @@ import {
   matchHistoryLossesPath,
   reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
-import type { DiagnosedFailure, InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, InternalFailureReporter, PublicActionHistoryCheck, PublicApiErrorResponse, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
@@ -20,6 +20,7 @@ export type HistoryLossesReading = Readonly<{
   recovery: Readonly<{
     atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
     givenUp: HistoryInstancesReading;
+    actionHistory: Omit<PublicActionHistoryCheck, "checkedAt"> & Readonly<{ checkedAtEpochMs: number }> | null;
   }> | null;
 }>;
 
@@ -88,6 +89,7 @@ export class HistoryLossesHttpRoutes {
         : {
             atRisk: { instances: recovery.atRisk.instances, oldestReadAt: instant(recovery.atRisk.oldestReadAtEpochMs) },
             givenUp: publicHistoryInstances(recovery.givenUp, this.options.reportDamaged),
+            actionHistory: publicCheck(recovery.actionHistory),
           },
     });
   }
@@ -100,6 +102,12 @@ export class HistoryLossesHttpRoutes {
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "HistoryLossesHttpRoutes", request, error);
   }
+}
+
+function publicCheck(check: NonNullable<HistoryLossesReading["recovery"]>["actionHistory"]): PublicActionHistoryCheck | null {
+  if (check === null) return null;
+  const { checkedAtEpochMs, ...found } = check;
+  return { ...found, checkedAt: new Date(checkedAtEpochMs).toISOString() };
 }
 
 function instant(epochMs: number | null): string | null {
