@@ -74,9 +74,12 @@ export async function runPlatformServer(
   }
 }
 
-/** Says at the start that the one person of this server is no operator, which two settings decide together and nobody would else hear before a deployment is refused. */
-function tellWithoutOperator({ fakeActorGroups, operationsGroupId }: PlatformServerConfig, writeLine?: (line: string) => void): void {
-  if (fakeActorGroups.includes(operationsGroupId)) return;
+/**
+ * Says at the start that the one person of this server is no operator, which two settings decide together and nobody would else hear before
+ * a deployment is refused. Where a gateway says who somebody is, the groups come with each request and nothing is known at the start.
+ */
+export function tellWithoutOperator({ gateway, fakeActorGroups, operationsGroupId }: PlatformServerConfig, writeLine?: (line: string) => void): void {
+  if (gateway != null || fakeActorGroups.includes(operationsGroupId)) return;
   writeFactLine({
     event: "nobodyIsOperator",
     message: "Nobody can deploy a process model, plan a start for a date or repair an incident: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON.",
