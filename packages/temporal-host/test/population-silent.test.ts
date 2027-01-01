@@ -199,6 +199,19 @@ test("a broadcast that reached nobody yet is refused for a silent instance, thou
   assert.ok(waitsAt(temporal, "L1", "Heard"), "nobody was reached");
 });
 
+test("a Message that did its own part is told so while the Signal it caused waits for a silent instance", async () => {
+  const { temporal, publish, population, calling, answer } = await roles();
+  temporal.breaks(chainOf("L"));
+  const sent = publish("m", "N");
+  const until = temporal.now + minute;
+  await temporal.settle(() => temporal.now >= until, { limit: 20_000 });
+  const { kind, reached: own } = await answer(calling(() => population.result("m"))) as { readonly kind: string; readonly reached?: unknown };
+  assert.deepEqual([sent.answer, kind, own], [undefined, "pending",
+    { resolution: { kind: "committed", target: { processInstanceId: "R", elementId: "First", activation: 1 } }, chain: chainOf("R") }]);
+  assert.ok(await temporal.settle(() => sent.answer !== undefined, { limit: 20_000 }));
+  assert.equal((resolutionOf(sent.answer!) as { readonly kind: string }).kind, "committed");
+});
+
 test("a caller whose command waits as pending hears that the population stands as well, and one of a command under way in time hears nothing", async () => {
   const host = await withInstance();
   const { temporal, publishing, before, population, calling, settled } = host;

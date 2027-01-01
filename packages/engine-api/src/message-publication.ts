@@ -6,6 +6,8 @@
  * instance, as CIB Seven correlates (root decision, WP2, 2026-11-09). The receiver scan, the criteria refusals and the
  * target's recheck are the kernel's ([population semantics](../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
+import { startedInstanceId } from "@bpmn-lean/kernel";
+
 import { requireWireString, snapshotValue, type EngineBinding, type EngineValue, type JsonValue } from "./common.js";
 import type { EngineMessageChannel } from "./definition-capabilities.js";
 import { engineHostRefusalCodes } from "./definition.js";
@@ -18,6 +20,7 @@ import {
   type EngineDefinitionSelector,
   type EnginePopulationCommandAnswer,
 } from "./population-command.js";
+import type { EngineFanOutEntry } from "./population-result.js";
 
 /** A channel as a definition's capabilities publish it, or a Message name as CIB addresses one. */
 export type EngineMessageAddress =
@@ -94,4 +97,16 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   const selector = await selectorJson(host, request.definition);
   if (selector === null) return versionNotDeployed;
   return submitPopulationCommand(host, "publish", "publication", { ...content, address: { ...address, ...selector } });
+}
+
+/**
+ * The start that the publication `commandId` itself made among the `entries` of its answer, where those its Signals started may stand
+ * before it, or the one that failed; `null` where it made none.
+ */
+export function publishedEngineStart(commandId: string, entries: readonly EngineFanOutEntry[]): Extract<EngineFanOutEntry, { kind: "started" | "failed" }> | null {
+  const started = entries.find((entry) => entry.kind === "started" && entry.processInstanceId === startedInstanceId(commandId, entry.deploymentId, entry.startEventId));
+  if (started?.kind === "started") return started;
+  // A start that failed threw nothing, so it stands alone.
+  const [only, ...others] = entries;
+  return only?.kind === "failed" && only.receiver.kind === "start" && others.length === 0 ? only : null;
 }

@@ -18,6 +18,7 @@
  * (`NotTakenError`), never in a resolution (`rejected` in `population.ts`). And a record outlives the version that wrote
  * it, so a changed `CommandRecord` or resolution form must still read the records written before.
  */
+import type { OwnPart } from "./population-contract.js";
 import type { LostDeployments } from "./population-lost.js";
 import { itemsInFlight, type Answer, type IngressState, type Queued } from "./population.js";
 import type { JsonValue, PopulationPort } from "./port.js";
@@ -123,16 +124,18 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
  * The answer the ingress still holds for a command, `pending` while it is queued or in flight, `unknown` otherwise, when
  * its record may still hold it. With `digest` only the command of that content is meant: a repeat of its identifier with
  * other content is another command, whose answer is its own rejection; without, the one the identifier belongs to.
- * What `at` says is told beside `pending`: the code with which the ingress stands, and since when it does what it does now.
+ * What `at` says is told beside `pending`: the code with which the ingress stands, since when it does what it does now, and the
+ * command's own part where only its Signals are under way.
  */
 export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null,
-  at: { readonly standing: string | null; readonly stepSinceMs: number } | null = null): JsonValue {
+  at: { readonly standing: string | null; readonly stepSinceMs: number; readonly reached: OwnPart | null } | null = null): JsonValue {
   const settled = digest === null ? firstHeld(state, commandId, null)
     : firstRecorded(state, (held) => held.commandId === commandId && held.digest === digest);
   if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
   if (heldCommand(state, commandId, digest) === null) return { kind: "unknown" };
   if (at === null) return { kind: "pending" };
-  return { kind: "pending", stepSinceMs: at.stepSinceMs, ...at.standing === null ? {} : { standing: at.standing } };
+  return { kind: "pending", stepSinceMs: at.stepSinceMs, ...at.standing === null ? {} : { standing: at.standing },
+    ...at.reached === null ? {} : { reached: { resolution: at.reached.resolution, chain: at.reached.chain } } };
 }
 
 /** The command of `commandId`, and with `digest` of that content only, that is in flight or, first in the queue, waits; `null` for none. */

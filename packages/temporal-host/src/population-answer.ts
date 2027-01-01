@@ -5,8 +5,9 @@
  * bound within the ingress's answer reserve (`answerReserve`).
  */
 import { canonicalBytes, chainCapacity } from "./capacity.js";
+import type { OwnPart } from "./population-contract.js";
 import { lostDeploymentsBytes, mostLost, type AskedDeployments } from "./population-lost.js";
-import type { FanOutPhase, Finish, IngressState } from "./population.js";
+import { allInFlight, type FanOutPhase, type Finish, type IngressState } from "./population.js";
 import type { JsonValue, PopulationPort, ResolutionParts, Wire } from "./port.js";
 
 /**
@@ -39,17 +40,32 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, state: Ingres
     return { kind: "fanOut", machine, budget, finish, stop: null, lost: null, identityBytes, answer: { growth, entries: 0, listBytes: 0, stopBytes } };
   }
   if (item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
-  const parts: ResolutionParts = finish.kind === "fanOut"
-    ? { kind: "fanOut", entries: finish.prefix } : { kind: "committed", target: finish.target, cascade: [] };
-  const answer = {
-    commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts),
-    chain: finish.kind === "committed" ? finish.chain : null,
-  };
+  const answer = { commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, ...ownPart(port, finish) };
   const growth = canonicalBytes({ kind: "command", commandId: answer.commandId, digest: item.digest, answer }) -
     canonicalBytes(item.commandId) - canonicalBytes(item.digest);
   const entries = finish.kind === "fanOut" ? finish.prefix.length : 0;
   return { kind: "fanOut", machine, budget, finish, stop: null, lost: null, identityBytes,
     answer: { growth, entries, listBytes: finish.kind === "committed" ? cascadeListBytes : 0, stopBytes } };
+}
+
+/** What a command's fan-out of Signals ends with, before any of their receivers. */
+function ownPart<P, S, M>(port: PopulationPort<P, S, M>, finish: Exclude<Finish, { readonly kind: "emit" }>): OwnPart {
+  const parts: ResolutionParts = finish.kind === "fanOut"
+    ? { kind: "fanOut", entries: finish.prefix } : { kind: "committed", target: finish.target, cascade: [] };
+  return { resolution: port.renderResolution(parts), chain: finish.kind === "committed" ? finish.chain : null };
+}
+
+/**
+ * What the command `commandId`, with `digest` the one of that content only, did by itself while the Signals it caused are under way,
+ * `null` at every other step. A broadcast and an evaluation have no part of their own.
+ */
+export function reachedAlready<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, commandId: string, digest: string | null): OwnPart | null {
+  for (const { item, phase } of allInFlight(state)) {
+    if (item.kind !== "command" || item.commandId !== commandId || (digest !== null && item.digest !== digest) || phase.kind !== "fanOut") continue;
+    const { finish } = phase;
+    return finish.kind === "emit" || (finish.kind === "fanOut" && finish.prefix.length === 0) ? null : ownPart(port, finish);
+  }
+  return null;
 }
 
 /** `bytes` with one more entry of `entryBytes`. */

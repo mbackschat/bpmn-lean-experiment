@@ -164,11 +164,16 @@ export type { Action, Answer, ChainRegistration, CommandAnswer, CommandRecord, D
 
 /**
  * A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`), `standing` the code
- * with which the ingress stands meanwhile (`actionFailedCode`, `shardLostCode`), absent while it goes on.
+ * with which the ingress stands meanwhile (`actionFailedCode`, `shardLostCode`), absent while it goes on. `reached` is present
+ * once the command did its own part and waits only for what the Signals of that step reach, as for ten minutes and more where one
+ * of their receivers is silent.
  */
 export type TakenCommand =
   | { readonly kind: "settled"; readonly answer: CommandAnswer }
-  | { readonly kind: "pending"; readonly standing?: string };
+  | { readonly kind: "pending"; readonly standing?: string; readonly reached?: OwnPart };
+
+/** What a command did by itself, which nothing changes any more: the members of its later answer without the receivers of its Signals. */
+export type OwnPart = Pick<CommandAnswer, "resolution" | "chain">;
 
 /** What became of a command, `unknown` when neither the ingress nor a record holds it. */
 export type PopulationResult = TakenCommand | { readonly kind: "unknown" };

@@ -158,6 +158,7 @@ export {
 export {
   EngineMessagePublicationMode,
   publishEngineMessage,
+  publishedEngineStart,
   type EngineCorrelationMatch,
   type EngineCriterionTarget,
   type EngineMessageAddress,

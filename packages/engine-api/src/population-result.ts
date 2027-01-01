@@ -114,7 +114,12 @@ export type EnginePopulationResultRequest = Readonly<{ host: EngineHost; command
 
 export type EnginePopulationResultObservation =
   | Readonly<{ status: EnginePopulationResultStatus.Settled; result: EnginePopulationCommandResult }>
-  | Readonly<{ status: EnginePopulationResultStatus.Pending | EnginePopulationResultStatus.Unknown }>;
+  /**
+   * `reached` is present once the command did its own part, which stays as it is, and waits only for the Signals of that step, for ten
+   * minutes and more where one of their receivers does not answer. It names none of those they reached.
+   */
+  | Readonly<{ status: EnginePopulationResultStatus.Pending; reached?: EnginePopulationResolution }>
+  | Readonly<{ status: EnginePopulationResultStatus.Unknown }>;
 
 /**
  * The result of the population command `commandId` of `host`'s population, as it is recorded. A settled one is read without a
@@ -130,7 +135,7 @@ export async function observeEnginePopulationResult(
     case "settled":
       return { status: EnginePopulationResultStatus.Settled, result: populationCommandResult(host, recorded.answer) };
     case "pending":
-      return { status: EnginePopulationResultStatus.Pending };
+      return { status: EnginePopulationResultStatus.Pending, ...recorded.reached === undefined ? {} : { reached: resolutionOf(host.population.population, recorded.reached) } };
     case "unknown":
       return { status: EnginePopulationResultStatus.Unknown };
   }
@@ -224,12 +229,12 @@ function fanOutEntry(json: unknown, population: string): EngineFanOutEntry {
   throw new TypeError(`a fan-out entry is not of kind ${String(kind)}`);
 }
 
-function chainLocator(answer: CommandAnswer): EngineProcessLocator {
+function chainLocator(answer: Pick<CommandAnswer, "chain">): EngineProcessLocator {
   if (answer.chain === null) throw new TypeError("a delivery's answer names the chain it reached");
   return engineProcessLocatorForWorkflowId(answer.chain);
 }
 
-function resolutionOf(population: string, answer: CommandAnswer): EnginePopulationResolution {
+function resolutionOf(population: string, answer: Pick<CommandAnswer, "resolution" | "chain">): EnginePopulationResolution {
   const json = answer.resolution;
   const kind = member(json, "kind");
   switch (kind) {
