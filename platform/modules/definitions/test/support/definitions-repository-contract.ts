@@ -28,6 +28,7 @@ import type {
   DefinitionRepository,
   DirectProcessInstanceHost,
   ExactArtifactStore,
+  DefinitionScheduleRecord,
   DefinitionScheduleRepository,
   HumanTaskCatalogRepository,
   MessageStartPublicationRepository,
@@ -518,7 +519,7 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
-  test(`${label}: an instance is recorded by its confirmed start, its schedule or its accepted Message start, and an open one is told apart`, async () => {
+  test(`${label}: an instance is recorded by its confirmed start or its accepted Message start, and an open one is told apart`, async () => {
     await usingFixture(createFixture, async ({ definitions, confirmed, schedules, messages }) => {
       await confirmed.confirm(confirmedPublication("confirmed 😀"));
       await confirmed.reserveDirect({
@@ -536,7 +537,7 @@ export function registerDefinitionsRepositoryContract(
         const { recorded, open } = await confirmed.recordedInstances(asked);
         return [[...recorded].sort(), [...open].sort()];
       };
-      const lasting = ["by schedule", "confirmed 😀"];
+      const lasting = ["confirmed 😀"];
       const sentHere = [byMessage.identity.processInstanceId, "reserved"].sort();
       assert.deepEqual(await read(["nobody", ...known]), [lasting, sentHere]);
       assert.deepEqual(await read([]), [[], []]);
@@ -558,6 +559,28 @@ export function registerDefinitionsRepositoryContract(
       assert.ok(failed !== null);
       await messages.compareAndSet(failed, "addressTaken");
       assert.deepEqual(await read(), [lasting, []]);
+    });
+  });
+
+  test(`${label}: a planned start is no record of its date's instance in any state, since another firing may have begun that one`, async () => {
+    await usingFixture(createFixture, async ({ definitions, confirmed, schedules }) => {
+      const timed = await definitions.allocateNext(timerMetadata(), null, []);
+      const states = Object.values(DefinitionScheduleState);
+      const known: [string, unknown][] = [];
+      for (const [index, state] of states.entries()) {
+        const processInstanceId = `date of ${state}`;
+        const { record } = await schedules.reserve({
+          reference: { processId: timed.processId, version: timed.version, scheduleId: state }, definition: timed, timerStart: timed.startCapabilities.timerStarts[0]!,
+          dueAt: new Date(Date.UTC(2026, 7, 17, 12, 0, index)).toISOString(), identity: { processInstanceId, hostScheduleId: `host of ${state}` },
+        });
+        known.push([processInstanceId, await broughtTo(schedules, record, state)]);
+      }
+      assert.deepEqual(known.map(([, state]) => state), states);
+      const asked = known.map(([processInstanceId]) => processInstanceId);
+      const { recorded, open } = await confirmed.recordedInstances(asked);
+      assert.deepEqual([[...recorded], [...open]], [[], []]);
+      await confirmed.confirm(confirmedPublication("date of started"));
+      assert.deepEqual([...(await confirmed.recordedInstances(asked)).recorded], ["date of started"]);
     });
   });
 
@@ -758,6 +781,22 @@ export function registerRetainedOverlayRecoveryContract(
       assert.deepEqual((await fixture.confirmed.get(instance.processInstanceId))?.instance, instance);
     });
   });
+}
+
+/** Takes a reserved planned start to `state` by the steps that lead there, and answers the state that is stored then. */
+async function broughtTo(schedules: DefinitionScheduleRepository, reserved: DefinitionScheduleRecord, state: DefinitionScheduleState): Promise<DefinitionScheduleState | undefined> {
+  const { reference } = reserved;
+  const { Creating, CreatingHost, Scheduled, Cancelling, Cancelled, Started } = DefinitionScheduleState;
+  if (state === Cancelled) await schedules.requestCancellation(reference);
+  else if (state !== Creating) {
+    const hosted = await schedules.compareAndSet(reserved, { state: CreatingHost });
+    const scheduled = state === CreatingHost ? null : await schedules.compareAndSet(hosted!, { state: Scheduled });
+    if (state === Cancelling) await schedules.requestCancellation(reference);
+    else if (scheduled !== null && state !== Scheduled) {
+      await schedules.compareAndSet(scheduled, { state, processLocator: state === Started ? "locator" : null, refusalCode: state === DefinitionScheduleState.Refused ? "code" : null });
+    }
+  }
+  return (await schedules.get(reference))?.state;
 }
 
 function metadata(processId: string): NewDefinitionMetadata {

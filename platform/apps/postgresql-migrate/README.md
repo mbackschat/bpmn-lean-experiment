@@ -431,11 +431,15 @@ With a shared database `GET` of the execution of an instance and of the step met
 
 ### Planned dates that were cancelled
 
-Migration 0055 frees the date of every planned start that was cancelled, those of before the update too: it [can be planned again](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#planning-a-date-again) with a new `scheduleId`. That was 409 `conflict` before. It changes no row and builds two small indexes. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
+Migration 0055 frees the date of every planned start that was cancelled, those of before the update too: it [can be planned again](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#planning-a-date-again) with a new `scheduleId`. That was 409 `conflict` before. It changes no row and builds one small index in the place of another. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
 
 - A program that plans its dates with a new `scheduleId` at each run now plans a date again that somebody cancelled. Give each date a `scheduleId` of its own: then `PUT` answers `cancelled` for it and plans nothing.
 - The list of a version can hold several entries with the same `dueAt`, at most one of which is not `cancelled`. A program that looks a date up has to read `status` as well.
 - The messages of 409 `conflict` now say what to do in each case. Status and code are as before.
+
+**Instances that no list showed.** Where the timer of a process is active, it also starts the dates for which somebody had planned a start and cancelled it. Until now such an instance ran unseen: it was in no list, its tasks were in no inbox, its incidents were not told, and no page said that anything was missing. The same happened where a planned start was refused, missed or not confirmed while the timer or another planned start began the instance of its date. Now it stands in the lists about half a minute after it began, like every [instance the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself).
+
+If you [go on all the same](#if-you-go-on-all-the-same), such an instance that began within about the last two days gets into the lists within a day. For older ones [begin the search for instances anew](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-the-search-for-instances-anew). Old tasks can appear in the inbox then. If somebody started the process by hand because the instance seemed to be missing, there are two: compare them before anybody works on their tasks, and use **Cancel Process** for the one too many.
 
 ## Tests
 

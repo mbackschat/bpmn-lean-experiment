@@ -170,14 +170,10 @@ export const definitionSchedulesTableSql = `
     ) STRICT
   `;
 
-/**
- * The instance of a date belongs to one planned start, and to none that is stored as cancelled: such a one starts nothing any more, so its date is free.
- * The second index finds every entry of an instance, whatever its state.
- */
+/** The instance of a date belongs to one planned start, and to none that is stored as cancelled: such a one starts nothing any more, so its date is free. */
 export const definitionSchedulesIndexesSql = `
     CREATE UNIQUE INDEX IF NOT EXISTS definition_schedules_live_process_instance_id
-      ON definition_schedules (process_instance_id) WHERE state <> 'cancelled';
-    CREATE INDEX IF NOT EXISTS definition_schedules_process_instance_id_idx ON definition_schedules (process_instance_id)
+      ON definition_schedules (process_instance_id) WHERE state <> 'cancelled'
   `;
 
 export const messageStartBusinessKeySqliteColumn = "business_key TEXT CHECK (length(CAST(business_key AS BLOB)) > 0)";

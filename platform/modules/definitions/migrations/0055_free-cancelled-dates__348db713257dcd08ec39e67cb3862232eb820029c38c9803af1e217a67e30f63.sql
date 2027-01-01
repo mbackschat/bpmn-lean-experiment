@@ -6,10 +6,6 @@ ALTER TABLE bpmn_platform.definition_schedules
 CREATE UNIQUE INDEX definition_schedules_live_process_instance_id
   ON bpmn_platform.definition_schedules (process_instance_id) WHERE state <> 'cancelled';
 
--- Finds every entry of an instance, whatever its state.
-CREATE INDEX definition_schedules_process_instance_id_idx
-  ON bpmn_platform.definition_schedules (process_instance_id);
-
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
 
