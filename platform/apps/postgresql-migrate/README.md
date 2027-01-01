@@ -418,7 +418,7 @@ The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFO
 The Incidents page now names the steps whose calls end again and again [because the program behind the handler ended or hangs](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken). No migration belongs to it.
 
 - In `GET /api/v1/incidents` a line of `untakenSteps` can have the new `reason` `workerLost`. A strict reader of the former four refuses the answer, and so does a page that was opened before the update until it is reloaded.
-- The recovery Worker now [ends itself when it hangs](../recovery-worker/README.md#when-it-hangs). `compose.yaml` gives it an init process for that. A container of your own needs one too.
+- The recovery Worker now [ends itself when it hangs](../recovery-worker/README.md#when-it-hangs). `compose.yaml` gives it an init process for that. A container of your own needs one too, and [more time to stop](../recovery-worker/README.md#stopping-it) than Docker's 10 seconds, or an update can cut off what the Worker has under way.
 - Replace all servers and recovery Workers together. A server of the version before cannot read what a new recovery Worker stored of such an instance, and its list tells the instance as one whose state cannot be read, until that server is replaced.
 
 ## Tests

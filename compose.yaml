@@ -162,6 +162,8 @@ services:
       target: platform-recovery-worker
     # As for bpmn-worker.
     init: true
+    # Longer than its attempts, the writing of what became of them and its closing may take (35 s), or an update would cut them off.
+    stop_grace_period: 40s
     environment:
       PLATFORM_ENGINE_DEPLOYMENT_JSON: *engine-deployment
       PLATFORM_POSTGRESQL_RUNTIME_URL: postgresql://bpmn_runtime:bpmn-runtime-evaluation@postgresql:5432/bpmn_platform
