@@ -12,7 +12,7 @@ Run the local API used by the web application for definition deployment and star
 
 You need macOS or Linux, a browser, and:
 
-- **Node `26.14.0`**, here installed with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating). `nvm --version` must answer.
+- **Node `26.15.1`**, here installed with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating). `nvm --version` must answer.
 - **Temporal's command line, version `1.8.1`**: take the file for your computer from [its release](https://github.com/temporalio/cli/releases/tag/v1.8.1), unpack it and put `temporal` into a directory of your `PATH`. `temporal --version` must answer. `brew install temporal` installs the newest version, with which this project is not tested.
 
 Three programs run at the end, each in a terminal of its own: Temporal, which keeps the running instances, the engine Worker, which carries them on, and the platform server with the web pages. Lean, Java and PostgreSQL are not needed. **Run every command in the root directory of the checkout.**
@@ -181,7 +181,7 @@ Then go on with step 2.
 
 - **A port is taken**, which the Worker and the server tell with `EADDRINUSE`. Temporal needs 7233 and 8233: stop the other Temporal. The Worker needs 8089, the server 3000: for another port, write a different number behind `BPMN_WORKER_HEALTH_PORT=`, or add the line `export PLATFORM_PORT=3001`, in `.data/local-mode.sh`, and use that number in the address too.
 - **`PLATFORM_ENGINE_DEPLOYMENT_JSON is required`**, or a Worker's error that names a setting: this terminal has not read the settings. Run `. .data/local-mode.sh` in it, in the root directory of the checkout.
-- **`Node 26.14.0 is required`:** run `nvm use` in this terminal.
+- **`Node 26.15.1 is required`:** run `nvm use` in this terminal.
 - **A deployment or a start gets no answer:** look whether the Worker in the second terminal still runs. The section **The engine of this environment** under **Operations → Incidents** says [what is missing](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
 
 To change the web pages and see it at once, run [their development server](../web/README.md#run-locally) beside the three.
