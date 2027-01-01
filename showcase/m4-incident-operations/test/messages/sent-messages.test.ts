@@ -1,7 +1,7 @@
 /**
  * Messages that a program sends by their names, over a real Temporal and a real PostgreSQL in shared mode: to an order that waits, and to a
- * process that begins with one, both as models made for CIB Seven have them. It takes about two minutes, most of them for the second test,
- * where the server cannot store an answer and the recovery Worker brings it after half a minute.
+ * process that begins with one, both as models made for CIB Seven have them. It takes about three minutes, most of them for the last
+ * two tests, where the server cannot store an answer, or ends before it does, and the recovery Worker brings it after half a minute.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -90,7 +90,7 @@ test("an answer that the server could not store is told all the same, and the re
   await withPlatform(database, temporal!, async (platform) => {
     const paid = await startOrder(platform, "4713");
     const delivered = { kind: "delivered", instance: { processInstanceId: paid, hostingProcessInstanceId: paid } };
-    await loseTheNextAnswer();
+    await loseTheFirstAnswer("lost");
     assert.deepEqual(await sent(platform, "lost", payment("4713")), [200, delivered]);
     const asked = async () => { const { status, body } = await platform.ask("GET", sentMessagePath("lost")); return [status, decodeSentMessage(body).result] as const; };
     assert.deepEqual(await asked(), [503, { kind: "undecided" }]);
@@ -99,6 +99,31 @@ test("an answer that the server could not store is told all the same, and the re
     context.diagnostic(`the recovery Worker stored the answer after ${String(Date.now() - from)} ms`);
     assert.deepEqual(await asked(), [200, delivered]);
     await untilStatus(platform, paid, "running");
+  });
+});
+
+test("a server that is killed in the middle of a sending loses nothing, and the same Message sent to the next one is not delivered twice", async (context) => {
+  const message = payment("4714");
+  const paid = await withPlatform(database, temporal!, async (platform) => {
+    const waiting = await startOrder(platform, "4714");
+    await loseTheFirstAnswer("killed", 20);
+    const unanswered = put(platform, "killed", message).then(() => "answered", () => "broken off");
+    // The engine has delivered it once the server writes the answer down, which takes longer than the server lives.
+    for (const endsAt = Date.now() + 20_000; !await isWritingAnAnswer(); await delay(100)) {
+      if (Date.now() > endsAt) throw new Error("the server never wrote the answer");
+    }
+    await platform.killServer();
+    assert.equal(await unanswered, "broken off");
+    return waiting;
+  });
+  await withPlatform(database, temporal!, async (platform) => {
+    const delivered = { kind: "delivered", instance: { processInstanceId: paid, hostingProcessInstanceId: paid } };
+    const from = Date.now();
+    assert.deepEqual(await sent(platform, "killed", message), [200, delivered]);
+    context.diagnostic(`the next server told the answer after ${String(Date.now() - from)} ms`);
+    await untilStatus(platform, paid, "running");
+    assert.deepEqual(await sent(platform, "second part", message), [200, delivered], "the order still waits for its second part");
+    await untilStatus(platform, paid, "completed");
   });
 });
 
@@ -134,16 +159,23 @@ async function deploy(platform: Platform, sourceId: string, content: string): Pr
   assert.equal(decodeDefinitionDeployResult(body).status, "deployed");
 }
 
-/** The next answer to a Message is refused when it is written down, as where the server ends before. The count outlives what is rolled back. */
-async function loseTheNextAnswer(): Promise<void> {
+/** The first answer to that Message is refused when it is written down, after so many seconds, as where the server ends before. The count outlives what is rolled back. */
+async function loseTheFirstAnswer(commandId: string, seconds = 0): Promise<void> {
   await withDatabase(database, async (sql) => {
-    await sql("CREATE SEQUENCE public.message_answers");
-    await sql(`CREATE FUNCTION public.lose_the_next_answer() RETURNS trigger LANGUAGE plpgsql AS $$
+    await sql(`CREATE SEQUENCE public.answers_to_${commandId}`);
+    await sql(`CREATE FUNCTION public.lose_answer_to_${commandId}() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
-        IF nextval('public.message_answers') = 1 THEN RAISE EXCEPTION 'the answer to the Message is lost'; END IF;
+        IF nextval('public.answers_to_${commandId}') = 1 THEN
+          PERFORM pg_sleep(${String(seconds)});
+          RAISE EXCEPTION 'the answer to the Message is lost';
+        END IF;
         RETURN NEW;
       END $$`);
-    await sql(`CREATE TRIGGER lose_the_next_answer BEFORE UPDATE ON bpmn_platform.operate_sent_commands
-      FOR EACH ROW WHEN (NEW.answered_at_epoch_ms IS NOT NULL) EXECUTE FUNCTION public.lose_the_next_answer()`);
+    await sql(`CREATE TRIGGER lose_answer_to_${commandId} BEFORE UPDATE ON bpmn_platform.operate_sent_commands
+      FOR EACH ROW WHEN (NEW.answered_at_epoch_ms IS NOT NULL AND NEW.command_id = '${commandId}'::bytea) EXECUTE FUNCTION public.lose_answer_to_${commandId}()`);
   });
+}
+
+async function isWritingAnAnswer(): Promise<boolean> {
+  return await withDatabase(database, async (sql) => (await sql("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")).length > 0);
 }
