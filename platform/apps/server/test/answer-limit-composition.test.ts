@@ -81,9 +81,11 @@ test("every entry is answered in time while the engine answers nothing, and the 
     // The Message start goes on without its row, so nobody may read that there is none.
     const looked = await send("GET", entries["Message start"]![1]);
     assert.deepEqual([looked.status, looked.body], unansweredWith["Message start"]);
-    // On a computer that stands still for long the look reaches the limit too, and the server's own rounds, which begin after ten seconds, tell of the version.
-    const lookUnanswered = ({ method, error }: typeof failures.reports[number]) => method === "GET" && error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.RequestUnanswered;
-    assert.deepEqual(failures.reports.filter((report) => report.method !== "START" && !lookUnanswered(report)).map(({ method, path }) => `${method} ${path}`),
+    // On a computer that stands still for long the look reaches the limit too, and the deployment, which goes on after its answer, tells after ten seconds how it ended.
+    const isOfDelay = ({ route, method, error }: typeof failures.reports[number]) => error instanceof DiagnosedFailure && (method === "GET"
+      ? error.diagnosis === FailureDiagnosis.RequestUnanswered
+      : route === "DefinitionHttpRoutes" && error.diagnosis === FailureDiagnosis.EngineVersionsUntold);
+    assert.deepEqual(failures.reports.filter((report) => !isOfDelay(report)).map(({ method, path }) => `${method} ${path}`),
       Object.values(entries).map(([method, path]) => `${method} ${path.split("?")[0]!}`));
 
     // One request still waits when the server is told to close, as at a signal. It is another cancellation: one of the same action ID shares the first one's
