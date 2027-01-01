@@ -287,7 +287,7 @@ export function OldInstanceNote({ publication, released, onReadAgain }: Readonly
       old={old}
       what="This Process instance is shown"
       nothingNewer={old?.cameOld === true
-        ? "Nothing newer can be read at the moment: the engine may not be answering, or the platform may be behind with its reading. This page tries again by itself."
+        ? "Nothing newer can be read at the moment: the engine may not be answering or no longer know this instance, or the platform may be behind with its reading. This page tries again by itself."
         : null}
       onReadAgain={onReadAgain}
     >It may have gone on since.</OldPart>

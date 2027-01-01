@@ -51,7 +51,7 @@ test("a page that gets only an old state says how old it is, blames the engine f
   const html = note(1_000, "running", 360_000);
   assert.match(html, /This Process instance is shown as of <time [^>]*>[^<]*<\/time>, 6 minutes ago\. It may have gone on since\./u);
   const announced = /<p role="status">(.*?)<\/p>/u.exec(html)?.[1];
-  assert.equal(announced, "Nothing newer can be read at the moment: the engine may not be answering, or the platform may be behind with its reading. This page tries again by itself.");
+  assert.equal(announced, "Nothing newer can be read at the moment: the engine may not be answering or no longer know this instance, or the platform may be behind with its reading. This page tries again by itself.");
   assert.equal(note(600_000, "completed", 360_000), "");
 });
 

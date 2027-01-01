@@ -203,7 +203,7 @@ test("an instance of which only an old state is there is shown with its age at t
   const detail = page.locator('[data-ui="process-execution-detail"]');
   const old = detail.locator('[data-ui="old-part"]');
   await expect(old).toContainText(/This Process instance is shown as of .*, 6 minutes ago\. It may have gone on since\./u);
-  await expect(old.getByRole("status")).toContainText("the engine may not be answering, or the platform may be behind with its reading");
+  await expect(old.getByRole("status")).toContainText("the engine may not be answering or no longer know this instance, or the platform may be behind with its reading");
   await expect(old.getByRole("status")).not.toContainText("ago");
   await expect(page.getByRole("alert")).toHaveCount(0);
   const tabs = detail.getByRole("tablist", { name: "Process instance detail" });

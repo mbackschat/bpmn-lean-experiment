@@ -113,11 +113,11 @@ test("Process metrics marks its step numbers as incomplete when a stopped instan
   await expect(page.getByText(/incomplete/u)).toHaveCount(0);
 });
 
-test("Process metrics keeps its numbers while new instances are not counted yet, and says how many @responsive", async ({ page }) => {
+test("Process metrics keeps its numbers while instances are not counted yet, and says how many @responsive", async ({ page }) => {
   await installFlowNodeMetricsFixtures(page, { withoutSteps: true, notYetCounted: true });
   await openMetrics(page);
   const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
-  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 new Process instances, whose steps have not been read yet.";
+  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 Process instances, whose steps the platform has not read in full so far.";
   await expect(detail.getByRole("status").getByText(notice, { exact: true })).toBeVisible();
   const table = detail.getByRole("table", { name: "Process metric values" });
   await expect(table).toHaveAccessibleDescription(notice);
