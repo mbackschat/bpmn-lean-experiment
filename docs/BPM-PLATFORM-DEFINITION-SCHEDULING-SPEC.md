@@ -318,7 +318,7 @@ All are for the operations group only. `revision` is the one the caller read, so
 
 `pending` means that the engine has not confirmed the state yet, so a held timer may still start an instance. The change is stored first and ordered from the engine then, at once and again until it answers. The state that is wanted already, sent on the present revision, is no change of its own: it asks the engine at once, without the pause after a failure, and leaves every other version as it is. A hold on the running version also holds the later versions that wait for the engine then, also one deployed with an explicit `active`, because the hold is the later word. A timer is released only once its hold is confirmed; before that the answer is 409 and says what to wait for: the engine's answer, or the registration of the version. A change of a timer that is told as ended asks the engine first, since one that was put back may run it again.
 
-`readAt` is when the engine last told the timer, and everything told of it is that old. A question that fails moves neither `readAt` nor `pending`; from ten minutes on the page says how old the state is. The answer to a deployment tells the timer to whoever deployed, who may be outside the operations group, so it names no operator: `actorId` is `null` there, and starts by hand and marks are left out.
+`readAt` is when the engine last told the timer, and everything told of it is that old. A question that fails moves neither `readAt` nor `pending`; from ten minutes on the page says how old the state is. The answer to a deployment, which only the operations group gets, tells the timer in the same way.
 
 `startingDueAt` is the date whose start the engine is asked for now, and `lastStart` the last one that began its instance.
 

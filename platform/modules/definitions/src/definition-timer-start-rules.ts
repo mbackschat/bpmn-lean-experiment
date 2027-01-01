@@ -311,8 +311,3 @@ export function toPublicTimerStart(timer: StoredTimerStart, nowEpochMs: number):
     notMade: notMade(timer),
   };
 }
-
-/** For whoever deploys a version and may be outside the operations group: nobody of that group is named. */
-export function withoutActors(timer: PublicTimerStart): PublicTimerStart {
-  return { ...timer, setBy: { ...timer.setBy, actorId: null }, lastStartByHand: null, notMade: timer.notMade.map((entry) => ({ ...entry, done: null })) };
-}

@@ -82,7 +82,7 @@ test("the timer of one version is told with the revision a change must name, and
   assert.equal((await send("GET", definitionTimerStartPath(processId, 2))).status, 404);
 });
 
-test("the answer to a deployment names no operator", async (context) => {
+test("the answer to a deployment tells the timer as the operations group reads it ever after", async (context) => {
   const { engine, platform } = await begin(context);
   await platform.deploy(nightly("one"));
   const { source, semanticProfile, startCapabilities } = (await platform.definitions.listVersions(processId))[0]!;
@@ -90,8 +90,8 @@ test("the answer to a deployment names no operator", async (context) => {
   await platform.change(1, "held", 1);
   engine.silent = true;
   const told = await platform.service.followRegistration(waiting);
-  assert.deepEqual([told?.setBy.by, told?.setBy.actorId], ["operator", null]);
-  assert.equal((await platform.service.get(waiting))?.setBy.actorId, "olga");
+  assert.deepEqual([told?.setBy.by, told?.setBy.actorId], ["operator", "olga"]);
+  assert.deepEqual(told, await platform.service.get(waiting));
 });
 
 test("others than the operations group are told nothing, and a request that is no change changes nothing", async (context) => {

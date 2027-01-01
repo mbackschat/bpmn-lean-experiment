@@ -11,7 +11,7 @@ import type {
 } from "./definition-timer-start-contracts.js";
 import {
   DefinitionTimerRejectedError, answered, hasEnded, heldAfterLoss, heldByEngine, isHeldIn, isKnownLoss, markedTimer, neededBy, needsNewAttention, nextOrder,
-  standingIn, toPublicTimerStart, wasReplacedByOrder, wishWithoutRecord, withoutActors,
+  standingIn, toPublicTimerStart, wasReplacedByOrder, wishWithoutRecord,
 } from "./definition-timer-start-rules.js";
 
 type DefinitionTimerStartServiceOptions = Readonly<{
@@ -60,8 +60,7 @@ export class DefinitionTimerStartService {
    */
   async followRegistration(reference: DefinitionReference): Promise<PublicTimerStart | null> {
     await this.#settleOrReport(reference.processId);
-    const timer = await this.get(reference);
-    return timer === null ? null : withoutActors(timer);
+    return await this.get(reference);
   }
 
   /** The timer of a stored version that the engine did not refuse, `null` where there is none. */
