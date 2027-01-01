@@ -329,7 +329,7 @@ if (baseUrl === undefined) {
   });
 
   // The last test, since it leaves tables without their keys, which alone forbid this state.
-  test("an event that stands twice hides none that is missing", async () => {
+  test("an event that stands twice is marked itself, and hides none that is missing", async () => {
     const harness = await damagedBy([]);
     for (const { source, sink, first, all } of streams) {
       const isMarked = async (state: string) => {
@@ -339,18 +339,24 @@ if (baseUrl === undefined) {
         }
       };
       const double = async (table: string) => { await run(`INSERT INTO ${table} SELECT * FROM ${table} WHERE ordinal = 1`); };
+      const halve = async (table: string) => { await run(`DELETE FROM ${table} WHERE ordinal = 1 AND ctid <> (SELECT min(ctid) FROM ${table} WHERE ordinal = 1)`); };
       for (const table of [source, sink]) {
         await run(`DO $$ DECLARE name text; BEGIN
           FOR name IN SELECT conname FROM pg_constraint WHERE conrelid = '${table}'::regclass AND contype IN ('p', 'u') LOOP
             EXECUTE format('ALTER TABLE ${table} DROP CONSTRAINT %I', name);
           END LOOP; END $$`);
-        await run(`DELETE FROM ${table} WHERE ordinal = 2`);
       }
+      for (const [doubled, kind] of [[[sink], "oneRecord"], [[source], "oneRecord"], [[source, sink], "unreadable"]] as const) {
+        for (const table of doubled) await double(table);
+        assert.deepEqual(places(await all(harness)), [[1, kind], 2, 3], `${doubled}`);
+        for (const table of doubled) await halve(table);
+      }
+      for (const table of [source, sink]) await run(`DELETE FROM ${table} WHERE ordinal = 2`);
       await double(sink);
       await isMarked("twice where it is delivered to");
       await double(source);
       await isMarked("twice in both");
-      await run(`DELETE FROM ${sink} WHERE ordinal = 1 AND ctid <> (SELECT min(ctid) FROM ${sink} WHERE ordinal = 1)`);
+      await halve(sink);
       await isMarked("twice where it comes from");
     }
   });

@@ -14,8 +14,9 @@ const portionLength = 64 * blockLength;
 const namedBlocks = 8;
 
 /**
- * The entries from `first` to `last` that the two records do not hold alike, or hold neither, and those whose columns contradict their
- * event in one of `filters`, in their order. Null if there are more than `maximumDifferingEntries`.
+ * The entries from `first` to `last` that the two records do not hold alike, or hold neither, those that stand in one of them twice, and those
+ * whose columns contradict their event in one of `filters`, in their order. Null if there are more than `maximumDifferingEntries`, or if a part
+ * of the two records differs and none of its entries tells how.
  *
  * `signal` ends the search between two statements.
  */
@@ -33,8 +34,12 @@ export async function differingOrdinals(
     const to = Math.min(last, (Math.floor(from / portionLength) + 1) * portionLength - 1);
     const blocks = await named(differingBlocksSql(stream, filters, from, to));
     for (let index = 0; index < blocks.length; index += namedBlocks) {
-      found.push(...await named(differingEntriesSql(stream, filters, blocks.slice(index, index + namedBlocks), from, to)));
+      const asked = blocks.slice(index, index + namedBlocks);
+      const entries = await named(differingEntriesSql(stream, filters, asked, from, to));
+      found.push(...entries);
       if (found.length > maximumDifferingEntries) return null;
+      const explained = new Set(entries.map((ordinal) => Math.floor(ordinal / blockLength) + 1));
+      if (!asked.every((block) => explained.has(block))) return null;
     }
   }
   return found;
@@ -76,6 +81,8 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
       SELECT stored.* FROM unnest($1::bigint[]) AS listed (named) CROSS JOIN LATERAL (
         SELECT ordinal, event_id, action_id, ${outcomeColumn} AS action_outcome, event_json${also} FROM ${table} WHERE ${ofBlock}
       ) AS stored`;
+  // Both rows of an entry that stands twice can be whole, and then each agrees with the other record.
+  const standsTwice = (record: string) => `places.ordinal IN (SELECT ordinal FROM ${record} GROUP BY ordinal HAVING count(*) > 1)`;
   return { values, text: `
     WITH places AS (
       SELECT ordinal FROM unnest($1::bigint[]) AS listed (named)
@@ -87,8 +94,10 @@ function differingEntriesSql(stream: PostgresqlAuditTables, filters: readonly Au
     SELECT places.ordinal::text AS found
     FROM places LEFT JOIN first_record USING (ordinal) LEFT JOIN second_record USING (ordinal)
     WHERE first_record.event_json IS NULL OR second_record.event_json IS NULL OR second_record.contradicted
+      OR ${standsTwice("first_record")} OR ${standsTwice("second_record")}
       OR (first_record.event_id, first_record.action_id, first_record.action_outcome, first_record.event_json)
         IS DISTINCT FROM (second_record.event_id, second_record.action_id, second_record.action_outcome, second_record.event_json)
+    GROUP BY places.ordinal
     ORDER BY places.ordinal
     LIMIT ${String(maximumDifferingEntries + 1)}
   ` };

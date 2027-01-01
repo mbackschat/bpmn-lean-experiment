@@ -4,9 +4,9 @@ import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postg
 
 import { auditPageSql, selectsByHosting, unjudgedSql } from "./audit-filter.js";
 import type { AuditFilter } from "./audit-filter.js";
-import { maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
+import { copyOfRow, maximumDifferingEntries, mergedEntries, namesItsProcess, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryEntry, HistorySelection, HostedEvent } from "./history-entry.js";
-import { decodeAuditInteger, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { decodeAuditInteger, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 
 /** Whether `error` is PostgreSQL's answer that it cannot read what is stored: damaged pages (class XX) or a disk that fails (class 58). */
 export function isUnreadableRecord(error: unknown): boolean {
@@ -107,7 +107,7 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     });
     if (found.length > maximumDifferingEntries) return null;
     const suspects = found.map(({ found: place }) => requireAuditOrdinal(place, `place of the ${this.#source.name}`));
-    const rows = suspects.length === 0 ? new Map<number, PostgresqlRow>() : await this.#rows({ text: "ordinal = ANY ($1::bigint[])", values: [suspects] });
+    const rows = suspects.length === 0 ? new Map<number, PostgresqlRow | null>() : await this.#rows({ text: "ordinal = ANY ($1::bigint[])", values: [suspects] });
     return readingOf([...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, from, to, suspects)]
       .map(([ordinal, row]) => this.#judged(ordinal, row, selection)), selection);
   }
@@ -126,7 +126,7 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
   }
 
   /** The entries from `from` to `to` whose texts `selection` selects, without those of `but`. */
-  async #page({ filters, order, afterOrdinal, limit }: HistorySelection, from: number, to: number, but: readonly number[]): Promise<ReadonlyMap<number, PostgresqlRow>> {
+  async #page({ filters, order, afterOrdinal, limit }: HistorySelection, from: number, to: number, but: readonly number[]): Promise<ReadonlyMap<number, PostgresqlRow | null>> {
     const values: unknown[] = [from, to, but];
     const parameter = numberedParameters(values);
     const tells = filters.reduce((sql, { eventText }) => `${sql} AND strpos(stored.event_json, ${parameter(eventText, null)}) > 0`, "");
@@ -135,17 +135,17 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     return await this.#rows({ text: `ordinal >= $1::bigint AND ordinal <= $2::bigint AND ordinal <> ALL ($3::bigint[])${tells} AND ${begins} ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
   }
 
-  async #rows({ text, values }: Readonly<{ text: string; values: readonly unknown[] }>): Promise<ReadonlyMap<number, PostgresqlRow>> {
+  async #rows({ text, values }: Readonly<{ text: string; values: readonly unknown[] }>): Promise<ReadonlyMap<number, PostgresqlRow | null>> {
     const { rows } = await this.#database.query<PostgresqlRow>({
       text: `SELECT ordinal::text AS ordinal, ${this.#source.columnsSql} FROM ${this.#source.table} AS stored WHERE ${text}`, values,
     });
-    return new Map(rows.map((row) => [requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#source.name}`), row]));
+    return rowsByOrdinal(rows, `ordinal of the ${this.#source.name}`);
   }
 
-  #judged(ordinal: number, row: PostgresqlRow | undefined, { filters }: HistorySelection): Judged<Event> {
+  #judged(ordinal: number, row: PostgresqlRow | null | undefined, { filters }: HistorySelection): Judged<Event> {
     if (row === undefined) return { entry: { ordinal, kind: HistoryMarkKind.Missing }, isSelectedByColumns: false };
-    const event = this.#source.copyOf(row);
-    if (!event) return { entry: { ordinal, kind: HistoryMarkKind.Unreadable }, isSelectedByColumns: false };
+    const event = copyOfRow(row, this.#source.copyOf);
+    if (!event || row === null) return { entry: { ordinal, kind: HistoryMarkKind.Unreadable }, isSelectedByColumns: false };
     const process = this.#source.processOf(row);
     if (namesItsProcess(process, event)) return { entry: { ordinal, kind: "whole", event }, isSelectedByColumns: false };
     return {

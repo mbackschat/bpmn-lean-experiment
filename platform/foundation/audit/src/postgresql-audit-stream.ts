@@ -6,12 +6,12 @@ import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postg
 
 import { historyDisagrees } from "./audit-contracts.js";
 import { auditPageSql, contradictsFiltersSql, contradictsHostingSql, selectsByFiltersSql, selectsFirstRecordSql } from "./audit-filter.js";
-import { damageOf, judgedEntry, readableCopy, mergedEntries, selectedEntry } from "./history-entry.js";
+import { copyOfRow, damageOf, judgedEntry, readableCopy, mergedEntries, selectedEntry } from "./history-entry.js";
 import type { HistoryCopy, HistoryDamageReport, HistoryEntry, HistoryReading, HistorySelection, HostedEvent } from "./history-entry.js";
 import { differingOrdinals } from "./postgresql-audit-differences.js";
 import { isUnreadableRecord, PostgresqlAuditRecord } from "./postgresql-audit-record.js";
 import type { RecordReading } from "./postgresql-audit-record.js";
-import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { decodeAuditInteger, equalAuditBytes, numberedParameters, requireAuditOrdinal, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { readKnownDamage } from "./postgresql-history-damage.js";
 import type { HistoryName } from "./postgresql-history-damage.js";
 
@@ -192,7 +192,7 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
     // The order names the table, because the text of an ordinal goes by the same name.
     const { rows } = await this.#database.query<PostgresqlRow>({
-      text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ${begins} AND ordinal <= $1::bigint ORDER BY page.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`,
+      text: `SELECT ordinal::text AS ordinal FROM ${table} AS page WHERE ${selected} AND ${begins} AND ordinal <= $1::bigint GROUP BY page.ordinal ORDER BY page.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`,
       values,
     });
     return rows.map((row) => requireAuditOrdinal(row.ordinal, `ordinal of the ${this.#stream.name}`));
@@ -247,12 +247,12 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
         FROM ${sink} WHERE ordinal = ANY ($1::bigint[])`,
       values,
     });
-    const [sourceOf, sinkOf] = [sources.rows, sinks.rows].map((rows) => new Map(rows.map((row) => [Number(row.ordinal), row]))) as
-      [Map<number, SourceRow>, Map<number, typeof sinks.rows[number]>];
+    const label = `ordinal of the ${this.#stream.name}`;
+    const [sourceOf, sinkOf] = [rowsByOrdinal(sources.rows, label), rowsByOrdinal(sinks.rows, label)];
     return ordinals.toSorted((left, right) => left - right).map((ordinal) => {
       const [first, second] = [sourceOf.get(ordinal), sinkOf.get(ordinal)];
       return {
-        entry: judgedEntry(ordinal, first === undefined ? undefined : sourceCopy(this.#stream, first), second === undefined ? undefined : readableCopy(() => decodeRow(second).event)),
+        entry: judgedEntry(ordinal, copyOfRow(first, (row) => sourceCopy(this.#stream, row)), copyOfRow(second, (row) => readableCopy(() => decodeRow(row).event))),
         isSelectedByColumns: second?.selected === true,
       };
     });

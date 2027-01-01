@@ -29,6 +29,11 @@ export type HostedEvent = Readonly<{ hostingProcessInstanceId: string }>;
 /** What one record holds of an entry: the event if it is whole, null if it is damaged, undefined if it is gone. */
 export type HistoryCopy<Event> = Event | null | undefined;
 
+/** What `read` makes of the row of an entry; `row` is null where it stands there twice and undefined where it is gone. */
+export function copyOfRow<Row, Event>(row: Row | null | undefined, read: (row: Row) => HistoryCopy<Event>): HistoryCopy<Event> {
+  return row === undefined ? undefined : row === null ? null : read(row);
+}
+
 export function readableCopy<Event>(read: () => Event): Event | null {
   try {
     return read();

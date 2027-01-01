@@ -20,6 +20,8 @@ export function history(head: number) {
   const unreadable = new Set<Stored>();
   /** The one entry of a record that it cannot read. It refuses each statement that reads this entry, and counts the entries without it, in the index. */
   const unreadableEntries = new Map<Stored, number>();
+  /** The entries of a record that stand in it twice, as they can where the index of its key is damaged. */
+  const twice = new Map<Stored, readonly number[]>();
   /** The kinds of statement that take too long. */
   const late = new Set<string>();
   /** What happens once, right behind the first answer to a statement of this kind. */
@@ -39,6 +41,8 @@ export function history(head: number) {
   };
   const textOf = (record: Stored, ordinal: number) => record.get(ordinal)?.event_json as string | undefined;
   const sorted = (ordinals: Iterable<number>) => [...ordinals].toSorted((one, other) => one - other);
+  const timesIn = (record: Stored, ordinal: number) => record.has(ordinal) ? twice.get(record)?.includes(ordinal) === true ? 2 : 1 : 0;
+  const rowsOf = (record: Stored, ordinals: readonly number[]) => ordinals.flatMap((ordinal) => Array.from({ length: timesIn(record, ordinal) }, () => record.get(ordinal)!));
   const totalsOf = (record: Stored, but: readonly number[] = []) => {
     const left = sorted(record.keys()).filter((ordinal) => !but.includes(ordinal));
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
@@ -81,7 +85,7 @@ export function history(head: number) {
       rows.some(({ ordinal }) => Number(ordinal) === unreadableEntries.get(record)) ? refuse() : answers(kind, rows);
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
-      return stored("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
+      return stored("portion", rowsOf(record, sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to)));
     }
     if (readsIndex) {
       const { count, ...totals } = totalsOf(record);
@@ -100,33 +104,34 @@ export function history(head: number) {
     if (/AS found\b/u.test(text)) {
       const isOfEntries = text.includes("LIMIT");
       const [from, last] = (isOfEntries ? values.slice(1) : values) as readonly [number, number];
-      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
+      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal) || timesIn(first, ordinal) + timesIn(second, ordinal) > 2);
       return answers("search", isOfEntries ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 ? [{ found: "1" }] : []);
     }
     /** Whether a row has the values that the statement compares two of its columns with. */
     const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
       .every(([, column, place]) => Buffer.from(values[Number(place) - 1] as string | Uint8Array).equals(row[column!] as Uint8Array));
     if (text.includes("AS page")) {
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(record.get(ordinal)!));
+      const rows = sorted(record.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(record.get(ordinal)!))
+        .flatMap((ordinal) => Array.from({ length: text.includes("GROUP BY") ? 1 : timesIn(record, ordinal) }, () => ordinal));
       return answers("shown", (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) })));
     }
     const direction = text.includes("DESC") ? -1 : 1;
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])") && /AS stored\b/u.test(text)) {
-      return stored("suspects", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [record.get(ordinal)!] : []));
+      return stored("suspects", rowsOf(record, values[0] as readonly number[]));
     }
     if (/AS stored\b/u.test(text)) {
       const [from, to, but, actor] = values as readonly [number, number, readonly number[], string];
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
-    return answers("entries", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [{ ...record.get(ordinal)!, selected: isSelected(record.get(ordinal)!) }] : []));
+    return answers("entries", rowsOf(record, values[0] as readonly number[]).map((row) => ({ ...row, selected: isSelected(row) })));
   };
   const told: HistoryCompleteness[] = [];
   const repository = new PostgresqlAuditRepository(
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, late, following, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, twice, late, following, told,
     sent: () => statements,
     known: () => known,
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */

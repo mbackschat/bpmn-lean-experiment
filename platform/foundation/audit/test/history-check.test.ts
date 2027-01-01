@@ -69,6 +69,17 @@ test("an entry that both records hold alike and damaged is found, and one whose 
   assert.deepEqual(await column.check(), { ...whole(9), damaged: 1, isTold: true });
 });
 
+test("an entry that stands twice in a record is damaged, though both of its rows are whole", async () => {
+  for (const [place, kind] of [["first", "oneRecord"], ["second", "oneRecord"], ["both", "unreadable"]] as const) {
+    const { records, twice, check, look, known } = history(1_200);
+    for (const record of place === "both" ? [records.first, records.second] : [records[place]]) twice.set(record, [5, 1_100]);
+    const { marks, completeness, nextCursor } = await look();
+    assert.deepEqual([marks.map((mark) => mark.kind), completeness.damaged, nextCursor === null], [[kind], 2, false], place);
+    assert.deepEqual(await check(), { ...whole(1_200), damaged: 2, isTold: true }, place);
+    assert.deepEqual(known(), [5, 1_100], place);
+  }
+});
+
 test("a damaged entry that waits for its copy is found too", async () => {
   const seen = history(12);
   for (const ordinal of [11, 12]) seen.records.second.delete(ordinal);

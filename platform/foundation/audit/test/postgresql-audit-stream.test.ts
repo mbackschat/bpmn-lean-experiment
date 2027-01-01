@@ -66,6 +66,12 @@ for (const [name, look, rows] of looks) {
     await assert.rejects(look(ended.database, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
     assert.equal(ended.searched(), 0);
   });
+
+  test(`${name} is unavailable where a part of the two records differs and no entry of it tells how`, async () => {
+    const { database, searched } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, [], [{ found: "1" }]);
+    await assert.rejects(look(database), standsAtOdds);
+    assert.equal(searched(), 2);
+  });
 }
 
 test("a history without a filter shows each number that neither record has as missing, in both orders", async () => {
@@ -87,12 +93,13 @@ function databaseWith(
   heads: readonly Heads[],
   answered: (count: number) => void = () => undefined,
   differing: readonly Readonly<{ found: string }>[] = [],
+  blocks = differing.slice(0, 1),
 ): Readonly<{ database: PostgresqlRuntime; asked: () => number; searched: () => number }> {
   let [asked, searched] = [0, 0];
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     if (/AS found\b/u.test(text)) {
       searched += 1;
-      return { rows: text.includes("LIMIT") ? differing : differing.slice(0, 1), rowCount: null };
+      return { rows: text.includes("LIMIT") ? differing : blocks, rowCount: null };
     }
     const { source, sink } = heads[Math.min(Math.max(asked - 1, 0), heads.length - 1)]!;
     if (text.includes("AS exceeds")) {

@@ -1,12 +1,12 @@
 import { DiagnosedFailure, FailureDiagnosis, HistoryMarkKind } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { judgedEntry, maximumDifferingEntries, namesItsProcess, readableCopy } from "./history-entry.js";
+import { copyOfRow, judgedEntry, maximumDifferingEntries, namesItsProcess, readableCopy } from "./history-entry.js";
 import { isUnreadableRecord } from "./postgresql-audit-record.js";
 import { workStream } from "./postgresql-audit-repository.js";
 import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditStream, SourceRow } from "./postgresql-audit-stream.js";
-import { decodeAuditInteger, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js";
 import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, nowSql } from "./postgresql-history-damage.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
@@ -115,18 +115,18 @@ export class ActionHistoryCheck {
   async #portion<Event extends Readonly<{ hostingProcessInstanceId: string }>, Row extends PostgresqlRow>(
     stream: PostgresqlAuditStream<Event, Row>, from: number, to: number, copied: number,
   ): Promise<Readonly<{ damaged: readonly number[]; missing: readonly number[] }>> {
-    const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read>> => {
+    const read = async <Read extends PostgresqlRow>(columnsSql: string, table: string): Promise<ReadonlyMap<number, Read | null>> => {
       const { rows } = await this.database.query<Read>({
         text: `SELECT ordinal::text AS ordinal, ${columnsSql} FROM ${table} WHERE ordinal BETWEEN $1::bigint AND $2::bigint`, values: [from, to],
       });
-      return new Map(rows.map((row) => [requireAuditOrdinal(row.ordinal, `ordinal of the ${stream.name}`), row]));
+      return rowsByOrdinal(rows, `ordinal of the ${stream.name}`);
     };
     const sources = await read<SourceRow & Readonly<{ hosting_process_instance_id: unknown }>>(`${sourceColumnsSql}, hosting_process_instance_id`, stream.source);
     const sinks = await read<Row>(stream.columnsSql, stream.sink);
     const [damaged, missing]: readonly [number[], number[]] = [[], []];
     for (let ordinal = from; ordinal <= to; ordinal += 1) {
       const [first, second] = [sources.get(ordinal), sinks.get(ordinal)];
-      const entry = judgedEntry(ordinal, first === undefined ? undefined : sourceCopy(stream, first), second === undefined ? undefined : readableCopy(() => stream.decodeRow(second).event));
+      const entry = judgedEntry(ordinal, copyOfRow(first, (row) => sourceCopy(stream, row)), copyOfRow(second, (row) => readableCopy(() => stream.decodeRow(row).event)));
       const isNotCopied = entry.kind === HistoryMarkKind.OneRecord && second === undefined && ordinal > copied;
       if (entry.kind === HistoryMarkKind.Missing) missing.push(ordinal);
       else if (entry.kind !== "whole" && !isNotCopied) damaged.push(ordinal);
