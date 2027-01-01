@@ -86,9 +86,10 @@ test("every entry is answered in time while the engine answers nothing, and the 
     assert.deepEqual(failures.reports.filter((report) => report.method !== "START" && !lookUnanswered(report)).map(({ method, path }) => `${method} ${path}`),
       Object.values(entries).map(([method, path]) => `${method} ${path.split("?")[0]!}`));
 
-    // One request still waits when the server is told to close, as at a signal.
+    // One request still waits when the server is told to close, as at a signal. It is another cancellation: one of the same action ID shares the first one's
+    // submission, which still waits for the engine, and asks nothing itself.
     const asked = engine.unanswered();
-    const waiting = send(...entries["cancellation"]!);
+    const waiting = send("PUT", incidentActionPath("cancel-while-closing"), JSON.stringify({ kind: "cancelInstance", processInstanceId }));
     for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(1);
     assert.ok(engine.unanswered() > asked, "the request has not come as far as the engine");
     const begun = performance.now();
