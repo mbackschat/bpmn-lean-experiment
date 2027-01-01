@@ -3,12 +3,11 @@ import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
 import {
-  AuditStreamUnavailableError,
-  IncidentAuditStreamUnavailableError,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import type { HistoryReading } from "@bpmn-lean/platform-audit";
+import { HistoryComparison } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
@@ -46,6 +45,7 @@ if (baseUrl === undefined) {
   registerAuditRepositoryContract(
     "PostgreSQL audit repositories",
     async () => await createHarness(runtime),
+    HistoryComparison.OneRecordUsable,
   );
 
   test("migration 0020 keeps every recorded incident event and admits the later generations", async () => {
@@ -133,12 +133,14 @@ if (baseUrl === undefined) {
     assert.ok(answers > 4, String(answers));
   });
 
-  test("a look is unavailable while the delivery keeps failing, and complete after it", async () => {
+  test("a look marks what is not copied while the delivery keeps failing, and is whole after it", async () => {
     const harness = await createHarness(runtime, { limitMs: 200, intervalMs: 50 });
     await harness.publishWork(workItem(1));
     await harness.publishIncident(incidentItem(1));
-    await assert.rejects(wholeEvents(harness.work.search({ actorId: "actor", limit: 10 })), AuditStreamUnavailableError);
-    await assert.rejects(wholeEvents(harness.incident.search({ limit: 10 })), IncidentAuditStreamUnavailableError);
+    for (const look of [harness.work.search({ actorId: "actor", limit: 10 }), harness.incident.search({ limit: 10 })]) {
+      const { entries, completeness } = await look;
+      assert.deepEqual([entries.map(({ kind }) => kind), completeness], [["notCopied"], { comparison: "compared", damaged: 0, missing: 0, notCopied: 1 }]);
+    }
     await harness.work.record(workItem(1));
     await harness.incident.record(incidentItem(1));
     assert.equal((await wholeEvents(harness.work.search({ actorId: "actor", limit: 10 }))).length, 1);
@@ -209,7 +211,7 @@ if (baseUrl === undefined) {
       if (results[1]?.status === "rejected") {
         await assert.rejects(
           wholeEvents(harness.work.search({ actorId: "actor", limit: 10 })),
-          /unavailable/u,
+          /notCopied/u,
         );
         assert.equal(await harness.work.record(second), 2);
       }
@@ -227,7 +229,7 @@ if (baseUrl === undefined) {
       ]);
       assert.equal(incidentResults[0]?.status, "fulfilled");
       if (incidentResults[1]?.status === "rejected") {
-        await assert.rejects(wholeEvents(harness.incident.search({ limit: 10 })), /unavailable/u);
+        await assert.rejects(wholeEvents(harness.incident.search({ limit: 10 })), /notCopied/u);
         assert.equal(await harness.incident.record(secondIncident), 2);
       }
       assert.deepEqual(

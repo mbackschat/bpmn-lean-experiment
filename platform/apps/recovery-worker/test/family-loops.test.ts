@@ -51,6 +51,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.InstancesLook,
     RecoveryWorkerFamily.InstancesReading,
+    RecoveryWorkerFamily.ActionsHistoryCheck,
   ]);
 });
 

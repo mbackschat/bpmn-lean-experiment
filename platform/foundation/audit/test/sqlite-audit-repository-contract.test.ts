@@ -7,6 +7,7 @@ import {
   SqliteAuditRepository,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
 import { registerAuditRepositoryContract } from "./support/audit-repository-contract.ts";
@@ -36,4 +37,4 @@ registerAuditRepositoryContract("SQLite audit repositories", async () => {
       rmSync(directory, { recursive: true, force: true });
     },
   };
-});
+}, FailureDiagnosis.ActionHistoryDisagrees);

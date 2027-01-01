@@ -1,0 +1,112 @@
+/** The daily check of both action histories against PostgreSQL: when it is due, what it finds and how it goes on. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
+
+import { incidentItem, workItem } from "../support/audit-repository-contract.ts";
+import { createHarness, createOwnDatabase, storedStreams } from "../support/postgresql-audit-harness.ts";
+
+const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const day = 86_400_000;
+
+if (baseUrl === undefined) {
+  test("the daily check requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
+} else {
+  /** A database with `entries` delivered entries in each history, and its checks. */
+  const histories = async (entries: number) => {
+    const { runtime, drop } = await createOwnDatabase(baseUrl);
+    const harness = await createHarness(runtime);
+    for (let ordinal = 1; ordinal <= entries; ordinal += 1) {
+      await harness.publishWork(workItem(ordinal));
+      await harness.work.record(workItem(ordinal));
+      await harness.publishIncident(incidentItem(ordinal));
+      await harness.incident.record(incidentItem(ordinal));
+    }
+    const check = new ActionHistoryCheck(runtime);
+    const ask = async (text: string) => (await runtime.query({ text })).rows;
+    const due = async () => (await ask(`${dueActionHistoryChecksSql} ORDER BY candidate_key`)).map(({ candidate_key }) => Buffer.from(candidate_key as Uint8Array).toString());
+    const step = async (history: string, leftMs = 10_000) => {
+      const { apply, damage } = await check.step(Buffer.from(history), { deadlineEpochMs: Date.now() + leftMs, signal: new AbortController().signal });
+      await runtime.transaction(apply);
+      return damage !== null;
+    };
+    const found = async () => {
+      const result = await readActionHistoryCheck(runtime);
+      return result === null ? null : [result.entries, result.damaged, result.missing, result.isCompared, result.isLate];
+    };
+    return { ask, due, step, found, drop };
+  };
+
+  test("each history is due once a day, and a result is told once both have one", async () => {
+    const { ask, due, step, found, drop } = await histories(3);
+    try {
+      assert.deepEqual(await due(), ["incident", "work"]);
+      assert.equal(await step("work"), false);
+      assert.deepEqual([await due(), await found()], [["incident"], null]);
+      assert.equal(await step("incident"), false);
+      assert.deepEqual([await due(), await found()], [[], [6, 0, 0, true, false]]);
+      await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms - ${String(day)}, result_at_epoch_ms = result_at_epoch_ms - ${String(2 * day + 1)} WHERE history = 'work'`);
+      assert.deepEqual([await due(), (await found())?.at(-1)], [["work"], true]);
+      await ask(`UPDATE bpmn_platform.action_history_checks SET began_at_epoch_ms = began_at_epoch_ms + ${String(2 * day)} WHERE history = 'incident'`);
+      assert.deepEqual(await due(), ["incident", "work"]);
+    } finally {
+      await drop();
+    }
+  });
+
+  for (const history of ["work", "incident"] as const) {
+    const { source, sink, sourceHead, sinkHead, sinkOutcome } = storedStreams[history];
+
+    test(`the ${history} history: what differs, is gone, is alike and damaged, or names another process, is counted`, async () => {
+      const { ask, step, found, drop } = await histories(8);
+      try {
+        await step(history === "work" ? "incident" : "work");
+        await ask(`UPDATE ${sink} SET ${sinkOutcome} = 'committed' WHERE ordinal = 2`).catch(() => undefined);
+        await ask(`UPDATE ${sink} SET event_json = replace(event_json, '"actorId"', '"actor"') WHERE ordinal = 2`);
+        await ask(`DELETE FROM ${source} WHERE ordinal = 3`);
+        for (const table of [source, sink]) {
+          await ask(`DELETE FROM ${table} WHERE ordinal = 4`);
+          await ask(`UPDATE ${table} SET event_json = '{}' WHERE ordinal = 5`);
+        }
+        await ask(`UPDATE ${source} SET hosting_process_instance_id = convert_to('another', 'UTF8') WHERE ordinal = 6`);
+        assert.equal(await step(history), true);
+        assert.deepEqual(await found(), [16, 4, 1, true, false]);
+        assert.equal(await step(history), true, "the same damage is told again");
+      } finally {
+        await drop();
+      }
+    });
+
+    test(`the ${history} history: an entry behind its head, or a lost head, is told as not comparable`, async () => {
+      const { ask, step, found, drop } = await histories(3);
+      try {
+        await step(history === "work" ? "incident" : "work");
+        for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 2`);
+        assert.equal(await step(history), true);
+        assert.equal((await found())?.[3], false);
+        await ask(`DELETE FROM ${sinkHead}`);
+        assert.equal(await step(history), true);
+      } finally {
+        await drop();
+      }
+    });
+  }
+
+  test("a check that runs out of time goes on where it was, also in another Worker, and keeps the last result until its end", async () => {
+    const { ask, due, step, found, drop } = await histories(2);
+    try {
+      for (const history of ["work", "incident"]) await step(history);
+      const { source, sink, sourceHead, sinkHead } = storedStreams.work;
+      // Two entries stand for a long history: what has no entry between them is missing, and a thousand missing ones end a portion.
+      for (const table of [source, sink]) await ask(`UPDATE ${table} SET ordinal = 1001 WHERE ordinal = 2`);
+      for (const head of [sourceHead, sinkHead]) await ask(`UPDATE ${head} SET head = 1001`);
+      assert.equal(await step("work", 0), false);
+      assert.deepEqual([await due(), await found()], [["work"], [4, 0, 0, true, false]]);
+      assert.equal(await step("work", 0), true);
+      assert.deepEqual([await due(), await found()], [[], [1_003, 0, 999, true, false]]);
+    } finally {
+      await drop();
+    }
+  });
+}

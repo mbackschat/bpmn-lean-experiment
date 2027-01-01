@@ -38,7 +38,7 @@ import {
   requireAuditOrdinal,
 } from "./postgresql-audit-values.js";
 
-type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
+export type IncidentRow = Readonly<Record<string, unknown>> & Readonly<{
   ordinal: unknown;
   event_id: unknown;
   actor_id: unknown;
@@ -191,7 +191,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
   }
 }
 
-const incidentStream: PostgresqlAuditStream<IncidentAuditEvent, IncidentRow> = {
+export const incidentStream: PostgresqlAuditStream<IncidentAuditEvent, IncidentRow> = {
   name: "incident audit",
   source: "bpmn_platform.operate_incident_action_audit_outbox",
   sourceHead: "bpmn_platform.operate_incident_action_audit_source_head",
