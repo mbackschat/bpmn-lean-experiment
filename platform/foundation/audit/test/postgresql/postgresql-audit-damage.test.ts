@@ -162,7 +162,8 @@ if (baseUrl === undefined) {
           const harness = await damagedBy([`UPDATE ${head} SET head = 1`, `UPDATE ${kept} SET event_json = ${text} WHERE ordinal = 2`]);
           for (const seen of [await all(harness), await instance(harness)]) assert.deepEqual(seen.completeness, { comparison: "oneRecordUsable", ...counts, notCopied: 0 }, `${kept}: ${text}`);
           assert.deepEqual(places(await all(harness)), [1, [2, "unreadable"], 3], `${kept}: ${text}`);
-          assert.deepEqual(places(await all(harness, "nobody")), [[2, "unreadable"]], `${kept}: ${text}`);
+          // The last of the texts still names its actor, who is not this one.
+          assert.deepEqual(places(await all(harness, "nobody")), text === named("hostingProcessInstanceId") ? [] : [[2, "unreadable"]], `${kept}: ${text}`);
         }
       }
     });
