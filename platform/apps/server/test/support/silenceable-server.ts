@@ -24,8 +24,10 @@ export type SilenceableServer = Readonly<{
   close: () => Promise<void>;
   /** Restarts the server with the signed-in person as a member of these groups alone. */
   actAs: (...groups: readonly string[]) => Promise<void>;
-  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, asks for business keys every `businessKeyRoundEveryMs` and for what the engine has not taken every `engineRoundEveryMs`, by default as a server that nobody told. */
-  restart: (answerLimitMs?: number, businessKeyRoundEveryMs?: number, engineRoundEveryMs?: number) => Promise<void>;
+  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, asks for business keys every `businessKeyRoundEveryMs`, for what the engine has not taken every `engineRoundEveryMs` and for open Messages every `messageRoundEveryMs`, by default as a server that nobody told. */
+  restart: (answerLimitMs?: number, businessKeyRoundEveryMs?: number, engineRoundEveryMs?: number, messageRoundEveryMs?: number) => Promise<void>;
+  /** Whoever asks the server opened next is this person, in these groups. */
+  signIn: (actorId: string, groups: readonly string[]) => void;
 }>;
 
 export const deploying = (sourceId: string, profile: string, source: string | Uint8Array): Sent =>
@@ -38,14 +40,14 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
   const failures = recordingInternalFailures();
   const profiles = { "cibseven-2.2.0": await relationships("cibseven-2.2.0"), "bpmn-2.0.2": await relationships("bpmn-2.0.2") };
   let port = 0;
-  let actorGroups: readonly string[] = ["reviewers", "operators"];
   let runtime: PlatformServerRuntime | null = null;
   const close = async (): Promise<void> => {
     const open = runtime;
     runtime = null;
     await open?.close();
   };
-  const restart = async (answerLimitMs?: number, businessKeyRoundEveryMs?: number, engineRoundEveryMs?: number): Promise<void> => {
+  let person = { fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"] as readonly string[] };
+  const restart = async (answerLimitMs?: number, businessKeyRoundEveryMs?: number, engineRoundEveryMs?: number, messageRoundEveryMs?: number): Promise<void> => {
     await close();
     port = await allocatePort();
     runtime = await createPlatformServer({
@@ -54,8 +56,8 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
       engineDeployment: {
         profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
       },
-      fakeActorId: "demo-user", fakeActorGroups: actorGroups, operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), now: engine.now, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }), ...(businessKeyRoundEveryMs === undefined ? {} : { businessKeyRoundEveryMs }), ...(engineRoundEveryMs === undefined ? {} : { engineRoundEveryMs }) });
+      ...person, operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
+    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), now: engine.now, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }), ...(businessKeyRoundEveryMs === undefined ? {} : { businessKeyRoundEveryMs }), ...(engineRoundEveryMs === undefined ? {} : { engineRoundEveryMs }), ...(messageRoundEveryMs === undefined ? {} : { messageRoundEveryMs }) });
     await runtime.listen();
   };
   const send = (...sent: Sent) => request(port, ...sent);
@@ -63,8 +65,9 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
     await restart();
     await use({
       dataDirectory, engine, failures, send, close, restart,
+      signIn: (fakeActorId, fakeActorGroups) => { person = { fakeActorId, fakeActorGroups }; },
       actAs: async (...groups) => {
-        actorGroups = groups;
+        person = { ...person, fakeActorGroups: groups };
         await restart();
       },
       deploy: async (...input) => {
@@ -138,8 +141,9 @@ function silenceable() {
     arrive: async (workflowId: string, stimulus: Parameters<typeof processes.arrive>[1]) => await processes.arrive(workflowId, stimulus),
     /** How long the server lets the engine read an earlier part of a publication back within one call. */
     earlierPublicationWaitMs: () => waitMs,
-    /** From now on a page of a publication holds one batch and takes `ms` on the clock `now`, which nothing else moves. */
+    /** From now on a page of a publication holds one batch and takes `ms` on the clock `now`, which only `pass` moves besides. */
     readSlowly: (ms: number) => { pageMs = ms; },
+    pass: (ms: number) => { nowMs += ms; },
     now: () => nowMs,
     pagesRead: () => pages,
     /** From now on nothing that `asked` names is answered, by default nothing at all. */

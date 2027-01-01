@@ -24,6 +24,11 @@ export class NotAdmittedError extends Error {
   }
 }
 
+/** For the `catch` of a sending: no answer came back, which `unanswered` tells, unless the page knows that the platform took nothing. */
+export const unlessNotAdmitted = (unanswered: (cause: unknown) => Error) => (cause: unknown): never => {
+  throw cause instanceof NotAdmittedError ? cause : unanswered(cause);
+};
+
 /**
  * The same object until something of it changes. Persons have the form of `personHeaderValue`, and `person` is `null` before the first
  * answer. `signIn` is how people sign in, `null` until the platform has said so. `isBack` says that a hindrance has gone.

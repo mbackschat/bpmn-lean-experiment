@@ -1,5 +1,5 @@
 /**
- * The requests that no answer has decided: a start by hand, a start by Message and a Message to waiting instances, each with the
+ * The requests that no answer has decided: a start by hand, a start by Message, a Message to waiting instances and one sent by its name, each with the
  * identity under which the same values sent again ask what became of it and do nothing twice.
  *
  * They are kept in the tab's `sessionStorage`, so a reload does not lose them, and nowhere that outlives the tab: somebody else who
@@ -21,9 +21,16 @@ export const OpenRequestKind = {
   Start: "start",
   MessageStart: "messageStart",
   CorrelatedMessage: "correlatedMessage",
+  SentMessage: "sentMessage",
 } as const;
 
 export type OpenRequestKind = typeof OpenRequestKind[keyof typeof OpenRequestKind];
+
+/** The version that a request is for. */
+export type RequestedVersion = Readonly<Pick<DeployedDefinitionVersion, "processId" | "version">>;
+
+/** In the place of a version for a Message sent by its name, which is for none. No process has an empty ID. */
+export const noVersion: RequestedVersion = { processId: "", version: 0 };
 
 /** What is kept of one request: `sentAt` is when it was first sent, `digest` stands for its values. */
 export type OpenRequest = Readonly<{
@@ -64,7 +71,9 @@ export type Sending = Readonly<{
 /** The requests of one kind that a tab keeps; a person who has more open has lost track of them anyway. */
 export const rememberedRequests = 50;
 
-const storageKey = "bpmnLean.openRequests";
+/** Under which the requests of a workspace are kept. Each has its own, since whoever writes one writes all that it knows. */
+export const openRequestsKey = { definitions: "bpmnLean.openRequests", messages: "bpmnLean.openMessages" } as const;
+type StorageKey = typeof openRequestsKey[keyof typeof openRequestsKey];
 
 /** Whether an error answer to the first sending of an identity says that nothing was done under it. */
 export const nothingDone = (cause: unknown, sentBefore: boolean): boolean =>
@@ -129,6 +138,7 @@ export class OpenRequests {
   #isKept: boolean;
   readonly #storage: RequestStorage | null;
   readonly #now: () => Date;
+  readonly #storageKey: StorageKey;
   readonly #watchers = new Set<() => void>();
   /** What `open` has answered since the last change, which React needs to be the same object each time. */
   readonly #shown = new Map<string, readonly OpenRequest[]>();
@@ -137,8 +147,10 @@ export class OpenRequests {
     storage: RequestStorage | null = null,
     now: () => Date = () => new Date(),
     page: Pages | undefined = (globalThis as typeof globalThis & Readonly<{ window?: Pages }>).window,
+    storageKey: StorageKey = openRequestsKey.definitions,
   ) {
     this.#storage = storage;
+    this.#storageKey = storageKey;
     this.#now = now;
     this.#isKept = storage !== null;
     this.#takeInKept();
@@ -178,7 +190,7 @@ export class OpenRequests {
    * of the same values where it is still held, else `draw()`.
    */
   async send(
-    { kind, definition, values }: Readonly<{ kind: OpenRequestKind; definition: DeployedDefinitionVersion; values: string }>,
+    { kind, definition, values }: Readonly<{ kind: OpenRequestKind; definition: RequestedVersion; values: string }>,
     draw: () => string,
     chosen?: string,
   ): Promise<Sending> {
@@ -231,7 +243,7 @@ export class OpenRequests {
    * Takes away what is held under `id`: an answer decided it, or the person does not want it asked after any more. A chosen ID
    * can stand for several values, of which `digest` names the one that is meant.
    */
-  drop(kind: OpenRequestKind, definition: DeployedDefinitionVersion, id: string, digest?: string): void {
+  drop(kind: OpenRequestKind, definition: RequestedVersion, id: string, digest?: string): void {
     for (const [key, held] of this.#held) {
       if (held.kind === kind && held.processId === definition.processId && held.version === definition.version && held.id === id
         && (digest === undefined || held.digest === digest)) this.#held.delete(key);
@@ -240,7 +252,7 @@ export class OpenRequests {
   }
 
   /** The requests of one kind and version that have been sent and are neither on their way nor decided, the oldest sent first. */
-  open(kind: OpenRequestKind, definition: DeployedDefinitionVersion): readonly OpenRequest[] {
+  open(kind: OpenRequestKind, definition: RequestedVersion): readonly OpenRequest[] {
     const asked = keyOf({ kind, processId: definition.processId, version: definition.version, digest: "", id: "" });
     let shown = this.#shown.get(asked);
     if (shown === undefined) {
@@ -259,7 +271,7 @@ export class OpenRequests {
   };
 
   #takeInKept(): void {
-    for (const kept of readKept(this.#storage)) {
+    for (const kept of readKept(this.#storage, this.#storageKey)) {
       const key = keyOf(kept);
       if (!this.#held.has(key)) this.#held.set(key, { ...kept, sending: 0, answered: false, unheard: true });
     }
@@ -280,7 +292,7 @@ export class OpenRequests {
     const kept = [...this.#held.values()].filter((held) => !held.answered)
       .map(({ kind, processId, version, id, sentAt, digest, taken }): OpenRequest => ({ kind, processId, version, id, sentAt, digest, ...(taken === undefined ? {} : { taken }) }));
     try {
-      this.#storage?.setItem(storageKey, JSON.stringify(kept));
+      this.#storage?.setItem(this.#storageKey, JSON.stringify(kept));
       this.#isKept = this.#storage !== null;
     } catch {
       // Without storage the requests last as long as the page.
@@ -293,7 +305,7 @@ export class OpenRequests {
 const keyOf = ({ kind, processId, version, digest, id }: Pick<OpenRequest, "kind" | "processId" | "version" | "digest" | "id">): string =>
   JSON.stringify([kind, processId, version, digest, id]);
 
-function readKept(storage: RequestStorage | null): readonly OpenRequest[] {
+function readKept(storage: RequestStorage | null, storageKey: StorageKey): readonly OpenRequest[] {
   try {
     const kept: unknown = JSON.parse(storage?.getItem(storageKey) ?? "[]");
     return Array.isArray(kept) ? kept.filter(isOpenRequest) : [];

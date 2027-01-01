@@ -113,7 +113,7 @@ export function App({ origin, productVersion }: AppProps) {
         onNavigate={(next) => { void router.navigate(destination(next)); }}
         about={<LaterPart loading={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></LaterPart>}
         work={<WorkWorkspace origin={origin} navigation={workNavigation} />}
-        operations={<LaterPart loading={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...initial} /></LaterPart>}
+        operations={<LaterPart loading={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} operator={operator} navigation={operationsNavigation} {...initial} /></LaterPart>}
         definitions={<LaterPart loading={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} operator={operator} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
           setInitial({ initialInstance: instance, initialFound: found });
           void router.navigate({ to: "/operations", search: { instance: instance.processInstanceId } });

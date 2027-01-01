@@ -81,7 +81,7 @@ export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-
  * What a call throws while the deployment's population is not there or stands, and the code of a request it did not take
  * then; only an operator ends either.
  */
-export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailedCode as enginePopulationStandsCode, shardLostCode as engineShardLostCode } from "@bpmn-lean/temporal-host/host";
+export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailedCode as enginePopulationStandsCode, receiverUnansweredCode as engineReceiverUnansweredCode, shardLostCode as engineShardLostCode } from "@bpmn-lean/temporal-host/host";
 /** Bounds what everything an engine operation asks may still send, for a caller that gives up at a known time. */
 export { ListRefusedError as EngineListRefusedError, sendingBefore } from "@bpmn-lean/temporal-host/host";
 export {
@@ -158,7 +158,9 @@ export {
 } from "./population-command.js";
 export {
   EngineMessagePublicationMode,
+  engineMessageContentSha256,
   publishEngineMessage,
+  publishedEngineStart,
   type EngineCorrelationMatch,
   type EngineCriterionTarget,
   type EngineMessageAddress,
@@ -240,7 +242,7 @@ export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUnta
 export { endWhenHung, type WatchedProgram } from "@bpmn-lean/temporal-host/host";
 export { WaitingCause as EngineWaitingCause, type WaitingStep as EngineWaitingStep, type WaitingSteps as EngineWaitingSteps } from "@bpmn-lean/temporal-host/host";
 export {
-  engineComputedValueCodes, engineEntriesExpectedCode, engineInstanceFullCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineKeyUnreadableCodes, engineNoLongerWaitingCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
+  engineComputedValueCodes, engineEntriesExpectedCode, engineInstanceFullCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineKeyUnreadableCodes, engineNoLongerWaitingCodes, engineOwnStateCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
 export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {

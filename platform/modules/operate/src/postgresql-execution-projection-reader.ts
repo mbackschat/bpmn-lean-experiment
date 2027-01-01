@@ -319,9 +319,9 @@ const executionExportPortionSql = `
     x.batch_from_revision::text,
     x.record_json
   FROM (
-    SELECT * FROM bpmn_platform.operate_execution_publication_batches
+    SELECT * FROM bpmn_platform.operate_execution_publication_batches AS batch
     WHERE process_instance_id = $1 AND from_revision >= $2 AND from_revision < $3
-    ORDER BY from_revision
+    ORDER BY batch.from_revision
     LIMIT $4::bigint
   ) AS b
   ${joinByKeySql("bpmn_platform.operate_execution_publication_records", "x",

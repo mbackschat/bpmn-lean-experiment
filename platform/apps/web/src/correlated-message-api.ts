@@ -30,6 +30,7 @@ import {
   sameExactDefinition,
   snapshotExactDefinition,
 } from "./exact-definition.ts";
+import { unlessNotAdmitted } from "./page-person.ts";
 
 const jsonMediaType = "application/json";
 const responseByteLimit = 1_048_576;
@@ -129,7 +130,7 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
         "content-type": jsonMediaType,
       },
       body: JSON.stringify(expected.request),
-    }).catch((cause: unknown): never => { throw new CorrelatedMessageUnansweredError(cause); });
+    }).catch(unlessNotAdmitted((cause) => new CorrelatedMessageUnansweredError(cause)));
     const isPublicationStatus = [200, 409, 422, 503].includes(response.status);
     const body = isPublicationStatus ? await readStrictJson(response) : undefined;
     if (!isPublicationStatus || (response.status !== 200 && !tellsPublication(body))) return await this.#throwApiError(response, body);

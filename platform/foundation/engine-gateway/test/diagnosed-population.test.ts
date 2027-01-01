@@ -27,6 +27,13 @@ test("every call of a population that nobody created says so", async () => {
   assert.deepEqual(reported, [], "who made the call reports its failure");
 });
 
+test("a command is asked for by its content as well", async () => {
+  const { host } = createMemoryEngineHostRuntime();
+  const asked: unknown[] = [];
+  await diagnosedPopulation({ ...host.population, result: async (...given) => { asked.push(given); return { kind: "unknown" }; } }, () => undefined).result("c", "digest");
+  assert.deepEqual(asked, [["c", "digest"]]);
+});
+
 test("which population the address leads to is told as it is, a missing one too, and a failure to ask is no diagnosis", async () => {
   const sighted = (options: Parameters<typeof createMemoryEngineHostRuntime>[0]) =>
     diagnosedPopulation(createMemoryEngineHostRuntime(options).host.population, () => undefined).sighting();

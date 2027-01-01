@@ -78,6 +78,7 @@ function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array):
     case RecoveryWorkerFamily.OperateIncidentAudit:
     case RecoveryWorkerFamily.OperateEnginePopulation:
     case RecoveryWorkerFamily.OperateInstanceSearch:
+    case RecoveryWorkerFamily.OperateSentMessages:
     case RecoveryWorkerFamily.WorkAudit:
     case RecoveryWorkerFamily.WorkCompletion:
     case RecoveryWorkerFamily.InstancesLook:

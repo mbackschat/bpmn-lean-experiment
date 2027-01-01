@@ -62,7 +62,7 @@ import type {
   CommandAnswer,
   DeploymentAnswer,
   PopulationRefusal,
-  PopulationResult,
+  CommandReading,
   PopulationScope,
   RegisteredAnswer,
   LabelledDeployment,
@@ -363,8 +363,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         return earlier?.kind === "settled" && endsByItself(Refuser.Ingress, answered.refused) ? earlier.answer
           : unlessNotTaken<CommandAnswer>(Refuser.Ingress, { refused: answered.refused });
       },
-      result: async (commandId): Promise<PopulationResult> => {
-        return held().driver.result(commandId);
+      result: async (commandId, digest): Promise<CommandReading> => {
+        return held().driver.result(commandId, digest);
       },
       // It waits for nothing: a step that fails here throws to its caller. Asking creates no population.
       standing: async () => {

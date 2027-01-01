@@ -125,7 +125,7 @@ export async function hosted(asReceiver: JsonValue = receiver, { config = extern
     const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "D", program })));
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, 3);
   };
-  return { atShard, temporal, publish, broadcast, deliver, answer, start, startUntasked, closeUntasked, rollOver, touch, deployStarted,
+  return { atShard, temporal, population, calling, publish, broadcast, deliver, answer, start, startUntasked, closeUntasked, rollOver, touch, deployStarted,
     refuses: (by: typeof refusing) => { refusing = by; }, rolls: (actor: string | null) => { rolling = actor; },
     registers: (as: typeof registering) => { registering = as; }, holds: (moves: typeof held) => { held = moves; },
     loses: (moves: typeof lost) => { lost = moves; } };

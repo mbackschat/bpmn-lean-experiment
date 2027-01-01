@@ -22,7 +22,7 @@ import {
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
   handleInstanceLook,
-  handleInstanceSearch,
+  handleStepOfMany,
   handleIncidentActionRecovery,
   handleStepStatistics,
   RecoveryWorkerFamily,
@@ -47,6 +47,7 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.OperateEnginePopulation,
     RecoveryWorkerFamily.OperateInstanceSearch,
+    RecoveryWorkerFamily.OperateSentMessages,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.InstancesLook,
@@ -58,14 +59,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 16);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 16 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 16 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -132,7 +133,7 @@ test("a look at the engine that got no answer waits longer each time and tells i
 
 test("a step of the search that failed tells its cause, and waits longer each time unless more of the search is due", async () => {
   const error = new Error("unavailable");
-  const step = async (failure: { error: unknown } | null, again: boolean) => await handleInstanceSearch({ step: async (deadlineEpochMs) => {
+  const step = async (failure: { error: unknown } | null, again: boolean) => await handleStepOfMany({ step: async (deadlineEpochMs) => {
     assert.equal(deadlineEpochMs, context.deadlineEpochMs);
     return { again, failure };
   } }, context);
@@ -374,7 +375,7 @@ test("an item that fails again and again waits five minutes at most, and less wh
   assert.equal(pauses.size, recoveryWorkerFamilies.length);
   assert.deepEqual(new Map(shorter), new Map<string, number>([
     [RecoveryWorkerFamily.OperateIncidentAudit, 5_000], [RecoveryWorkerFamily.WorkAudit, 5_000],
-    [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000],
+    [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000], [RecoveryWorkerFamily.OperateSentMessages, 5_000],
     [RecoveryWorkerFamily.InstancesLook, 5_000],
   ]));
 });

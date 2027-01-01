@@ -67,6 +67,8 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   /** What is told of who started it, `null` for a person who may not see that. */
   startedBy: string | null;
   released: InstanceRelease | null;
+  /** Leads to the form that sends a Message, with this instance. Absent for a person who may send it none. */
+  onSendMessage?: (processInstanceId: string) => void;
 }>;
 
 /** Mounts History, Diagram, and export only after one fresh complete publication succeeds. */
@@ -83,6 +85,7 @@ export function ProcessInstanceExecutionDetailBoundary({
   startedBy,
   released,
   navigation,
+  onSendMessage,
 }: ProcessInstanceExecutionDetailBoundaryProps) {
   if (state === null) return null;
   const instance = state.kind === ProcessExecutionDetailLoadKind.Current
@@ -104,6 +107,7 @@ export function ProcessInstanceExecutionDetailBoundary({
       startedBy={startedBy}
       released={released}
       {...(navigation === undefined ? {} : { navigation })}
+      {...(onSendMessage === undefined ? {} : { onSendMessage })}
     />
   );
 }
@@ -123,6 +127,8 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   takenUp: boolean;
   startedBy: string | null;
   released: InstanceRelease | null;
+  /** Leads to the form that sends a Message, with this instance. Absent for a person who may send it none. */
+  onSendMessage?: (processInstanceId: string) => void;
 }>;
 
 function ProcessInstanceExecutionDetail({
@@ -139,6 +145,7 @@ function ProcessInstanceExecutionDetail({
   startedBy,
   released,
   navigation,
+  onSendMessage,
 }: ProcessInstanceExecutionDetailProps) {
   const showcase = findProcessShowcase(instance.definition);
   const [localTab, setTab] = useState("overview");
@@ -243,6 +250,8 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button everyPress variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
+          {onSendMessage === undefined ? null
+            : <SendMessageToInstance cancellation={cancellation} current={current} released={released !== null} onSendMessage={() => { onSendMessage(instance.processInstanceId); }} />}
           <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} processInstanceId={instance.processInstanceId} released={released !== null} />
         </div>
       </div>
@@ -377,6 +386,16 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost, 
       />
     </>
   );
+}
+
+/** Leads to the form that sends a Message, as long as the instance may still wait for one: also while nothing can be read of it. */
+export function SendMessageToInstance({ cancellation: { notice }, current, released, onSendMessage }: Readonly<{
+  cancellation: InstanceCancellation;
+  current: PublicCommittedExecution | null;
+  released: boolean;
+  onSendMessage: () => void;
+}>) {
+  return isKnownOver(current, notice, released) ? null : <Button everyPress variant={ButtonVariant.Secondary} onPress={onSendMessage}>Send a Message</Button>;
 }
 
 /** Stands beside a failed reading, unless the end is known or an open cancellation already says that it is not. */

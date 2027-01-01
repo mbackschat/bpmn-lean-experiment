@@ -49,11 +49,14 @@ import {
   EnginePopulationService,
   InstanceReleaseService,
   InstanceSearchService,
+  EngineRetention,
+  SentMessageRecovery,
   takingUp,
   enginePopulationLines,
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
+  PostgresqlSentMessageRepository,
   PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
@@ -103,7 +106,7 @@ import {
   handleDefinitionsRecoveryStep,
   handleEnginePopulation,
   handleInstanceLook,
-  handleInstanceSearch,
+  handleStepOfMany,
   handleIncidentActionRecovery,
   handleStepStatistics,
   RecoveryWorkerFamily,
@@ -340,6 +343,9 @@ function createDomainRecoveryBindings(
     reportDamaged: (failure) => reportFailure(RecoveryWorkerFamily.OperateInstanceSearch, failure),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
+  const sentMessages = new SentMessageRecovery({
+    repository: new PostgresqlSentMessageRepository(database), sender: engine.messages, retention: new EngineRetention(engine.processOperations),
+  });
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
     ...listRequests.look,
@@ -527,7 +533,16 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.InstanceSearch,
         config.candidateLimit,
       ),
-      handle: async (_lease, context) => await handleInstanceSearch(instanceSearch, context),
+      handle: async (_lease, context) => await handleStepOfMany(instanceSearch, context),
+    },
+    {
+      family: RecoveryWorkerFamily.OperateSentMessages,
+      neededBy: null,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.SentMessages,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleStepOfMany(sentMessages, context),
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,

@@ -21,6 +21,9 @@ import {
   DefinitionApiError,
   DefinitionProtocolError,
 } from "../src/definitions-api.ts";
+import { createBrowserFetch } from "../src/browser-fetch.ts";
+import { nothingDone } from "../src/open-requests.ts";
+import { NotAdmittedError, PagePerson } from "../src/page-person.ts";
 
 const definition = {
   processId: "Correlated/Settlement",
@@ -62,6 +65,15 @@ test("a publication without any answer is told as unknown, and a reading without
   const client = new CorrelatedMessageApiClient("https://platform.example", async () => { throw new TypeError("Failed to fetch"); });
   await assert.rejects(client.publish(commandId, capabilities, correlatedMessage, request.payload), CorrelatedMessageUnansweredError);
   await assert.rejects(client.getCapabilities(definition), /Failed to fetch/u);
+});
+
+test("a publication that an ended sign-in stopped is told as one that did nothing, and is not kept as open", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  const client = new CorrelatedMessageApiClient("https://platform.example", createBrowserFetch(new PagePerson()));
+  const failure = await client.publish(commandId, capabilities, correlatedMessage, request.payload).then(() => null, (cause: unknown) => cause);
+  assert.ok(failure instanceof NotAdmittedError, String(failure));
+  assert.match(failure.message, /^This did nothing, because your sign-in has ended\./u);
+  assert.equal(nothingDone(failure, false), true);
 });
 const publication = {
   definition,

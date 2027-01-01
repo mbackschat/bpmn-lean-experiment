@@ -37,12 +37,15 @@ export function decodeDefinitionVersionStartCommand(
   const hasKey = Object.hasOwn(value, "businessKey");
   requireExactKeys(value, label, [...(hasKey ? ["businessKey"] : []), "initialVariables"]);
   if (hasKey) requireBusinessKey(readOwn(value, "businessKey"));
-  const initialVariables = readOwn(value, "initialVariables");
-  if (!isDenseArray(initialVariables)) {
-    throw new UndecodableValueError(`${label}.initialVariables must be a dense array`);
-  }
-  const names = initialVariables.map((binding, index) => {
-    const bindingLabel = `${label}.initialVariables[${index}]`;
+  requireVariableBindings(readOwn(value, "initialVariables"), `${label}.initialVariables`);
+  return value as DefinitionVersionStartCommand;
+}
+
+/** Requires named values in the one order that the platform takes, so that no name stands twice. */
+export function requireVariableBindings(value: unknown, label: string): asserts value is VariableBinding[] {
+  if (!isDenseArray(value)) throw new UndecodableValueError(`${label} must be a dense array`);
+  const names = value.map((binding, index) => {
+    const bindingLabel = `${label}[${index}]`;
     requireObject(binding, bindingLabel);
     requireExactKeys(binding, bindingLabel, ["name", "value"]);
     const name = requireNonemptyString(readOwn(binding, "name"), `${bindingLabel}.name`);
@@ -50,9 +53,8 @@ export function decodeDefinitionVersionStartCommand(
     return name;
   });
   if (names.some((name, index) => index > 0 && compareScalarStrings(names[index - 1]!, name) >= 0)) {
-    throw new UndecodableValueError(`${label}.initialVariables must use canonical strict ascending order`);
+    throw new UndecodableValueError(`${label} must use canonical strict ascending order`);
   }
-  return value as DefinitionVersionStartCommand;
 }
 
 /** A key that no start takes. The message is for the person who typed it, and names no value. */

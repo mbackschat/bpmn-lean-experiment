@@ -56,6 +56,7 @@ import {
 } from "./population-address.js";
 import {
   type CommandAnswer,
+  type CommandReading,
   type CommandRecordArgs,
   type DeploymentAnswer,
   type DeploymentRequest,
@@ -77,6 +78,7 @@ import { noNotices } from "./signal-notices.js";
 import { noUnanswered, type ToldMessage, type UnansweredMessage } from "./unanswered-messages.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
+import { readingOf } from "./population-record.js";
 import { nextRunCode } from "./population.js";
 import { identifierRefusal, requestRefusal, type DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
@@ -599,14 +601,14 @@ export class PopulationClient implements PopulationHost {
    * Worker. An `unknown` command may have settled and been forgotten since the first look, so its record is read again.
    * Without a record an ingress that ended tells nothing, though its last Run still answers, so whether it runs is asked too.
    */
-  async result(commandId: string): Promise<PopulationResult> {
-    const settled = async (): Promise<PopulationResult | null> => {
+  async result(commandId: string, digest: string | null = null): Promise<CommandReading> {
+    const settled = async (): Promise<CommandReading | null> => {
       const record = await readCommandRecord(this.client, this.population, commandId);
-      return record === null ? null : { kind: "settled", answer: record.answer };
+      return record === null ? null : readingOf(record, digest);
     };
     const first = await settled();
     if (first !== null) return first;
-    const held = await this.recorded(commandId, null).catch(async (error: unknown): Promise<never> => {
+    const held = await this.recorded(commandId, digest).catch(async (error: unknown): Promise<never> => {
       await this.requireIngress(error);
       throw error;
     });

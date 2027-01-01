@@ -167,6 +167,7 @@ import {
   withUnread,
   withoutAnswers,
 } from "./population-carry.js";
+import { reachedAlready } from "./population-answer.js";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity } from "./capacity.js";
 import { admissionNoVerdictCode, type ProgramVerdict } from "./host-contract.js";
@@ -606,7 +607,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
 
   setHandler(populationResultQuery, (commandId, digest) => opened
-    ? populationResult(state, commandId, digest, { standing: standsWith(), stepSinceMs: steppedMs }) : { kind: "absent" });
+    ? populationResult(state, commandId, digest, { standing: standsWith(), stepSinceMs: steppedMs,
+      reached: reachedAlready(port, state, commandId, digest) }) : { kind: "absent" });
   setHandler(populationShardQuery, (name) => opened ? shards.opened(name) : null);
   setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
   setHandler(populationOrdinalsQuery, () => opened ? state.deployments : null);

@@ -14,9 +14,13 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
+import { MessagesPanel } from "./messages-panel.tsx";
+import type { OpenRequests } from "./open-requests.ts";
 import { ProcessInstanceSearchPanel } from "./process-instance-search-panel.tsx";
 import { TimerStartsPanel } from "./timer-starts-panel.tsx";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
+import type { SentMessagesApi } from "./sent-messages-api.ts";
+import type { OperatorRight } from "./signed-in-person.ts";
 import { isOperationsTab, type OperationsSearch, type WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./operations-workspace.module.css";
 
@@ -29,6 +33,10 @@ export type OperationsWorkspaceProps = Readonly<{
   processExecutionApi: ProcessExecutionApi;
   processInstanceSearchApi: ProcessInstanceSearchApi;
   timerStartsApi: TimerStartsApi;
+  sentMessagesApi: SentMessagesApi;
+  /** The Messages that this tab sent and has no answer for. */
+  openMessages: OpenRequests;
+  operator: OperatorRight;
   initialInstance?: PublicProcessInstanceIdentity;
   initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
@@ -44,6 +52,9 @@ export function OperationsWorkspace({
   processExecutionApi,
   processInstanceSearchApi,
   timerStartsApi,
+  sentMessagesApi,
+  openMessages,
+  operator,
   initialInstance,
   initialFound = false,
   navigation,
@@ -77,6 +88,8 @@ export function OperationsWorkspace({
               incidentApi={incidentApi}
               operatorAuditApi={operatorAuditApi}
               isActive={tab === "process-instances"}
+              {...(navigation === undefined || operator.isOperator !== true ? {}
+                : { onSendMessage: (instance: string) => { navigation.navigate({ ...navigation.search, tab: "messages", sendTo: instance }); } })}
               {...(navigation === undefined ? {} : { navigation })}
               {...(initialInstance === undefined ? {} : { initialInstance, initialFound })}
             />
@@ -100,6 +113,26 @@ export function OperationsWorkspace({
             <TimerStartsPanel
               api={timerStartsApi}
               {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
+            />
+          ),
+        }, {
+          id: "messages",
+          label: "Messages",
+          keepMounted: true,
+          content: (
+            <MessagesPanel
+              api={sentMessagesApi}
+              requests={openMessages}
+              operator={operator}
+              isActive={tab === "messages"}
+              {...(navigation === undefined ? {} : {
+                sendTo: tab === "messages" ? navigation.search.sendTo : undefined,
+                onSendToTaken: () => {
+                  const { sendTo, ...search } = navigation.search;
+                  navigation.navigate(search, true);
+                },
+                onOpenInstance: (instance: string) => { navigation.navigate({ instance }); },
+              })}
             />
           ),
         }, {

@@ -153,6 +153,8 @@ export type Platform = Readonly<{
   until: (path: string, what: string, holds: (body: unknown) => boolean, between?: () => Promise<void>) => Promise<unknown>;
   /** What the server and the recovery Worker wrote so far. */
   output: () => string;
+  /** Ends the server at once, in the middle of whatever it does, as a computer that fails. */
+  killServer: () => Promise<void>;
 }>;
 
 /** Runs `use` with one server and one recovery Worker over the database, and stops both behind it. */
@@ -162,10 +164,11 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
     ...showcaseEngineDeploymentEnvironment(), PLATFORM_POSTGRESQL_RUNTIME_URL: connectionString,
     PLATFORM_TEMPORAL_ADDRESS: temporal.address, PLATFORM_TEMPORAL_TLS: "off", PLATFORM_TEMPORAL_NAMESPACE: temporal.namespace, PLATFORM_TEMPORAL_TASK_QUEUE: taskQueue,
   };
+  const server = run("platform/apps/server/dist/main.js", {
+    ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_IDENTITY: "singleUser", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
+  });
   const parts = [
-    run("platform/apps/server/dist/main.js", {
-      ...shared, PLATFORM_STORAGE_MODE: "shared", PLATFORM_IDENTITY: "singleUser", PLATFORM_PORT: String(port), PLATFORM_PROJECTION_MAX_AGE_MS: "30000", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","operators"]',
-    }),
+    server,
     run("platform/apps/recovery-worker/dist/main.js", { ...shared, PLATFORM_RECOVERY_WORKER_ID: "bpmn-restore-recovery", PLATFORM_PROJECTION_REFRESH_AFTER_MS: "5000" }),
   ];
   const ask: Platform["ask"] = async (method, path, body) => {
@@ -194,7 +197,10 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   };
   try {
     await until("/api/v1/definitions", "a server that answers", () => true);
-    return await use({ ask, until, output: () => parts.map(({ output }) => output(Infinity)).join("\n") });
+    return await use({
+      ask, until, output: () => parts.map(({ output }) => output(Infinity)).join("\n"),
+      killServer: async () => { server.process.kill("SIGKILL"); await server.ended; },
+    });
   } catch (error: unknown) {
     const state = await foundState(connectionString, ask);
     throw new Error([error instanceof Error ? error.message : String(error), state, ...parts.map(({ output }) => output())].join("\n"), { cause: error });

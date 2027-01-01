@@ -23,7 +23,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 17);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 18);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -48,6 +48,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           { name: "noticed_stops" },
           { name: "process_instances" },
           { name: "released_instances" },
+          { name: "sent_commands" },
           { name: "short_instance_search" },
           { name: "step_contributions" },
           { name: "step_population_totals" },
@@ -158,7 +159,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 17);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 18);
     } finally {
       database.close();
     }
@@ -225,7 +226,7 @@ test("opens a store of the epoch before gaps with every row, and asks once more 
     new SqliteProcessInstanceRepository(databaseFile).close();
     const opened = new DatabaseSync(databaseFile);
     try {
-      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 17);
+      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 18);
       assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0, 0]);
       assert.deepEqual(opened.prepare("SELECT process_instance_id, status, head_revision FROM flow_node_occurrence_publications ORDER BY 1").all()
         .map((row) => Object.values(row)), [["a", "unavailable", 2], ["b", "healthy", 4]]);
@@ -359,7 +360,7 @@ test("opens a store of the epoch without business keys with every row, and keeps
     before.close();
     change("INSERT INTO step_population_totals VALUES ('P', 1, 's', 7, 1, 0, 0, 1, 2, 3); PRAGMA user_version = 15");
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the table already");
-    change("DROP TABLE noticed_stops; DROP TABLE business_keys");
+    change("DROP TABLE sent_commands; DROP TABLE noticed_stops; DROP TABLE business_keys");
     const opened = new SqliteProcessInstanceRepository(databaseFile);
     assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
     await opened.recordConfirmed({ ...processPublication("later"), businessKey: "4711" });
@@ -383,7 +384,7 @@ test("opens a store of the epoch without the time of a stop, and counts the stop
     change("PRAGMA user_version = 16");
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the table already");
     change(`
-      DROP TABLE noticed_stops;
+      DROP TABLE sent_commands; DROP TABLE noticed_stops;
       INSERT INTO execution_publications VALUES ('ended', 'i', 'endedOutside', 2, 3, NULL), ('stopped', 'i', 'healthy', 2, 2, '{"stopped":"stoppedByEngine"}'),
         ('running', 'i', 'healthy', 2, 2, '{}'), ('released', 'i', 'released', 2, 3, '{"stopped":"stoppedByEngine"}'), ('new', 'i', 'healthy', 0, NULL, NULL);
     `);
@@ -465,7 +466,7 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
 
 /** Takes the release of instances out. */
 const withoutReleases = `
-  DROP TABLE noticed_stops;
+  DROP TABLE sent_commands; DROP TABLE noticed_stops;
   DROP TABLE business_keys;
   DROP TABLE engine_readings;
   DROP TABLE instance_releases;
@@ -532,3 +533,25 @@ async function withDatabaseFile(
     await rm(root, { recursive: true, force: true });
   }
 }
+
+test("opens a store of the epoch that sent no Message with every row, and its stops keep their time", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const change = (sql: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.exec(sql);
+      database.close();
+    };
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    change("PRAGMA user_version = 17");
+    assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the table already");
+    change("DROP TABLE sent_commands; INSERT INTO execution_publications VALUES ('ended', 'i', 'endedOutside', 2, 3, NULL); INSERT INTO noticed_stops VALUES ('ended', 5)");
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    const opened = new DatabaseSync(databaseFile);
+    try {
+      assert.deepEqual(opened.prepare("SELECT * FROM noticed_stops").all().map((row) => ({ ...row })), [{ process_instance_id: "ended", noticed_at_epoch_ms: 5 }]);
+      assert.deepEqual(opened.prepare("SELECT * FROM sent_commands").all(), []);
+    } finally {
+      opened.close();
+    }
+  });
+});

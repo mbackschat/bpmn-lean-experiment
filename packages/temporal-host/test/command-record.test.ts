@@ -24,7 +24,7 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
-const { commandRecordWorkflowId, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { widestNotices } = await load("signal-notices") as typeof import("../src/signal-notices.ts");
 const driver = await load("population") as typeof import("../src/population.ts");
@@ -98,6 +98,20 @@ test("a command is not told that it conflicts with itself after a refusal of its
   assert.deepEqual(await population.result("m1"), { kind: "settled", answer: first }, "the identifier belongs to the first command");
   assert.deepEqual(resolutionOf(await publish("m1")), resolutionOf(first));
   assert.deepEqual(resolutionOf(await publish("m1", "other")), mismatch);
+});
+
+test("whoever names the content of a command hears its answer, or that the identifier belongs to another one", async () => {
+  const { publish, start, others, population } = await memory();
+  await start("One");
+  const first = await publish("m1");
+  const [own, other] = ["M", "other"].map((name) => populationCommandDigest("publish", publication("m1", name)));
+  assert.deepEqual(await population.result("m1", own), { kind: "settled", answer: first });
+  assert.deepEqual(await population.result("m1", other), { kind: "otherContent" });
+  assert.deepEqual(resolutionOf(await publish("m1", "other")), mismatch);
+  assert.deepEqual(await population.result("m1", other), { kind: "otherContent" }, "the refusal of its own sending says no more");
+  assert.deepEqual(await population.result("m2", other), { kind: "unknown" });
+  await others(900);
+  assert.deepEqual([await population.result("m1", own), await population.result("m1", other)], [{ kind: "settled", answer: first }, { kind: "otherContent" }]);
 });
 
 /** Room beside the answer in flight for the queue and the last command or two. */
@@ -336,6 +350,8 @@ test("a command's result stays its first answer while a repeat waits, and once t
   await forget("m1");
   const result = () => answered(() => population.result("m1"));
   assert.deepEqual(await result(), { kind: "settled", answer: first });
+  const named = (name: string) => answered(() => population.result("m1", populationCommandDigest("publish", publication("m1", name))));
+  assert.deepEqual([await named("M"), await named("other")], [{ kind: "settled", answer: first }, { kind: "otherContent" }]);
   let read: PopulationResult | undefined;
   const looks = temporal.history.length;
   void temporal.as("a caller", () => population.command("publish", publication("m1"))).catch(() => undefined);

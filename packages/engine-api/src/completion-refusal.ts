@@ -2,7 +2,7 @@
  * The refusal codes that say something to whoever completes a task or publishes a Message. Every other code names a property of
  * the model or the host, and the outcome beside it says as much as such a person can use.
  */
-import { CapacityBound, capacityCode, chainGoneCode, keyUnusableCodes } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, capacityCode, chainGoneCode, deploymentLostCode, historyBudgetCode, keyUnusableCodes } from "@bpmn-lean/temporal-host/host";
 
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
@@ -55,3 +55,10 @@ export const engineKeyUnreadableCodes: readonly string[] = keyUnusableCodes;
 
 /** The one instance found for a Message no longer waited for it when the Message came: it went on, changed its key or ended. */
 export const engineNoLongerWaitingCodes: readonly string[] = ["unknown-message-subscription", "message-correlation-mismatch", chainGoneCode];
+
+/**
+ * A Message reached nobody for a reason that lies neither in it nor in an instance: the search for its receiver was more than one Run of the
+ * engine holds, or a process that it may begin has lost its deployed version. The same content can succeed under a new identifier, in the
+ * second case once that process is deployed again.
+ */
+export const engineOwnStateCodes: readonly string[] = [historyBudgetCode, deploymentLostCode];

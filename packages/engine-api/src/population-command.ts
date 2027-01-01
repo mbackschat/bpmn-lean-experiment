@@ -20,13 +20,10 @@ import { requireWireString, type EngineDefinitionIdentity, type EngineFailure, t
 import { engineDefinitionNotDeployedCode, engineDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 import {
-  EnginePopulationResolutionKind,
+  isOfOtherContent,
   populationCommandResult,
   type EnginePopulationCommandResult,
 } from "./population-result.js";
-
-/** The population's answer to a repeated command identifier with other content. */
-const contentMismatchCode = "command-content-mismatch";
 
 export enum EnginePopulationCommandStatus {
   /** The population settled the command; its resolution says whether and where it took effect. */
@@ -108,8 +105,7 @@ export async function submitPopulationCommand(
     };
   }
   const result = populationCommandResult(host, answer);
-  const { resolution } = result;
-  return resolution.kind === EnginePopulationResolutionKind.Rejected && resolution.code === contentMismatchCode
+  return isOfOtherContent(result.resolution)
     ? { status: EnginePopulationCommandStatus.IdentityConflict }
     : { status: EnginePopulationCommandStatus.Resolved, result };
 }

@@ -530,6 +530,15 @@ Drop each of these seven that the answer names with `DROP INDEX CONCURRENTLY`, a
 
 A database from before migration 0052 lacks the column of the last two, so these two statements fail there. The update builds both, and if that takes too long, it ends at migration 0060 with all before it carried out. An update that ended there goes on the same way: run the statements, now with the platform stopped, and then the update again.
 
+### Messages sent by their names
+
+With migration 0061 a program can send a Message by its name, to an instance that waits for it or to a process that begins with it ([`PUT /api/v1/messages/{commandId}`](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names)). The migration adds one empty table with two indexes and is done at once, whatever else is stored. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `process-instances.sqlite` that this version has opened.
+
+- A Message that is sent while the servers are stopped gets no answer, and its sender sends the same again under the same identifier. What the engine took before the stop is delivered once all the same.
+- The recovery Workers have one more family, `operate.sent-messages`. It asks the engine for Messages whose sending told no answer.
+- The table grows by one row for each Message and is not cleaned up yet: plan about 1 GB for a million, with its indexes (calculated). Its rows hold the names of Messages and of variables, business keys and who sent them, and no value.
+- The service failures in the log have one more family, `sentMessage`.
+
 ### Deploying and planning need the operations group
 
 Only the operations group now [deploys a model, plans or cancels a start for a date and sends a Message to a waiting instance](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#current-actor-and-authorization). No migration belongs to it.

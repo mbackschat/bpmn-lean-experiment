@@ -7,6 +7,8 @@ export const ServiceFailureFamily = Object.freeze({
   DirectStart: "directStart",
   MessageStart: "messageStart",
   DefinitionSchedule: "definitionSchedule",
+  /** A Message sent by its name whose answer the engine did not give, or the platform could not store. */
+  SentMessage: "sentMessage",
   TimerStart: "timerStart",
   IncidentAction: "incidentAction",
   WorkCompletion: "workCompletion",

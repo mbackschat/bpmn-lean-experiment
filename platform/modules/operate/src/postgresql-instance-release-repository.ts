@@ -57,7 +57,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     const { rows: last } = await this.runtime.query({
       text: `
         SELECT release_id, actor_id, recorded_at_epoch_ms::text, temporal_put_back, instances::text
-        FROM ${releases} ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${maximumNamedReleases}
+        FROM ${releases} AS release ORDER BY release.recorded_at_epoch_ms DESC, release.release_id LIMIT ${maximumNamedReleases}
       `,
     });
     return { ...unknown, ...readReleases(last, (stored) => readReleaseRow(withActor(stored))) };

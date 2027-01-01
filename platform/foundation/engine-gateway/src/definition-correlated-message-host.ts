@@ -11,32 +11,25 @@
 import {
   EngineMessagePublicationMode,
   EnginePopulationCommandStatus,
-  EnginePopulationResolutionKind,
-  PopulationGoneError,
-  PopulationStandsError,
   engineHostRefusalCodes,
   engineInstanceIdAt,
   engineKeyUnreadableCodes,
-  engineInstanceFullCodes,
-  engineNoLongerWaitingCodes,
   publishEngineMessage,
   registeredCorrelatedChannels,
   type EngineAcceptedDefinitionCompilation,
   type EngineProcessCorrelatedChannels,
   type EnginePopulationCommandAnswer,
-  type EnginePopulationResolution,
   type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
-import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind, DiagnosedFailure, messageCatchKey } from "@bpmn-lean/platform-contracts";
+import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind, messageCatchKey } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageOutcome, DefinitionCorrelatedMessageResolution, PublicMessageCatch, PublicSourceOverlayIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 import { calledProcessOf } from "./entry-facts.js";
-import { needsOperator } from "./diagnosed-population.js";
 import type { GatewayContext } from "./gateway-context.js";
-import { codeWord, engineRefusal } from "./refusal-reason.js";
+import { messageAnswer, publicCode, thrownMessageAnswer, type MetReceiver, type SettledMessage, type UnsettledMessage } from "./message-answer.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 /** How long the answer to a Message waits for the name of the instance that kept it from all. */
@@ -171,60 +164,49 @@ function resolved(resolution: DefinitionCorrelatedMessageResolution): Definition
 }
 
 function publicationResult(commandId: string, published: EnginePopulationCommandAnswer, keyless: string | null): DefinitionCorrelatedMessagePublicationResult {
-  switch (published.status) {
-    case EnginePopulationCommandStatus.IdentityConflict:
+  const answer = messageAnswer(published);
+  switch (answer.kind) {
+    case "identityConflict":
       return { status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict };
-    case EnginePopulationCommandStatus.Refused:
-      return published.failure.code === unserved.code ? { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...published.failure }
-        : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: codeWord(published.failure.code) });
-    case EnginePopulationCommandStatus.NotTaken:
-      return resolved({
-        kind: needsOperator(published.code) ? DefinitionCorrelatedMessageResolutionKind.NotAccepted : DefinitionCorrelatedMessageResolutionKind.NotTaken,
-        commandId, code: codeWord(published.code),
-      });
-    case EnginePopulationCommandStatus.Resolved:
-      break;
+    case "notAccepted":
+      return answer.code === unserved.code ? { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...unserved }
+        : resolved(unsettledResolution(commandId, answer));
+    case "notTaken":
+      return resolved(unsettledResolution(commandId, answer));
+    case "settled": {
+      const outcome = outcomeOf(answer.settled, keyless);
+      return outcome === null
+        ? { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: "An executions-only publication answered with a fan-out." }
+        : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal: answer.ordinal, outcome });
+    }
   }
-  const { ingressOrdinal, resolution } = published.result;
-  const outcome = outcomeOf(resolution, keyless);
-  return outcome === null
-    ? { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: "An executions-only publication answered with a fan-out." }
-    : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal, outcome });
 }
 
-/** What `thrown`, which the engine gave instead of an answer, tells of the publication. The two states of its population need an operator, so a repeat after a pause ends neither. */
-function unansweredResolution(commandId: string, thrown: unknown): DefinitionCorrelatedMessageResolution {
-  const error = thrown instanceof DiagnosedFailure ? thrown.cause : thrown;
-  // There is nothing that could have taken it.
-  if (error instanceof PopulationGoneError) return { kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: codeWord(error.code) };
-  if (error instanceof PopulationStandsError) return { kind: DefinitionCorrelatedMessageResolutionKind.Held, commandId, code: codeWord(error.code) };
-  return { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId };
+function unsettledResolution(commandId: string, answer: UnsettledMessage): DefinitionCorrelatedMessageResolution {
+  switch (answer.kind) {
+    case "notTaken": return { kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId, code: publicCode(answer) };
+    case "notAccepted": return { kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: publicCode(answer) };
+    case "held": return { kind: DefinitionCorrelatedMessageResolutionKind.Held, commandId, code: publicCode(answer) };
+    case "unknown": return { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId };
+  }
 }
 
 /** The engine's settled answer, with the instance `keyless` that waits without a readable key; `null` for a fan-out, which no publication to one waiting instance has. */
-function outcomeOf(resolution: EnginePopulationResolution, keyless: string | null): DefinitionCorrelatedMessageOutcome | null {
-  switch (resolution.kind) {
-    case EnginePopulationResolutionKind.Committed:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target: { processInstanceId: resolution.target.processInstanceId } };
-    case EnginePopulationResolutionKind.Failed: {
-      // The engine asks the sole match once more when it delivers, and looks for no other.
-      const { outcome, code, target: { processInstanceId } } = resolution;
-      if (engineInstanceFullCodes.includes(code)) return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull, target: { processInstanceId } };
-      return engineNoLongerWaitingCodes.includes(code)
-        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target: { processInstanceId } }
-        : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: { processInstanceId }, refusal: engineRefusal(outcome, code) };
-    }
-    case EnginePopulationResolutionKind.NoMatch:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch };
-    case EnginePopulationResolutionKind.Ambiguous:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous };
-    case EnginePopulationResolutionKind.Rejected:
-    case EnginePopulationResolutionKind.Unsupported:
-      return engineKeyUnreadableCodes.includes(resolution.code)
-        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: keyless === null ? null : { processInstanceId: keyless } }
-        : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: engineRefusal(resolution.kind, resolution.code) };
-    case EnginePopulationResolutionKind.FanOut:
-      return null;
+function outcomeOf(settled: SettledMessage, keyless: string | null): DefinitionCorrelatedMessageOutcome | null {
+  const kinds = DefinitionCorrelatedMessageSemanticOutcomeKind;
+  const met = ({ target: { processInstanceId } }: MetReceiver) => ({ target: { processInstanceId } });
+  switch (settled.kind) {
+    case "delivered": return { kind: kinds.Committed, ...met(settled) };
+    case "instanceFull": return { kind: kinds.RejectedInstanceFull, ...met(settled) };
+    case "noLongerWaiting": return { kind: kinds.RejectedNoLongerWaiting, ...met(settled) };
+    case "noMatch": return { kind: kinds.RejectedNoMatch };
+    case "ambiguous": return { kind: kinds.RejectedAmbiguous };
+    case "refused":
+      if (settled.target !== null) return { kind: kinds.Refused, ...met(settled), refusal: settled.refusal };
+      return engineKeyUnreadableCodes.includes(settled.code)
+        ? { kind: kinds.RejectedKeyUnreadable, target: keyless === null ? null : { processInstanceId: keyless } }
+        : { kind: kinds.Refused, target: null, refusal: settled.refusal };
+    case "fanOut": return null;
   }
 }
 
@@ -295,7 +277,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
     } catch (cause: unknown) {
       return {
         status: DefinitionCorrelatedMessagePublicationStatus.Unknown, cause,
-        resolution: unansweredResolution(request.commandId, cause),
+        resolution: unsettledResolution(request.commandId, thrownMessageAnswer(cause)),
       };
     }
     return publicationResult(request.commandId, published, await this.#keyless(published));

@@ -45,12 +45,12 @@ import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardNewest, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type NameRecord, type NewestVersion, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
-import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
+import { populationResult, readingOf, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationRefusalCode, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
-import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
+import type { CommandReading, PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
 import type { HostView, JsonValue, PopulationPort, ReachOutcome, Wire } from "./port.js";
 
 /** A process chain as the population reads it: the deployment it runs, its program and its committed state. */
@@ -247,9 +247,9 @@ export class MemoryPopulation<P, S, M> {
   }
 
   /** A command's first answer from its record, and without one what the ingress holds, as `PopulationClient.result` reads it. */
-  result(commandId: string): PopulationResult {
+  result(commandId: string, digest: string | null = null): CommandReading {
     const record = this.records.get(commandId);
-    return record === undefined ? populationResult(this.ingress, commandId) as unknown as PopulationResult : { kind: "settled", answer: record.answer };
+    return record === undefined ? populationResult(this.ingress, commandId, digest) as unknown as PopulationResult : readingOf(record, digest);
   }
 
   /**

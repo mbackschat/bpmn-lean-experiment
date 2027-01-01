@@ -21,9 +21,12 @@ import {
   compileBpmnDefinition,
   engineDefinitionNotDeployedCode,
   engineProcessLocatorForCanonicalProcess,
+  engineProcessLocatorForWorkflowId,
+  engineMessageContentSha256,
   observeEnginePopulationResult,
   observeEngineProcessExecution,
   publishEngineMessage,
+  publishedEngineStart,
   registerEngineDeployment,
   startBpmnDefinitionVersion,
   type EngineBinding,
@@ -309,6 +312,35 @@ test("outside executions-only a publication no wait takes starts the one Message
     { kind: EnginePopulationResolutionKind.Rejected, code: engineDefinitionNotDeployedCode });
 });
 
+test("the instance that a publication started is told from those its Signals started, in whatever order the entries stand", async () => {
+  const host = testHost();
+  await deploy(host, intake);
+  const starts = async (commandId: string) => {
+    const published = await publishEngineMessage(request(host, { commandId, mode: EngineMessagePublicationMode.StartOnly }));
+    if (published.status !== EnginePopulationCommandStatus.Resolved || published.result.resolution.kind !== EnginePopulationResolutionKind.FanOut) throw new Error("started nothing");
+    return published.result.resolution.entries;
+  };
+  const [[own], [other]] = [await starts("own"), await starts("other")];
+  assert.ok(own?.kind === "started" && other?.kind === "started");
+  for (const entries of [[own], [own, other], [other, own]]) assert.equal(publishedEngineStart("own", entries), own);
+  assert.equal(publishedEngineStart("own", [other]), null);
+  const failed = { kind: "failed", receiver: { kind: "start", deploymentId: 1, startEventId: "StartConfirmation" }, outcome: "semanticFailure", code: "c" } as const;
+  assert.equal(publishedEngineStart("own", [failed]), failed, "a start that failed threw no Signal");
+  assert.equal(publishedEngineStart("own", [failed, own]), own);
+  assert.equal(publishedEngineStart("own", []), null);
+});
+
+test("a publication whose Signals are still under way is pending with what it did by itself", async () => {
+  const host = await waitingOrders();
+  const pending = async (reached: unknown) => await observeEnginePopulationResult({ host: { ...host, population: { ...host.population,
+    result: async () => ({ kind: "pending", ...reached === undefined ? {} : { reached } }) as never } }, commandId: "m" });
+  const target = { processInstanceId: "order-a", elementId: "Confirmed", activation: 1 };
+  assert.deepEqual(await pending(undefined), { status: EnginePopulationResultStatus.Pending });
+  assert.deepEqual(await pending({ resolution: { kind: "committed", target }, chain: "order-a-chain" }), { status: EnginePopulationResultStatus.Pending,
+    reached: { kind: EnginePopulationResolutionKind.Committed, target, locator: engineProcessLocatorForWorkflowId("order-a-chain"), cascade: [] } });
+  await assert.rejects(pending({ resolution: { kind: "unheardOf" }, chain: null }), TypeError);
+});
+
 test("a settled publication is read back by its command identifier; an unknown identifier is unknown", async () => {
   const host = await waitingOrders();
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
@@ -317,6 +349,25 @@ test("a settled publication is read back by its command identifier; an unknown i
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-1" }),
     { status: EnginePopulationResultStatus.Settled, result: published.result });
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-2" }), { status: EnginePopulationResultStatus.Unknown });
+});
+
+test("a publication is asked for by its content too, and another one's answer under the same identifier is not taken for its own", async () => {
+  const host = await waitingOrders();
+  const own = request(host, { criteria: onOrder("A-1") });
+  const asked = (publication: EngineMessagePublicationRequest, commandId = publication.commandId) =>
+    observeEnginePopulationResult({ host, commandId, contentSha256: engineMessageContentSha256(publication) });
+  assert.deepEqual(await asked(own), { status: EnginePopulationResultStatus.Unknown });
+  const published = await publishEngineMessage(own);
+  assert.ok(published.status === EnginePopulationCommandStatus.Resolved);
+  assert.deepEqual(await asked(own), { status: EnginePopulationResultStatus.Settled, result: published.result });
+  const others = [{ criteria: onOrder("B-1") }, { variables: [{ name: "paid", value: text("yes") }] }, { businessKey: "k" }, { payload: text("p") },
+    { mode: EngineMessagePublicationMode.Any }, { message: { kind: "name", name: "other" } as const }];
+  for (const other of others) {
+    assert.deepEqual(await asked({ ...own, ...other }), { status: EnginePopulationResultStatus.OtherContent }, JSON.stringify(other));
+  }
+  const refused = { kind: "settled", answer: { commandId: "m", ordinal: 2, atMs: 0, chain: null, resolution: { kind: "rejected", code: "command-content-mismatch" } } };
+  assert.deepEqual(await observeEnginePopulationResult({ host: { ...host, population: { ...host.population, result: async () => refused as never } }, commandId: "m", contentSha256: "0" }),
+    { status: EnginePopulationResultStatus.OtherContent });
 });
 
 test("a channel publication delivers by the modeled correlation key at delivery time", async () => {
