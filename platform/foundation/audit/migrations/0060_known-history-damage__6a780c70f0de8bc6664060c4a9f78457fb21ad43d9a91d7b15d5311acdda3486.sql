@@ -23,6 +23,9 @@ CREATE INDEX audit_work_actor_kind_ordinal_idx ON bpmn_platform.audit_work_event
 CREATE INDEX audit_incident_actor_kind_ordinal_idx ON bpmn_platform.audit_incident_events (actor_id, action_kind, ordinal);
 -- The operators' actions can be asked for by their kind alone.
 CREATE INDEX audit_incident_kind_ordinal_idx ON bpmn_platform.audit_incident_events (action_kind, ordinal);
+-- Both can be asked for by the instance of the task or the incident, which is the called one where a Call Activity runs it, and not the hosting one.
+CREATE INDEX audit_work_task_process_ordinal_idx ON bpmn_platform.audit_work_events (task_process_instance_id, ordinal);
+CREATE INDEX audit_incident_process_ordinal_idx ON bpmn_platform.audit_incident_events (incident_process_instance_id, ordinal);
 
 -- The history of one instance is read from both records, and so needs the first ones by instance too.
 CREATE INDEX work_audit_outbox_host_ordinal_idx ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal);

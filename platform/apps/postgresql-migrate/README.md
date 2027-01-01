@@ -476,7 +476,7 @@ A look compares the newest 10,000 entries and those that it shows, and the daily
 
 `completeness` of the incident audit, of the Work audit and in the operator audit export has the new optional member `older`. It is there once a history has more than 10,000 entries, and a strict reader has to accept it. `recovery.actionHistory` in `GET /api/v1/history-losses` is never null any more and has the new mandatory member `unmarked`. Before the first check of both histories has ended, its `checkedAt` is null and only `isLate` stands beside it. Reload the pages that are open.
 
-Migration 0060 adds the small table `action_history_damage` with the numbers of the damaged and missing entries that the daily check of the action history found, and five indexes on the tables of that history. They are built while the migration runs, which reads each of these tables once per index, and take room on the disk. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. No entry is changed. The recovery Workers check the whole history anew as soon as they start.
+Migration 0060 adds the small table `action_history_damage` with the numbers of the damaged and missing entries that the daily check of the action history found, and seven indexes on the tables of that history. They are built while the migration runs, which reads each of these tables once per index, and take room on the disk. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. No entry is changed. The recovery Workers check the whole history anew as soon as they start.
 
 ## Tests
 

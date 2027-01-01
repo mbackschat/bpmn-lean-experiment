@@ -20,6 +20,8 @@ const page = { order: "newestFirst", limit: 51 } as const;
 const mostRowsRead = 25_000;
 const limits = { maxEvents: 1_000, maxStoredBytes: 10_000_000 };
 const wait = { limitMs: 200, intervalMs: 50 };
+/** The one who did everything for a while, from the first to the last of these entries of the longer stream. */
+const [busyPerson, busyFrom, busyTo] = ["person-busy", 50_001, 100_000];
 /** The person and the instance of the event behind the last one of each stream. */
 const [lastPerson, lastInstance] = ["person-1", "start:36:0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b:2:17:18:StartEvent_Invoice-1"];
 
@@ -30,6 +32,10 @@ type PlanNode = Readonly<{
 type Look = Readonly<{
   name: string;
   stream: (typeof streams)[keyof typeof streams];
+  /** False where the event behind the last one of the stream does not belong to it. */
+  showsLast?: boolean;
+  /** Two of its filters have an index, and only the statistics tell PostgreSQL which one selects less. */
+  needsStatistics?: true;
   read: (database: PostgresqlRuntime) => Promise<readonly number[]>;
 }>;
 
@@ -47,7 +53,7 @@ const stored = `
   SELECT ordinal, convert_to(person, 'UTF8') AS person, convert_to(instance, 'UTF8') AS instance,
     replace(replace(replace($3::text, '<ordinal>', ordinal::text), '<person>', person), '<instance>', instance) AS json
   FROM (
-    SELECT ordinal, 'person-' || (ordinal % ${people}) AS person,
+    SELECT ordinal, CASE WHEN ordinal BETWEEN ${busyFrom} AND ${busyTo} THEN '${busyPerson}' ELSE 'person-' || (ordinal % ${people}) END AS person,
       'start:36:0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b:2:17:18:StartEvent_Invoice-' || (ordinal % ${instances}) AS instance
     FROM generate_series($1::bigint, $2::bigint) AS ordinal
   ) AS named`;
@@ -77,6 +83,15 @@ const looks: readonly Look[] = [
   {
     name: "one instance's operator actions", stream: streams.incident,
     read: async (database) => (await new PostgresqlIncidentAuditRepository(database, wait).snapshotHostingProcessInstance(lastInstance, limits)).events.map(({ eventId }) => Number(eventId.split("-").at(-1))),
+  },
+  {
+    name: "what a busy person did in one instance", stream: streams.work, showsLast: false, needsStatistics: true,
+    read: async (database) => (await wholeEvents(new PostgresqlAuditRepository(database, wait).search({ actorId: busyPerson, taskProcessInstanceId: lastInstance, ...page }))).map(({ ordinal }) => ordinal),
+  },
+  {
+    name: "one incident's operator actions", stream: streams.incident,
+    read: async (database) => (await wholeEvents(new PostgresqlIncidentAuditRepository(database, wait)
+      .search({ incidentId: { effectId: { processInstanceId: lastInstance, elementId: "Activity_BookInvoice", activation: 1 }, generation: 1 }, ...page }))).map(({ ordinal }) => ordinal),
   },
 ];
 
@@ -164,7 +179,7 @@ if (baseUrl === undefined) {
   };
   const tables = Object.values(storedStreams).flatMap(({ source, sink }) => [source, sink]);
   const isStored = `ANY (ARRAY[${tables.map((table) => `'${table}'::regclass`)}])`;
-  /** What an installation may have otherwise than this one, each of which makes PostgreSQL prefer other plans. */
+  /** What an installation may have otherwise than this one, each of which makes PostgreSQL prefer other plans; the last has no statistics. */
   const settings = [
     "SELECT 1",
     "SET LOCAL work_mem = '1MB'",
@@ -178,7 +193,7 @@ if (baseUrl === undefined) {
 
   for (const look of looks) {
     test(`${look.name}: a look reads a bounded part of the history and writes no temporary file, whatever PostgreSQL expects`, async (context) => {
-      for (const setting of settings) {
+      for (const setting of look.needsStatistics === true ? settings.slice(0, -1) : settings) {
         const { answer, statements, source, sink, temporaryBlocks, told } = await carriedOut(look, setting);
         context.diagnostic(told);
         assert.ok(Array.isArray(answer), String(answer));
@@ -208,13 +223,14 @@ if (baseUrl === undefined) {
     const shown = [
       newestOf(work, page.limit, people), [], newestOf(work, work.events / instances, instances).toReversed(),
       newestOf(incident, page.limit, 1), newestOf(incident, page.limit, people), newestOf(incident, incident.events / instances, instances).toReversed(),
+      Array.from({ length: (busyTo - busyFrom + 1) / instances }, (_, index) => busyTo - instances + 1 - index * instances), newestOf(incident, incident.events / instances, instances),
     ];
     for (const [index, look] of looks.entries()) assert.deepEqual(await look.read(database.runtime), shown[index], look.name);
   });
 
   test("a look that has to wait reads neither table until then, and neither what is not copied nor a key that lacks an entry hides an event", async (context) => {
     for (const stream of Object.values(streams)) await storeSource(stream, stream.events + 1, stream.events + 1);
-    const shows = (events: readonly number[], { stream }: Look) => events.length === 0 || events.includes(stream.events + 1);
+    const shows = (events: readonly number[], { stream, showsLast = true }: Look) => !showsLast || events.length === 0 || events.includes(stream.events + 1);
     for (const look of looks) {
       const { answer, statements, source, sink, told } = await carriedOut(look, undefined, "AS exceeds");
       context.diagnostic(`${look.name}: ${told}`);
