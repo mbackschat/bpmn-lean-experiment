@@ -12,11 +12,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createEngineHostRuntime, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
+import { createEngineHostRuntime, engineProcessWorkflowId, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import {
-  FailureDiagnosis, PublicApiErrorCode, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, executionPublicationPath,
-  incidentsPath, undecidedStartRetrySeconds, workTasksPath,
+  FailureDiagnosis, PublicApiErrorCode, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath,
+  undecidedStartRetrySeconds, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 
@@ -107,12 +107,12 @@ test("among 500 open instances a new one, a step and an incident show in the lis
       if (result.status !== "deployed") throw new Error(JSON.stringify(result));
 
       const steps = new WatchedSteps(platform, runtime.host, taskQueue, result.definition);
-      const filled = await startAndFind(platform, "first", firstInstances, 0);
+      const filled = await startAndFind(platform, runtime.host, "first", firstInstances, 0);
       for (const id of filled.ids) steps.add(id);
       told("first filling", { instances: firstInstances, startedInMs: filled.startedInMs, firstInTheListAfterMs: filled.firstListedInMs, allInTheListAfterMs: filled.allListedInMs, eachInTheListAfterMs: spreadOf(filled.listedAfterMs) });
       warnFrom("the first filling of the lists", filled.allListedInMs, slowFrom.firstFillingMs);
 
-      const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, "later", laterInstances, 2_000)]);
+      const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, runtime.host, "later", laterInstances, 2_000)]);
       told("new instances at rest", { eachInTheListAfterMs: spreadOf(later.listedAfterMs) });
       check("steps at rest, 1 a second", quiet);
       check("20 steps a second", await steps.take(600, 50, seenWithinMs));
@@ -155,7 +155,7 @@ async function requireListLimit(host: EngineHost): Promise<void> {
 }
 
 /** Starts `count` instances, one after the other in each of up to `startsAtOnce` lanes with `pauseMs` between two, and waits until the list has the task of each. */
-async function startAndFind(platform: Platform, name: string, count: number, pauseMs: number) {
+async function startAndFind(platform: Platform, host: EngineHost, name: string, count: number, pauseMs: number) {
   const begunMs = performance.now();
   const startedMs = new Map<string, number>();
   const listedAfterMs = new Map<string, number>();
@@ -187,7 +187,7 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   const asking = failed.then(() => { isStarting = false; });
   const askWorkers = async () => {
     for (; isStarting; await Promise.race([asking, delay(workerAskedEveryMs)])) {
-      if (begunInstance !== null) await askWorker(platform, begunInstance);
+      if (begunInstance !== null) await askWorker(host, begunInstance);
     }
   };
   const workersAsked = askWorkers();
@@ -212,11 +212,14 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   };
 }
 
-/** Asks for one instance as its page does. The engine's answer comes from a Worker, so it shows that none hangs, also where no other start is left. */
-async function askWorker(platform: Platform, processInstanceId: string): Promise<void> {
+/**
+ * Asks the engine for the state of one instance, which shows that no Worker hangs, also where no other start is left: the question is a Query to
+ * the instance's Workflow, which only a Worker answers. The platform would answer from its own database.
+ */
+async function askWorker(host: EngineHost, processInstanceId: string): Promise<void> {
   const [beganMs, begunMs] = [Date.now(), performance.now()];
-  const status = await platform.ask("GET", executionPublicationPath({ processInstanceId, afterRevision: 0 })).then((answer) => answer.status, () => null);
-  if (status === 200 && performance.now() - begunMs < workerAnswersWithinMs) askedMs.push(beganMs);
+  const isAnswered = await host.processes.observation(engineProcessWorkflowId(taskQueue, processInstanceId)).then(() => true, () => false);
+  if (isAnswered && performance.now() - begunMs < workerAnswersWithinMs) askedMs.push(beganMs);
 }
 
 /**
