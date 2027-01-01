@@ -15,6 +15,7 @@ const broken = (): never => { throw new Error("no value"); };
 
 export function handlers() {
   let count = 0;
+  let turned = false;
   let later = null as Promise<number> | null;
   const list: number[] = [];
   const reaching = { workflowId: "" };
@@ -44,6 +45,9 @@ export function handlers() {
     fills: () => { rooms[0]!.set("chain", 1); },
     /** From then on a comparison fails that reads `odd`, which is no fault of a handler. */
     breaks: () => { odd.breaks = true; },
+    turns: () => { turned = true; },
+    /** Writes only once an accepted handler did. */
+    "counts once turned": () => { if (turned) count += 1; },
     begins: () => { later = Promise.resolve(1); },
   };
 }

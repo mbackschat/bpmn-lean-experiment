@@ -100,6 +100,22 @@ test("the stand-in for Temporal compares around each Query handler and validator
   assert.deepEqual(raised.map((message) => message.split(/ \(|, which/u)[0]), ["the Query counts wrote handlers.count", "what the validator of step writes could not be compared"]);
 });
 
+test("a Query that a Run answered is compared again once a Workflow Task changed what it does", async (context) => {
+  const { turns, "counts once turned": late } = handlers();
+  const temporal = new TemporalStandIn({ activities: {}, workflows: { asked: async () => {
+    setHandler({ name: "late" } as never, late);
+    setHandler({ name: "turn" } as never, async () => { turns(); });
+    await condition(() => false);
+  } } as unknown as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"] });
+  temporal.begin("asked", { workflowId: "W", args: [] }, null);
+  await temporal.settle();
+  const asks = (): unknown => temporal.peek("W", "late");
+  assert.deepEqual(await raisedBy(context, asks), []);
+  void temporal.as("a client", () => temporal.client().workflow.getHandle("W").executeUpdate("turn", { updateId: "turn", args: [] }));
+  await temporal.settle();
+  assert.deepEqual((await raisedBy(context, asks)).map((message) => message.split(", which")[0]), ["the Query late wrote handlers.count"]);
+});
+
 test("each write that a validator is allowed still happens", async () => {
   const { temporal, holds, start, publish, broadcast, deliver, answer } = await hosted();
   await answer(publish("first", "N"));
