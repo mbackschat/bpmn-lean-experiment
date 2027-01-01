@@ -372,11 +372,15 @@ if (baseUrl === undefined) {
     const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 });
     requireQuiet(await reader.export(exact.instance.processInstanceId), "nobody has read it since");
     assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
+    const beside = await register(runtime, "beside");
+    await observeExecution(runtime, beside, pageOf(firstPage(), "beside"));
+    await observeOccurrence(runtime, beside, pageOf(occurrenceFirstPage(), "beside"));
+    assert.deepEqual(notYetCounted(await metrics.read(exact.instance.definition)), [2, 1, 2], "the steps of one that was read since are shown without it");
 
     await observeExecution(runtime, exact, noSuffixExecutionPage());
     await observeOccurrence(runtime, exact, noSuffixOccurrencePage());
     assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
-    assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Available);
+    assert.deepEqual(notYetCounted(await metrics.read(exact.instance.definition)), [2, 0, 2]);
   });
 
   test("a finished instance is served without a reading, and recovery never lists it", async () => {

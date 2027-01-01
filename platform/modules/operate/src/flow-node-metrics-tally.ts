@@ -58,7 +58,7 @@ export class FlowNodeMetricsTally {
     else this.#addSteps(steps, stopped === null ? "running" : "stopped");
   }
 
-  /** Adds an instance whose steps were not read in full: it is one of the population and adds nothing else. */
+  /** Adds an instance whose steps are not known in full or cannot be dated: it is one of the population and adds nothing else. */
   addUnread(): void {
     this.#instances += 1;
     this.#notYetCounted += 1;
