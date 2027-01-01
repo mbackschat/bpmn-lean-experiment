@@ -18,13 +18,20 @@ import { clickButton } from "./shared-button.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"] as const;
 
-async function bundled(source: string): Promise<Record<string, ComponentType<object>>> {
+/** What `sources` export, in one bundle: a class that two of them name is the same one there, and another one than this file's own. */
+async function bundled(...sources: readonly string[]): Promise<Record<string, ComponentType<object>>> {
+  const entry = "virtual:bundled";
   const built = await build({
     configFile: false, logLevel: "silent",
+    plugins: [{
+      name: "bundled-sources",
+      resolveId: (id) => id === entry ? id : null,
+      load: (id) => id === entry ? sources.map((source) => `export * from ${JSON.stringify(fileURLToPath(new URL(source, import.meta.url)))};`).join("\n") : null,
+    }],
     build: {
       minify: false, write: false, target: "esnext",
-      ssr: fileURLToPath(new URL(source, import.meta.url)),
-      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+      ssr: true,
+      rollupOptions: { input: entry, external: (id) => dependencies.includes(id as typeof dependencies[number]) },
     },
   });
   if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected open request test bundle.");
@@ -38,7 +45,8 @@ async function bundled(source: string): Promise<Record<string, ComponentType<obj
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`);
 }
 
-const { MessageStartPublicationPanel } = await bundled("../src/message-start-publication-panel.tsx");
+const { MessageStartPublicationPanel, DefinitionApiError: AnswerOfPanel } = await bundled("../src/message-start-publication-panel.tsx", "../src/definitions-api.ts") as unknown as
+  Readonly<{ MessageStartPublicationPanel: ComponentType<object>; DefinitionApiError: typeof DefinitionApiError }>;
 const { CorrelatedMessagePanel } = await bundled("../src/correlated-message-panel.tsx");
 const { OpenRequestNotice } = await bundled("../src/open-request-notice.tsx");
 
@@ -256,6 +264,27 @@ test("a publication without an answer goes under its ID again after another vers
   assert.deepEqual([sent[1], sent[3]], [sent[0], sent[0]]);
   assert.notEqual(sent[2], sent[0], "another business key is another publication");
   assert.notEqual(sent[4], sent[0], "an accepted one is over");
+});
+
+test("of a request whose ID belongs to another one the page says what sending it again brings, and forgets it at the person's word", async () => {
+  const storage = tab();
+  const answers: Error[] = [unanswered, new AnswerOfPanel(409, "conflict", "This publication ID was already used by another person."), unanswered];
+  const api = { publish: async () => { throw answers.shift()!; } };
+  const panel = mounted(MessageStartPublicationPanel!, { api, definition, requests: new OpenRequests(storage) });
+  const sentAgain = /asks what became of it/u;
+  const belongs = /The ID of the publication sent at <time[^>]*>[^<]*<\/time> belongs to another publication\. Sending the same again brings the same answer and starts nothing\./u;
+  await panel.submit();
+  assert.match(panel.markup(), sentAgain);
+  await panel.submit();
+  for (const markup of [panel.markup(), mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } }).markup()]) {
+    assert.match(markup, belongs);
+    assert.doesNotMatch(markup, sentAgain);
+  }
+  assert.match(panel.markup(), /already used by another person/u);
+  panel.leave();
+  const notice = mounted(OpenRequestNotice!, { requests: new OpenRequests(storage), kind: OpenRequestKind.MessageStart, definition, afterwards: { current: null } });
+  await notice.press("Forget it: a further publication is a new one");
+  assert.equal(storage.read(), "[]");
 });
 
 test("an ID that the person wrote is sent, whatever is open", async () => {

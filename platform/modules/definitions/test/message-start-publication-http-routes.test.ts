@@ -286,7 +286,7 @@ test("a conflict says what the identity names and what to do about it", async ()
   for (const [held, told] of [
     [HeldStartAddress.OtherStart, "This publication ID was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new publication ID only if you want to start another instance."],
     [HeldStartAddress.OtherDefinition, "This publication ID belongs to a start made when this version number had another file, semantic profile or overlay. This request started nothing. Use a new publication ID only if you want to start another instance."],
-    [HeldStartAddress.OtherPerson, "This publication ID was already used by another person. This request started nothing. Use a new publication ID only if you want to start another instance."],
+    [HeldStartAddress.OtherPerson, "This publication ID was already used by another person. This request started nothing. The start made with it stays as it is. If it was yours under another name, give the operations group this ID. Use a new publication ID only if you want to start another instance."],
     [HeldStartAddress.Gone, "This publication ID belongs to an earlier start that the engine no longer keeps. This request started nothing. Use a new publication ID only if you want to start another instance."],
   ] as const) {
     const response = await createFixture({ putError: new MessageStartPublicationConflictError(held) }).routes.handle(validPutRequest());

@@ -12,7 +12,7 @@ export function heldStartMessage(held: HeldStartAddress, id: "start ID" | "publi
     case HeldStartAddress.OtherDefinition:
       return `This ${id} belongs to a start made when this version number had another file, semantic profile or overlay. This request started nothing. ${onlyForAnother}`;
     case HeldStartAddress.OtherPerson:
-      return `This ${id} was already used by another person. This request started nothing. ${onlyForAnother}`;
+      return `This ${id} was already used by another person. This request started nothing. The start made with it stays as it is. If it was yours under another name, give the operations group this ID. ${onlyForAnother}`;
     case HeldStartAddress.Gone:
       return `This ${id} belongs to an earlier start that the engine no longer keeps. This request started nothing. ${onlyForAnother}`;
     case HeldStartAddress.Refused:

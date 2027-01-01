@@ -140,6 +140,30 @@ test("another answer to a repeat of an open start is told as after any repeat", 
   assert.equal(new Set(sent).size, 1);
 });
 
+test("a start whose ID belongs to another one is told in the server's words and by its ID, without the advice to send it again", async () => {
+  const held = new DefinitionApiError(409, "conflict", "This start ID was already used by another person.");
+  let kept: string | null = null;
+  const storage = { getItem: () => kept, setItem: (_key: string, value: string) => { kept = value; } };
+  const answers = [unanswered, held, undecided, held, unanswered, started];
+  const api = { start: async (): Promise<ProcessInstanceStartResult> => {
+    const answer = answers.shift()!;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  } };
+  const attempts = new DefinitionStartAttempts(() => "start-1", async () => undefined, new OpenRequests(storage));
+  const start = () => attempts.start(api, definition, valued("a")).then(({ status }) => status, messageOf);
+  const marks = () => [attempts.requests, new OpenRequests(storage)].map((requests) => requests.open(OpenRequestKind.Start, definition).map(({ id, taken }) => [id, taken]));
+  await start();
+  assert.deepEqual(marks(), [[["start-1", undefined]], [["start-1", undefined]]]);
+  assert.equal(await start(), `${held.message} The start ID is start-1.`);
+  assert.deepEqual(marks(), [[["start-1", true]], [["start-1", true]]], "it stays, since it may have been this person's own, and says what sending it again brings");
+  assert.equal(await start(), `${held.message} The start ID is start-1.`, "also where the page repeated it by itself");
+  await start();
+  assert.deepEqual(marks()[0], [["start-1", true]], "an answer that never came changes nothing of that");
+  assert.equal(await start(), "started");
+  assert.deepEqual(marks(), [[], []]);
+});
+
 test("a changed form is another start", async () => {
   const { sent, start } = page(unanswered, started);
   await start("a");

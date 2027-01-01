@@ -52,9 +52,11 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
   const { one, again, forget } = told[kind];
   return (
     <div ref={notice} className={styles.notice} role="status" tabIndex={-1}>
-      {open.map(({ id, sentAt, digest }, index) => (
+      {open.map(({ id, sentAt, digest, taken }, index) => (
         <div key={`${digest}:${id}`}>
-          <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
+          <p id={`${entries}${index}`}>{taken === true
+            ? <>The ID of the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time> belongs to another {one}. Sending the same again brings the same answer and starts nothing.</>
+            : <>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</>}</p>
           <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => {
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);

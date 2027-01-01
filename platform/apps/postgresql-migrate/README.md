@@ -477,7 +477,7 @@ With migration 0058 the platform stores who started an instance, and its page te
 - `GET /api/v1/process-instances` has the new optional field `startedBy` for the operations group. A program that refuses fields it does not know has to learn it first.
 - A start, or a Message start, that another person repeats under the same `startId` or `publicationId` is now answered with 409, also with the same details. A program whose starts are repeated by a second one has to send both under the same user. Starts from before the migration can still be repeated by anybody.
 
-Stop all servers and recovery Workers, as always. An earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. An earlier recovery Worker that still runs stores the instances it confirms without their starter, so their pages say that it is not known.
+Stop all servers and recovery Workers, as always. An earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened. An earlier recovery Worker that still runs stores the instances it confirms without their starter, so their pages say that it is not known. After a [restored database](#after-a-restore) it can also leave a wrong name: it does not notice that the engine held a start already, and leaves the name of whoever repeated it.
 
 ## Tests
 
