@@ -78,6 +78,9 @@ type Held = OpenRequest & {
   unheard: boolean;
 };
 
+/** What tells that the browser shows the page again; typed by hand like the storage. */
+type Pages = Readonly<{ addEventListener?: (type: string, listener: (event: object) => void) => void }>;
+
 export class OpenRequests {
   /** By kind, version, digest and identity, the one sent last at the end. */
   readonly #held = new Map<string, Held>();
@@ -90,11 +93,21 @@ export class OpenRequests {
   /** What `open` has answered since the last change, which React needs to be the same object each time. */
   readonly #shown = new Map<string, readonly OpenRequest[]>();
 
-  constructor(storage: RequestStorage | null = null, now: () => Date = () => new Date()) {
+  constructor(
+    storage: RequestStorage | null = null,
+    now: () => Date = () => new Date(),
+    page: Pages | undefined = (globalThis as typeof globalThis & Readonly<{ window?: Pages }>).window,
+  ) {
     this.#storage = storage;
     this.#now = now;
     this.#isKept = storage !== null;
-    for (const kept of readKept(storage)) this.#held.set(keyOf(kept), { ...kept, sending: 0, answered: false, unheard: true });
+    this.#takeInKept();
+    // A page that the browser shows again from its memory, as after "back", would write over what the tab has kept since.
+    page?.addEventListener?.("pageshow", (event) => {
+      if ((event as Readonly<{ persisted?: boolean }>).persisted !== true) return;
+      this.#takeInKept();
+      this.#changed();
+    });
   }
 
   /** Whether the last change could be written to the storage, so that the requests outlive a reload. */
@@ -201,6 +214,13 @@ export class OpenRequests {
     this.#watchers.add(changed);
     return () => { this.#watchers.delete(changed); };
   };
+
+  #takeInKept(): void {
+    for (const kept of readKept(this.#storage)) {
+      const key = keyOf(kept);
+      if (!this.#held.has(key)) this.#held.set(key, { ...kept, sending: 0, answered: false, unheard: true });
+    }
+  }
 
   #forgetOldest(kind: OpenRequestKind): void {
     let excess = [...this.#held.values()].filter((held) => held.kind === kind).length - rememberedRequests;

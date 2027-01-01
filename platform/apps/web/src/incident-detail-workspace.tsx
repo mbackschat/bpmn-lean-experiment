@@ -36,6 +36,7 @@ import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import { scriptAttemptText, scriptFailureText } from "./script-end-texts.ts";
 import styles from "./incident-detail-workspace.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
+import { takesClick } from "./takes-click.ts";
 
 export type IncidentDetailWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
@@ -442,10 +443,10 @@ function IncidentOverview({
           ) : null}
           <div className={styles.actions}>
             {offers("retryIncident") ? (
-              <Button isDisabled={busy} onPress={onRetry} {...(repeatedRetry ? describedByRepeatedRetryWarning : {})}>Retry</Button>
+              <Button isDisabled={busy} onClick={(click) => { if (takesClick(click)) onRetry(); }} {...(repeatedRetry ? describedByRepeatedRetryWarning : {})}>Retry</Button>
             ) : null}
             {offers("cancelIncidentProcess") ? (
-              <Button isDisabled={busy} variant={ButtonVariant.Danger} onPress={onCancel}>Cancel Process</Button>
+              <Button isDisabled={busy} variant={ButtonVariant.Danger} onClick={(click) => { if (takesClick(click)) onCancel(); }}>Cancel Process</Button>
             ) : actionsOffered && !checking && onOpenInstance !== undefined ? (
               <Button isDisabled={busy} variant={ButtonVariant.Secondary} onPress={onOpenInstance}>Open the instance to cancel it</Button>
             ) : null}

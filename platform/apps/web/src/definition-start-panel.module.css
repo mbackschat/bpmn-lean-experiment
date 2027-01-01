@@ -15,21 +15,6 @@
   gap: var(--ui-space-4) var(--ui-space-5);
 }
 
-.waiting {
-  display: grid;
-  justify-items: start;
-  gap: var(--ui-space-2);
-}
-
-/* Empty, it is there for a screen reader, which announces what comes into it, and takes no room. */
-.waiting:empty {
-  position: absolute;
-}
-
-.waiting p {
-  margin: 0;
-}
-
 .besideTimer {
   margin: 0;
   border-radius: var(--ui-radius-control);

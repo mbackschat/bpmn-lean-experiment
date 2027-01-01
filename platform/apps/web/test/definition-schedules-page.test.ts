@@ -202,14 +202,15 @@ async function loadPanel(): Promise<(props: object) => ReactElement> {
   return (await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{ DefinitionSchedulePanel: (props: object) => ReactElement }>).DefinitionSchedulePanel;
 }
 
-type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; dropped?: ReactElement<Readonly<{ role?: string; children?: ReactNode }>> | null; onCancel?: (click: Readonly<{ detail: number; timeStamp: number }>) => void }>;
+type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
+type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; onCancel?: (click: Click) => void }>;
 const elementsOf = (node: ReactNode): readonly Entry[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Entry>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
 
 const textOf = (node: ReactNode): string => Array.isArray(node) ? node.map(textOf).join("")
   : isValidElement<Entry>(node) ? textOf(node.props.children) : typeof node === "string" ? node : "";
 
-test("a quick second click cancels no planned start, where the entry that went has moved another up", async () => {
+test("a click on an entry that has just moved up asks about it, and the second click of a pair asks nothing", async () => {
   const DefinitionSchedulePanel = await loadPanel();
   const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
   const [dueAt, timerStart] = ["2027-01-01T00:00:00.000Z", { startEventId: "S" }];
@@ -226,16 +227,15 @@ test("a quick second click cancels no planned start, where the entry that went h
   };
   const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
   await page.settle();
-  const click = async (detail: number, timeStamp: number): Promise<void> => {
-    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail, timeStamp });
+  /** A mouse click at this moment on the first entry that is shown. */
+  const click = async (detail = 1): Promise<void> => {
+    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     await page.settle();
   };
-  await click(1, performance.now() + 600);
-  // The mouse's second click of the pair, and a finger's second tap, which may come without a count.
-  await click(2, performance.now() + 600);
-  await click(1, 0);
-  assert.equal(dialogOf(page.result).isOpen, false);
-  await click(1, performance.now() + 600);
+  await click();
+  await click(2);
+  assert.deepEqual([cancelled, dialogOf(page.result).isOpen], [["a"], false]);
+  await click();
   assert.deepEqual([cancelled, dialogOf(page.result).isOpen], [["a"], true]);
   page.leave();
 });
@@ -243,7 +243,7 @@ test("a quick second click cancels no planned start, where the entry that went h
 /** The question before a cancellation: whether it stands, what it says and its two answers. */
 function dialogOf(panel: ReactNode) {
   const { isOpen, children, onCancel, onConfirm } = elementsOf(panel).find((element) => "confirmLabel" in element) as unknown as
-    Readonly<{ isOpen: boolean; children: ReactNode; onCancel: () => void; onConfirm: () => void }>;
+    Readonly<{ isOpen: boolean; children: ReactNode; onCancel: () => void; onConfirm: (click: Click) => void }>;
   return { isOpen, said: (children as readonly ReactNode[]).map(textOf).join(" "), onCancel, onConfirm };
 }
 
@@ -258,8 +258,9 @@ test("a cancellation asks first, names the version and the date, and says that t
   };
   const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
   await page.settle();
+  const key = { detail: 0, timeStamp: 0, nativeEvent: {} };
   const ask = async (): Promise<void> => {
-    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail: 0, timeStamp: 0 });
+    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!(key);
     await page.settle();
   };
   await ask();
@@ -271,7 +272,10 @@ test("a cancellation asks first, names the version and the date, and says that t
   await page.settle();
   assert.deepEqual([dialogOf(page.result).isOpen, cancelled], [false, []]);
   await ask();
-  dialogOf(page.result).onConfirm();
+  dialogOf(page.result).onConfirm({ detail: 2, timeStamp: 0, nativeEvent: { pointerType: "mouse" } });
+  await page.settle();
+  assert.deepEqual([dialogOf(page.result).isOpen, cancelled], [true, []], "the second click of the pair that opened the question");
+  dialogOf(page.result).onConfirm(key);
   await page.settle();
   assert.deepEqual([dialogOf(page.result).isOpen, cancelled], [false, ["monday"]]);
   page.leave();
@@ -362,54 +366,5 @@ test("a date that was planned here can be planned again as soon as the list show
   assert.deepEqual([page.result.isPlanned, page.result.freed?.status], [false, Cancelled]);
   await press();
   assert.deepEqual([stored.length, page.result.isPlanned], [2, true]);
-  page.leave();
-});
-
-test("a click that the rule drops is told at its button until the next press", async (t) => {
-  const presses = new Set<(event: Readonly<{ detail: number }>) => void>();
-  Object.assign(globalThis, { document: {
-    addEventListener: (type: string, listener: (event: Readonly<{ detail: number }>) => void) => { if (type === "click") presses.add(listener); },
-    removeEventListener: (_type: string, listener: (event: Readonly<{ detail: number }>) => void) => { presses.delete(listener); },
-  } });
-  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
-  const DefinitionSchedulePanel = await loadPanel();
-  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
-  const date = { dueAt: "2027-01-01T00:00:00.000Z", timerStart: { startEventId: "S" } };
-  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, date);
-  const api = {
-    list: async () => ({ definition, schedules: [gone, entry("b", DefinitionScheduleStatus.Scheduled, date)] }),
-    occurrences: async () => ({ occurrences: [] }),
-    // Removing the first entry is what moves the other, whose own cancellation gets no answer here.
-    cancel: async (_definition: unknown, scheduleId: string) => scheduleId === "a" ? gone : await new Promise(() => undefined),
-  };
-  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
-  await page.settle();
-  const item = (scheduleId: string): Entry => elementsOf(page.result).find((element) => element.schedule?.scheduleId === scheduleId)!;
-  const told = () => item("b").dropped?.props.children ?? null;
-  const click = async (detail: number, timeStamp: number): Promise<void> => {
-    item("b").onCancel!({ detail, timeStamp });
-    await page.settle();
-  };
-  const elsewhere = async (detail: number): Promise<void> => {
-    for (const press of [...presses]) press({ detail });
-    await page.settle();
-  };
-  const dropped = "The list had just changed, so this click was not taken. Press again.";
-  item("a").onCancel!({ detail: 1, timeStamp: performance.now() + 600 });
-  await page.settle();
-  await click(2, 0);
-  assert.equal(told(), null, "the second click of a pair says nothing");
-  await click(1, 0);
-  assert.equal(told(), dropped);
-  assert.equal(item("b").dropped!.props.role, "alert");
-  await elsewhere(2);
-  await click(2, 0);
-  assert.equal(told(), dropped, "the second click of the pair takes nothing away");
-  await elsewhere(1);
-  assert.equal(told(), null);
-  await click(1, 0);
-  assert.equal(told(), dropped);
-  await click(1, performance.now() + 600);
-  assert.equal(told(), null, "a click that is taken");
   page.leave();
 });

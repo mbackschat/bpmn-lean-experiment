@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ProcessInstanceStartStatus } from "@bpmn-lean/platform-contracts";
 import type {
@@ -19,8 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { isMeantClick, useListClicks, useSpentPress } from "./use-spent-press.ts";
-import type { ListEntry } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -51,19 +50,9 @@ export function DefinitionStartPanel({
   const besideTimer = useId();
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
-  const startButton = useRef<HTMLButtonElement>(null);
-  const anotherButton = useRef<HTMLButtonElement>(null);
-  /** When “Start another” last took a click, by the clock of the events. */
-  const anotherTakenAt = useRef(-Infinity);
   const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
-  const spent = useSpentPress();
-  const startAnother = useId();
-  const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
-  const isSpent = spent.isSpentOn(typed);
-  /* The input rows, and what comes and goes above them: “Remove input” acts at once. */
-  const rowClicks = useListClicks(JSON.stringify([isSpent]), inputs.map(({ id }): ListEntry => [String(id)]));
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));
@@ -72,21 +61,18 @@ export function DefinitionStartPanel({
   const showcase = findProcessShowcase(definition);
   const preset = showcase?.showcase?.start ?? alphaStart?.command ?? null;
 
-  async function start(isAnother = false): Promise<void> {
-    // “Start another” sends the values once more, which the Start button refuses.
-    if (startPending.current || (!isAnother && spent.refuses(typed))) return;
+  async function start(): Promise<void> {
+    // No second start while one is under way, also for a press that arrives before the button is drawn as pending.
+    if (startPending.current) return;
     startPending.current = true;
     const navigationGeneration = automaticNavigation.current.begin();
     setStarting(true);
     setError(null);
     setResult(null);
     setRepeat(false);
-    let isStarted = false;
     try {
       const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); }, () => { setRepeat(true); });
       setResult(started);
-      isStarted = started.status === ProcessInstanceStartStatus.Started;
-      if (isStarted) spent.spend(typed);
       // An instance whose start data could not be verified is not opened by itself: its warning stands here.
       if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
@@ -95,11 +81,6 @@ export function DefinitionStartPanel({
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Unknown platform failure");
     } finally {
-      if (!isStarted) {
-        // Without an instance the Start button takes its press again, and “Start another” goes with its reason.
-        spent.again();
-        if (isAnother && anotherButton.current !== null && anotherButton.current === globalThis.document?.activeElement) startButton.current?.focus();
-      }
       startPending.current = false;
       setStarting(false);
       setUndecided(false);
@@ -115,22 +96,11 @@ export function DefinitionStartPanel({
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button ref={startButton} variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed || isSpent ? { "aria-describedby": `${isTimed ? besideTimer : ""} ${isSpent ? startAnother : ""}`.trim() } : {})} {...(isSpent ? { "aria-disabled": true } : {})} onPress={() => { void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onClick={(click) => { if (takesClick(click)) void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
-      <div className={styles.waiting} role="status">
-        {isSpent ? <>
-          <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits. “Start another” starts one more instance with the same business key and values. Quick clicks on it count as one.</p>
-          {/* A click and not a press, since only a click says which of a quick series it is. */}
-          <Button ref={anotherButton} variant={ButtonVariant.Secondary} {...(starting ? { "aria-disabled": true } : {})} onClick={(event) => {
-            if (!isMeantClick(event, anotherTakenAt.current)) return;
-            anotherTakenAt.current = event.timeStamp;
-            void start(true);
-          }}>Start another</Button>
-        </> : null}
-      </div>
-      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} hasStartAnotherAbove={isSpent} />
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       <div className={styles.businessKey}>
@@ -145,31 +115,28 @@ export function DefinitionStartPanel({
           <h3>Start inputs</h3>
           <p>Add named String values when this definition requires initial data. Values are supplied exactly as entered.</p>
           {inputs.map((input, index) => (
-            <Fragment key={input.id}>
-              <fieldset className={styles.inputRow} disabled={starting}>
-                <legend>Input {index + 1} · String</legend>
-                <label>
-                  Name
-                  <input autoFocus type="text" value={input.name} onChange={(event) => {
-                    const name = event.currentTarget.value;
-                    setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, name } : row));
-                  }} />
-                </label>
-                <label>
-                  String value
-                  <input type="text" value={input.value} onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
-                  }} />
-                </label>
-                <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
-                  if (!rowClicks.takes(click, String(input.id))) return;
-                  setInputs((rows) => rows.filter((row) => row.id !== input.id));
-                  addInputButton.current?.focus();
-                }}>Remove input</Button>
-              </fieldset>
-              {rowClicks.told(String(input.id))}
-            </Fragment>
+            <fieldset key={input.id} className={styles.inputRow} disabled={starting}>
+              <legend>Input {index + 1} · String</legend>
+              <label>
+                Name
+                <input autoFocus type="text" value={input.name} onChange={(event) => {
+                  const name = event.currentTarget.value;
+                  setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, name } : row));
+                }} />
+              </label>
+              <label>
+                String value
+                <input type="text" value={input.value} onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
+                }} />
+              </label>
+              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
+                if (!takesClick(click)) return;
+                setInputs((rows) => rows.filter((row) => row.id !== input.id));
+                addInputButton.current?.focus();
+              }}>Remove input</Button>
+            </fieldset>
           ))}
           <Button ref={addInputButton} variant={ButtonVariant.Secondary} isDisabled={starting} onPress={() => {
             const id = nextInputId.current++;

@@ -28,10 +28,16 @@ for (const dependency of dependencies) {
   runnable = runnable.replaceAll(`'${dependency}'`, JSON.stringify(import.meta.resolve(dependency)));
   runnable = runnable.replaceAll(`"${dependency}"`, JSON.stringify(import.meta.resolve(dependency)));
 }
+// The panel's click rule watches the window's keys from when it is loaded; the library of the buttons is loaded before that.
+await import("@bpmn-lean/platform-ui-kit");
+const keys = new EventTarget();
+const { window: drawnIn } = globalThis;
+Object.assign(globalThis, { window: keys });
 const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{
   DefinitionStartPanel: ComponentType<Readonly<{ api: unknown; attempts: DefinitionStartAttempts; definition: DeployedDefinitionVersion }>>;
   StartResult: ComponentType<Readonly<{ result: ProcessInstanceStartResult }>>;
 }>;
+Object.assign(globalThis, { window: drawnIn });
 const definition = {
   processId: "GenericProcess", version: 1,
   source: { kind: "bpmnSource", id: "generic.bpmn", sha256: "a".repeat(64), byteLength: 16, declaredEncoding: null, decodedAs: "UTF-8" },
@@ -96,11 +102,10 @@ type Drawn = Readonly<{
   children?: ReactNode;
   onChange?: (event: object) => void;
   onPress?: () => void;
-  onClick?: (event: Readonly<{ detail: number; timeStamp?: number }>) => void;
+  onClick?: (event: Readonly<{ detail: number; timeStamp?: number; currentTarget?: object; nativeEvent?: object }>) => void;
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
-  hasStartAnotherAbove?: boolean;
   "aria-label"?: string;
 }>;
 
@@ -136,33 +141,43 @@ function startPage(answered: (startId: string) => Promise<ProcessInstanceStartRe
   return { page, sent, button, press, enterKey, markup: () => renderToStaticMarkup(page.result), attempts };
 }
 
-test("a press after the answer, as the second click of a double click or a held key gives, starts no second instance", async () => {
-  const { page, sent, button, press } = startPage();
-  // The handler the page had when it was pressed, which a press uses that arrives before the page is drawn anew.
-  const first = button("Start version 1")!.onPress!;
-  await press("Start version 1");
-  first();
-  await page.settle();
-  await press("Start version 1");
-  await press("Start version 1");
-  assert.deepEqual(sent, ["start-1"]);
-  assert.equal(button("Start version 1")!["aria-disabled"], true, "the button shows that it takes no press");
-  page.leave();
+/** Presses Start at `timeStamp`: with the mouse, a finger, or a key, which has no count. */
+async function startAt(started: ReturnType<typeof startPage>, by: "mouse" | "touch" | "key", timeStamp: number, detail = by === "key" ? 0 : 1): Promise<void> {
+  // The same button, whatever it says while a start is under way.
+  (started.button("Start version 1") ?? started.button("Starting…"))!.onClick!({ detail, timeStamp, currentTarget: keys, ...(by === "key" ? {} : { nativeEvent: { pointerType: by } }) });
+  await started.page.settle();
+}
+
+test("a double click on Start starts one instance, and the next single click starts another", async () => {
+  const started = startPage();
+  await startAt(started, "mouse", 100_000);
+  await startAt(started, "mouse", 100_100, 2);
+  assert.deepEqual(started.sent, ["start-1"]);
+  assert.equal(started.button("Start version 1")!["aria-disabled"], undefined, "the button does not wait");
+  await startAt(started, "mouse", 100_200);
+  assert.deepEqual(started.sent, ["start-1", "start-2"]);
+  assert.equal(started.button("Start another"), undefined);
+  started.page.leave();
 });
 
-test("“Start another” starts one more at once, and a changed value starts on the first press", async () => {
-  const { page, sent, button, press, enterKey } = startPage();
-  assert.equal(button("Start another"), undefined);
-  await press("Start version 1");
-  await press("Start another");
-  assert.deepEqual(sent, ["start-1", "start-2"]);
-  assert.equal(button("Start version 1")!["aria-disabled"], true);
-  await enterKey("4711");
-  assert.equal(button("Start another"), undefined);
-  await press("Start version 1");
-  await press("Start version 1");
-  assert.deepEqual(sent, ["start-1", "start-2", "start-3"]);
-  page.leave();
+test("two presses of Enter or two taps within half a second start one instance, and a held Enter none besides", async () => {
+  const started = startPage();
+  await startAt(started, "key", 200_000);
+  await startAt(started, "key", 200_300);
+  assert.equal(started.sent.length, 1);
+  await startAt(started, "key", 201_000);
+  assert.equal(started.sent.length, 2);
+  await startAt(started, "touch", 202_000);
+  await startAt(started, "touch", 202_200);
+  assert.equal(started.sent.length, 3);
+  // The browser repeats a held key by itself, the first time after about half a second.
+  keys.dispatchEvent(Object.assign(new Event("keydown"), { repeat: true }));
+  await startAt(started, "key", 203_000);
+  assert.equal(started.sent.length, 3);
+  keys.dispatchEvent(new Event("keyup"));
+  await startAt(started, "key", 204_000);
+  assert.equal(started.sent.length, 4);
+  started.page.leave();
 });
 
 /** A server that answers when the test says so. */
@@ -174,91 +189,26 @@ function held() {
   };
 }
 
-test("“Start another” takes neither the second click of a pair nor a press while a start is under way", async () => {
+test("a start under way takes no second press, however late it comes", async () => {
   const server = held();
-  const { page, sent, button } = startPage(server.answered);
-  button("Start version 1")!.onPress!();
-  await page.settle();
+  const started = startPage(server.answered);
+  await startAt(started, "mouse", 300_000);
+  await startAt(started, "mouse", 360_000);
+  assert.equal(started.sent.length, 1);
   server.answer();
-  await page.settle();
-  const another = button("Start another")!.onClick!;
-  another({ detail: 2 });
-  await page.settle();
-  assert.equal(sent.length, 1);
-  another({ detail: 1 });
-  another({ detail: 1 });
-  await page.settle();
-  button("Start another")!.onClick!({ detail: 1 });
-  await page.settle();
-  assert.equal(sent.length, 2);
+  await started.page.settle();
+  await startAt(started, "mouse", 370_000);
+  assert.equal(started.sent.length, 2);
   server.answer();
-  await page.settle();
-  // A key on the button has no count of clicks.
-  button("Start another")!.onClick!({ detail: 0 });
-  await page.settle();
-  assert.equal(sent.length, 3);
-  page.leave();
-});
-
-test("the explanation of a waiting button stands in a region that was there before it, and so is announced", async () => {
-  const { page, press, markup } = startPage();
-  assert.match(markup(), /role="status"><\/div>/u);
-  await press("Start version 1");
-  assert.match(markup(), /role="status"><p [^>]*>So that a double click starts nothing twice[^<]*Quick clicks on it count as one\.<\/p>/u);
-  page.leave();
-});
-
-test("a failed start of other values leaves no button waiting without a way on", async () => {
-  let isAway = false;
-  const { page, sent, button, press, enterKey } = startPage(async () => {
-    if (isAway) throw new Error("Failed to fetch");
-    return { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } };
-  });
-  await press("Start version 1");
-  await enterKey("4711");
-  isAway = true;
-  await press("Start version 1");
-  await enterKey("");
-  isAway = false;
-  assert.ok(button("Start version 1")!["aria-disabled"] === undefined || button("Start another") !== undefined, "a waiting button comes with its way on");
-  assert.equal(sent.length, 2);
-  page.leave();
-});
-
-test("where “Start another” gets no instance, the Start button takes its press again", async () => {
-  let isAway = false;
-  const { page, sent, button, press } = startPage(async () => {
-    if (isAway) throw new Error("Failed to fetch");
-    return { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } };
-  });
-  await press("Start version 1");
-  isAway = true;
-  await press("Start another");
-  assert.deepEqual([button("Start another"), button("Start version 1")!["aria-disabled"]], [undefined, undefined]);
-  await press("Start version 1");
-  assert.deepEqual(sent, ["start-1", "start-2", "start-2"], "the same values ask after the same start");
-  page.leave();
-});
-
-test("the notice is told whether “Start another” stands above it, which a refusal takes away again", async () => {
-  let isRefused = false;
-  const { page, button, press } = startPage(async () => isRefused ? { status: "refused", definition, refusal: null }
-    : { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } });
-  const toldOfAnother = () => elementsOf(page.result).find(({ afterwards }) => afterwards !== undefined)!.hasStartAnotherAbove;
-  assert.deepEqual([button("Start another"), toldOfAnother()], [undefined, false]);
-  await press("Start version 1");
-  assert.equal(toldOfAnother(), true);
-  isRefused = true;
-  await press("Start another");
-  assert.deepEqual([button("Start another"), toldOfAnother()], [undefined, false]);
-  page.leave();
+  await started.page.settle();
+  started.page.leave();
 });
 
 test("a start that is answered after another version was shown leaves its request for the panel that is mounted then", async () => {
   const server = held();
   const { page, button, attempts } = startPage(server.answered);
   await page.settle();
-  button("Start version 1")!.onPress!();
+  button("Start version 1")!.onClick!({ detail: 1 });
   await page.settle();
   page.leave();
   const other = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api: {}, attempts, definition: { ...definition, version: 2 } }));
@@ -290,25 +240,7 @@ test("the start panel gives the notice the business key field to go on to", () =
   page.leave();
 });
 
-test("“Start another” takes a second pointer press only half a second after the last, also where a tap comes without a count", async () => {
-  const { page, sent, button, press } = startPage();
-  await press("Start version 1");
-  const click = async (detail: number, timeStamp: number): Promise<void> => {
-    button("Start another")!.onClick!({ detail, timeStamp });
-    await page.settle();
-  };
-  await click(1, 10_000);
-  await click(1, 10_400);
-  assert.equal(sent.length, 2);
-  await click(1, 10_600);
-  assert.equal(sent.length, 3);
-  // A key has no count and waits for nothing.
-  await click(0, 10_650);
-  assert.equal(sent.length, 4);
-  page.leave();
-});
-
-test("a quick second click removes no other input, where the row that went has moved it up", async () => {
+test("a click on an input row that has just moved up removes it, and the second click of a pair removes none", async () => {
   const { page } = startPage();
   const rows = (): number => elementsOf(page.result).filter((element) => element["aria-label"]?.startsWith("Remove input") === true).length;
   for (const row of [1, 2]) {
@@ -316,18 +248,16 @@ test("a quick second click removes no other input, where the row that went has m
     await page.settle();
     assert.equal(rows(), row);
   }
-  const remove = async (detail: number, timeStamp: number): Promise<void> => {
+  const remove = async (detail = 1): Promise<void> => {
     const { onClick, onPress } = elementsOf(page.result).find((element) => element["aria-label"] === "Remove input 1")!;
-    if (onClick !== undefined) onClick({ detail, timeStamp });
+    if (onClick !== undefined) onClick({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
     else onPress!();
     await page.settle();
   };
-  await remove(1, performance.now() + 600);
-  await remove(2, performance.now() + 600);
-  await remove(1, 0);
+  await remove();
+  await remove(2);
   assert.equal(rows(), 1);
-  assert.ok(elementsOf(page.result).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
-  await remove(1, performance.now() + 600);
+  await remove();
   assert.equal(rows(), 0);
   page.leave();
 });

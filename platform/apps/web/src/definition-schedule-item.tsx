@@ -1,7 +1,6 @@
 import { DefinitionScheduleStatus } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSchedule } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
-import type { ReactNode } from "react";
 
 import { useHasPassed } from "./answer-age.ts";
 import styles from "./definition-schedule-panel.module.css";
@@ -15,10 +14,8 @@ export type DefinitionScheduleItemProps = Readonly<{
   /** Whether the running request is this schedule's. */
   working: boolean;
   onRefresh: () => void;
-  /** Told the click, since a button of a further entry may have just moved to where it was made. */
+  /** Told the click, which says whether it is the second of a pair. */
   onCancel: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
-  /** What is told of a click that was not taken. */
-  dropped?: ReactNode;
 }>;
 
 /** A date fires with its next whole second, and the engine needs a moment to answer it. */
@@ -41,7 +38,7 @@ function label(schedule: DefinitionSchedule): string {
 }
 
 /** One schedule with what may be done to it. */
-export function DefinitionScheduleItem({ schedule, place, busy, working, onRefresh, onCancel, dropped = null }: DefinitionScheduleItemProps) {
+export function DefinitionScheduleItem({ schedule, place, busy, working, onRefresh, onCancel }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
   const isUnanswered = useHasPassed(schedule.status === DefinitionScheduleStatus.Scheduled ? Date.parse(schedule.dueAt) + answeredWithinMs : undefined);
   const hasPassed = useHasPassed(place === PlanPlace.Freed ? Date.parse(schedule.dueAt) : undefined);
@@ -149,8 +146,6 @@ export function DefinitionScheduleItem({ schedule, place, busy, working, onRefre
           </Button>
         ) : null}
       </div>
-      {/* A row of its own below, so that no button moves. */}
-      {dropped === null ? null : <div className={styles.hint}>{dropped}</div>}
     </li>
   );
 }

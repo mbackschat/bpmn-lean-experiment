@@ -10,6 +10,7 @@ import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
+import { takesClick } from "./takes-click.ts";
 import styles from "./process-showcase-panel.module.css";
 
 export type ProcessShowcasePanelProps = Readonly<{
@@ -155,7 +156,7 @@ export function ProcessShowcasePanel({ api, navigation, onPrepared, onBack, defi
           <h3>What to try</h3><p>{selected.showcase.tryIt}</p>
           {selected.showcase.mode === "guided" ? <p>Participants and external services are simulated by the isolated RC showcase host. This is an engine demonstration, not a human inbox or a live business integration.</p> : <p>After starting, use Work to claim and complete each task. Inspect the exact instance in Operations for current state, semantic History and operator actions.</p>}
           {selected.showcase.mode === "guided" && !runtimeAvailable ? <p role="status">Guided execution is unavailable on this host. This automated example is not prepared for user evaluation. For automated testing, launch <code>./scripts/pnpm.sh run demo:rc:automated</code> separately.</p> : null}
-          {prepared === undefined ? <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onPress={() => { void prepare(selected); }}>Prepare this showcase</Button>
+          {prepared === undefined ? <Button isPending={pending} isDisabled={selected.showcase.mode === "guided" && !runtimeAvailable} onClick={(click) => { if (takesClick(click)) void prepare(selected); }}>Prepare this showcase</Button>
             : <PreparedDefinitionLinks definition={prepared} />}
           {pending ? <p role="status">Preparing this exact model. Wait for the result before choosing another showcase.</p> : null}
           <p>{prepared === undefined ? "Next: we’ll open the starting details for this process. You decide when to Start; preparing alone does not run it."

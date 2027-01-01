@@ -177,7 +177,10 @@ test("a late answer to a start ends no later one of the same values", async () =
       return new Promise((resolve) => { waiting.push(resolve); });
     },
   }, definition, valued("a"));
-  const [first, repeated] = [start(), start()];
+  // One after the other, since the digests of two are computed beside each other and the second can be there first.
+  const first = start();
+  await settled();
+  const repeated = start();
   await settled();
   waiting[0]!(started);
   await first;

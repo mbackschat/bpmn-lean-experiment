@@ -4,6 +4,7 @@ import { Button } from "@bpmn-lean/platform-ui-kit";
 import { workTaskRowId } from "./task-detail-reading.ts";
 import styles from "./work-inbox.module.css";
 import type { WorkApiClient } from "./work-tasks-api.ts";
+import { takesClick } from "./takes-click.ts";
 
 type CompletableMeaning = Exclude<PublicEmptyCompletion, { kind: "refused" | "missing" }>;
 
@@ -18,7 +19,7 @@ export function TaskWithoutEntries({ meaning, called, isDisabled, isPending, onC
   return (
     <div className={styles.form}>
       <Meaning meaning={meaning} called={called} />
-      {isDisabled && !isPending ? null : <Button isPending={isPending} onPress={onComplete}>Complete task</Button>}
+      {isDisabled && !isPending ? null : <Button isPending={isPending} onClick={(click) => { if (takesClick(click)) onComplete(); }}>Complete task</Button>}
     </div>
   );
 }

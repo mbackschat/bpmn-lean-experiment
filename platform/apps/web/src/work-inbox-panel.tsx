@@ -46,8 +46,7 @@ import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { useOldSince } from "./answer-age.ts";
-import { useListClicks } from "./use-spent-press.ts";
-import type { ListEntry } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -226,12 +225,6 @@ export function WorkInboxPanel({
       }
     },
   });
-  /* “Claim” and “Release” act at once. A claimed task has other buttons, and a mark makes a row higher, as claiming it can. The list
-     that comes back in place of a task's page counts as moved: a button of that page stood where its rows now are. */
-  const clicks = useListClicks(
-    tasks.data === undefined ? undefined : JSON.stringify([claim.error?.message ?? release.error?.message, routeTask === undefined && selected === null]),
-    (tasks.data?.tasks ?? []).map((row): ListEntry => [workTaskRowId(row), JSON.stringify([row.claim === null, row.mayBeOver])]),
-  );
   const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
     cardWidth: DataTableCardWidth.Full,
     id: "task",
@@ -274,15 +267,14 @@ export function WorkInboxPanel({
     id: "action",
     header: "Action",
     responsiveLabel: "Action",
-    cell: (row) => row.claim === null ? (<>
+    cell: (row) => row.claim === null ? (
       <Button
         isPending={claim.isPending}
-        onClick={(click) => { if (clicks.takes(click, workTaskRowId(row))) claim.mutate(row); }}
+        onClick={(click) => { if (takesClick(click)) claim.mutate(row); }}
       >
         Claim
       </Button>
-      {clicks.told(workTaskRowId(row))}
-    </>) : (<>
+    ) : (
       <div className={styles.taskActions}>
         <Button
           ref={(element) => {
@@ -290,8 +282,8 @@ export function WorkInboxPanel({
             if (element === null) taskButtonRefs.current.delete(taskId);
             else taskButtonRefs.current.set(taskId, element);
           }}
-          onPress={() => {
-            if (completionOperation !== null) return;
+          onClick={(click) => {
+            if (!takesClick(click) || completionOperation !== null) return;
             lastSelectedTaskIdRef.current = workTaskRowId(row);
             completionOperationRef.current = null;
             if (navigation === undefined) setSelected(row);
@@ -306,14 +298,13 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onClick={(click) => { if (clicks.takes(click, workTaskRowId(row))) release.mutate(row); }}
+          onClick={(click) => { if (takesClick(click)) release.mutate(row); }}
         >
           Release
         </Button>
       </div>
-      {clicks.told(workTaskRowId(row))}
-    </>),
-  }], [claim, release, clicks, complete, completionOperation, navigation, searched]);
+    ),
+  }], [claim, release, complete, completionOperation, navigation, searched]);
   // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it. Of a list that is shown, the
   // line above it says since when it could not be read again.
   const error = selected === null ? claim.error ?? release.error ?? (tasks.data === undefined ? tasks.error : null) : reading.error;

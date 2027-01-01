@@ -11,8 +11,7 @@ import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
-import { useListClicks } from "./use-spent-press.ts";
-import type { ListEntry } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -26,16 +25,11 @@ export function DefinitionSchedulePanel({
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
   const {
-    schedules, unnamed, isListed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder, freed, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+    schedules, unnamed, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder, freed, isPlanned, isStoredOnly, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
   } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
   /** The start whose cancellation waits for the person's word. */
   const [asked, setAsked] = useState<DefinitionSchedule | null>(null);
   const plans = plansByDate(schedules);
-  /* “Remove from the list” acts at once, and “Cancel” asks about its own entry. The status, a pending cancellation and the place decide an entry's text and buttons. */
-  const clicks = useListClicks(
-    isListed ? JSON.stringify([listError, error, removed, isPlanned, page?.occurrences]) : undefined,
-    plans.map(({ schedule, place }): ListEntry => [schedule.scheduleId, JSON.stringify([schedule.status, "cancelling" in schedule && schedule.cancelling, place])]),
-  );
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">
@@ -140,9 +134,8 @@ export function DefinitionSchedulePanel({
               busy={busy !== null}
               working={busy === schedule.scheduleId}
               onRefresh={() => { void refresh(schedule); }}
-              dropped={clicks.told(schedule.scheduleId)}
               onCancel={(click) => {
-                if (!clicks.takes(click, schedule.scheduleId)) return;
+                if (!takesClick(click)) return;
                 if (schedule.status === DefinitionScheduleStatus.OutcomeUnknown) void cancel(schedule);
                 else setAsked(schedule);
               }}
@@ -156,7 +149,8 @@ export function DefinitionSchedulePanel({
         isOpen={asked !== null}
         title="Cancel this planned start?"
         onCancel={() => { setAsked(null); }}
-        onConfirm={() => {
+        onConfirm={(click) => {
+          if (!takesClick(click)) return;
           setAsked(null);
           if (asked !== null) void cancel(asked);
         }}

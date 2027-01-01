@@ -144,7 +144,10 @@ async function loadPanel(): Promise<PanelModule> {
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as PanelModule;
 }
 
-type Click = Readonly<{ detail: number; timeStamp: number }>;
+type Click = Readonly<{ detail: number; timeStamp: number; nativeEvent: object }>;
+
+/** A mouse click at this moment, as the browser counts it; `detail` 2 is the second of a pair. */
+const mouseClick = (detail: number): Click => ({ detail, timeStamp: performance.now(), nativeEvent: { pointerType: "mouse" } });
 type Row = Readonly<{ entry: Readonly<{ reason: string }> }>;
 type Table = Readonly<{
   children?: ReactNode;
@@ -154,7 +157,7 @@ type Table = Readonly<{
 const elementsOf = (node: ReactNode): readonly Table[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Table>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
 
-test("a quick second click marks no other date as done, where the entry that went has moved it up", async () => {
+test("a click directly after an entry went marks the next date as done, and the second click of a pair none", async () => {
   const open = { ...timer, notMade: [{ ...timer.notMade[0]!, done: null }, timer.notMade[1]!] };
   let list: TimerStartListResponse = { timerStarts: [open], more: false };
   const done: string[] = [];
@@ -163,28 +166,25 @@ test("a quick second click marks no other date as done, where the entry that wen
     onDone: (_timer: unknown, entry: Readonly<{ reason: string }>) => { done.push(entry.reason); },
   }));
   await page.settle();
-  const click = (detail: number, timeStamp: number): void => {
+  const click = (detail = 1): void => {
     const table = elementsOf(page.result).find(({ columns }) => columns?.some(({ id }) => id === "action"))!;
     const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
     const { onClick, onPress } = elementsOf(cell as ReactNode)
       .find((props) => (props as { children?: unknown }).children === "Mark as done") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
-    (onClick ?? onPress)!({ detail, timeStamp });
+    (onClick ?? onPress)!(mouseClick(detail));
   };
-  click(1, performance.now() + 600);
+  click();
   list = { timerStarts: [{ ...open, notMade: [timer.notMade[1]!] }], more: false };
   page.draw();
   await page.settle();
-  click(2, performance.now() + 600);
-  click(1, 0);
+  click(2);
   assert.deepEqual(done, ["skipped"]);
-  await page.settle();
-  assert.ok(renderToStaticMarkup(page.result).includes("The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
-  click(1, performance.now() + 600);
+  click();
   page.leave();
   assert.deepEqual(done, ["skipped", "refused"]);
 });
 
-test("a quick second click asks the engine nothing again, where a date that went has moved that button up", async () => {
+test("a click directly after a date went asks the engine again, and the second click of a pair does not", async () => {
   const held: PublicTimerStart = { ...timer, state: "held", pending: true, notMade: [{ ...timer.notMade[0]!, done: null }] };
   let list: TimerStartListResponse = { timerStarts: [held], more: false };
   const asked: string[] = [];
@@ -196,19 +196,16 @@ test("a quick second click asks the engine nothing again, where a date that went
   list = { timerStarts: [{ ...held, notMade: [] }], more: false };
   page.draw();
   await page.settle();
-  const click = (detail: number, timeStamp: number): void => {
+  const click = (detail = 1): void => {
     const table = elementsOf(page.result).find((props) => (props as { "aria-label"?: string })["aria-label"] === "Timers")!;
     const cell = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!);
     const { onClick, onPress } = elementsOf(cell as ReactNode)
       .find((props) => (props as { children?: unknown }).children === "Ask the engine again") as unknown as Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>;
-    (onClick ?? onPress)!({ detail, timeStamp });
+    (onClick ?? onPress)!(mouseClick(detail));
   };
-  click(2, performance.now() + 600);
-  click(1, 0);
+  click(2);
   assert.deepEqual(asked, []);
-  await page.settle();
-  assert.ok(renderToStaticMarkup(page.result).includes("The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
-  click(1, performance.now() + 600);
+  click();
   page.leave();
   assert.deepEqual(asked, ["held"]);
 });

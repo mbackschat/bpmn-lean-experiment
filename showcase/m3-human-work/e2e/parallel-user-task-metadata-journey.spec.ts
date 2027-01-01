@@ -51,8 +51,7 @@ test("parallel content and risk review completes its production user journey", a
 
   await contentRow.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(contentRow).toContainText("Claimed by demo-user");
-  // The row above was just claimed, which gives it other buttons and so can have moved this one.
-  await riskRow.getByRole("button", { name: "Claim", exact: true }).click({ delay: 600 });
+  await riskRow.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(riskRow).toContainText("Claimed by demo-user");
 
   await inspectClaimedTask(tasks, contentRow, {

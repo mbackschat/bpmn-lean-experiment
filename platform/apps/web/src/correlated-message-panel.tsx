@@ -24,6 +24,7 @@ import { messageRefusalText } from "./correlated-message-refusal.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { nothingDone, OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests, Sending } from "./open-requests.ts";
+import { submitIfTaken } from "./takes-click.ts";
 
 const CorrelatedMessageFailureKind = {
   Unavailable: "unavailable",
@@ -234,7 +235,7 @@ export function CorrelatedMessagePanel({
               <small>One non-empty string; no separate correlation-key field is accepted.</small>
             </label>
             <div className={styles.actions}>
-              <Button type="submit" isPending={busy !== null}>
+              <Button type="submit" isPending={busy !== null} onClick={submitIfTaken}>
                 {busy === "publish" ? "Publishing…" : "Publish correlated Message"}
               </Button>
               <Button

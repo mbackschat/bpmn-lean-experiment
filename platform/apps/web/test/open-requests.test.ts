@@ -84,6 +84,17 @@ test("a reload while the request is on its way keeps it, though the page does no
   assert.deepEqual([open(requests), open(new OpenRequests(storage))], [[], ["first"]]);
 });
 
+test("a page that the browser shows again from its memory does not write over what the tab has kept since", async () => {
+  const storage = tab();
+  const kept = new EventTarget();
+  const left = new OpenRequests(storage, undefined, kept);
+  (await new OpenRequests(storage).send(start("sent by the later page"), draw)).unanswered();
+  kept.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  assert.equal(open(left).length, 1);
+  (await left.send(start("sent after going back"), draw)).unanswered();
+  assert.equal(open(new OpenRequests(storage)).length, 2);
+});
+
 test("of what was sent only a digest is kept, with the identity, the time, the process and the version", async () => {
   const storage = tab();
   const requests = new OpenRequests(storage, () => new Date("2026-05-04T03:02:01.000Z"));
@@ -180,7 +191,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onClick?: (event: Readonly<{ detail: number; timeStamp?: number }>) => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onClick?: (event: Readonly<{ detail: number; timeStamp?: number; nativeEvent?: object }>) => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown; onForgotten?: (id: string) => void; "aria-describedby"?: string; id?: string }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
@@ -204,7 +215,7 @@ function mounted(panel: ComponentType<object>, own: object) {
     /** A click or tap as the browser counts it, on a button that asks for the count; a press on any other. */
     press: async (label: string, detail = 1, timeStamp?: number) => {
       const { onPress, onClick } = elementsOf(page.result).find((element) => (element.onPress ?? element.onClick) !== undefined && element.children === label)!;
-      if (onClick !== undefined) onClick({ detail, ...(timeStamp === undefined ? {} : { timeStamp }) });
+      if (onClick !== undefined) onClick({ detail, nativeEvent: { pointerType: "mouse" }, ...(timeStamp === undefined ? {} : { timeStamp }) });
       else onPress!();
       await page.settle();
     },
@@ -316,7 +327,7 @@ test("the notice of an open request tells when it was sent and forgets it at the
   assert.equal(renderToStaticMarkup(createElement(OpenRequestNotice!, { requests: new OpenRequests(), kind: OpenRequestKind.Start, definition } as object)), "");
 });
 
-test("a double click on “Forget it” forgets one open request, and the focus goes on to what is left", async () => {
+test("a double click on “Forget it” forgets one open request, the next single click another, and the focus goes on to what is left", async () => {
   const requests = new OpenRequests(tab());
   const openStarts = () => requests.open(OpenRequestKind.Start, definition).length;
   (await requests.send(start("one"), () => "first")).unanswered();
@@ -329,16 +340,10 @@ test("a double click on “Forget it” forgets one open request, and the focus 
   const forget = "Forget it: a further start is a new one";
   await notice.press(forget);
   assert.deepEqual([openStarts(), focused], [1, ["notice"]]);
-  await notice.press(forget);
-  assert.equal(openStarts(), 1, "the second click lands on the next request's button");
-  assert.match(notice.markup(), /So that a double click forgets one only/u);
-  await notice.press("Forget another");
+  await notice.press(forget, 2);
+  assert.equal(openStarts(), 1, "the second click of the pair lands on the next request's button");
   await notice.press(forget);
   assert.deepEqual([openStarts(), focused.at(-1)], [0, "form"]);
-  (await requests.send(start("three"), () => "third")).unanswered();
-  await notice.settle();
-  await notice.press(forget);
-  assert.equal(openStarts(), 0, "a notice that had gone answers its first press again");
   notice.leave();
 });
 
@@ -531,48 +536,15 @@ test("the second click of a pair forgets nothing, also where its button has only
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
 });
 
-test("a “Forget it” that has only just come or moved takes a pointer press half a second later", async () => {
+test("a “Forget it” that has only just come takes the first click at once", async () => {
   const requests = new OpenRequests(tab());
   const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
   await notice.settle();
   (await requests.send(start("one"), () => "first")).unanswered();
   await notice.settle();
-  const forget = "Forget it: a further start is a new one";
-  // A time before the change, so that no slow run of the test can make it late enough.
-  await notice.press(forget, 1, 0);
-  assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
-  assert.ok(notice.drawn().some(({ children }) => children === "The list had just changed, so this click was not taken. Press again."), "the click is told as not taken");
-  await notice.press(forget, 1, performance.now() + 600);
+  await notice.press("Forget it: a further start is a new one", 1, performance.now());
   notice.leave();
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 0);
-});
-
-test("an older request's “Forget it” takes no quick pointer press when another comes into the notice below it", async () => {
-  const requests = new OpenRequests(tab());
-  (await requests.send(start("one"), () => "first")).unanswered();
-  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
-  await notice.settle();
-  // As when “Start another” gets no answer: its request comes back into the notice while its own button above goes.
-  (await requests.send(start("two"), () => "second")).unanswered();
-  await notice.settle();
-  await notice.press("Forget it: a further start is a new one", 1, 0);
-  notice.leave();
-  assert.deepEqual(open(requests), ["first", "second"]);
-});
-
-test("a “Forget it” takes no quick pointer press once “Start another” above it has gone, also where nothing in the notice changed", async () => {
-  const requests = new OpenRequests(tab());
-  (await requests.send(start("one"), () => "first")).unanswered();
-  const own = { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null }, hasStartAnotherAbove: true };
-  const notice = mounted(OpenRequestNotice!, own);
-  await notice.settle();
-  // A refusal takes “Start another” and its sentence away, and the notice moves up into their place.
-  own.hasStartAnotherAbove = false;
-  notice.draw();
-  await notice.settle();
-  await notice.press("Forget it: a further start is a new one", 1, 0);
-  notice.leave();
-  assert.deepEqual(open(requests), ["first"]);
 });
 
 test("a start refused twice is not told as one that may exist", async () => {
