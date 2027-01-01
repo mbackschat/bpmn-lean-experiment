@@ -83,7 +83,7 @@ The links lead to the commands. With Compose, take [the ones that have “with C
 11. **Look at “Instances Temporal does not know”.** An instance that ran at the time of the backup, ended since and was deleted by Temporal stands there after a while. An hour after it was first missed an operator can [release it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which cannot be undone. What was released after the backup stands there again and is released again.
 12. **Some days later, when everything is back, [remove what was kept](#removing-what-was-kept).** It takes room until then, but it is the only place that has the files, claims and histories from after the backup.
 
-A list can be unavailable right after the start until it was read once, and the step metrics of a version until the histories of its instances were read.
+A list can be unavailable right after the start until it was read once, and the step metrics of a version until its open instances were read.
 
 ### How long the search takes
 
@@ -132,7 +132,7 @@ A failing disk, or rows deleted by hand, can damage the stored history of an ins
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
-- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
+- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version count it as it was read last, or leave it out and say so; they stay unavailable only where its stored steps are damaged and have to be counted anew. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
 ## If a single record cannot be read
