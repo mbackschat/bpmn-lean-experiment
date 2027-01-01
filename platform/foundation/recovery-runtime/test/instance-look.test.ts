@@ -10,15 +10,28 @@ function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
   const at = {
     now: 1_000_000, began: null as number | null, pages: [["a"], ["b"], ["c"]] as (readonly string[])[], mark: "run:1" as string | null, asked: [] as (string | null)[], ends: [] as number[],
     looks: [] as WholeLook[], told: [] as ListedPage[], waited: [] as number[], slow: 0, limited: (_asked: number): boolean => false, refuses: (_asked: number): boolean => false, meanwhile: async (): Promise<void> => {},
+    /** In how many parts a look is stored, and what happens before each. */
+    parts: 1, storing: async (_sinceMs: () => number): Promise<void> => {},
   };
   const repository: InstanceLookRepository = {
     read: async () => ({ beganAtEpochMs: at.began, nowEpochMs: at.now }),
     writePage: async (_after, page) => { at.told.push(page); },
-    write: async (after, look) => {
-      if (after !== at.began) return false;
-      at.began = look.beganAtEpochMs;
-      at.looks.push(look);
-      return true;
+    store: (after, look, sinceMs) => {
+      let [left, isStored] = [at.parts, false];
+      return {
+        get isStored() { return isStored; },
+        next: async () => {
+          await at.storing(sinceMs);
+          left -= 1;
+          if (left > 0) return false;
+          if (after === at.began) {
+            at.began = look.beganAtEpochMs;
+            at.looks.push(look);
+            isStored = true;
+          }
+          return true;
+        },
+      };
     },
   };
   const listRunning: InstanceLookOptions["listRunning"] = async (page, endsEpochMs) => {
@@ -87,9 +100,9 @@ test("a look goes on in the next attempt, and the time between the two adds noth
   const goOn = stoppedClock(context);
   const { at, service } = platform({ pageMs: 6_000 });
   const looks = service();
-  // Each attempt has time for one page.
+  // Each attempt has time for one page, and the one after them for storing the look.
   at.meanwhile = async () => { goOn(60); };
-  for (const _page of at.pages) {
+  for (const _attempt of [...at.pages, null]) {
     assert.equal(await looks.step(Date.now() + 100), null);
     at.now += 60_000;
   }
@@ -160,6 +173,53 @@ test("a look tells its pages also where another Worker's look came first", async
   };
   await first.step(inTime());
   assert.deepEqual([at.looks.length, at.told.length], [1, 2]);
+});
+
+test("a whole look is stored over as many attempts as it takes, and a part that fails costs no page", async (context) => {
+  const goOn = stoppedClock(context);
+  const { at, service } = platform();
+  at.parts = 7;
+  const looks = service();
+  const since: number[] = [];
+  at.storing = async (sinceMs) => {
+    goOn(40);
+    at.now += 40;
+    since.push(sinceMs());
+    if (since.length === 4) throw new Error("connection lost");
+  };
+  const causes: string[] = [];
+  for (let attempt = 0; attempt < 10 && at.looks.length === 0; attempt += 1) causes.push(String((await looks.step(Date.now() + 200))?.error ?? "none"));
+  assert.deepEqual([causes, at.asked, since], [["none", "Error: connection lost", "none", "none"], [null, "1", "2"], [40, 80, 120, 160, 200, 240, 280, 320]]);
+});
+
+test("a look that can never be stored gives way to the next one, whose pages tell what is new", async () => {
+  const { at, service } = platform();
+  const looks = service();
+  at.storing = async () => { throw new Error("statement timeout"); };
+  for (let attempt = 0; attempt < 5; attempt += 1) assert.match(String((await looks.step(inTime()))?.error), /timeout/u);
+  assert.equal(at.told.length, 3);
+  await looks.step(inTime());
+  assert.equal(at.told.length, 6);
+});
+
+test("a look that another Worker's look overtook while it was being stored is dropped", async (context) => {
+  const goOn = stoppedClock(context);
+  const { at, service } = platform();
+  at.parts = 3;
+  at.storing = async () => { goOn(200); };
+  const looks = service();
+  await looks.step(Date.now() + 200);
+  at.began = 1_000_050;
+  at.storing = async () => {};
+  await looks.step(Date.now() + 10_000);
+  assert.deepEqual([at.asked.length, at.looks.length, at.looks[0]!.beganAtEpochMs > 1_000_050], [6, 1, true]);
+});
+
+test("a look that took so long to store that instances at rest grow too old is told", async () => {
+  const { at, service } = platform();
+  at.storing = async () => { at.now += 30_000; };
+  await service().step(inTime());
+  assert.equal(at.slow, 1);
 });
 
 test("a page that failed lengthens the rest by nothing, however long it took", async () => {

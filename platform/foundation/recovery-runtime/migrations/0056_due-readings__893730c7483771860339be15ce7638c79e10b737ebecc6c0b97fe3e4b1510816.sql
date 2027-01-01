@@ -1,6 +1,11 @@
 -- What has to be read is found by indexes from here on, so that an instance at rest costs nothing, however many there are. Each reason is
 -- kept where whoever learns of it writes anyway, in the same row, so no start and no action has anything more to write.
 
+-- Since when the list lacks a step by the pages that were stored while a whole look is asked the same of all instances, which may take seconds and holds
+-- up no page. The latest time there is while they told of none, and NULL while no look asks.
+ALTER TABLE bpmn_platform.instance_look
+  ADD COLUMN noted_since_epoch_ms bigint CHECK (noted_since_epoch_ms BETWEEN 0 AND 9007199254740991);
+
 -- From when on the row by itself says that the instance has to be read, NULL while it does not: never answered, a part that could not be
 -- used, another mark in the list than was read and answered, or a time to look again. PostgreSQL calculates it at each write, so
 -- nobody can forget it. Nothing is due of an instance whose end was read as a whole: its registrations are closed with that reading.

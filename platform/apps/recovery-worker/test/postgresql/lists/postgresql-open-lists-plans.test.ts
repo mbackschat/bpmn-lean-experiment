@@ -4,11 +4,12 @@ import { after, before, test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { recordLook, recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
+import { recordPage, settleOwedReading } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { recordLook } from "../../../../../foundation/recovery-runtime/test/support/record-look.ts";
 import { openLists, readingFamily } from "../../support/open-lists.ts";
 import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
 import type { PlanNode } from "../../support/statement-plans.ts";

@@ -13,13 +13,21 @@ export type WholeLook = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: numbe
 /** One page of a look that began at `beganAtEpochMs`, as it was there at `endedAtEpochMs`. */
 export type ListedPage = Readonly<{ beganAtEpochMs: number; endedAtEpochMs: number; listed: readonly ListedInstance[] }>;
 
+/** A whole look that is being stored, in parts of which each is short, however many instances there are. */
+export interface LookBeingStored {
+  /** Stores the next part and says whether that was the last one. After a failure the next call stores the same part. */
+  next(): Promise<boolean>;
+  /** Whether the look counts by now. It never will if another one was stored since the one it came after. */
+  readonly isStored: boolean;
+}
+
 export interface InstanceLookRepository {
   /** When the last whole look began, `null` before the first, and what time it is, both by the clock of the store. */
   read(): Promise<Readonly<{ beganAtEpochMs: number | null; nowEpochMs: number }>>;
   /** Stores what one page tells of its own instances; `after` is when the last whole look had begun. */
   writePage(after: number | null, page: ListedPage): Promise<void>;
-  /** Stores a whole look, unless another one was stored since the one that began at `after`; says whether it did. */
-  write(after: number | null, look: WholeLook): Promise<boolean>;
+  /** Begins to store a whole look, which came after the one that began at `after`; `sinceMs` tells how long ago its last page came. */
+  store(after: number | null, look: WholeLook, sinceMs: () => number): LookBeingStored;
 }
 
 export type InstanceLookOptions = Readonly<{
@@ -60,7 +68,10 @@ const storesWithinMs = 1_000;
 /** The pauses after requests in a row that Temporal had no room for; the last one holds on. Its limits are for one second each. */
 const refusalPausesMs = [1_000, 2_000, 4_000] as const;
 
-/** How often in a row one page may fail before the look begins anew: the place in the list may be one that Temporal no longer knows. */
+/**
+ * How often in a row one page, or one part of storing the look, may fail before the look begins anew: the place in the list may be one that
+ * Temporal no longer knows, and while a look cannot be stored the pages of the next one tell at least what is new.
+ */
 const maximumPageFailures = 5;
 
 type LookUnderWay = {
@@ -77,6 +88,8 @@ type LookUnderWay = {
   slowestPageMs: number;
   failures: number;
   refusals: number;
+  /** Once all pages are there. They are kept until the look is stored, or one failure would cost all of them. */
+  whole: Readonly<{ stored: LookBeingStored; cameAtMs: number; tookMs: number; restMs: number }> | null;
 };
 
 /**
@@ -89,19 +102,23 @@ type LookUnderWay = {
  * A look may take longer than one attempt, so its place waits here for the next one, and another recovery Worker begins a look of its
  * own. The one that is through first is stored as a whole. A page that fails is asked for again, so that a list which Temporal refuses now
  * and then comes to its end all the same.
+ *
+ * With very many instances a look is stored over several attempts, too. However old it is by then, it says only what was so when its pages
+ * were asked for, and the next one is due at once. What waits here is lost with the process, and another look begins; what the
+ * pages and the parts of it told stays.
  */
 export class InstanceLookService {
   #underWay: LookUnderWay | null = null;
 
   constructor(private readonly options: InstanceLookOptions) {}
 
-  /** Begins pages of the look until half of the attempt's time is over, and stores the look once it is whole. */
+  /** Begins pages of the look, and parts of storing it once it is whole, until half of the attempt's time is over. */
   async step(deadlineEpochMs: number): Promise<RecoveryCause> {
     const { repository, listRunning, turn = async () => true, isRefusal = () => false, monotonicMs = () => performance.now(), delay = pause } = this.options;
     const { beganAtEpochMs: after, nowEpochMs } = await repository.read();
     if (this.#underWay === null || this.#underWay.after !== after) {
       this.#underWay = {
-        after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0,
+        after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0, whole: null,
       };
     }
     const look = this.#underWay;
@@ -109,6 +126,23 @@ export class InstanceLookService {
     // A slow page that was begun in time is worth more than one that is cut off and asked for anew.
     const endsEpochMs = Math.max(sendBeforeEpochMs, deadlineEpochMs - storesWithinMs);
     while (Date.now() < sendBeforeEpochMs) {
+      if (look.whole !== null) {
+        const { stored, cameAtMs, tookMs, restMs } = look.whole;
+        let isOver;
+        try {
+          isOver = await stored.next();
+        } catch (error: unknown) {
+          if (this.#underWay === look) this.#countFailure(look);
+          return { error };
+        }
+        if (this.#underWay !== look) return null;
+        look.failures = 0;
+        if (!isOver) continue;
+        this.#underWay = null;
+        // Until then an instance at rest is as fresh as its page of this look.
+        if (tookMs + Math.max(restMs, monotonicMs() - cameAtMs) + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
+        return null;
+      }
       const { place } = look;
       // An attempt that ran out may have gone on beside this one and been faster with the page.
       const isPassed = (): boolean => this.#underWay !== look || look.place !== place;
@@ -150,13 +184,11 @@ export class InstanceLookService {
       look.slowestPageMs = Math.max(look.slowestPageMs, cameAtMs - askedAtMs);
       [look.failures, look.refusals] = [0, 0];
       if (page.next === null) {
-        this.#underWay = null;
         const tookMs = told.endedAtEpochMs - look.beganAtEpochMs;
         const restMs = this.#restMs(look, tookMs);
-        await repository.write(after, { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: [...look.listed.values()] });
-        // Until then an instance at rest is as fresh as its page of this look.
-        if (tookMs + restMs + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
-        return null;
+        const whole = { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: [...look.listed.values()] };
+        look.whole = { stored: repository.store(after, whole, () => Math.ceil(monotonicMs() - cameAtMs)), cameAtMs, tookMs, restMs };
+        continue;
       }
       look.place = { page: page.next };
     }

@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordLook, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+
+import { recordLook } from "./record-look.ts";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlRuntime, "query" | "transaction">;
@@ -188,6 +190,17 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await read("a", 650, "run:3");
     await look(660, { a: "run:2" });
     assert.equal(await lateSince(), 650, "a step of another one is missed as before");
+  },
+
+  "an instance that starts and is read while a look is being stored is none that the list lost": async (store) => {
+    const { register, dueAt, read, behindSince } = driver(store);
+    await register("a", "new");
+    await read("a", 0, "run:1");
+    await read("new", 15, "run:1");
+    const listed = [{ processInstanceId: "a", mark: "run:1", listedAtEpochMs: 10 * second }];
+    // Its last page came at 12, and by now storing it has taken until 20.
+    assert.equal(await recordLook(store.session, null, { beganAtEpochMs: 10 * second, endedAtEpochMs: 12 * second, restsUntilEpochMs: 20 * second, listed }, () => 8 * second), true);
+    assert.deepEqual([await dueAt(16), await behindSince("new")], [[], 15]);
   },
 
   "a reading from under a clock that was put back is replaced by the next answer, and until then has no age": async (store) => {
