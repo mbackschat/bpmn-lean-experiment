@@ -6,10 +6,10 @@ import type {
 } from "./message-start-publication-contracts.js";
 import { cloneMessageStart } from "./message-start-publication-values.js";
 
-/** Reconstructs the exact retained host request without repeating preparation. */
+/** Reconstructs the exact retained host request without repeating preparation. Whoever started the publication goes along, for a model that asks for it. */
 export function messageStartPublicationHostRequest(
   { bytes, sourceOverlay, resources }: RetainedDefinitionArtifacts,
-  { definition, messageStart, businessKey, identity }: Pick<NewMessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
+  { definition, messageStart, businessKey, startedBy, identity }: Pick<NewMessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "startedBy" | "identity">,
 ): MessageStartPublicationHostRequest {
   return {
     bytes: Uint8Array.from(bytes),
@@ -28,6 +28,7 @@ export function messageStartPublicationHostRequest(
     },
     messageStart: cloneMessageStart(messageStart),
     ...(businessKey === undefined ? {} : { businessKey }),
+    ...(startedBy === undefined ? {} : { starter: startedBy }),
     processInstanceId: identity.processInstanceId,
     commandId: identity.commandId,
     workflowId: identity.workflowId,

@@ -104,6 +104,21 @@ test("a name counts exactly as the model writes it: a task for Demo-User is not 
   });
 });
 
+test("whoever starts a process does the task that its model gives to its starter, and a start that names another starter is refused", async () => {
+  await withSilenceableServer(async (server) => {
+    const source = model(`camunda:assignee="\${starter}" ${group}`).replace('<bpmn:startEvent id="Start"/>', '<bpmn:startEvent id="Start" camunda:initiator="starter"/>');
+    const { id, notices, inbox, claim, complete } = await started(server, source);
+    assert.deepEqual(notices, [["platform.taskForOnePerson", "candidateGroups"]]);
+    await server.actAs("clerks");
+    assert.deepEqual((await inbox()).tasks.map(({ task, claim: holder }) => [task.id, holder]), [[id, { actorId: "demo-user", generation: 1 }]]);
+    const forged = await server.send("PUT", definitionVersionStartPath("P", 1, "forged"), JSON.stringify({ initialVariables: [{ name: "starter", value: { kind: "string", value: "anna" } }] }), "application/json");
+    assert.deepEqual((forged.body as { failure: object }).failure, { code: "startStarterGiven", evidence: "This process records who started it in `starter`. Leave this value out." });
+    assert.equal(await claim("again", 1), 409);
+    assert.equal((await complete(1)).status, 200);
+    assert.deepEqual([(await inbox()).tasks, server.failures.reports], [[], []]);
+  });
+});
+
 test("a task whose expression names nobody goes to its group, or to the operations group", async () => {
   for (const [attributes, who] of [[`camunda:assignee="\${person}" ${group}`, "reviewers"], ['camunda:assignee="${person}"', "operators"]] as const) {
     await withSilenceableServer(async (server) => {

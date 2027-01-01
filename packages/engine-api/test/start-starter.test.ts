@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  compileBpmnDefinition,
   EngineDefinitionMessageStartStatus,
   EngineDefinitionStartStatus,
   EngineStartReadinessStatus,
@@ -17,7 +18,9 @@ import {
   readyBpmnDefinitionVersionStart,
   startBpmnDefinitionVersion,
   startPreparedBpmnDefinitionVersion,
+  readDefinitionNotices,
   type EngineBinding,
+  type EngineDefinitionNotice,
   type EngineDefinitionStartRequest,
   type EngineHost,
 } from "@bpmn-lean/engine-api";
@@ -52,6 +55,15 @@ async function start(host: EngineHost, bytes: Uint8Array, change: Partial<Engine
     host, bytes, sourceId: "request", expectedSha256: await sha256(bytes), profile: await cibProfile(), expectedProcessId: "Request", version: 1,
     processInstanceId: instance, initialVariables: [], limits, ...change,
   });
+}
+
+/** What the author of the model is told, by its compilation as by its reading alone. */
+async function noticesOf(bytes: Uint8Array): Promise<readonly EngineDefinitionNotice[]> {
+  const request = { bytes, sourceId: "request", profile: await cibProfile(), limits };
+  const [read, compiled] = [await readDefinitionNotices(request), await compileBpmnDefinition(request)];
+  assert.ok("notices" in read && "notices" in compiled, JSON.stringify([read, compiled]));
+  assert.deepEqual(compiled.notices, read.notices);
+  return read.notices;
 }
 
 /** The instance's variables, and the steps that wait in it. */
@@ -156,6 +168,7 @@ for (const [filters, isInterrupting, keeps] of [
     const without = await started(model, { initialVariables });
     const withName = await started(model, { initialVariables, starter: "anna" });
     assert.ok(without.waits.includes("Tell"));
+    assert.deepEqual(await noticesOf(model), keeps ? [] : [{ code: "engine.starterNotGiven", element: "Start", detail: "starter" }], "its author is told where the name stays empty");
     // Given by the caller itself, as CIB's callers can, the same value does begin it once more.
     const byItself = await started(model, { initialVariables: [...initialVariables, anna] });
     assert.equal(byItself.waits.length > without.waits.length, !keeps, JSON.stringify(byItself.waits));
@@ -190,6 +203,7 @@ test("where the start waits for its job the changes of the start begin nothing, 
   const ordered = { startEventId: "Ordered", channel: messageStart.channel };
   const request = { ...await start(testHost(), both), expectedByteLength: both.byteLength, messageStart: ordered, commandId: "send", workflowId,
     expectedStarts: [{ startEventId: "Start", trigger: { kind: "none" as const }, schedule: null }, { ...expectedStarts[0]!, startEventId: "Ordered" }] };
+  assert.deepEqual([await noticesOf(model), await noticesOf(both)], [[], [{ code: "engine.starterNotGiven", element: "Ordered", detail: "starter" }]]);
   const unnamed = await prepareBpmnDefinitionMessageStart(request);
   assert.equal(unnamed.status, EngineDefinitionMessageStartStatus.Admitted, JSON.stringify(unnamed));
   assert.deepEqual(await prepareBpmnDefinitionMessageStart({ ...request, starter: "anna" }), unnamed);

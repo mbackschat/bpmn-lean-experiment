@@ -503,6 +503,15 @@ A task with an assignee now [belongs to that person](../../../docs/BPM-PLATFORM-
 - Until the recovery Workers have read an instance anew, which takes as long as for the tasks without a group, its task still stands among those that cannot be shown, with the note that it was not read since the update. Change no model for it.
 - The notice `platform.taskWithoutGroup` has the `detail` `assignee` where the task is for a person. The notice `platform.taskForOnePerson` is new, and so are the optional members `lostByRelease` of a task and `beforeUpdate` of an entry that cannot be shown. A program that refuses what it does not know has to learn them first.
 
+### Processes that ask who started them
+
+A model whose start Event has `camunda:initiator="starter"` now finds [the name of whoever started the instance](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user) in that variable, for a start by hand and for a published Message start. It was empty before. No migration belongs to it, and models without the attribute work as before. Stop all servers and recovery Workers, as always: a recovery Worker of the version before ends a stored start that has the name as damaged and never sends it.
+
+- **A start that itself gives a value to that variable is refused** with `startStarterGiven` and the advice to leave the value out. Change programs that do so before the update.
+- **A task for the starter, `camunda:assignee="${starter}"`, belongs to that person** from its beginning. So far the name was empty and the whole group of the task saw it; now its colleagues see it only after the person or an operator has freed it. Instances from before the update keep the empty name.
+- A start that was stored before the update is sent as it was accepted, without the name, and its repeat is answered as before.
+- The notice `engine.starterNotGiven` is new. It names a start at which the variable stays empty all the same, and what to change in the model.
+
 ## Tests
 
 The ordinary package loop is database-free:

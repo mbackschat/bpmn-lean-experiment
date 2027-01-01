@@ -1,5 +1,6 @@
 import {
   definitionStartAddressTakenCode,
+  definitionStarterValueCode,
   DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
   populationTrouble,
@@ -133,9 +134,6 @@ export class DefinitionStartService {
     actorId: string | null,
   ): Promise<DefinitionVersionStartResult> {
     const startCommandBytes = serializeDefinitionVersionStartCommand(command);
-    const capturedCommand = decodeCanonicalDefinitionVersionStartCommand(
-      startCommandBytes,
-    );
     const selectedReference = cloneReference(reference);
     const processInstanceId = this.#processInstanceId({ ...selectedReference, startId: reference.startId });
     requireProcessInstanceId(processInstanceId);
@@ -160,22 +158,9 @@ export class DefinitionStartService {
     if (held !== null && !uncompared && answersByItself(held, startCommandBytes)) {
       return await this.#repeat(held, startCommandBytes, definition, selectedReference);
     }
-    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
-
-    const request = {
-      bytes: Uint8Array.from(bytes),
-      sourceId: definition.source.id,
-      expectedSha256: definition.source.sha256,
-      semanticProfile: definition.semanticProfile,
-      expectedProcessId: definition.processId,
-      version: definition.version,
-      processInstanceId,
-      ...namedTimerStart(definition),
-      ...capturedCommand,
-      ...(sourceOverlay === null ? {} : { sourceOverlay }),
-      resources,
-    } satisfies DefinitionVersionStartRequest;
-    const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.prepareDefinitionVersion(request));
+    const retained = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
+    const request = () => startRequest(definition, retained, processInstanceId, decodeCanonicalDefinitionVersionStartCommand(startCommandBytes), starter);
+    const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#prepare(request, held !== null, selectedReference));
     requireExactDefinitionBinding(
       prepared,
       processInstanceId,
@@ -195,8 +180,7 @@ export class DefinitionStartService {
         if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
         const readiness = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.readyDefinitionVersionStart({
-          ...request,
-          ...decodeCanonicalDefinitionVersionStartCommand(startCommandBytes),
+          ...request(),
           expectedIntent: prepared.intent,
           deployment: prepared.deployment,
         }));
@@ -240,6 +224,31 @@ export class DefinitionStartService {
     }
   }
 
+  /**
+   * A start that itself gives a value to the variable of its starter is refused with the name of whoever asks. One that was accepted before
+   * the name went along is prepared as it was accepted, where a stored row or the engine may hold it.
+   */
+  async #prepare(request: () => DefinitionVersionStartRequest, isHeld: boolean, reference: DefinitionReference): Promise<DefinitionStartPreparationResult> {
+    const named = await this.#starter.prepareDefinitionVersion(request());
+    if (named.status !== EngineDefinitionStartStatus.Rejected || named.failure.code !== definitionStarterValueCode) return named;
+    const unnamed = await this.#starter.prepareDefinitionVersion({ ...request(), starter: null });
+    if (isHeld || unnamed.status !== EngineDefinitionStartStatus.Admitted) return unnamed;
+    const { status } = await this.#starter.describeDefinitionVersionStart({ processInstanceId: unnamed.processInstanceId, expectedIntent: unnamed.intent });
+    if (status === "unavailable") throw new DefinitionStartUndecidedError(reference);
+    return status === "missing" || status === "divergent" ? named : unnamed;
+  }
+
+  /** `own` as the engine accepted it before the name of its starter went along; `null` where that is the same start. */
+  async #withoutStarter(own: DirectProcessInstanceReservation): Promise<DirectProcessInstanceReservation | null> {
+    if (own.starter === undefined || own.starter.person === null) return null;
+    const definition = toDefinitionMetadata(own.instance.definition);
+    const retained = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
+    const command = decodeCanonicalDefinitionVersionStartCommand(Uint8Array.from(own.startCommandBytes));
+    const prepared = await unlessKeptBack(KeptBackStart.Unknown,
+      this.#starter.prepareDefinitionVersion(startRequest(definition, retained, own.instance.processInstanceId, command, undefined)));
+    return prepared.status !== EngineDefinitionStartStatus.Admitted || sameIntent(prepared.intent, own.intent) ? null : { ...own, intent: prepared.intent };
+  }
+
   /** Answers from a stored start that is `confirmed`, or that is this one and still open. */
   async #repeat(
     held: ConfirmedProcessInstanceRecord,
@@ -273,6 +282,8 @@ export class DefinitionStartService {
     reference: DefinitionReference,
   ): Promise<DefinitionVersionStartResult> {
     if (sameIntent(held.intent, own.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, own) ?? held, true);
+    const unnamed = await this.#withoutStarter(own);
+    if (unnamed !== null && sameIntent(held.intent, unnamed.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, unnamed) ?? held, true);
     return comparable ? conflict(HeldStartAddress.OtherStart, reference) : await this.#repeatUncompared(held);
   }
 
@@ -332,6 +343,8 @@ export class DefinitionStartService {
         return await this.#contest(moved, own, definition, reference);
       }
       case "divergent": {
+        const unnamed = await this.#withoutStarter(own);
+        if (unnamed !== null) return await this.#contest(held, unnamed, definition, reference);
         if (isOwn && held.state === ConfirmedProcessInstanceState.IntegrityFailure) await this.#confirmedInstances.endAsAddressTaken(held);
         if (await this.#isRefused(held, isOwn)) return conflict(HeldStartAddress.Refused, reference);
         const holder = heldStartAddress(found.held, definition);
@@ -459,19 +472,8 @@ export class DefinitionStartService {
           // BPD-RETAIN-01: a known artifact fault precedes the dispatch and cannot become uncertain delivery.
           return { status: "integrityFailure", evidence: error.message };
         }
-        const { bytes, sourceOverlay, resources } = retained;
         const readiness = await this.#starter.readyDefinitionVersionStart({
-          bytes,
-          ...(sourceOverlay === null ? {} : { sourceOverlay }),
-          resources,
-          sourceId: definition.source.id,
-          expectedSha256: definition.source.sha256,
-          semanticProfile: definition.semanticProfile,
-          expectedProcessId: definition.processId,
-          version: definition.version,
-          processInstanceId: reservation.instance.processInstanceId,
-          ...namedTimerStart(definition),
-          ...command,
+          ...startRequest(definition, retained, reservation.instance.processInstanceId, command, reservation.starter),
           expectedIntent: { ...reservation.intent },
           deployment: null,
         });
@@ -487,6 +489,30 @@ export class DefinitionStartService {
       expectedIntent: { ...reservation.intent },
     });
     return result;
+  };
+}
+
+/** What the engine needs to begin `definition`; the person who `starter` names goes along for a model that asks who started it. */
+function startRequest(
+  definition: DefinitionMetadata,
+  { bytes, sourceOverlay, resources }: RetainedDefinitionArtifacts,
+  processInstanceId: string,
+  command: DefinitionVersionStartCommand,
+  starter: InstanceStarter | undefined,
+): DefinitionVersionStartRequest {
+  return {
+    bytes: Uint8Array.from(bytes),
+    sourceId: definition.source.id,
+    expectedSha256: definition.source.sha256,
+    semanticProfile: definition.semanticProfile,
+    expectedProcessId: definition.processId,
+    version: definition.version,
+    processInstanceId,
+    ...namedTimerStart(definition),
+    ...command,
+    ...(sourceOverlay === null ? {} : { sourceOverlay }),
+    resources,
+    ...(starter === undefined || starter.person === null ? {} : { starter: starter.person }),
   };
 }
 

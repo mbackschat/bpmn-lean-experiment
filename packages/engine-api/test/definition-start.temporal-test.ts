@@ -22,6 +22,7 @@ import {
   deleteBpmnDefinitionSchedule,
   describeBpmnDefinitionVersionStart,
   engineDefinitionScheduleId,
+  engineProcessWorkflowId,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   prepareBpmnDefinitionVersionStart,
@@ -34,7 +35,7 @@ import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import { deployed, limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
+import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
 
 const taskQueue = `bpmn-lean-engine-api-start-${randomUUID()}`;
 
@@ -73,10 +74,10 @@ after(async () => {
   await environment.teardown();
 });
 
-async function request(path: string, processId: string, processInstanceId: string): Promise<EngineDefinitionStartRequest> {
+async function request(path: string, processId: string, processInstanceId: string, profile = standardProfile): Promise<EngineDefinitionStartRequest> {
   const bytes = await scenarioBytes(path);
   return deployed({
-    host: runtime.host, bytes, sourceId: processId, expectedSha256: await sha256(bytes), profile: standardProfile,
+    host: runtime.host, bytes, sourceId: processId, expectedSha256: await sha256(bytes), profile,
     expectedProcessId: processId, version: 1, processInstanceId, initialVariables: [], limits,
   });
 }
@@ -97,6 +98,20 @@ test("a committed start is described matching", async () => {
   assert.equal(description, EngineStartDescriptionStatus.Matching);
   assert.ok(started.status === EngineDefinitionStartStatus.Started && retried.status === EngineDefinitionStartStatus.Started);
   assert.deepEqual([started.found, retried.found], [undefined, true], "only the repeat is told that the engine held the start already");
+});
+
+test("the instance holds who started it, and a start under another name or under none is not the one that the server holds", async () => {
+  const start = await request("open-rows/initiator/process.bpmn", "Process_Initiator", `asked-${randomUUID()}`, await cibProfile());
+  const { started, description, retried } = await startAndDescribe({ ...start, starter: "anna" });
+  assert.deepEqual([started.status, description, retried.status], [EngineDefinitionStartStatus.Started, EngineStartDescriptionStatus.Matching, EngineDefinitionStartStatus.Started]);
+  const { variables } = await runtime.host.processes.observation(engineProcessWorkflowId(runtime.host.population.population, start.processInstanceId)) as unknown as Readonly<{ variables: unknown }>;
+  assert.deepEqual(variables, [{ name: "starter", value: { kind: "string", value: "anna" } }]);
+  for (const starter of ["ben", null]) {
+    const other = await prepareBpmnDefinitionVersionStart({ ...start, starter });
+    assert.ok(other.status === EngineDefinitionStartStatus.Admitted);
+    const held = await describeBpmnDefinitionVersionStart({ host: runtime.host, processInstanceId: start.processInstanceId, expectedIntent: other.intent });
+    assert.equal(held, EngineStartDescriptionStatus.Divergent);
+  }
 });
 
 test("a start the kernel refuses is described notCommitted and its retry answers that refusal", async () => {

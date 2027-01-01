@@ -31,6 +31,8 @@ export type DefinitionMessageStartRequest = Readonly<{
   definition: StoredDefinitionVersion;
   messageStart: DefinitionMessageStartCapability;
   businessKey?: string;
+  /** Who sends the Message, as of a start by hand (`DefinitionVersionStartRequest.starter`). */
+  starter?: string | null;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -128,6 +130,7 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
       version: definition.version,
       messageStart: { startEventId: request.messageStart.startEventId, channel: { ...request.messageStart.channel } },
       businessKey: request.businessKey ?? null,
+      starter: request.starter ?? null,
       processInstanceId: request.processInstanceId,
       commandId: request.commandId,
       workflowId: request.workflowId,

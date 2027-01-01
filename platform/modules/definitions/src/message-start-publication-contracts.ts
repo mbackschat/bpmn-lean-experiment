@@ -116,6 +116,7 @@ export type MessageStartPublicationHostRequest = Readonly<{
   }>;
   messageStart: DefinitionMessageStartCapability;
   businessKey?: string;
+  starter?: string;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
