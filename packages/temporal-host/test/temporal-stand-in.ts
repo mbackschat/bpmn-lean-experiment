@@ -549,6 +549,11 @@ export class TemporalStandIn {
         const { info: { workflowId, runId } } = this.begin(type, options, null, requestId);
         return { outcome: { workflowId, firstExecutionRunId: runId } };
       }),
+      signalWithStart: (type: string, options: Readonly<Record<string, unknown>>) => this.exchange(`signal or start ${this.begun(type, options)}`, () => {
+        const run = this.begin(type, options, null);
+        this.signal(run, nameOf(options["signal"] as Named), options["signalArgs"] as readonly unknown[]);
+        return { outcome: undefined };
+      }),
       startUpdateWithStart: startUpdate,
       executeUpdateWithStart: async (definition: Definition, options: UpdateWithStart) => (await startUpdate(definition, options)).result(),
     }, (query) => this.queried(query));
@@ -1074,6 +1079,17 @@ export class TemporalStandIn {
     return () => { run.commands = run.commands.filter((held) => held !== send); };
   }
 
+  /** A Signal of `run` to the current Run of another chain, a request and its answer as a client's (probe of the scalable intake). */
+  external(run: Run, workflowId: string, name: string, args: readonly unknown[], resolve: () => void, reject: (error: Error) => void): void {
+    record(run, 1, sizeOf(args));
+    this.move(`Signals of ${this.name(run.info.workflowId)}`, `${name} to ${this.name(workflowId)}`, () => {
+      let failed: Error | null = null;
+      try { this.signal(this.known(workflowId), name, args); } catch (error) { failed = error as Error; }
+      record(run, 1, 0);
+      if (run.status === "RUNNING") this.enqueue(run, { kind: "other", apply: () => { if (failed === null) resolve(); else reject(failed); } });
+    });
+  }
+
   /** No Worker takes an Activity from `taskQueue` any more. */
   stopPolling(taskQueue: string): void {
     this.unpolled.set(taskQueue, []);
@@ -1190,6 +1206,7 @@ export class TemporalStandIn {
 
 // What a Workflow context provides, as far as the host uses it.
 export const log = {
+  error: (message: string, attributes: Readonly<Record<string, unknown>> = {}): void => { inWorkflow().temporal.logged.push({ message, attributes }); },
   warn: (message: string, attributes: Readonly<Record<string, unknown>> = {}): void => { inWorkflow().temporal.logged.push({ message, attributes }); },
 };
 export const workflowInfo = (): RunInfo => infoAsRead(inWorkflow().run.info);
@@ -1274,3 +1291,9 @@ export const scheduleActivity = (name: string, args: readonly unknown[], options
 };
 export const proxyActivities = (options: Timed): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
   new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args, options) });
+/** Its difference, that it runs inside the Workflow Task, is not modeled. */
+export const proxyLocalActivities = proxyActivities;
+export const getExternalWorkflowHandle = (workflowId: string) => ({ workflowId, signal: (definition: Definition, ...args: readonly unknown[]): Promise<void> => {
+  const given = copy(args);
+  return cancellable<void>((run, temporal, resolve, reject) => { temporal.external(run, workflowId, definition.name, given, resolve, reject); });
+} });

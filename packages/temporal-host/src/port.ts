@@ -138,6 +138,14 @@ export interface TransitionView {
   readonly dropped?: readonly DroppedView[];
 }
 
+/** PROBE: an open wait with all that a look can exclude it by; `vars` is `null` for "ask me" (`intake.ts`). */
+export interface WaitEntryView {
+  readonly wait: string;
+  readonly name: string;
+  readonly key: string | null;
+  readonly vars: readonly (readonly [name: string, fingerprint: number])[] | null;
+}
+
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
 export interface WaitAddressView {
   readonly occurrence: OccurrenceId;
@@ -565,6 +573,9 @@ export interface PopulationPort<P, S, M> {
   // A process chain, over its own program and state.
   readonly signalReceivers: (program: P, state: S, address: Wire, emitter: string | null) => readonly Wire[];
   readonly messageReceivers: (program: P, state: S, publication: Wire) => MessageScan;
+  /** PROBE: what the parts by name hold of the instance's Message waits `addresses`; `waitOf` names a receiver as its entry does. */
+  readonly waitEntries: (state: S, addresses: readonly WaitAddressView[]) => readonly WaitEntryView[];
+  readonly waitOf: (target: Wire) => string;
   /** One delivery at `atMs`: `skipped` when it no longer reaches an open item, else the step's commit or failure. */
   readonly populationReach: (program: P, state: S, delivery: Wire, atMs: number) => PopulationStep<S> | { readonly kind: "skipped" };
   /** A start request's start step at `atMs`. */

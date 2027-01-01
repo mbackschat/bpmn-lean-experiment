@@ -44,6 +44,11 @@ export function scriptQueue(engineQueue: string): string {
   return canonicalJson([scriptMark, engineQueue]);
 }
 
+/** PROBE: the Task Queue of the parts, the key and the command Workflows and of their Activities. */
+export function intakeQueue(engineQueue: string): string {
+  return canonicalJson(["bpmn-lean-intake", engineQueue]);
+}
+
 /** The engine's queue of an Activity that runs on `taskQueue`: every Workflow an Activity starts runs there, never on a waiting queue, which no Worker serves Workflows from. */
 export function engineQueueOf(taskQueue: string): string {
   return taskQueue.startsWith(`["${waitingMark}",`) ? (JSON.parse(taskQueue) as readonly [string, string])[1] : taskQueue;

@@ -1,0 +1,131 @@
+/** PROBE, never merged: the whole protocol of the scalable intake over the stand-in for Temporal, before a real server meets it. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ProcessClient } from "@bpmn-lean/temporal-host/client";
+
+import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
+import type { CommandOutcome } from "../../src/intake.ts";
+import type { EffectResult, JsonValue } from "../../src/port.ts";
+import { TemporalStandIn, inOrder, type Scheduler } from "../temporal-stand-in.ts";
+import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, waiter, type Kind } from "./throughput-model.ts";
+
+Object.assign(process.env, { INTAKE_MOST: "6", INTAKE_REST: "4", INTAKE_PER_SECOND: "1000" });
+const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
+const { createRunProcess } = await load("workflow-host") as typeof import("../../src/workflow-host.ts");
+const { createHostActivities } = await load("activities") as typeof import("../../src/activities.ts");
+const { kernelPort } = await load("kernel-port") as typeof import("../../src/kernel-port.ts");
+const { populationPort } = await load("population-port") as typeof import("../../src/population-port.ts");
+const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
+const { createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
+const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
+const { partId } = await load("intake") as typeof import("../../src/intake.ts");
+
+const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
+const shuffled = (seed: number): Scheduler => {
+  let state = seed;
+  const next = (below: number): number => { state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0; return Math.floor(state / 2 ** 32 * below); };
+  return { ...inOrder, pick: (open) => { const now = open.flatMap(({ timer }, at) => timer ? [] : [at]); return now.length === 0 ? 0 : now[next(now.length)]!; } };
+};
+
+/** A population of its own name, since a Worker process remembers the way to its parts. */
+function world(population: string, program: JsonValue, scheduler: Scheduler = inOrder) {
+  const temporal = new TemporalStandIn({
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort), runIntakePart: workflows.runIntakePart, runIntakeKey: workflows.runIntakeKey, runIntakeCommand: workflows.runIntakeCommand },
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => ({ kind: "success", outputs: [] }) as unknown as EffectResult }),
+      ...createIntakeActivities(), ...createIntakeLocalActivities() } as never,
+    scheduler,
+  });
+  const client = temporal.client();
+  const processes = new ProcessClient(client, "q");
+  const sent = <T>(call: () => Promise<T>): { answer: T | null; error: unknown } => {
+    const held: { answer: T | null; error: unknown } = { answer: null, error: null };
+    void temporal.as("a client", call).then((value) => { held.answer = value; }, (error: unknown) => { held.error = error; });
+    return held;
+  };
+  const until = (reached?: () => boolean, patient = true): Promise<boolean> => temporal.settle(reached, { patient, limit: 5_000 }).catch((error: unknown) => {
+    const moves = temporal.history.filter((label) => !/waited|^(answer of )?result |endedOf|^timer|\bA\b/u.test(label)).slice(0, 90);
+    const failures = [...temporal.executions].flatMap(([id, runs]) => runs.flatMap(({ taskFailure }) => taskFailure === null ? [] : [`${id}: ${taskFailure instanceof Error ? String(taskFailure.stack) : String(taskFailure)}`]));
+    throw new Error(`failed tasks: ${failures[0] ?? "none"}; the last moves: ${moves.map((label) => label.slice(0, 130)).reduce((all, label) => `${all}\n${label}`)}`, { cause: error });
+  });
+  return {
+    temporal, sent,
+    start: (id: string) => sent(() => processes.start({ workflowId: id, program, config, population: { population, deploymentId: 1 }, start: startOf(id) })),
+    complete: (id: string, task: string) => sent(() => processes.command(id, completionOf(id, task, 1, []))),
+    send: (command: Parameters<typeof sendMessage>[3]): { answer: CommandOutcome | null; error: unknown } => sent(() => sendMessage(client, population, "q", command)),
+    until,
+    quiet: () => until(undefined, false),
+    waits: (id: string): readonly string[] => {
+      const page = temporal.peek(id, "hostView", 0) as { readonly text: string } | undefined;
+      return page === undefined ? [] : ((JSON.parse(page.text) as HostSnapshot).view?.openWaits ?? []).map(({ id: { elementId } }) => elementId).sort();
+    },
+    standing: (id: string) => temporal.peek(id, "intakeStanding") as { readonly entries: number; readonly children: { readonly ids: readonly string[] } | null },
+    fine: () => { for (const [id, runs] of temporal.executions) for (const run of runs) assert.equal(run.taskFailure, null, `no Workflow Task of ${id} fails`); },
+  };
+}
+
+for (const kind of ["message", "plain"] satisfies Kind[]) for (const seed of [0, 1, 2, 3]) {
+  test(`an ordinary instance of the kind ${kind} goes its way, order ${String(seed)}`, async () => {
+    const all = world(`ordinary-${kind}-${String(seed)}`, await ordinary(kind), seed === 0 ? inOrder : shuffled(seed));
+    const begun = all.start("A");
+    await all.quiet();
+    assert.equal(begun.answer?.outcome, "committed");
+    assert.deepEqual(all.waits("A"), ["Approve"]);
+    const approved = all.complete("A", "Approve");
+    await all.quiet();
+    assert.equal(approved.answer?.outcome, "committed");
+    if (kind === "message") {
+      const nobody = all.send(keyedPublicationOf("m-other", paid, "key-B"));
+      await all.quiet();
+      assert.equal(nobody.error, null);
+      assert.ok(await all.until(() => nobody.answer !== null));
+      assert.equal(nobody.answer?.kind, "noMatch");
+      const byKey = all.send(keyedPublicationOf("m-key", paid, keyOf("A")));
+      assert.ok(await all.until(() => byKey.answer !== null));
+      assert.deepEqual([byKey.answer?.kind, byKey.answer?.effort.questions], ["committed", 1]);
+      const byVariable = all.send(publicationOf("m-variable", confirmed, "A"));
+      assert.ok(await all.until(() => byVariable.answer !== null));
+      assert.deepEqual([byVariable.answer?.kind, byVariable.answer?.effort.questions], ["committed", 1]);
+      const again = all.send(publicationOf("m-again", confirmed, "A"));
+      assert.ok(await all.until(() => again.answer !== null));
+      assert.equal(again.answer?.kind, "noMatch");
+    }
+    assert.ok(await all.until(() => all.waits("A").includes("Ship")), "the Timer fires");
+    const shipped = all.complete("A", "Ship");
+    await all.until(() => all.temporal.run("A")?.status === "COMPLETED");
+    await all.quiet();
+    assert.equal(shipped.answer?.outcome, "committed");
+    assert.equal(all.temporal.run("A")?.status, "COMPLETED");
+    if (kind === "message") {
+      assert.deepEqual([paid, confirmed].map((name) => all.standing(partId(`ordinary-${kind}-${String(seed)}`, name)).entries), [0, 0]);
+      assert.equal(all.temporal.run(`intake-key:ordinary-${kind}-${String(seed)}:${keyOf("A")}`)?.status, "COMPLETED");
+    }
+    console.log(`Events, order ${String(seed)}, ${kind}: ${[...all.temporal.executions].map(([id, runs]) => `${id.slice(0, 40)} ${String(runs.reduce((sum, { info }) => sum + info.historyLength, 0))}`).join("; ")}`);
+    all.fine();
+  });
+}
+
+for (const seed of [0, 1, 2, 3, 4, 5]) {
+  test(`a part that holds too many divides, and each Message still finds its one instance, order ${String(seed)}`, async () => {
+    const population = `crowd-${String(seed)}`;
+    const all = world(population, await waiter(paid, "Crowd"), seed === 0 ? inOrder : shuffled(seed));
+    const ids = Array.from({ length: 16 }, (_, at) => `I${String(at)}`);
+    const starts = ids.slice(0, 10).map((id) => all.start(id));
+    // Some Messages are on their way while the part divides.
+    const early = ids.slice(0, 5).map((id) => all.send(keyedPublicationOf(`early-${id}`, paid, keyOf(id))));
+    await all.quiet();
+    starts.push(...ids.slice(10).map((id) => all.start(id)));
+    await all.quiet();
+    assert.ok(starts.every(({ answer }) => answer?.outcome === "committed"));
+    assert.notEqual(all.standing(partId(population, paid)).children, null, "it divided");
+    await all.until(() => early.every(({ answer }) => answer !== null));
+    const reached = new Set(ids.slice(0, 5).filter((_, at) => early[at]!.answer?.kind === "committed"));
+    for (const { answer } of early) assert.ok(["committed", "noMatch"].includes(answer?.kind ?? ""), JSON.stringify(answer));
+    const late = ids.map((id, at) => [id, at % 2 === 0 ? all.send(keyedPublicationOf(`late-${id}`, paid, keyOf(id))) : all.send(publicationOf(`late-${id}`, paid, id))] as const);
+    await all.until(() => late.every(([, { answer }]) => answer !== null));
+    for (const [id, { answer }] of late) assert.equal(answer?.kind, reached.has(id) ? "noMatch" : "committed", `${id} ${JSON.stringify(answer)}`);
+    await all.quiet();
+    for (const id of ids) assert.equal(all.temporal.run(id)?.status, "COMPLETED");
+    all.fine();
+  });
+}

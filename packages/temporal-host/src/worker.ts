@@ -16,8 +16,9 @@ import {
 import { createEngineActivities, createScriptActivities, createWaitingActivities } from "./activities.js";
 import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
-import { scriptQueue, waitingQueue } from "./handler-queue.js";
+import { intakeQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
+import { createIntakeActivities, createIntakeLocalActivities } from "./intake-activities.js";
 import { scriptProcessLimits, scriptProcesses, type ScriptProcesses } from "./script-processes.js";
 import { openWorker } from "./sdk-worker.js";
 import { openWorkers, type GroupedWorker, type OpenedWorker } from "./worker-group.js";
@@ -167,7 +168,7 @@ export interface WorkerParts {
 export function workerParts(options: Omit<HostWorkerOptions, "connection">): WorkerParts {
   const handlers = handlerParts(options.taskQueue, options.effects, options.callsPerHandler);
   return {
-    engine: { taskQueue: options.taskQueue, activities: createEngineActivities(), ...workflowPolls },
+    engine: { taskQueue: options.taskQueue, activities: { ...createEngineActivities(), ...createIntakeLocalActivities() }, ...workflowPolls },
     waiting: {
       taskQueue: waitingQueue(options.taskQueue),
       activities: createWaitingActivities(),
@@ -212,6 +213,8 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   return openWorkers([
     () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
     () => openWorker({ ...shared, ...waiting }),
+    // PROBE: the parts, the keys and the commands beside the instances, each Worker process a share of them.
+    () => openWorker({ ...shared, taskQueue: intakeQueue(options.taskQueue), workflowBundle, activities: createIntakeActivities(), ...workflowPolls }),
     () => openScriptWorker(scriptProcesses, () => openWorker({ ...shared, ...scripts })),
     ...handlers.map((part) => () => openWorker({ ...shared, ...part })),
   ]);

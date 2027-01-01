@@ -1,0 +1,42 @@
+/** PROBE, never merged: the new Workflows take their first steps in the SDK's own sandbox, whose rules the stand-in for Temporal does not know. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { payload, type Event } from "../fixtures/written-history.ts";
+
+const { replayHistory } = await import(new URL("../../dist/worker.js", import.meta.url).href) as typeof import("../../src/worker.ts");
+
+const signaled = (signalName: string, ...args: readonly unknown[]): Event =>
+  ({ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED", workflowExecutionSignaledEventAttributes: { signalName, input: { payloads: args.map(payload) } } });
+const signals = (workflowId: string, signalName: string, ...args: readonly unknown[]): Event => ({ eventType: "EVENT_TYPE_SIGNAL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED",
+  signalExternalWorkflowExecutionInitiatedEventAttributes: { workflowExecution: { workflowId }, signalName, input: { payloads: args.map(payload) } } });
+const schedules = (activityId: string, name: string): Event => ({ eventType: "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
+  activityTaskScheduledEventAttributes: { activityId, activityType: { name }, taskQueue: { name: "q" }, input: { payloads: [] } } });
+
+function history(type: string, args: unknown, ...tasks: readonly (readonly [cause: readonly Event[], commands: readonly Event[]])[]) {
+  const events: Event[] = [{ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED", workflowExecutionStartedEventAttributes: { workflowType: { name: type }, taskQueue: { name: "q" },
+    input: { payloads: [payload(args)] }, workflowTaskTimeout: "10s", originalExecutionRunId: "r", firstExecutionRunId: "r", attempt: 1 } }];
+  for (const [cause, commands] of tasks) {
+    events.push(...cause);
+    const [scheduledEventId, startedEventId] = [String(events.length + 1), String(events.length + 2)];
+    events.push({ eventType: "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED", workflowTaskScheduledEventAttributes: { taskQueue: { name: "q" }, startToCloseTimeout: "10s", attempt: 1 } },
+      { eventType: "EVENT_TYPE_WORKFLOW_TASK_STARTED", workflowTaskStartedEventAttributes: { scheduledEventId } },
+      { eventType: "EVENT_TYPE_WORKFLOW_TASK_COMPLETED", workflowTaskCompletedEventAttributes: { scheduledEventId, startedEventId } }, ...commands);
+  }
+  return { events: events.map((event, index) => ({ ...event, eventId: String(index + 1), eventTime: new Date(Date.UTC(2027, 0, 1, 12, 0, index)).toISOString() })) };
+}
+const limits = { most: 700, rest: 500, perSecond: 10 };
+const entry = { instance: "I", revision: 1, wait: "W 1 ", name: "n", key: null, vars: [] };
+
+test("the part, the key and the command begin as written, and another step is noticed", async () => {
+  const part = (...commands: readonly Event[]) => history("runIntakePart", { limits, bit: -1, entries: [], children: null, nextId: 0, cleared: 0 },
+    [[signaled("intakeEntries", { from: "I", puts: [{ id: 1, entry }], removals: [] })], commands]);
+  await replayHistory(part(signals("I", "intakeStored", [1])), "intake-part:P:1");
+  await assert.rejects(replayHistory(part(schedules("1", "another step")), "intake-part:P:1"), /Nondeterminism/u);
+  await replayHistory(history("runIntakeKey", { waiting: [] }, [[signaled("intakeWant", "C")], [signals("C", "intakeTurn")]]), "intake-key:P:k");
+  await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", key: "k", vars: [] }, turn: "k" }, [[], [schedules("1", "askForTurn")]]), "intake-command:P:c");
+  await replayHistory(history("runIntakeCommand", { population: "P", command: {}, look: { name: "n", vars: [] }, turn: null }, [[], [schedules("1", "findReceivers")]]), "intake-command:P:d");
+  await replayHistory(history("runTrialSender", { to: "T", count: 2, awaits: false }, [[], [signals("T", "trialNumber", 0), signals("T", "trialNumber", 1)]]), "s");
+  await replayHistory(history("runTrialReceiver", null, [[signaled("trialNumber", 1)], []]), "t");
+  await replayHistory(history("runTrialUntrue", { rounds: 10 }, [[], []]), "u");
+});

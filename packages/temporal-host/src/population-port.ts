@@ -53,6 +53,7 @@ import {
   broadcastFormRefusal,
   evaluationFormRefusal,
   nameWithinBound,
+  orderedEntries,
   publishedNames,
   publishedReferences,
   refusesSignalVariables,
@@ -112,7 +113,30 @@ import { TimerVerdictKind } from "./port.js";
 import type {
   CommandView, DerivedBytes, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
 } from "./port.js";
+import { shardOf } from "./shard-spread.js";
 import { fromWire, toWire } from "./wire-codec.js";
+
+/** PROBE: above so many variables an instance says "ask me". */
+const comparedVariables = 32;
+/**
+ * PROBE: what an entry holds of a variable's value, and a look of the value it asks for, `null` for a kind that no criterion matches. It is
+ * taken of the kind and the value alone, as the kernel compares them, since a Null and an Integer also carry a type.
+ */
+function fingerprint(value: Value): number | null {
+  const { tag } = value;
+  return tag === "null" || tag === "bool" || tag === "int" || tag === "string" ? shardOf(`${tag} ${"value" in value ? String(value.value) : ""}`, 2 ** 32) : null;
+}
+/** PROBE: what a Message asks the parts for (`intake.ts`), `null` where it names no Message. */
+export function lookOf(command: Wire): { readonly name: string; readonly key?: string; readonly vars: readonly (readonly [string, number])[] } | null {
+  const { message, businessKey, criteria } = publicationOf(command);
+  if (message.tag !== MessageAddressTag.Name) return null;
+  const keys = [businessKey, ...criteria.map(({ target, expected }) => target.tag === "businessKey" && expected.tag === "string" ? expected.value : null)]
+    .filter((key) => key !== null);
+  return { name: message.name, ...(keys[0] === undefined ? {} : { key: keys[0] }), vars: criteria.flatMap(({ target, expected }) => {
+    const value = fingerprint(expected);
+    return value !== null && (target.tag === "processVariable" || target.tag === "localVariable") ? [[target.name, value] as const] : [];
+  }) };
+}
 
 /**
  * Every identifier the host publishes of the program: each element's own and authored identifier and each boundary's,
@@ -687,6 +711,21 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     return scanned.ok
       ? { kind: "receivers", receivers: scanned.value.map(([ref, channel]) => [toWire(ref), toWire(channel)] as const) }
       : { kind: "refused", refusal: refusalParts(scanned.failure) };
+  },
+  waitEntries: (state, addresses) => {
+    const instances = orderedEntries(state.slots.instances);
+    if (instances.length > 1) throw new TypeError("the probe has no called Processes");
+    const key = instances[0]?.[1].businessKey ?? null;
+    const compared = orderedEntries(state.variables).flatMap(([, own]) => orderedEntries(own)).flatMap(([name, held]) => {
+      const value = fingerprint(held);
+      return value === null ? [] : [[name, value] as const];
+    });
+    return addresses.flatMap(({ occurrence: { elementId, activation, role }, message }) => message?.name === undefined ? []
+      : [{ wait: `${elementId} ${String(activation)} ${role ?? ""}`, name: message.name, key, vars: compared.length > comparedVariables ? null : compared }]);
+  },
+  waitOf: (target) => {
+    const { element, activation, role } = decode<OccurrenceRef>(target);
+    return `${element} ${String(activation)} ${role ?? ""}`;
   },
   populationReach: (program, state, delivery, atMs) => {
     const sent = decode<Delivery>(delivery);
