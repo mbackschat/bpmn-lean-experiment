@@ -527,7 +527,7 @@ test("an answer that is refused from the start too is told, and one that says un
   }
 });
 
-test("the page's reading again asks from the head it shows, and the one after a failed reading from the start", async () => {
+test("the page's reading again asks from the head it shows, also after a reading that got no answer", async () => {
   let retained: Retained | null = historyOf(150);
   const asked: number[] = [];
   const api = historyClient(() => retained, asked);
@@ -544,6 +544,6 @@ test("the page's reading again asks from the head it shows, and the one after a 
   await readAgain(historyOf(150));
   await readAgain(null);
   await readAgain(historyOf(150));
-  assert.deepEqual(states.map(({ kind }) => kind), ["pending", "current", "current", "failed", "current"]);
-  assert.deepEqual(asked, [0, 100, 150, 150, 0, 100]);
+  assert.deepEqual(states.map(({ kind }) => kind), ["pending", "current", "current", "current", "current"]);
+  assert.deepEqual(asked, [0, 100, 150, 150, 150]);
 });
