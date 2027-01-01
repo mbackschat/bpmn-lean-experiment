@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AuditSearchService, IncidentAuditSearchService } from "@bpmn-lean/platform-audit";
+import type { HistoryReading } from "@bpmn-lean/platform-audit";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
-import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
+import { recordingInternalFailures, wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 import { IncidentHttpRoutes } from "@bpmn-lean/platform-operate";
 import { WorkHttpRoutes } from "@bpmn-lean/platform-work";
 
-type Search = () => Promise<never[]>;
+type Search = () => Promise<HistoryReading<never>>;
 
 const audits = {
   "work-audit": (search: Search, reportInternalFailure: InternalFailureReporter) => {
@@ -37,7 +38,7 @@ for (const [path, routesOf] of Object.entries(audits)) {
     const recorded = recordingInternalFailures();
     const routes = routesOf(async () => {
       searches += 1;
-      return [];
+      return { entries: [], completeness: wholeHistory.completeness };
     }, recorded.reporter);
     const ordinals = ["0", "01", "-1", "x", "9007199254740992"].map((text) => `v1.${Buffer.from(text).toString("base64url")}`);
     for (const cursor of ["v1.!", "v1.MR", ...ordinals]) {

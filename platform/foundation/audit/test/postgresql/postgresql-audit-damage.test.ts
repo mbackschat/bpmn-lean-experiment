@@ -74,7 +74,10 @@ if (baseUrl === undefined) {
       assert.deepEqual(places(seen[1]), [1, [2, entry.kind], 3], why);
       assert.deepEqual(seen[1].entries[1], entry, why);
       for (const { completeness } of seen) assert.deepEqual(completeness, { comparison: "compared", ...counts }, why);
-      await assert.rejects(instance(harness), unavailable, why);
+      const { events, marks, completeness } = await instance(harness);
+      assert.deepEqual(completeness, { comparison: "compared", ...counts }, why);
+      assert.equal(events.length, entry.kind === "oneRecord" ? 3 : 2, why);
+      assert.deepEqual(marks.map(({ kind, position }) => [kind, position]), [[entry.kind, 1]], why);
     };
 
     test(`${name}: an entry that one of its records does not hold whole is shown from the other`, async () => {

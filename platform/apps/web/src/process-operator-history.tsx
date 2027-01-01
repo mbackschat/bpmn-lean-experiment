@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { isOperatorAuditWhole } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentAuditEvent,
   OperatorAuditExport,
@@ -14,6 +15,9 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { historyColumns, HistoryCompletenessLine } from "./history-marks.tsx";
+import { historyRows } from "./history-rows.ts";
+import type { HistoryRow } from "./history-rows.ts";
 import { auditedIncidentActionLabel, auditedIncidentOutcomeLabel, auditedSubjectLabel } from "./incident-action-operation.ts";
 import {
   downloadOperatorAudit,
@@ -53,7 +57,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
         </div>
         {shown === null ? null : (
           <Button onPress={() => { downloadOperatorAudit(shown); }}>
-            Download operator audit
+            {isOperatorAuditWhole(shown.value) ? "Download operator audit" : "Download incomplete operator audit"}
           </Button>
         )}
       </div>
@@ -61,7 +65,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
       <OldReading sinceMs={oldSinceMs} what="The operator history" />
       <NotReadAgain sinceMs={notReadSinceMs} what="The operator history" />
       {shown !== null ? <OperatorAuditCollections value={shown.value} />
-        : failure === null ? <p className={styles.status} role="status">Loading the complete operator audit…</p>
+        : failure === null ? <p className={styles.status} role="status">Loading the operator audit…</p>
           : <p className={styles.error} ref={alert} role="alert" tabIndex={-1}>Operator audit unavailable. {failure.message}</p>}
     </section>
   );
@@ -69,6 +73,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
 
 /** Renders source arrays exactly as received, without timestamp sorting or interleaving. */
 export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAuditExport }>) {
+  const [work, incidentActions] = [historyRows(value.work), historyRows(value.incidentActions)];
   return (
     <div className={styles.collections}>
       {value.release === null ? null : <p data-ui="instance-release">{releaseText(value.release)}</p>}
@@ -78,10 +83,11 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
         id="work-actions-heading"
         label="Work actions"
       />
-      {value.work.events.length === 0 ? (
+      <HistoryCompletenessLine completeness={value.work.completeness} />
+      {work.length === 0 ? (
         <p className={styles.empty}>No Work actions were captured through this empty head.</p>
       ) : (
-        <WorkActionsTable events={value.work.events} />
+        <WorkActionsTable rows={work} />
       )}
       <AuditCollectionHeading
         count={value.incidentActions.events.length}
@@ -89,10 +95,11 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
         id="incident-actions-heading"
         label="Operator actions"
       />
-      {value.incidentActions.events.length === 0 ? (
+      <HistoryCompletenessLine completeness={value.incidentActions.completeness} />
+      {incidentActions.length === 0 ? (
         <p className={styles.empty}>No operator actions were captured through this empty head.</p>
       ) : (
-        <IncidentActionsTable events={value.incidentActions.events} />
+        <IncidentActionsTable rows={incidentActions} />
       )}
     </div>
   );
@@ -124,14 +131,14 @@ function AuditCollectionHeading({
   );
 }
 
-function WorkActionsTable({ events }: Readonly<{ events: readonly WorkAuditEvent[] }>) {
+function WorkActionsTable({ rows }: Readonly<{ rows: readonly HistoryRow<WorkAuditEvent>[] }>) {
   return (
     <DataTable
       aria-label="Work actions"
-      columns={workColumns}
+      columns={historyColumns(workColumns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }
@@ -174,14 +181,14 @@ const workColumns: readonly DataTableColumn<WorkAuditEvent>[] = [{
   cell: (event) => event.action.outcome,
 }];
 
-function IncidentActionsTable({ events }: Readonly<{ events: readonly IncidentAuditEvent[] }>) {
+function IncidentActionsTable({ rows }: Readonly<{ rows: readonly HistoryRow<IncidentAuditEvent>[] }>) {
   return (
     <DataTable
       aria-label="Operator actions"
-      columns={incidentColumns}
+      columns={historyColumns(incidentColumns, rows)}
       responsiveMode={DataTableResponsiveMode.Cards}
-      rowId={(event) => event.eventId}
-      rows={events}
+      rowId={(row) => row.id}
+      rows={rows}
     />
   );
 }

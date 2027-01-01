@@ -3,6 +3,8 @@ import type { Page, Route } from "@playwright/test";
 import { followingPage } from "./execution-publication-fixtures.ts";
 import { installPublicApiFixtures } from "./fixtures.ts";
 
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } } as const;
+
 export enum FailedProcessFixtureStatus {
   Failed = "failed",
   Running = "running",
@@ -147,8 +149,8 @@ export async function installFailedProcessFixtures(
         return attachment(route, new TextEncoder().encode(canonicalJson({
           format: "bpmn-lean.operator-audit.v1",
           instance,
-          work: { headEventId: null, events: [] },
-          incidentActions: { headEventId: null, events: [] },
+          work: { headEventId: null, events: [], ...wholeHistory },
+          incidentActions: { headEventId: null, events: [], ...wholeHistory },
           release: null,
         })), `operator-audit-${instance.processInstanceId.replace(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 80)}.json`);
       case `/api/v1/definitions/${definition.processId}/versions/${definition.version}/presentation`:

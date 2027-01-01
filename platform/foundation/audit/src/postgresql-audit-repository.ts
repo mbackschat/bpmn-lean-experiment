@@ -165,7 +165,7 @@ export class PostgresqlAuditRepository implements AuditRepository {
       // One more than allowed tells that there are too many.
       limit: limits.maxEvents + 1,
       isSelfOnly: false,
-    }, signal), limits, () => new AuditStreamUnavailableError(historyDisagrees()));
+    }, signal), limits);
   }
 }
 

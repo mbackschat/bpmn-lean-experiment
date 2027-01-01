@@ -204,10 +204,14 @@ function assertExportContainsEachEventOnce(bytes: Uint8Array): void {
   assert.deepEqual(exported.work, {
     headEventId: workEvent.eventId,
     events: [workEvent],
+    marks: [],
+    completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
   });
   assert.deepEqual(exported.incidentActions, {
     headEventId: incidentEnd.eventId,
     events: [incidentEvent, incidentEnd],
+    marks: [],
+    completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
   });
 }
 

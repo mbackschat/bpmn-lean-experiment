@@ -14,6 +14,7 @@ import {
   OperatorAuditProtocolError,
   OperatorAuditUnavailableError,
 } from "../src/operator-audit-api.ts";
+import { wholeHistory } from "@bpmn-lean/platform-contracts/testing";
 
 const instance = {
   processInstanceId: "Instance_%2F",
@@ -51,8 +52,9 @@ const exportValue = {
       },
       action: { kind: "claim", actionId: "claim-1", outcome: "claimed" },
     }],
+    ...wholeHistory,
   },
-  incidentActions: { headEventId: null, events: [] },
+  incidentActions: { headEventId: null, events: [], ...wholeHistory },
   release: null,
 } as const satisfies OperatorAuditExport;
 
@@ -128,12 +130,22 @@ test("a later request prevents the delayed response of the one before from becom
   assert.deepEqual((await latest).value, exportValue);
 });
 
-function attachment(bytes: Uint8Array): Response {
+test("accepts an export with gaps under the name that says so, and under no other", async () => {
+  const gaps = { ...exportValue, work: { ...exportValue.work, marks: [{ kind: "missing", position: 1, count: 1 }], completeness: { comparison: "compared", damaged: 0, missing: 1 } } } as const;
+  const [whole, incomplete] = ["operator-audit-Instance__2F.json", "operator-audit-INCOMPLETE-Instance__2F.json"];
+  const get = async (value: OperatorAuditExport, name: string) =>
+    await new OperatorAuditApiClient("https://platform.test", async () => attachment(serializeOperatorAuditExport(value, instance), name)).get(instance);
+  assert.equal((await get(gaps, incomplete)).filename, incomplete);
+  await assert.rejects(get(gaps, whole), OperatorAuditProtocolError);
+  await assert.rejects(get(exportValue, incomplete), OperatorAuditProtocolError);
+});
+
+function attachment(bytes: Uint8Array, filename = "operator-audit-Instance__2F.json"): Response {
   return new Response(body(bytes), {
     status: 200,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "content-disposition": 'attachment; filename="operator-audit-Instance__2F.json"',
+      "content-disposition": `attachment; filename="${filename}"`,
     },
   });
 }

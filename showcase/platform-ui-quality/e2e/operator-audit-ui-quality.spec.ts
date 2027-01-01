@@ -134,6 +134,18 @@ test("operator-audit unavailability leaves execution usable and focuses its own 
   await expect(page.getByRole("button", { name: "Download operator audit" })).toHaveCount(0);
 });
 
+test("a damaged operator audit shows its gaps in their places and downloads under a name that says so @responsive", async ({ page }) => {
+  await openProcessDetail(page, { audit: OperatorAuditFixtureState.Damaged });
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  await expect(history).toContainText("This history is incomplete: 2 entries are missing.");
+  await expect(history.getByRole("table", { name: "Work actions" }).getByRole("row").nth(2)).toContainText("2 entries are missing here.");
+  expect(await horizontalOverflowFindings(history)).toEqual([]);
+  const downloadPromise = page.waitForEvent("download");
+  await history.getByRole("button", { name: "Download incomplete operator audit" }).click();
+  expect((await downloadPromise).suggestedFilename()).toBe(operatorAuditLabels.incompleteFilename);
+});
+
 for (const privateHostField of operatorAuditPrivateHostFields) {
   test(`private host field ${privateHostField} is rejected without reaching browser-owned state`, async ({ page }) => {
     const capture = await openProcessDetail(page, {

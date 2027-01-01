@@ -10,7 +10,6 @@ import {
   IncidentAuditEventFactory,
   IncidentAuditEventIntegrityError,
   IncidentAuditSearchService,
-  IncidentAuditStoredValueError,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import { wholeEvents } from "./support/audit-repository-contract.ts";
@@ -189,6 +188,8 @@ test("takes one bounded hosting-instance snapshot in source-local order", async 
     assert.deepEqual(snapshot, {
       headEventId: "event-2",
       events: [event(), later],
+      marks: [],
+      completeness: { comparison: "oneRecordRead", damaged: 0, missing: 0 },
     });
     await repository.record({ ordinal: 4, event: event({
       eventId: "event-3",
@@ -378,11 +379,8 @@ test("marks an entry whose column contradicts its event, which the filter would 
         assert.deepEqual(entries.map(({ ordinal, kind }) => [ordinal, kind]), [[1, "inDoubt"], [2, "whole"]], column);
         assert.deepEqual(completeness, { comparison: "oneRecordRead", damaged: 1, missing: 0 });
         assert.deepEqual(await reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), { entries: entries.slice(1), completeness }, column);
-        await assert.rejects(
-          reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
-          IncidentAuditStoredValueError,
-          `${column}, export`,
-        );
+        const snapshot = await reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 });
+        assert.deepEqual([snapshot.events.length, snapshot.marks, snapshot.completeness], [1, [{ kind: "inDoubt", position: 0, versions: [event()] }], completeness], `${column}, export`);
       } finally {
         reopened.close();
       }

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { IncidentAuditEventFactory, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { IncidentAuditEventFactory, IncidentAuditSearchService, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
@@ -390,8 +390,8 @@ async function startPlatform(directory: string, source: Uint8Array) {
       (await services.aggregation.currentSnapshot()).incidents.map(({ incident }) => incident.id.generation),
     recorded: async () => {
       assert.deepEqual(await services.actions.listUndeliveredAuditEvents(), []);
-      return (await services.audit.search({ limit: 100 }))
-        .map(({ event }) => [event.actionId, event.actionKind, incidentAuditSubjectColumns(event).incident_generation, event.outcome]);
+      return (await new IncidentAuditSearchService(services.audit).search({ limit: 100 })).events
+        .map((event) => [event.actionId, event.actionKind, incidentAuditSubjectColumns(event).incident_generation, event.outcome]);
     },
     restart: () => {
       services.close();

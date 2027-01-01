@@ -177,7 +177,7 @@ export class SqliteAuditRepository implements AuditRepository {
       // One more than allowed tells that there are too many.
       limit: limits.maxEvents + 1,
       isSelfOnly: false,
-    }), limits, () => new AuditStoredValueError(new TypeError("the history is damaged")));
+    }), limits);
   }
 
   close(): void {

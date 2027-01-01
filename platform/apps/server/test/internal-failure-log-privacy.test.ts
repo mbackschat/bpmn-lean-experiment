@@ -26,7 +26,7 @@ async function linesOf(use: (reporter: InternalFailureReporter) => unknown): Pro
 
 const report = { route: "Routes", method: "GET", path: "/api/v1/x" } as const;
 
-test("a stored SQLite value never reaches the log line of the request it fails", async () => {
+test("a stored SQLite value never reaches the answer or the log of the history that marks its entry", async () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-log-privacy-"));
   const databaseFile = join(directory, "audit.sqlite");
   try {
@@ -47,7 +47,8 @@ test("a stored SQLite value never reaches the log line of the request it fails",
     // It names the actor the search filters by, so the search gets as far as reading it.
     database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"actorId":"actor-1","${marker}":?}`);
     database.close();
-    const repository = new SqliteAuditRepository(databaseFile);
+    let told = 0;
+    const repository = new SqliteAuditRepository(databaseFile, undefined, () => { told += 1; });
     try {
       const service = new AuditSearchService(repository);
       const lines = await linesOf(async (reportInternalFailure) => {
@@ -57,10 +58,12 @@ test("a stored SQLite value never reaches the log line of the request it fails",
           hasUnrecordedInstances: async () => false,
           reportInternalFailure,
         }).handle(new Request("http://platform.test/api/v1/work-audit"));
-        assert.equal(response?.status, 503);
-        assert.equal((await response!.text()).includes(marker), false);
+        assert.deepEqual([response?.status, await response!.json()], [200, {
+          events: [], marks: [{ kind: "unreadable", position: 0, count: 1 }], nextCursor: null,
+          completeness: { comparison: "oneRecordRead", damaged: 1, missing: 0 },
+        }]);
       });
-      assertPrivate(lines, ["AuditStoredValueError", "DiagnosedFailure", "SyntaxError"]);
+      assert.deepEqual([lines, told], [[], 1], "the composition writes one line, which takes nothing from the entry");
     } finally {
       repository.close();
     }

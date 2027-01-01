@@ -6,9 +6,12 @@ import {
   installExecutionPublicationFixtures,
 } from "./execution-publication-fixtures.ts";
 
+const wholeHistory = { marks: [], completeness: { comparison: "compared", damaged: 0, missing: 0 } } as const;
+
 export enum OperatorAuditFixtureState {
   Available = "available",
   Empty = "empty",
+  Damaged = "damaged",
   Unavailable = "unavailable",
   PrivateHostField = "privateHostField",
 }
@@ -48,6 +51,7 @@ export type OperatorAuditPrivateHostField =
 
 export const operatorAuditLabels = {
   filename: "operator-audit-process-instance-enterprise-parallel-compliance-review-eu-central-2026-08-14-000.json",
+  incompleteFilename: "operator-audit-INCOMPLETE-process-instance-enterprise-parallel-compliance-review-eu-central-2026-08-14-000.json",
   incidentEventIds: [
     "incident-audit-event-eu-central-2026-08-15-000001",
     "incident-audit-event-eu-central-2026-08-15-000002",
@@ -154,19 +158,26 @@ const availableExport = {
   work: {
     headEventId: operatorAuditLabels.workHeadEventId,
     events: workEvents,
+    ...wholeHistory,
   },
   incidentActions: {
     headEventId: operatorAuditLabels.incidentHeadEventId,
     events: incidentEvents,
+    ...wholeHistory,
   },
   release: null,
+} as const;
+
+const damagedExport = {
+  ...availableExport,
+  work: { ...availableExport.work, marks: [{ kind: "missing", position: 1, count: 2 }], completeness: { comparison: "compared", damaged: 0, missing: 2 } },
 } as const;
 
 const emptyExport = {
   format: "bpmn-lean.operator-audit.v1",
   instance,
-  work: { headEventId: null, events: [] },
-  incidentActions: { headEventId: null, events: [] },
+  work: { headEventId: null, events: [], ...wholeHistory },
+  incidentActions: { headEventId: null, events: [], ...wholeHistory },
   release: null,
 } as const;
 
@@ -191,6 +202,8 @@ export async function installOperatorAuditFixtures(
     switch (options.audit ?? OperatorAuditFixtureState.Available) {
       case OperatorAuditFixtureState.Available:
         return canonicalAttachment(route, availableExport, operatorResponses);
+      case OperatorAuditFixtureState.Damaged:
+        return canonicalAttachment(route, damagedExport, operatorResponses, operatorAuditLabels.incompleteFilename);
       case OperatorAuditFixtureState.Empty:
         return canonicalAttachment(route, emptyExport, operatorResponses);
       case OperatorAuditFixtureState.Unavailable:
@@ -233,13 +246,14 @@ async function canonicalAttachment(
   route: Route,
   body: unknown,
   capture: unknown[],
+  filename: string = operatorAuditLabels.filename,
 ): Promise<void> {
   capture.push(body);
   await route.fulfill({
     status: 200,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "content-disposition": `attachment; filename="${operatorAuditLabels.filename}"`,
+      "content-disposition": `attachment; filename="${filename}"`,
     },
     body: Buffer.from(new TextEncoder().encode(canonicalJson(body))),
   });

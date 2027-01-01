@@ -216,7 +216,7 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
       // One more than allowed tells that there are too many.
       limit: limits.maxEvents + 1,
       isSelfOnly: false,
-    }), limits, () => new IncidentAuditStoredValueError(new TypeError("the history is damaged")));
+    }), limits);
   }
 
   close(): void {

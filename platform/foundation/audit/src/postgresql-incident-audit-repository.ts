@@ -187,7 +187,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
       // One more than allowed tells that there are too many.
       limit: limits.maxEvents + 1,
       isSelfOnly: false,
-    }, signal), limits, () => new IncidentAuditStreamUnavailableError(historyDisagrees()));
+    }, signal), limits);
   }
 }
 

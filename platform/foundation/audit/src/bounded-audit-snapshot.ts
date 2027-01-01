@@ -1,6 +1,6 @@
-import { isHistoryWhole } from "@bpmn-lean/platform-contracts";
+import type { HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
-import { markedEvents } from "./history-entry.js";
+import { damageOf, markedEvents } from "./history-entry.js";
 import type { HistoryReading } from "./history-entry.js";
 
 export type AuditSnapshotLimits = Readonly<{
@@ -11,6 +11,9 @@ export type AuditSnapshotLimits = Readonly<{
 export type AuditStreamSnapshot<Event> = Readonly<{
   headEventId: string | null;
   events: ReadonlyArray<Event>;
+  marks: ReadonlyArray<HistoryMark<Event>>;
+  /** Counts the entries that concern the instance or could, and no other. */
+  completeness: HistoryCompleteness;
 }>;
 
 export class AuditSnapshotLimitError extends Error {
@@ -22,11 +25,11 @@ export class AuditSnapshotLimitError extends Error {
 
 /** `reading` holds one entry more than `limits` allow where there are too many. */
 export function boundedSnapshot<Event extends Readonly<{ eventId: string }>>(
-  { entries, completeness }: HistoryReading<Event>, limits: AuditSnapshotLimits, refused: () => Error,
+  { entries, completeness }: HistoryReading<Event>, limits: AuditSnapshotLimits,
 ): AuditStreamSnapshot<Event> {
-  if (!isHistoryWhole(completeness)) throw refused();
-  const { events } = markedEvents(entries);
-  const storedBytes = events.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)), 0);
+  const { events, marks } = markedEvents(entries);
+  const shown = entries.flatMap((entry) => "event" in entry ? [entry.event] : "versions" in entry ? entry.versions : []);
+  const storedBytes = shown.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event)), 0);
   if (entries.length > limits.maxEvents || storedBytes > limits.maxStoredBytes) throw new AuditSnapshotLimitError();
-  return { headEventId: events.at(-1)?.eventId ?? null, events };
+  return { headEventId: events.at(-1)?.eventId ?? null, events, marks, completeness: { ...completeness, ...damageOf(entries) } };
 }

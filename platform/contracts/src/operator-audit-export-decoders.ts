@@ -4,12 +4,13 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeMarkedHistory, HistoryMarkKind } from "./history-marks.js";
 import { decodeIncidentAuditEvent } from "./incident-audit-decoders.js";
 import {
   OperatorAuditMaximumEventsPerStream,
   operatorAuditExportFormat,
 } from "./operator-audit-export.js";
-import type { InstanceReleaseAudit, OperatorAuditExport } from "./operator-audit-export.js";
+import type { InstanceReleaseAudit, OperatorAuditExport, OperatorAuditStream } from "./operator-audit-export.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { sameCanonicalJsonBytes, serializeCanonicalJsonValue } from "./canonical-json.js";
@@ -97,9 +98,9 @@ function decodeStream<Event>(
   value: unknown,
   label: string,
   decodeEvent: (value: unknown, label: string) => Event,
-): Readonly<{ headEventId: string | null; events: readonly Event[] }> {
+): OperatorAuditStream<Event> {
   requireObject(value, label);
-  requireExactKeys(value, label, ["events", "headEventId"]);
+  requireExactKeys(value, label, ["completeness", "events", "headEventId", "marks"]);
   const eventsValue = readOwn(value, "events");
   if (!isDenseArray(eventsValue)) {
     throw new TypeError(`${label}.events must be a dense array`);
@@ -121,7 +122,13 @@ function decodeStream<Event>(
   } else if (headEventId !== requireEventId(events.at(-1), `${label}.events`)) {
     throw new TypeError(`${label}.headEventId must equal the last event identity`);
   }
-  return { headEventId, events };
+  const { marks, completeness } = decodeMarkedHistory(value, label, events.length, decodeEvent);
+  const marked = { damaged: 0, missing: 0 };
+  for (const mark of marks) marked[mark.kind === HistoryMarkKind.Missing ? "missing" : "damaged"] += "count" in mark ? mark.count : 1;
+  if (completeness.missing !== marked.missing || completeness.damaged !== marked.damaged) {
+    throw new TypeError(`${label}.completeness contradicts its marks`);
+  }
+  return { headEventId, events, marks, completeness } as OperatorAuditStream<Event>;
 }
 
 function requireEventId(value: unknown, label: string): string {
