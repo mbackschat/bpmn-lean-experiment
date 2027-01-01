@@ -220,8 +220,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     },
     pages: new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs }),
     lists: (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing),
-    /** The notices of the Work list. */
-    notices: async () => (await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: (failure) => { reported.push(failure); } }).read()).value.unsupportedTasks,
+    /** The notices of the Work list. What cannot be read for it is told by `lists`, and never stands in `reported`, which is what the family reports. */
+    notices: async () => (await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread: () => undefined }).read()).value.unsupportedTasks,
     taskLookup: new PostgresqlWorkTaskLookup(runtime),
     incidentLookup: new PostgresqlIncidentLookup({ runtime, maxAgeMs }),
   };

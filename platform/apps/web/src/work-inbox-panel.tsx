@@ -6,7 +6,6 @@ import {
 import {
   Button,
   ButtonVariant,
-  ConfirmationDialog,
   DataTable,
   DataTableCardWidth,
   DataTableResponsiveMode,
@@ -40,6 +39,8 @@ import { WhyMissing } from "./why-missing.ts";
 const tasksQueryKey = ["work", "tasks"] as const;
 // Each brings the calls of `WorkApiClient` along that it makes, which so never wait for a file of their own.
 const OpenWorkTask = laterPart(async () => (await Promise.all([import("./open-work-task.tsx"), import("./work-task-calls.ts")]))[0].OpenWorkTask);
+// Few releases ask, and the dialog brings 40 kB along that the list would wait for (2 January 2027).
+const ReleaseTaskQuestion = laterPart(async () => (await import("./release-task-question.tsx")).ReleaseTaskQuestion);
 const claimOfTask = laterFile(async () => (await Promise.all([import("./work-task-without-form.tsx"), import("./work-task-calls.ts")]))[0]);
 
 export type WorkInboxPanelProps = Readonly<{
@@ -277,6 +278,18 @@ export function WorkInboxPanel({
         }}
       />
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
+      {askedRelease === null ? null : (
+        <LaterPart key={workTaskRowId(askedRelease)} loading={<p role="status">Loading the question about this release…</p>}>
+          <ReleaseTaskQuestion
+            task={askedRelease}
+            onCancel={() => { setAskedRelease(null); }}
+            onConfirm={() => {
+              setAskedRelease(null);
+              release.mutate(askedRelease);
+            }}
+          />
+        </LaterPart>
+      )}
       {find === undefined
         ? tasks.isPending ? <p role="status">Loading current tasks…</p> : null
         : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}
@@ -309,19 +322,6 @@ export function WorkInboxPanel({
       <NewInstances unread={tasks.data?.unread} entries="new tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
       <CheckedInstances sinceEpochMs={tasks.data?.everyInstanceAskedSinceEpochMs} />
-      <ConfirmationDialog
-        cancelLabel="Keep the task"
-        confirmLabel="Release task"
-        isOpen={askedRelease !== null}
-        title={askedRelease === null ? "" : `Release ${askedRelease.task.name ?? askedRelease.task.id.elementId}?`}
-        onCancel={() => { setAskedRelease(null); }}
-        onConfirm={() => {
-          setAskedRelease(null);
-          if (askedRelease !== null) release.mutate(askedRelease);
-        }}
-      >
-        <p>Releasing gives the task to its group, or to the operations group if the model names none. You can claim it again only if you belong to that group.</p>
-      </ConfirmationDialog>
     </section>
   );
 }
