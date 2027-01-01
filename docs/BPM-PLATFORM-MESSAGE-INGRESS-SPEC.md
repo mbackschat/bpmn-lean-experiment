@@ -185,6 +185,8 @@ Only a Message that did something is answered with a status of success, so that 
 
 **The list** answers `{ messages, next }` with at most 50 Messages, the one sent last first, each as above and with `sentBy`, its person, and `businessKey`. One without an answer is `undecided`. `next` is the place at which the page ends, `null` where no older ones are, and `GET /api/v1/messages?before={sentAt},{commandId}` goes on from there, each part encoded for an address; what is sent meanwhile moves nothing. Of a name that is longer than 200 characters the list gives these and `…`. `unnamed` counts the records of this page that cannot be read. Each page is read through an index, however many Messages there are.
 
+**The web page** sends and lists them under [Operations → Messages](BPM-PLATFORM-UI-DESIGN-SPEC.md#messages-preflight), with an identifier that it makes for each Message and keeps in the tab until an answer stands.
+
 ### How a sent Message is kept
 
 Before the engine is asked, one row is written with the identifier, the person, the name, `receivers`, the business key, the names of the variables, a digest of the whole request and the one by which the engine tells its content from another, never a value. The first answer completes it. `undecided`, `notTaken` and `operatorNeeded` are no answers and leave it open.

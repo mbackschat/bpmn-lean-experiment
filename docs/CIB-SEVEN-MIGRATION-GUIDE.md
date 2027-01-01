@@ -86,7 +86,7 @@ The rows cover the differences found so far by running the same models on both e
 
 ## Messages and Signals from outside
 
-A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT /api/v1/messages/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names), by the same name and to the same processes. The web page has no form for it yet. A Signal from a program outside cannot be sent yet; it comes before the first release (1 January 2027).
+A program that sends a Message to CIB Seven's `/message` sends it here to [`PUT /api/v1/messages/{commandId}`](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#messages-sent-by-their-names), by the same name and to the same processes. A person sends one on the web page under **Operations → Messages**, or with **Send a Message** on the page of the instance that waits: the operations group to an instance that waits, and everybody who is signed in to begin a process. Where only models of the profile `bpmn-2.0.2` are deployed, no process takes Messages by name; there a Message is sent on the page of the version, under "Triggers". A Signal from a program outside cannot be sent yet; it comes before the first release (1 January 2027).
 
 **Change each program that sends a Message** in these points:
 
@@ -112,7 +112,7 @@ One of CIB's own names is refused with a sentence that says this.
 
 | Your model has | In CIB Seven 2.2.0 | On the BPM platform today | What to do |
 |---|---|---|---|
-| A process that begins with a Message | Any program starts it with `/message` | The same request starts it, with variables and a business key. The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). A person can also start it from "Triggers" on the version's page, without variables | **Change** the program as above |
+| A process that begins with a Message | Any program starts it with `/message` | The same request starts it, with variables and a business key. The model deploys unchanged, unless it passes one of the [limits below](#how-many-messages-and-processes). A person can also start it under **Operations → Messages**, with variables and a business key, or from "Triggers" on the version's page, without variables | **Change** the program as above |
 | A wait with a declared data output | The output is ignored | The Message is refused with `message-payload-required`, since it carries no content besides its variables | **Remove** the data output |
 | A wait for a Signal, or a process that begins with a Signal or a condition, where the Signal or the evaluation comes from a program outside | `/signal` and `/condition` | The model deploys. Only a Signal that another process instance throws arrives; nobody outside can send one or have a condition evaluated | **Do not move** processes yet that need it from outside. Signals between processes work |
 
