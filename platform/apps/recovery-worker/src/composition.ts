@@ -443,6 +443,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       confirmed.prepare.bind(confirmed),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsDirectStart,
@@ -450,6 +451,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       directStart.prepare.bind(directStart),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsSchedule,
@@ -465,6 +467,7 @@ function createDomainRecoveryBindings(
       definitionsCandidates,
       messageStart.prepare.bind(messageStart),
       config.candidateLimit,
+      null,
     ),
     definitionsBinding(
       RecoveryWorkerFamily.DefinitionsTimerStart,
@@ -476,6 +479,7 @@ function createDomainRecoveryBindings(
     ),
     {
       family: RecoveryWorkerFamily.OperateIncidentAction,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAction,
         config.candidateLimit,
@@ -488,6 +492,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateIncidentAudit,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAudit,
         config.candidateLimit,
@@ -502,6 +507,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateEnginePopulation,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.EnginePopulation,
         config.candidateLimit,
@@ -510,6 +516,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateInstanceSearch,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.InstanceSearch,
         config.candidateLimit,
@@ -518,6 +525,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.OperateStepStatistics,
+      neededBy: null,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
         OperatePostgresqlRecoveryFamily.StepStatistics,
         config.candidateLimit,
@@ -526,6 +534,7 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.WorkAudit,
+      neededBy: null,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkAudit,
         config.candidateLimit,
@@ -537,6 +546,8 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.WorkCompletion,
+      // A deadline in the engine can overtake the completion, but the platform does not know its date.
+      neededBy: null,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkCompletion,
         config.candidateLimit,
@@ -545,11 +556,13 @@ function createDomainRecoveryBindings(
     },
     {
       family: RecoveryWorkerFamily.InstancesLook,
+      neededBy: null,
       listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
       handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
     },
     {
       family: RecoveryWorkerFamily.InstancesReading,
+      neededBy: null,
       listCandidateKeys: async () => await instanceReading.listDue(),
       listBacklog: async () => await instanceReading.listHistories(),
       listWished: async () => await instanceReading.listWished(),
@@ -565,11 +578,11 @@ function definitionsBinding(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   prepare: Parameters<typeof handleDefinitionsRecoveryStep>[0],
   limit: number,
-  neededBy?: NonNullable<RecoveryFamilyBinding["neededBy"]>,
+  neededBy: RecoveryFamilyBinding["neededBy"],
 ): RecoveryFamilyBinding {
   return {
     family,
-    ...(neededBy === undefined ? {} : { neededBy }),
+    neededBy,
     listCandidateKeys: async () => await source.listCandidateKeys(sourceFamily, limit),
     handle: async (lease, context) => await handleDefinitionsRecoveryStep(
       prepare,

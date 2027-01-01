@@ -481,7 +481,7 @@ test("the worker asks again before a planned start is due, however long its paus
       retry: async (_lease, { retryDelayMs }) => { pauses.push(retryDelayMs); return LeaseMutationResult.Applied; },
       applyWhileOwned: unused, complete: unused, fail: unused,
     }, {
-      family: "definitions.schedule", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 20, retryDelayMs: 1_000, concurrency: 1, pollingDelayMs: 250,
+      family: "definitions.schedule", workerId: Uint8Array.of(1), random: () => 0, batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 20, retryDelayMs: 1_000, concurrency: 1, pollingDelayMs: 250,
       createLeaseToken: () => "00000000-0000-4000-8000-000000000001", listCandidateKeys: async () => [itemKey] as never, reportFailure: () => undefined,
       neededBy: async (key) => await step.neededBy(key),
       handle: async (lease) => {

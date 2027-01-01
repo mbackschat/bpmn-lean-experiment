@@ -12,7 +12,7 @@ import {
   recoveryBounds,
 } from "./recovery-contracts.js";
 import { guardedFailureReport } from "./failure-report.js";
-import { longestFamilyPauseMs, recoveryBackoffMs } from "./recovery-backoff.js";
+import { longestBackoffMs, longestFamilyPauseMs, recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
   RecoveryCause,
@@ -276,7 +276,7 @@ export class RecoveryLoop {
 
   async #handleLease({ lease, endsEpochMs }: Leased, batch: Batch): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
-      await this.#fail(lease, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
+      await this.#fail({ lease, endsEpochMs }, { failureCode: unrecoverableKeyReason, failureEvidence: lease.itemKey }, null, batch);
       return;
     }
     // A claim that took as long as the lease itself: another Worker may have the item by now.
@@ -286,8 +286,9 @@ export class RecoveryLoop {
     }
     const handlerLease = snapshotLease(lease);
     const fencedLease = snapshotLease(lease);
+    const fenced: Leased = { lease: fencedLease, endsEpochMs };
     if (lease.leftBehind === true && lease.attempt >= leftBehindWaitsFromAttempt && this.#options.handlesLeftBehind !== true) {
-      await this.#putOff(fencedLease, batch);
+      await this.#putOff(fenced, batch);
       return;
     }
     let outcome: RecoveryHandlerOutcome;
@@ -318,7 +319,7 @@ export class RecoveryLoop {
         batch.run.retried += 1;
         return;
       }
-      await this.#applyRetry(fencedLease, { retryDelayMs: await this.#pauseAfter(error, fencedLease) }, batch);
+      await this.#applyRetry(fenced, { retryDelayMs: await this.#pauseAfter(error, fenced) }, batch);
       return;
     }
 
@@ -328,17 +329,17 @@ export class RecoveryLoop {
         case RecoveryHandlerOutcomeKind.Complete: {
           const written: { givenUp: RecoveryGivenUp | void } = { givenUp: undefined };
           const own = new OwnFailure();
-          const settled = await this.#settle(fencedLease, "completed", async () =>
+          const settled = await this.#settle(fenced, "completed", async () =>
             await this.#store.complete(fencedLease, async (session) => { written.givenUp = await own.watch(session, outcome.apply); }), batch, { own, ifFailed: outcome.ifFailed });
           if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, written.givenUp.cause ?? null));
           return;
         }
         case RecoveryHandlerOutcomeKind.Undecided: {
-          const retryDelayMs = await this.#growingPauseMs(fencedLease);
+          const retryDelayMs = await this.#growingPauseMs(fenced);
           const own = new OwnFailure();
           const { apply } = outcome;
           await this.#applyRetry(
-            fencedLease,
+            fenced,
             apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session) => { await own.watch(session, apply); } },
             batch,
             { own, ifFailed: outcome.ifFailed },
@@ -346,40 +347,51 @@ export class RecoveryLoop {
           return;
         }
         case RecoveryHandlerOutcomeKind.Fail:
-          await this.#fail(fencedLease, outcome, outcome.cause, batch);
+          await this.#fail(fenced, outcome, outcome.cause, batch);
           return;
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
       }
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      await this.#applyRetry(fencedLease, { retryDelayMs: await this.#growingPauseMs(fencedLease) }, batch);
+      await this.#applyRetry(fenced, { retryDelayMs: await this.#growingPauseMs(fenced) }, batch);
     }
   }
 
   /**
    * Gives an item that was left behind its pause before the attempt and not after it, since a Worker that ends in the attempt pauses for
    * nobody. Otherwise the next Worker would take the item at once and end as well, and with it the work of every family. The attempt
-   * after the pause is made. The pause is no shorter than a lease, in a family with short pauses too, so that the others get time as well;
-   * only a moment by which the item is needed ends it before (`neededBy`).
+   * after the pause is made. The pause is about as long as a lease at least, in a family with short pauses too, so that the others get time as well;
+   * only a moment by which the item is needed ends it before (`neededBy`). Up to a lease of it is left to chance: whatever was lost in one
+   * hang counts the same and would come back together each time, and with the item that hangs one that only needs longer than that one.
    * How many attempts in a row were left behind is not stored, so an item that failed in other ways before waits as after one more failure.
    */
-  async #putOff(lease: RecoveryLease, batch: Batch): Promise<void> {
-    this.#options.reportFailure(new RecoveryItemLeftBehindError(lease.itemKey, lease.attempt - 1));
-    await this.#applyRetry(lease, { retryDelayMs: await this.#growingPauseMs(lease, this.#options.leaseDurationMs) }, batch);
+  async #putOff(leased: Leased, batch: Batch): Promise<void> {
+    const { leaseDurationMs, longestItemPauseMs, random = Math.random, reportFailure, retryDelayMs } = this.#options;
+    const { itemKey, attempt } = leased.lease;
+    reportFailure(new RecoveryItemLeftBehindError(itemKey, attempt - 1));
+    const byChanceMs = Math.min(leaseDurationMs, longestBackoffMs / 2);
+    const growingMs = Math.max(byChanceMs, recoveryBackoffMs(retryDelayMs, attempt, longestItemPauseMs));
+    const pauseMs = Math.min(growingMs, longestBackoffMs - byChanceMs) + Math.floor(random() * byChanceMs);
+    await this.#applyRetry(leased, { retryDelayMs: await this.#beforeItIsNeeded(leased, pauseMs) }, batch);
   }
 
   /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */
-  async #pauseAfter(error: unknown, lease: RecoveryLease): Promise<number> {
-    return isLostToAnother(error) ? this.#options.retryDelayMs : await this.#growingPauseMs(lease);
+  async #pauseAfter(error: unknown, leased: Leased): Promise<number> {
+    return isLostToAnother(error) ? this.#options.retryDelayMs : await this.#growingPauseMs(leased);
   }
 
-  async #growingPauseMs(lease: RecoveryLease, atLeastMs = 0): Promise<number> {
-    const { itemDeadlineMs, longestItemPauseMs, neededBy, reportFailure, retryDelayMs } = this.#options;
-    const pauseMs = Math.max(atLeastMs, recoveryBackoffMs(retryDelayMs, lease.attempt, longestItemPauseMs));
+  async #growingPauseMs(leased: Leased): Promise<number> {
+    const { longestItemPauseMs, retryDelayMs } = this.#options;
+    return await this.#beforeItIsNeeded(leased, recoveryBackoffMs(retryDelayMs, leased.lease.attempt, longestItemPauseMs));
+  }
+
+  /** `pauseMs`, or less where the item is needed before. */
+  async #beforeItIsNeeded({ lease, endsEpochMs }: Leased, pauseMs: number): Promise<number> {
+    const { itemDeadlineMs, neededBy, reportFailure, retryDelayMs } = this.#options;
     if (neededBy === undefined || pauseMs <= retryDelayMs) return pauseMs;
     try {
-      const neededByEpochMs = await withDeadline(Date.now() + itemDeadlineMs, async () => await neededBy(lease.itemKey.slice()));
+      const neededByEpochMs = await withDeadline(Math.min(Date.now() + itemDeadlineMs, endsEpochMs), async () => await neededBy(lease.itemKey.slice()));
       const leftMs = neededByEpochMs === null ? 0 : neededByEpochMs - Date.now();
       return leftMs <= 0 ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, leftMs - itemDeadlineMs));
     } catch (error: unknown) {
@@ -389,8 +401,9 @@ export class RecoveryLoop {
   }
 
   /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
-  async #fail(lease: RecoveryLease, failure: FailLeaseInput, cause: RecoveryCause, batch: Batch): Promise<void> {
-    if (await this.#settle(lease, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch)) {
+  async #fail(leased: Leased, failure: FailLeaseInput, cause: RecoveryCause, batch: Batch): Promise<void> {
+    const { lease } = leased;
+    if (await this.#settle(leased, "permanentlyFailed", async () => await this.#store.fail(lease, snapshotFailure(failure)), batch)) {
       this.#options.reportFailure(new RecoveryItemGivenUpError(lease.itemKey, failure.failureCode, cause));
     } else if (cause !== null) {
       this.#options.reportFailure(cause.error);
@@ -398,12 +411,12 @@ export class RecoveryLoop {
   }
 
   async #applyRetry(
-    lease: RecoveryLease,
+    leased: Leased,
     input: RetryLeaseInput,
     batch: Batch,
     onFailure?: OnFailure,
   ): Promise<void> {
-    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch, onFailure);
+    await this.#settle(leased, "retried", async () => await this.#store.retry(leased.lease, input), batch, onFailure);
   }
 
   /**
@@ -414,7 +427,7 @@ export class RecoveryLoop {
    * come ever later. An item that the store refused for good is given up instead. Says whether `write` is known to be stored.
    */
   async #settle(
-    lease: RecoveryLease,
+    leased: Leased,
     settledField: SettledField,
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
@@ -428,7 +441,7 @@ export class RecoveryLoop {
       return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
       if (error instanceof RecoveryItemRefusedError) {
-        await this.#fail(lease, error, { error }, batch);
+        await this.#fail(leased, error, { error }, batch);
         return false;
       }
       this.#options.reportFailure(error);
@@ -437,10 +450,10 @@ export class RecoveryLoop {
     }
     if (!isLostToAnother(failed) && !await this.#confirmStore(batch)) return false;
     try {
-      const retryDelayMs = await this.#pauseAfter(failed, lease);
+      const retryDelayMs = await this.#pauseAfter(failed, leased);
       const ifFailed = onFailure?.ifFailed;
       const input = failure === null || ifFailed === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session: PostgresqlSession) => { await ifFailed(session, failure); } };
-      recordMutation(await this.#store.retry(lease, input), batch.run, "retried");
+      recordMutation(await this.#store.retry(leased.lease, input), batch.run, "retried");
     } catch (error: unknown) {
       // The lease runs out, so that the item is free again by itself.
       this.#options.reportFailure(error);

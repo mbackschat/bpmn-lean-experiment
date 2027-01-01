@@ -133,7 +133,7 @@ test("an item that ended one attempt after another waits before the next one, an
   const tried: number[] = [];
   const told: unknown[] = [];
   const options = loopOptions({
-    batchSize: 10, retryDelayMs: 50, leaseDurationMs: 1_000, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); },
+    batchSize: 10, retryDelayMs: 50, leaseDurationMs: 1_000, random: () => 0, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); },
     handle: async ({ itemKey }) => {
       tried.push(itemKey[0]!);
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
@@ -145,7 +145,7 @@ test("an item that ended one attempt after another waits before the next one, an
   assert.deepEqual(store.retryDelaysMs, [1_000, 12_800], "at least as long as the lease that ran out");
   assert.deepEqual([run.completed, run.retried], [3, 2]);
   assert.ok(told.every((error) => error instanceof RecoveryItemLeftBehindError));
-  assert.deepEqual((told as RecoveryItemLeftBehindError[]).map(({ itemKey, attempts }) => [itemKey[0], attempts]), [[2, 2], [3, 8]]);
+  assert.deepEqual((told as RecoveryItemLeftBehindError[]).map(({ itemKey, claims }) => [itemKey[0], claims]), [[2, 2], [3, 8]]);
 
   tried.length = 0;
   await new RecoveryLoop(new FakeLeaseStore([left(1, 9)]), { ...options, handlesLeftBehind: true }).runOnce();
@@ -157,7 +157,7 @@ test("a pause ends before the moment by which its item is needed, and keeps its 
   const pauses = async (neededBy: () => Promise<number | null>, leftBehind: boolean): Promise<readonly number[]> => {
     const store = new FakeLeaseStore([{ ...lease(1), attempt: 9, leftBehind }]);
     await new RecoveryLoop(store, loopOptions({
-      retryDelayMs: 50, leaseDurationMs: 1_000, itemDeadlineMs: 30, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); }, neededBy,
+      retryDelayMs: 50, leaseDurationMs: 1_000, itemDeadlineMs: 30, random: () => 0, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); }, neededBy,
       handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }),
     })).runOnce();
     return store.retryDelaysMs;
@@ -174,6 +174,32 @@ test("a pause ends before the moment by which its item is needed, and keeps its 
     assert.ok(told.includes(failure));
     assert.deepEqual(await pauses(async () => await new Promise<never>(() => undefined), leftBehind), [12_800], "a question without an answer holds nothing up");
   }
+});
+
+test("items lost in one hang come back at different moments, each after five minutes at the latest and before the date it is needed for", async () => {
+  const pauses = async (attempt: number, parts: readonly number[], overrides: Parameters<typeof loopOptions>[0] = {}): Promise<readonly number[]> => {
+    const store = new FakeLeaseStore(parts.map((_part, index) => ({ ...lease(index + 1), attempt, leftBehind: true })));
+    const left = [...parts];
+    await new RecoveryLoop(store, loopOptions({
+      retryDelayMs: 1_000, leaseDurationMs: 30_000, itemDeadlineMs: 20, random: () => left.shift()!, listCandidateKeys: async () => [] as never, reportFailure: () => undefined, ...overrides,
+    })).runOnce();
+    return store.retryDelaysMs;
+  };
+  assert.deepEqual(await pauses(3, [0, 0.5]), [30_000, 45_000]);
+  assert.deepEqual(await pauses(8, [0, 0.5]), [128_000, 143_000]);
+  assert.deepEqual(await pauses(20, [0, 0.5]), [270_000, 285_000], "also where the pause grows no more");
+  assert.deepEqual(await pauses(3, [0, 0.5], { leaseDurationMs: 600_000 }), [150_000, 225_000], "a lease longer than the longest pause makes none longer");
+  const [pauseMs] = await pauses(8, [0.5], { neededBy: async () => Date.now() + 10_020 });
+  assert.ok(pauseMs! <= 10_000, `the date comes first: ${pauseMs}`);
+});
+
+test("the question for an item's date ends with the lease, so that no other worker has the item while its pause is written", async () => {
+  const beganMs = Date.now();
+  await new RecoveryLoop(new FakeLeaseStore([{ ...lease(1), attempt: 9 }]), loopOptions({
+    leaseDurationMs: 600, itemDeadlineMs: 590, listCandidateKeys: async () => [] as never, neededBy: async () => await new Promise<never>(() => undefined),
+    handle: async () => { await wait(450); return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }; },
+  })).runOnce();
+  assert.ok(Date.now() - beganMs < 950, "the question took its full time again");
 });
 
 test("bounds independent work concurrency", async () => {

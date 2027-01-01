@@ -174,6 +174,8 @@ export type RecoveryLoopOptions = Readonly<{
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
+  /** At least 0 and less than 1, `Math.random` without it. */
+  random?: () => number;
   listCandidateKeys: () => Promise<RecoveryCandidatePage>;
   /**
    * Which items wait for work that may take long for each of them, so that the ones of `listCandidateKeys` must not wait behind them. One of
@@ -201,8 +203,8 @@ export type RecoveryLoopOptions = Readonly<{
    * The moment by which an item has to be done, after which its work is lost or means something else, as a start planned for a date, and
    * `null` where there is none. It is asked before each pause longer than the family's first one. A pause then ends one attempt's time
    * before that moment at the latest. An item that ends its Workers so gets one attempt earlier and no more, as its lease then lasts longer
-   * than what is left. That holds for each moment, so name no new one each time one has passed, or the item hardly ever waits. Where it
-   * fails, its error is told and the pause keeps its length.
+   * than what is left. That holds for each moment, so one with a new moment soon after the last, as by a timer of every minute, hardly
+   * waits. Where it fails, its error is told and the pause keeps its length.
    */
   neededBy?: (itemKey: Uint8Array) => Promise<number | null>;
   /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
@@ -254,16 +256,16 @@ export class RecoveryItemGivenUpError extends Error {
   }
 }
 
-/** That an item waits because the attempt before wrote nothing until its lease ran out, `attempts` having been made since it last completed. */
+/** That an item waits because the attempt before wrote nothing until its lease ran out. `claims` is how often it was taken before since it last completed, also where it then only waited. */
 export class RecoveryItemLeftBehindError extends Error {
   readonly itemKey: Uint8Array;
-  readonly attempts: number;
+  readonly claims: number;
 
-  constructor(itemKey: Uint8Array, attempts: number) {
+  constructor(itemKey: Uint8Array, claims: number) {
     super("an attempt at a recovery item wrote nothing until its lease ran out");
     this.name = "RecoveryItemLeftBehindError";
     this.itemKey = Uint8Array.from(itemKey);
-    this.attempts = attempts;
+    this.claims = claims;
   }
 }
 

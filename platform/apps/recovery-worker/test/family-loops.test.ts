@@ -467,8 +467,8 @@ test("every family but that of the readings, which counts them itself, has an it
   assert.deepEqual([new Set(tried), new Set(paused)], [new Set([RecoveryWorkerFamily.InstancesReading]), new Set(others)]);
   const told = lines.map((line) => JSON.parse(line));
   assert.deepEqual(told.map(({ family }) => family), others, "one line each, none held back");
-  const { event, attempts, itemKeySha256, error } = told.find(({ family }) => family === RecoveryWorkerFamily.DefinitionsMessageStart);
-  assert.deepEqual([event, attempts, itemKeySha256, error.message],
+  const { event, claims, itemKeySha256, error } = told.find(({ family }) => family === RecoveryWorkerFamily.DefinitionsMessageStart);
+  assert.deepEqual([event, claims, itemKeySha256, error.message],
     ["recoveryFailure", 2, createHash("sha256").update(itemKey).digest("hex"), FailureDiagnosis.ItemEndsAttempts]);
   assert.ok(!lines.find((line) => line.includes(RecoveryWorkerFamily.DefinitionsMessageStart))!.includes("4711"), "a user may have chosen the key");
 });
@@ -501,6 +501,7 @@ function binding(family: string) {
   return {
     family,
     listCandidateKeys: async () => [] as never,
+    neededBy: null,
     handle: async () => ({
       kind: RecoveryHandlerOutcomeKind.Complete as const,
       apply: async () => undefined,

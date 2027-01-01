@@ -3,7 +3,7 @@
  * this soon after its return. Shorter, a few items a silent engine never answers would fill a family's one slot. A family can
  * set a shorter one (`longestItemPauseMs`).
  */
-const longestBackoffMs = 300_000;
+export const longestBackoffMs = 300_000;
 
 /**
  * The longest pause of a family that could not list or claim its items. It holds no slot of another, and every item of it
