@@ -84,6 +84,17 @@ test("a reload while the request is on its way keeps it, though the page does no
   assert.deepEqual([open(requests), open(new OpenRequests(storage))], [[], ["first"]]);
 });
 
+test("a page that the browser shows again from its memory does not write over what the tab has kept since", async () => {
+  const storage = tab();
+  const kept = new EventTarget();
+  const left = new OpenRequests(storage, undefined, kept);
+  (await new OpenRequests(storage).send(start("sent by the later page"), draw)).unanswered();
+  kept.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  assert.equal(open(left).length, 1);
+  (await left.send(start("sent after going back"), draw)).unanswered();
+  assert.equal(open(new OpenRequests(storage)).length, 2);
+});
+
 test("of what was sent only a digest is kept, with the identity, the time, the process and the version", async () => {
   const storage = tab();
   const requests = new OpenRequests(storage, () => new Date("2026-05-04T03:02:01.000Z"));
