@@ -4,24 +4,14 @@ import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-
 import { judgedEntry, maximumDifferingEntries, namesItsProcess, readableCopy } from "./history-entry.js";
 import { isUnreadableRecord } from "./postgresql-audit-record.js";
 import { workStream } from "./postgresql-audit-repository.js";
-import { sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
-import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
+import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
+import type { PostgresqlAuditStream, SourceRow } from "./postgresql-audit-stream.js";
 import { decodeAuditInteger, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, nowSql } from "./postgresql-history-damage.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
-
-const checksTable = "bpmn_platform.action_history_checks";
-/** Which entries the checks found damaged or missing. */
-const damageTable = "bpmn_platform.action_history_damage";
-const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
-
-/** A check begins this long after the one before began. */
-const checkEveryMs = 86_400_000;
 
 /** How many entries are read and judged at once. Nothing else of the recovery Worker runs while they are judged. */
 const portionLength = 1_000;
-
-/** The two action histories, by what their actions are about: tasks, or steps and instances. */
-const HistoryName = { Work: "work", Incident: "incident" } as const;
 
 /** Selects the key of each history whose check is due or not at its end, as `candidate_key`. One that began in a time to come is from before the clock was put back. */
 export const dueActionHistoryChecksSql = `
@@ -47,9 +37,10 @@ type Found = Readonly<{ ordinals: readonly number[]; after: number; through: num
 type CheckContext = Readonly<{ deadlineEpochMs: number; signal: AbortSignal }>;
 
 /**
- * Compares every entry of a history in both records once a day, whether or not anybody looks at it. A look compares everything too, but it
- * decodes only what it shows, so it does not see an entry that both records hold alike and damaged, or a column of the second record by which it did
- * not select. Nor does it read the process that the first record names beside an event, by which the lists find the instance to read again.
+ * Compares every entry of a history in both records once a day, whether or not anybody looks at it. A look compares the newest entries and those
+ * that it shows, and takes from here which others are damaged. Among the newest it decodes only what it shows, so it does not see an entry that
+ * both records hold alike and damaged, or a column of the second record by which it did not select. Nor does it read the process that the first
+ * record names beside an event, by which the lists find the instance to read again.
  */
 export class ActionHistoryCheck {
   constructor(private readonly database: Pick<PostgresqlRuntime, "query">) {}
@@ -88,7 +79,7 @@ export class ActionHistoryCheck {
       };
     };
     try {
-      const heads = await this.#heads(stream);
+      const heads = await readHeads(this.database, stream);
       if (heads === null) return ended(false);
       if (running === null) progress = { ...progress, through: Math.max(heads.source, heads.sink) };
       while (progress.checked < progress.through) {
@@ -118,18 +109,6 @@ export class ActionHistoryCheck {
     const [beganAtEpochMs, through, checked, damaged, missing] = [row!.began_at_epoch_ms, row!.through_ordinal, row!.checked_ordinal, row!.found_damaged, row!.found_missing]
       .map((value) => decodeAuditInteger(value, "stored check")) as [number, number, number, number, number];
     return { nowEpochMs, running: { beganAtEpochMs, through, checked, damaged, missing } };
-  }
-
-  /** Null where a record has no head of use, or holds an entry behind its head. An entry and the head that counts it are stored in one transaction. The last entry is read from the end of the key, however many there are. */
-  async #heads({ source, sourceHead, sink, sinkHead }: PostgresqlAuditTables): Promise<Readonly<{ source: number; sink: number }> | null> {
-    const { rows: [row] } = await this.database.query<PostgresqlRow>({ text: `
-      SELECT source_head.head::text AS source_head, sink_head.head::text AS sink_head,
-        COALESCE((SELECT max(ordinal) FROM ${source}) > source_head.head, false) OR COALESCE((SELECT max(ordinal) FROM ${sink}) > sink_head.head, false) AS exceeds
-      FROM ${sourceHead} AS source_head CROSS JOIN ${sinkHead} AS sink_head
-      WHERE source_head.singleton = true AND sink_head.singleton = true
-    ` });
-    return row === undefined || row.exceeds !== false ? null
-      : { source: decodeAuditInteger(row.source_head, "source head"), sink: decodeAuditInteger(row.sink_head, "sink head") };
   }
 
   /** The entries that are damaged and missing among those from `from` to `to`, of which those up to `copied` were in both records before they are read. */
@@ -181,7 +160,7 @@ async function store(session: PostgresqlSession, history: string, progress: Prog
 /** Null before both histories were checked once. */
 export async function readActionHistoryCheck(session: Pick<PostgresqlSession, "query">): Promise<ActionHistoryCheckResult | null> {
   const { rows: [row] } = await session.query<PostgresqlRow>({ text: `
-    SELECT count(*)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, min(result_at_epoch_ms) < ${nowSql} - ${String(2 * checkEveryMs)} AS is_late,
+    SELECT count(*)::text AS histories, min(result_at_epoch_ms)::text AS checked_at, ${isLateSql("min(result_at_epoch_ms)")} AS is_late,
        sum(result_entries)::text AS entries, sum(result_damaged)::text AS damaged,
       sum(result_missing)::text AS missing, bool_and(result_compared) AS is_compared
     FROM ${checksTable} WHERE result_at_epoch_ms IS NOT NULL

@@ -8,6 +8,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { useHasPassed } from "./answer-age.ts";
 import styles from "./history-losses.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { momentText } from "./moment-text.ts";
 import { usePagePart } from "./page-part.ts";
 import type { PartView } from "./page-part.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
@@ -76,7 +77,7 @@ const withoutRecovery: Pick<Recovery, "givenUp" | "actionHistory"> = { givenUp: 
 
 /** What the daily check of who did what found, and that it is late. */
 function ActionHistory({ check: { checkedAt, isLate, isCompared, entries, damaged, missing } }: Readonly<{ check: PublicActionHistoryCheck }>) {
-  const at = <time dateTime={checkedAt}>{moment(new Date(checkedAt))}</time>;
+  const at = <time dateTime={checkedAt}>{momentText(new Date(checkedAt))}</time>;
   return (
     <>
       {isLate ? (
@@ -123,8 +124,8 @@ function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtR
     <>
       <p role="status">
         {instances(count)} {passed ? "may already lack steps" : "may soon lack steps"}. The platform last read the whole history more than {duration(kept / 2)} ago
-        {oldestReadAt === null ? "" : <>, the oldest one at <time dateTime={oldestReadAt}>{moment(new Date(oldestReadAt))}</time></>}.
-        {lostFrom === null ? null : <> {passed ? "Steps can be lost since" : "Steps can be lost from"} <time dateTime={lostFrom.toISOString()}>{moment(lostFrom)}</time>{passed ? "." : ", on."}</>}
+        {oldestReadAt === null ? "" : <>, the oldest one at <time dateTime={oldestReadAt}>{momentText(new Date(oldestReadAt))}</time></>}.
+        {lostFrom === null ? null : <> {passed ? "Steps can be lost since" : "Steps can be lost from"} <time dateTime={lostFrom.toISOString()}>{momentText(lostFrom)}</time>{passed ? "." : ", on."}</>}
         {retentionMs === null
           ? " For how long Temporal keeps older steps of a running instance is not known, so one day is assumed."
           : ` Temporal keeps older steps of a running instance for ${duration(retentionMs)}.`}
@@ -185,11 +186,6 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
 function instances(count: number): string {
   if (count >= maximumCountedHistories) return `${maximumCountedHistories.toLocaleString("en")} Process instances or more`;
   return count === 1 ? "1 Process instance" : `${count.toLocaleString("en")} Process instances`;
-}
-
-/** A time with its zone, since an operator compares it with the logs of servers. */
-function moment(at: Date): string {
-  return at.toLocaleString(undefined, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 }
 
 /** In days and hours, as "3 days and 12 hours". */

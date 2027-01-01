@@ -27,17 +27,14 @@ test("entries that are not copied yet are shown from the first record in their o
   assert.deepEqual(told, [{ ...compared, notCopied: 2 }], "told once");
 });
 
-test("an entry that is damaged before it was copied, and one that is gone, are marked as such among those not copied, and searched for once", async () => {
-  const { records, look, sent } = undelivered(5, 3);
+test("an entry that is damaged before it was copied, and one that is gone, are marked as such among those not copied", async () => {
+  const { records, look } = undelivered(5, 3);
   damage(records.first, 3, "{");
   damage(records.first, 4, null);
-  for (const isSearched of [true, false]) {
-    assert.deepEqual(await look(), {
-      events: [1, 2, 5].map(event), nextCursor: null, completeness: { ...compared, damaged: 1, missing: 1, notCopied: 1 },
-      marks: [{ kind: "unreadable", position: 2, count: 1 }, { kind: "missing", position: 2, count: 1 }, { kind: "notCopied", position: 2 }],
-    });
-    assert.equal(sent().includes("search"), isSearched);
-  }
+  assert.deepEqual(await look(), {
+    events: [1, 2, 5].map(event), nextCursor: null, completeness: { ...compared, damaged: 1, missing: 1, notCopied: 1 },
+    marks: [{ kind: "unreadable", position: 2, count: 1 }, { kind: "missing", position: 2, count: 1 }, { kind: "notCopied", position: 2 }],
+  });
 });
 
 test("the last entries that the first record lost with its head are shown from the second and marked", async () => {
@@ -223,7 +220,7 @@ test("where no record can be read, the look is refused with the words for that",
   await assert.rejects(look(), standsAtOdds);
 });
 
-test("what is remembered of an entry behind the present end is not counted", async () => {
+test("damage that an earlier look found behind the present end is not counted", async () => {
   const { records, heads, look } = history(5);
   damage(records.second, 5, "{");
   assert.equal((await look()).completeness.damaged, 1);
@@ -234,27 +231,12 @@ test("what is remembered of an entry behind the present end is not counted", asy
   assert.deepEqual([events, marks, completeness], [[1, 2, 3, 4].map(event), [], compared]);
 });
 
-test("what is remembered does not hide that an entry stands behind both heads", async () => {
+test("an entry behind both heads closes the history, also where an earlier look found it damaged", async () => {
   const { records, heads, look } = history(5);
   damage(records.second, 5, "{");
   await look();
   heads.first = heads.second = 4;
   await assert.rejects(look(), standsAtOdds);
-});
-
-test("a look keeps to what it remembered at its start, also where another one changes that meanwhile", async () => {
-  const { records, held, look, sent } = history(5);
-  const text = String(records.second.get(2)!.event_json);
-  damage(records.second, 2, "{");
-  await look();
-  damage(records.second, 2, text);
-  let release = () => {};
-  held.push(new Promise<void>((resolve) => { release = resolve; }));
-  const first = look();
-  assert.deepEqual((await look()).completeness, compared);
-  release();
-  assert.deepEqual((await first).completeness, compared);
-  assert.equal(sent().includes("search"), false, "nothing had to be searched for");
 });
 
 test("newer entries that stand in the unusable record alone are counted", async () => {

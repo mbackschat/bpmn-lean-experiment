@@ -49,17 +49,14 @@ test("the entries stand in the order of a whole history, the marked ones among t
   assert.deepEqual(idsOf(await look({ order: "newestFirst" })), oldestFirst.toReversed());
 });
 
-test("damage is looked for once and told once, and what is known of it hides no other", async () => {
-  const { records, look, sent, told } = history(5);
+test("damage is told once, each new one again, and none that was repaired", async () => {
+  const { records, look, told } = history(5);
   damage(records.second, 2, null);
   const first = await look();
-  assert.deepEqual([sent(), first.completeness.damaged], [["page", "search", "search", "page", "entries", "entries"], 1]);
-  assert.deepEqual(await look(), first);
-  assert.deepEqual(sent(), ["page", "entries", "entries"]);
+  assert.deepEqual([first.completeness.damaged, await look()], [1, first]);
   assert.equal(told.length, 1);
   damage(records.second, 4, null);
-  assert.deepEqual((await look()).completeness.damaged, 2);
-  assert.ok(sent().includes("search"));
+  assert.deepEqual([(await look()).completeness.damaged, told.length], [2, 2]);
   const whole = history(5).records;
   for (const record of ["first", "second"] as const) for (const [ordinal, row] of whole[record]) records[record].set(ordinal, row);
   assert.deepEqual([(await look()).marks, (await look()).completeness.damaged, told.length], [[], 0, 2]);

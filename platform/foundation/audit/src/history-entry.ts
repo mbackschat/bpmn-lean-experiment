@@ -20,7 +20,7 @@ export type HistoryReading<Event> = Readonly<{
 /** Above it, a record is not damaged here and there but lost as a whole. */
 export const maximumDifferingEntries = 1_000;
 
-/** Tells that a look found the history otherwise than the one before, unless it is whole and copied now; `completeness` is that of the whole history. */
+/** Tells that a look found the history otherwise than those before, unless it is whole and copied now; `completeness` is that of the whole history. */
 export type HistoryDamageReport = (completeness: HistoryCompleteness) => void;
 
 /** Every event names the instance in whose place the engine runs it. */
@@ -94,7 +94,7 @@ export function mergedEntries<Event>(
 }
 
 /** How many of `entries` are damaged, missing and not copied yet. */
-export function damageOf(entries: readonly HistoryEntry<unknown>[]): Omit<HistoryCompleteness, "comparison"> {
+export function damageOf(entries: readonly HistoryEntry<unknown>[]): Omit<HistoryCompleteness, "comparison" | "older"> {
   const [missing, notCopied, whole] = [HistoryMarkKind.Missing, HistoryMarkKind.NotCopied, "whole"].map((kind) => entries.filter((entry) => entry.kind === kind).length) as [number, number, number];
   return { damaged: entries.length - missing - notCopied - whole, missing, notCopied };
 }

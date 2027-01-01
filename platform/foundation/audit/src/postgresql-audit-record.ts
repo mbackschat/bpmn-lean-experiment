@@ -54,14 +54,6 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     return rows[0] === undefined ? null : decodeAuditInteger(rows[0].own_head, `head of the ${this.#source.name}`);
   }
 
-  /** Whether the record holds entries behind its own head, so that it cannot be used. One statement asks for both, since an entry can be stored between two. */
-  async goesOnBehindHead(): Promise<boolean> {
-    const { rows } = await this.#database.query<PostgresqlRow>({
-      text: `SELECT COALESCE((SELECT max(ordinal) FROM ${this.#source.table}) > head, false) AS goes_on FROM ${this.#source.headTable} WHERE singleton = true`,
-    });
-    return rows[0]?.goes_on === true;
-  }
-
   /**
    * The entries behind `after` up to `through`, which the other record does not have. The first of them are read and judged one by one,
    * whatever their texts say, among them the one at which a delivery that stands still has stopped. Of the others PostgreSQL names those that
@@ -130,7 +122,7 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
     const totals = rows[0];
     if (totals === undefined) return null;
     const head = decodeAuditInteger(totals.own_head, `head of the ${this.#source.name}`);
-    return isPrefix(head, [], totals.own_count, totals.first, totals.last, totals.sum) ? head : null;
+    return isPrefix(head, totals.own_count, totals.first, totals.last, totals.sum) ? head : null;
   }
 
   /** The entries from `from` to `to` whose texts `selection` selects, without those of `but`. */
@@ -170,14 +162,9 @@ function readingOf<Event>(judged: readonly Judged<Event>[], selection: HistorySe
   return { entries: mergedEntries([], selected, selection), notWhole: judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry]) };
 }
 
-/** Whether totals are those of every entry up to `head` but `but`, each once. The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
-export function isPrefix(head: number, but: readonly number[], count: unknown, first: unknown, last: unknown, sum: unknown): boolean {
-  const left = new Set(but.filter((ordinal) => ordinal <= head));
-  if (decodeAuditInteger(count, "audit event count") !== head - left.size) return false;
-  if (head === left.size) return first === null && last === null && sum === null;
-  let [from, to] = [1, head];
-  while (left.has(from)) from += 1;
-  while (left.has(to)) to -= 1;
-  const total = [...left].reduce((rest, ordinal) => rest - BigInt(ordinal), BigInt(head) * (BigInt(head) + 1n) / 2n);
-  return requireAuditOrdinal(first, "audit first ordinal") === from && requireAuditOrdinal(last, "audit last ordinal") === to && sum === String(total);
+/** Whether totals are those of every entry up to `head`, each once. The sum finds an ordinal that stands twice, which the count would take for one that is missing. */
+function isPrefix(head: number, count: unknown, first: unknown, last: unknown, sum: unknown): boolean {
+  if (decodeAuditInteger(count, "audit event count") !== head) return false;
+  if (head === 0) return first === null && last === null && sum === null;
+  return requireAuditOrdinal(first, "audit first ordinal") === 1 && requireAuditOrdinal(last, "audit last ordinal") === head && sum === String(BigInt(head) * (BigInt(head) + 1n) / 2n);
 }

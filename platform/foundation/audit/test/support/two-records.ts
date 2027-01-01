@@ -1,6 +1,4 @@
 /** The statements of the shared mode's history answered from two lists, for tests without a database. */
-import { createHash } from "node:crypto";
-
 import { ActionHistoryCheck, AuditSearchService, PostgresqlAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryCompleteness, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -26,8 +24,6 @@ export function history(head: number) {
   const late = new Set<string>();
   /** What happens once, right behind the first answer to a statement of this kind. */
   const following = new Map<string, () => void>();
-  /** What a look waits for before its first statement is answered. */
-  const held: Promise<unknown>[] = [];
   let statements: string[] = [];
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
@@ -48,7 +44,13 @@ export function history(head: number) {
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
-    await held.shift();
+    if (text.includes("AS known")) {
+      const through = values[1] as number;
+      return answers("known", [{
+        entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: false,
+        known: known.filter((ordinal) => ordinal <= through).toReversed().map(String),
+      }]);
+    }
     if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
       const [, after, through] = values as readonly [string, number, number | null];
       known = known.filter((ordinal) => ordinal <= after || (through !== null && ordinal > through));
@@ -71,7 +73,7 @@ export function history(head: number) {
     const refuse = () => { throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" }); };
     // A statement about one record alone names the rows that it reads, and any other reads every row.
     const readsRows = /AS stored\b/u.test(text);
-    const readsIndex = /AS (?:own_head|own_count|goes_on)\b/u.test(text);
+    const readsIndex = /AS (?:own_head|own_count)\b/u.test(text);
     for (const asked of [...ofFirst ? [first] : [], ...ofSecond ? [second] : []]) {
       if (unreadable.has(asked) || (unreadableEntries.has(asked) && !readsRows && !readsIndex)) refuse();
     }
@@ -80,9 +82,6 @@ export function history(head: number) {
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return stored("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
-    }
-    if (text.includes("AS goes_on")) {
-      return answers("end", [{ goes_on: [...record.keys()].some((ordinal) => ordinal > (record === first ? heads.first : heads.second)) }]);
     }
     if (readsIndex) {
       const { count, ...totals } = totalsOf(record);
@@ -99,10 +98,17 @@ export function history(head: number) {
       return answers("unjudged", Array.from({ length: to - from + 1 }, (_, index) => from + index).filter(isUnjudged).map((ordinal) => ({ found: String(ordinal) })));
     }
     if (/AS found\b/u.test(text)) {
-      const last = Math.min(heads.first, values[1] as number);
-      const differing = Array.from({ length: text.includes("LIMIT") ? values[2] as number : last }, (_, index) => index + 1)
-        .filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
-      return answers("search", text.includes("LIMIT") ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 || heads.second > heads.first ? [{ found: "1" }] : []);
+      const isOfEntries = text.includes("LIMIT");
+      const [from, last] = (isOfEntries ? values.slice(1) : values) as readonly [number, number];
+      const differing = Array.from({ length: last - from + 1 }, (_, index) => from + index).filter((ordinal) => textOf(first, ordinal) === undefined || textOf(first, ordinal) !== textOf(second, ordinal));
+      return answers("search", isOfEntries ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 ? [{ found: "1" }] : []);
+    }
+    /** Whether a row of the second record has the values that the statement compares two of its columns with. */
+    const isSelected = (row: PostgresqlRow) => [...text.matchAll(/(actor_id|hosting_process_instance_id) = \$(\d+)/gu)]
+      .every(([, column, place]) => Buffer.from(values[Number(place) - 1] as string | Uint8Array).equals(row[column!] as Uint8Array));
+    if (text.includes("AS page")) {
+      const rows = sorted(second.keys()).filter((ordinal) => ordinal <= (values[0] as number) && isSelected(second.get(ordinal)!));
+      return answers("shown", (text.includes("DESC") ? rows.toReversed() : rows).slice(0, values.at(-1) as number).map((ordinal) => ({ ordinal: String(ordinal) })));
     }
     const direction = text.includes("DESC") ? -1 : 1;
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])") && /AS stored\b/u.test(text)) {
@@ -113,33 +119,14 @@ export function history(head: number) {
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
-    if (!text.includes("WITH heads")) {
-      return answers("entries", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [{ ...record.get(ordinal)!, selected: true }] : []));
-    }
-    const through = values[0] as number | null ?? heads.first;
-    const isBounded = text.includes("OR ordinal > (SELECT greatest(source_head, sink_head)");
-    const but = text.includes("<> ALL ($2") ? (values[1] as readonly number[]).filter((ordinal) => !isBounded || ordinal <= Math.max(heads.first, heads.second)) : [];
-    const isCovered = heads.second >= through;
-    const side = (name: string, { count, first: from, last, sum }: ReturnType<typeof totalsOf>) =>
-      ({ [`${name}_count`]: count, [`${name}_first`]: from, [`${name}_last`]: last, [`${name}_sum`]: sum });
-    const asked = isCovered ? sorted(second.keys()).filter((ordinal) => !but.includes(ordinal) && ordinal <= through) : [];
-    if (direction === -1) asked.reverse();
-    asked.splice(values.at(-1) as number);
-    const compared = sorted(new Set([...first.keys(), ...second.keys()])).filter((ordinal) => ordinal <= heads.second && !but.includes(ordinal));
-    const status = {
-      source_head: String(heads.first), sink_head: String(heads.second), filter_contradicted: false,
-      ...side("source", totalsOf(isCovered ? first : new Map(), but)), ...side("sink", totalsOf(isCovered ? second : new Map(), but)),
-      exact_coverage: !isCovered || compared.every((ordinal) => textOf(first, ordinal) === textOf(second, ordinal)),
-      page_ordinals: createHash("sha256").update(JSON.stringify(asked)).digest("hex"),
-    };
-    return answers("page", asked.length === 0 ? [{ ...status, ordinal: null }] : asked.map((ordinal) => ({ ...status, ...second.get(ordinal)! })));
+    return answers("entries", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [{ ...record.get(ordinal)!, selected: isSelected(record.get(ordinal)!) }] : []));
   };
   const told: HistoryCompleteness[] = [];
   const repository = new PostgresqlAuditRepository(
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); });
   const service = new AuditSearchService(repository);
   return {
-    records: { first, second }, heads, unreadable, unreadableEntries, late, following, held, told,
+    records: { first, second }, heads, unreadable, unreadableEntries, late, following, told,
     sent: () => statements,
     known: () => known,
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */

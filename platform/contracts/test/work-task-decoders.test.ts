@@ -473,9 +473,13 @@ test("decodes the marks of a history in their order, and refuses an answer that 
   ];
   const page = { events: [first, second], nextCursor: null, marks, completeness: { comparison: "compared", damaged: 4, missing: 2, notCopied: 0 } };
   assert.deepEqual(decodeWorkAuditPage(page), page);
+  const older = { newestCompared: 10_000, lastCheck: { through: 20_000, beganAt: "2027-01-02T05:10:00.000Z", isLate: false } };
+  for (const told of [older, { ...older, lastCheck: null }]) assert.deepEqual(decodeWorkAuditPage({ ...page, completeness: { ...page.completeness, older: told } }).completeness.older, told);
   for (const wrong of [
     { marks: undefined }, { completeness: undefined }, { completeness: wholeHistory.completeness }, { completeness: { ...page.completeness, comparison: "guessed" } },
-    { completeness: { ...page.completeness, damaged: -1 } }, { marks: [marks[1], marks[0]] }, { marks: [{ kind: "oneRecord", position: 2 }] },
+    { completeness: { ...page.completeness, damaged: -1 } }, { completeness: { ...page.completeness, older: undefined } },
+    ...[{}, { newestCompared: 0, lastCheck: null }, { newestCompared: 1 }, { ...older, lastCheck: { ...older.lastCheck, beganAt: "yesterday" } }, { ...older, lastCheck: { ...older.lastCheck, damaged: 1 } }]
+      .map((told) => ({ completeness: { ...page.completeness, older: told } })), { marks: [marks[1], marks[0]] }, { marks: [{ kind: "oneRecord", position: 2 }] },
     { marks: [{ kind: "missing", position: 3, count: 1 }] }, { marks: [{ kind: "missing", position: 0, count: 0 }] }, { marks: [{ kind: "lost", position: 0 }] },
     { marks: [{ kind: "inDoubt", position: 0, versions: [{}] }] }, { marks: [{ kind: "oneRecord", position: 0, count: 1 }] },
   ]) assert.throws(() => decodeWorkAuditPage({ ...page, ...wrong }), TypeError, JSON.stringify(wrong));

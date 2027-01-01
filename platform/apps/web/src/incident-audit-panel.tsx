@@ -143,7 +143,7 @@ export function IncidentAuditPanel({
       <p ref={status} tabIndex={-1} className={styles.status} role="status">
         {loading ? "Loading incident action audit…" : searched ? recordedEventCountText(history.events.length) : "Incident action audit is ready."}
       </p>
-      {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} />}
+      {completeness === null ? null : <HistoryCompletenessLine completeness={completeness} isFiltered={Object.keys(request).length > 0} />}
       {error === null ? null : <p role="alert" ref={errorAlert} tabIndex={-1} className={styles.error}>{error}</p>}
       {!loading && error === null && searched && rows.length === 0
         ? <p className={styles.empty}>No platform incident actions match these filters.</p>

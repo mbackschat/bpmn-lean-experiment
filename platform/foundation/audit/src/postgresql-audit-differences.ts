@@ -17,9 +17,7 @@ const namedBlocks = 8;
  * The entries from `first` to `last` that the two records do not hold alike, or hold neither, and those whose columns contradict their
  * event in one of `filters`, in their order. Null if there are more than `maximumDifferingEntries`.
  *
- * It is asked only after the totals of the records differed. Totals of blocks cost 2.0 to 3.7 times as much from memory as those of the
- * whole records, because PostgreSQL shares that reading among several processes and the reading by the key not (hosted, PostgreSQL 18,
- * 2027-01-01), so a look forms them only where it has to. `signal` ends the search between two statements.
+ * `signal` ends the search between two statements.
  */
 export async function differingOrdinals(
   database: Pick<PostgresqlRuntime, "query">, stream: PostgresqlAuditTables, filters: readonly AuditFilter[],

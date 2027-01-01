@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { ActionHistoryCheck, AuditStreamUnavailableError, IncidentAuditStreamUnavailableError, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { HistoryEntry, HistoryReading } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -233,7 +233,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("damaged entries are found in every part of a long history, and looked for once", async () => {
+  test("damaged entries are found in every part of a long history: the newest by each look, the others by the daily check", async () => {
     await damagedBy([]);
     const { source, sink, sourceHead, sinkHead } = storedStreams.work;
     const [last, portion] = [140_000, 10_000];
@@ -251,18 +251,15 @@ if (baseUrl === undefined) {
         ${identity}, '${action.outcome}', ${text} FROM ${ordinals}`);
     }
     for (const head of [sourceHead, sinkHead]) await run(`UPDATE ${head} SET head = ${last}`);
-    const sent: string[] = [];
-    const statements = (): number => sent.length;
-    const watched = {
-      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query.text); return await database.runtime.query<Row>(query); },
-    } as unknown as PostgresqlRuntime;
-    const repository = new PostgresqlAuditRepository(watched);
-    const look = async () => {
-      sent.length = 0;
-      return await repository.search({ actorId: "actor", order: "newestFirst", limit: 20 });
+    const repository = new PostgresqlAuditRepository(database.runtime);
+    const look = async (beginning: Readonly<{ afterOrdinal?: number }> = {}) => await repository.search({ actorId: "actor", order: "newestFirst", limit: 20, ...beginning });
+    const checked = async () => {
+      const { apply } = await new ActionHistoryCheck(database.runtime).step(Buffer.from("work"), { deadlineEpochMs: Date.now() + 120_000, signal: new AbortController().signal });
+      await database.runtime.transaction(apply);
+      assert.deepEqual((await run("SELECT result_entries::integer AS entries, result_compared AS compared FROM bpmn_platform.action_history_checks WHERE history = 'work'")).rows, [{ entries: last, compared: true }]);
     };
+    const unchecked = { newestCompared: 10_000, lastCheck: null };
     assert.equal((await wholeEvents(look())).length, 20);
-    assert.equal(statements(), 1);
 
     await run(`CREATE TABLE put_aside AS SELECT * FROM ${source} WHERE ordinal > 999`);
     const putBack = [`DELETE FROM ${source} WHERE ordinal > 999`, `UPDATE ${sourceHead} SET head = 999`];
@@ -291,17 +288,30 @@ if (baseUrl === undefined) {
     await run(`UPDATE ${sinkHead} SET head = ${last}`);
     assert.equal((await wholeEvents(look())).length, 20);
 
-    const damaged = [1_023, 1_024, 65_535, 65_536, 131_071, 131_072, last];
+    // Number 10,000 from the top is the last that each look compares, and number 10,001 the first that it does not.
+    const [oldestCompared, newestLeft] = [last - 9_999, last - 10_000];
+    const inNewest = [oldestCompared, 131_071, 131_072, last];
+    const damaged = [1_023, 1_024, 65_535, 65_536, newestLeft, ...inNewest];
     await run(`DELETE FROM ${source} WHERE ordinal = ANY ('{${damaged}}')`);
     const found = await look();
-    assert.deepEqual(found.completeness, { comparison: "compared", damaged: damaged.length, missing: 0, notCopied: 0 });
+    assert.deepEqual(found.completeness, { comparison: "compared", damaged: inNewest.length, missing: 0, notCopied: 0, older: unchecked });
     assert.deepEqual(places(found).slice(0, 2), [[last, "oneRecord"], last - 1]);
-    const searched = statements();
+    const older = await look({ afterOrdinal: 65_540 });
+    assert.deepEqual([places(older).slice(2, 5), older.completeness.damaged], [[65_537, [65_536, "oneRecord"], [65_535, "oneRecord"]], inNewest.length + 2], "a look reads what it shows from both records");
     await run(`DELETE FROM ${sink} WHERE ordinal = ANY ('{${damaged}}')`);
-    assert.deepEqual((await look()).completeness, { comparison: "compared", damaged: 0, missing: damaged.length, notCopied: 0 });
-    assert.ok(searched > 3 && statements() === 3, `${searched} statements, then ${statements()}`);
+    assert.deepEqual((await look()).completeness, { comparison: "compared", damaged: 0, missing: inNewest.length, notCopied: 0, older: unchecked });
+    assert.equal((await look({ afterOrdinal: 65_540 })).completeness.missing, inNewest.length, "what is gone from both records is not found by a page of one person");
+    await checked();
+    const known = await look({ afterOrdinal: 65_540 });
+    assert.deepEqual([places(known).slice(2, 5), known.completeness.missing], [[65_537, [65_536, "missing"], [65_535, "missing"]], damaged.length]);
+    assert.deepEqual({ ...known.completeness.older?.lastCheck, beganAt: null }, { through: last, beganAt: null, isLate: false });
+    await run(`INSERT INTO ${source} SELECT * FROM put_aside WHERE ordinal = 65535`);
+    await run(`INSERT INTO ${sink} SELECT * FROM copied WHERE ordinal = 65535`);
+    assert.deepEqual(places(await look({ afterOrdinal: 65_540 })).slice(2, 5), [65_537, [65_536, "missing"], 65_535], "a repaired entry loses its mark at once");
 
     await run(`DELETE FROM ${source} WHERE ordinal BETWEEN 2000 AND 3000`);
+    assert.equal((await look()).completeness.comparison, "compared");
+    await run(`DELETE FROM ${source} WHERE ordinal BETWEEN ${last - 2_000} AND ${last - 1_000}`);
     await assert.rejects(look(), AuditStreamUnavailableError);
   });
 

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
@@ -13,7 +12,6 @@ const wait = { limitMs: 200, intervalMs: 5 };
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
 
 type Heads = Readonly<{ source: number; sink: number }>;
-type Damage = Readonly<{ page_ordinals?: string; source_sum?: string; sink_sum?: string }>;
 type Look = (database: PostgresqlRuntime, signal?: AbortSignal) => Promise<readonly string[]>;
 
 /** Each look of a server at the two streams, with what the statement returns for the events 1 to `head`. */
@@ -32,31 +30,25 @@ for (const [name, look, rows] of looks) {
   test(`${name} waits for the source head of its beginning and shows no later event`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }, { source: 3, sink: 1 }, { source: 5, sink: 4 }]);
     assert.equal((await look(database)).length, 2);
-    assert.deepEqual(asked, [null, 2, 2]);
+    assert.equal(asked(), 3);
   });
 
-  test(`${name} is one statement where nothing waits for its delivery`, async () => {
+  test(`${name} asks for the heads once where nothing waits for its delivery`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }]);
     assert.equal((await look(database)).length, 2);
-    assert.deepEqual(asked, [null]);
+    assert.equal(asked(), 1);
   });
 
   test(`${name} stops waiting when its request ends`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 2, sink: 1 }]);
     await assert.rejects(look(database, AbortSignal.abort()), (error: Error) => /unavailable/u.test(error.message) && !(error.cause instanceof DiagnosedFailure));
-    assert.deepEqual(asked, [null]);
+    assert.equal(asked(), 1);
     const request = new AbortController();
-    const { database: other, asked: askedOther } = databaseWith(rows, [{ source: 2, sink: 1 }], () => {
-      if (askedOther.length === 2) request.abort();
+    const other = databaseWith(rows, [{ source: 2, sink: 1 }], (count) => {
+      if (count === 2) request.abort();
     });
-    await assert.rejects(look(other, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
-    assert.equal(askedOther.length, 2);
-  });
-
-  test(`${name} does not wait for what no delivery repairs`, async () => {
-    const { database, asked } = databaseWith(rows, [{ source: 1, sink: 2 }]);
-    await assert.rejects(look(database), standsAtOdds);
-    assert.deepEqual(asked, [null, 2]);
+    await assert.rejects(look(other.database, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
+    assert.equal(other.asked(), 2);
   });
 
   test(`${name} says that the two do not agree where a head is missing, for which the statement returns no row`, async () => {
@@ -64,70 +56,58 @@ for (const [name, look, rows] of looks) {
     await assert.rejects(look(database), standsAtOdds);
   });
 
-  test(`${name} is unavailable where it did not get the very events that it asked for, or where an event stands twice for a missing one`, async () => {
-    const wrongPages = [[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => [{ page_ordinals: digest(asked) }, [null]] as const);
-    for (const [damage, statements] of [...wrongPages, [{ source_sum: "2" }, [null, 2]], [{ sink_sum: "4" }, [null, 2]]] as const) {
-      const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);
-      await assert.rejects(look(database), standsAtOdds);
-      assert.deepEqual(asked, statements);
-    }
-  });
-
   test(`${name} is unavailable where more than a thousand entries differ, and ends its search with its request`, async () => {
     const many = Array.from({ length: 1_001 }, (_, index) => ({ found: String(index + 1) }));
-    const lost = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, { source_sum: "2" }, many);
+    const lost = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, many);
     await assert.rejects(look(lost.database), standsAtOdds);
-    assert.deepEqual([lost.asked, lost.searched], [[null], 2]);
+    assert.equal(lost.searched(), 2);
     const request = new AbortController();
-    const ended = databaseWith(rows, [{ source: 2, sink: 2 }], () => { request.abort(); }, { source_sum: "2" }, many);
+    const ended = databaseWith(rows, [{ source: 2, sink: 2 }], () => { request.abort(); }, many);
     await assert.rejects(look(ended.database, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
-    assert.equal(ended.searched, 0);
+    assert.equal(ended.searched(), 0);
   });
 }
+
+test("a history without a filter shows each number that neither record has as missing, in both orders", async () => {
+  const gone = [2, 3];
+  const { database } = databaseWith((head) => incidentRows(head).filter(({ ordinal }) => !gone.includes(Number(ordinal))), [{ source: 5, sink: 5 }]);
+  const repository = new PostgresqlIncidentAuditRepository(database, wait);
+  const places = async (query: Readonly<{ order?: "newestFirst"; afterOrdinal?: number; limit: number }>) => (await repository.search(query)).entries.map(({ ordinal, kind }) => [ordinal, kind]);
+  assert.deepEqual(await places({ limit: 4 }), [[1, "whole"], [2, "missing"], [3, "missing"], [4, "whole"]]);
+  assert.deepEqual(await places({ order: "newestFirst", afterOrdinal: 5, limit: 3 }), [[4, "whole"], [3, "missing"], [2, "missing"]]);
+  assert.deepEqual(await places({ order: "newestFirst", afterOrdinal: 1, limit: 3 }), []);
+});
 
 const standsAtOdds = (error: Error) =>
   /unavailable/u.test(error.message) && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
 
-/** Answers the first statement with the first of `heads` and so on, the last of them for ever. It has no session to hold between two statements. */
+/** Answers the first question for the heads with the first of `heads` and so on, the last of them for ever. Both records have the same events, and it has no session to hold between two statements. */
 function databaseWith(
   rows: (head: number) => readonly PostgresqlRow[],
   heads: readonly Heads[],
-  answered: () => void = () => undefined,
-  damage: Damage = {},
+  answered: (count: number) => void = () => undefined,
   differing: readonly Readonly<{ found: string }>[] = [],
-): Readonly<{ database: PostgresqlRuntime; asked: unknown[]; searched: number }> {
-  const asked: unknown[] = [];
-  let searched = 0;
+): Readonly<{ database: PostgresqlRuntime; asked: () => number; searched: () => number }> {
+  let [asked, searched] = [0, 0];
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     if (/AS found\b/u.test(text)) {
       searched += 1;
       return { rows: text.includes("LIMIT") ? differing : differing.slice(0, 1), rowCount: null };
     }
+    const { source, sink } = heads[Math.min(Math.max(asked - 1, 0), heads.length - 1)]!;
+    if (text.includes("AS exceeds")) {
+      const next = heads[Math.min(asked, heads.length - 1)]!;
+      asked += 1;
+      answered(asked);
+      return { rows: [{ source_head: String(next.source), sink_head: String(next.sink), exceeds: false }], rowCount: 1 };
+    }
+    if (text.includes("AS page")) return { rows: rows(Math.min(sink, values[0] as number)).map(({ ordinal }) => ({ ordinal })), rowCount: null };
+    if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) {
+      const stored = rows(Math.max(source, sink)).filter(({ ordinal }) => (values[0] as readonly number[]).includes(Number(ordinal)));
+      return { rows: stored.map((row) => ({ ...row, action_outcome: row.action_outcome ?? row.outcome, selected: true })), rowCount: null };
+    }
     // Neither record can be used alone.
-    if (!text.includes("WITH heads")) return { rows: [], rowCount: 0 };
-    const { source, sink } = heads[Math.min(asked.length, heads.length - 1)]!;
-    const through = values[0] as number | null;
-    asked.push(through);
-    answered();
-    const covered = sink >= (through ?? source) && sink <= source;
-    const events = covered ? rows(through ?? source) : [];
-    const status = {
-      source_head: String(source), sink_head: String(sink),
-      source_count: String(covered ? source : 0), source_first: covered ? "1" : null, source_last: covered ? String(source) : null,
-      sink_count: String(covered ? sink : 0), sink_first: covered ? "1" : null, sink_last: covered ? String(sink) : null,
-      source_sum: covered ? sumThrough(source) : null, sink_sum: covered ? sumThrough(sink) : null,
-      exact_coverage: true, filter_contradicted: false, page_ordinals: digest(events.map(({ ordinal }) => Number(ordinal))), ...damage,
-    };
-    return { rows: events.length === 0 ? [{ ...status, ordinal: null }] : events.map((event) => ({ ...status, ...event })), rowCount: null };
+    return { rows: [], rowCount: 0 };
   };
-  return { asked, database: { query } as unknown as PostgresqlRuntime, get searched() { return searched; } };
-}
-
-/** What PostgreSQL gives of the ordinals that a page asks for. */
-function digest(ordinals: readonly number[]): string {
-  return createHash("sha256").update(JSON.stringify(ordinals)).digest("hex");
-}
-
-function sumThrough(head: number): string {
-  return String(head * (head + 1) / 2);
+  return { asked: () => asked, searched: () => searched, database: { query } as unknown as PostgresqlRuntime };
 }

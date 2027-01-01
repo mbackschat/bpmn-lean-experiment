@@ -1,0 +1,42 @@
+import type { HistoryCompleteness } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { maximumDifferingEntries } from "./history-entry.js";
+import { decodeAuditInteger, requireAuditOrdinal } from "./postgresql-audit-values.js";
+
+/** The two action histories, by what their actions are about: tasks, or steps and instances. */
+export const HistoryName = { Work: "work", Incident: "incident" } as const;
+export type HistoryName = typeof HistoryName[keyof typeof HistoryName];
+
+/** How far the daily checks have come and what the last ones found, a row for each history. */
+export const checksTable = "bpmn_platform.action_history_checks";
+/** Which entries they found damaged or missing. */
+export const damageTable = "bpmn_platform.action_history_damage";
+
+export const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
+
+/** A check begins this long after the one before began. */
+export const checkEveryMs = 86_400_000;
+
+/** Whether a day went by without a check that ended, where the last one ended at `endedAt`. */
+export const isLateSql = (endedAt: string) => `${endedAt} < ${nowSql} - ${String(2 * checkEveryMs)}`;
+
+/** The newest of the entries up to `through` that the daily check found damaged or missing, and what it read last. It is null where no check ended, or the last one could not compare the two records. */
+export async function readKnownDamage(
+  database: Pick<PostgresqlRuntime, "query">, history: HistoryName, through: number,
+): Promise<Readonly<{ ordinals: readonly number[]; lastCheck: NonNullable<HistoryCompleteness["older"]>["lastCheck"] }>> {
+  const { rows: [row] } = await database.query<PostgresqlRow>({
+    text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql("stored.result_at_epoch_ms")} AS is_late,
+        ARRAY(SELECT ordinal::text FROM ${damageTable} AS damage WHERE damage.history = $1 AND damage.ordinal <= $2::bigint ORDER BY damage.ordinal DESC LIMIT ${String(maximumDifferingEntries)}) AS known
+      FROM (SELECT $1::text AS name) AS asked LEFT JOIN ${checksTable} AS stored ON stored.history = asked.name`,
+    values: [history, through],
+  });
+  const known = row?.known;
+  if (!Array.isArray(known)) throw new TypeError("the numbers of the damaged entries are no list");
+  return {
+    ordinals: known.map((ordinal: unknown) => requireAuditOrdinal(ordinal, "number of a damaged entry")),
+    lastCheck: row?.is_compared !== true ? null : {
+      through: decodeAuditInteger(row.entries, "entries checked"), beganAt: new Date(decodeAuditInteger(row.began_at, "begin of a check")).toISOString(), isLate: row.is_late === true,
+    },
+  };
+}

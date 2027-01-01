@@ -17,6 +17,7 @@ export function historyColumns<Event>(columns: readonly DataTableColumn<Event & 
 }
 
 /** The line on top of every history that says whether it is whole, since one that opens need not be. */
-export function HistoryCompletenessLine({ completeness }: Readonly<{ completeness: HistoryCompleteness }>) {
-  return <p className={isHistoryWhole(completeness) ? styles.whole : styles.damaged} data-ui="history-completeness">{completenessText(completeness)}</p>;
+export function HistoryCompletenessLine({ completeness, isFiltered }: Readonly<{ completeness: HistoryCompleteness; isFiltered: boolean }>) {
+  const isAssured = isHistoryWhole(completeness) && completeness.older?.lastCheck?.isLate !== true;
+  return <p className={isAssured ? styles.whole : styles.damaged} data-ui="history-completeness">{completenessText(completeness, isFiltered)}</p>;
 }

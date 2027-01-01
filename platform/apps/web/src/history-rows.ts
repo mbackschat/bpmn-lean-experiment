@@ -1,6 +1,8 @@
 import { HistoryComparison, HistoryMarkKind, isEventMark } from "@bpmn-lean/platform-contracts";
 import type { EventMarkKind, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
+import { momentText } from "./moment-text.ts";
+
 /** One row of a history: an event, a version of one that is in doubt, or only the note that stands in place of entries. */
 export type HistoryRow<Event> = Readonly<{ id: string; event: Event | null; note: string | null }>;
 
@@ -61,9 +63,9 @@ function rowsOfMark<Event>(mark: StandingMark<Event>, id: string): readonly Hist
   }
 }
 
-/** Whether a history is whole, in sentences of its own. */
-export function completenessText(completeness: HistoryCompleteness): string {
-  const { comparison, damaged, missing, notCopied } = completeness;
+/** Whether a history is whole, in sentences of its own. `isFiltered` says that it shows a selection, which the platform takes from the second record of the entries. */
+export function completenessText(completeness: HistoryCompleteness, isFiltered: boolean): string {
+  const { comparison, damaged, missing, notCopied, older } = completeness;
   const counts = [counted(damaged, "damaged"), counted(missing, "missing")].filter((text) => text !== null);
   const damage = counts.length === 0 ? null
     : `This history is incomplete: ${counts.reduce((all, text) => `${all} and ${text}`)}. Each is marked in its place, also where only some entries are shown.`;
@@ -71,7 +73,9 @@ export function completenessText(completeness: HistoryCompleteness): string {
   switch (comparison) {
     case HistoryComparison.Compared: {
       const late = notCopied === 0 ? "" : ` ${counted(notCopied, "not copied into their second record yet")!} and could not be compared. ${notCopied === 1 ? "It is safe and keeps its place, which is marked." : "They are safe and keep their places, which are marked."} If that stays so, tell whoever runs the platform.`;
-      if (damage !== null) return `${damage} ${toldTo}${late}`;
+      const checked = older === undefined ? "" : ` ${olderText(older, isFiltered)}`;
+      if (damage !== null) return `${damage} ${toldTo}${late}${checked}`;
+      if (older !== undefined) return `This history is complete, as far as it was checked.${late}${checked}`;
       return notCopied === 0 ? "All entries of this history were compared with their second record and agree with it." : `No entry of this history is damaged or missing.${late}`;
     }
     case HistoryComparison.OneRecordRead:
@@ -81,6 +85,15 @@ export function completenessText(completeness: HistoryCompleteness): string {
       return `Only one of the two records of this history can be used, so its entries could not be compared.${hidden}${damage === null ? "" : ` ${damage}`} ${toldTo}`;
     }
   }
+}
+
+/** What was compared of a history that is too long to compare whole, and when. */
+function olderText({ newestCompared, lastCheck }: NonNullable<HistoryCompleteness["older"]>, isFiltered: boolean): string {
+  const now = `The newest ${newestCompared.toLocaleString("en")} entries and those shown here were compared with their second record now`;
+  if (lastCheck === null) return `${now}. The older ones were not checked yet.${isFiltered ? " One of them that was lost would not show here." : ""}`;
+  const at = momentText(new Date(lastCheck.beganAt));
+  const late = lastCheck.isLate ? " That should happen every day. Tell whoever runs the platform." : "";
+  return `${now}, all others up to number ${lastCheck.through.toLocaleString("en")} on ${at}.${late}${isFiltered ? ` An entry lost since ${at} would not show here yet.` : ""}`;
 }
 
 function counted(count: number, what: string): string | null {

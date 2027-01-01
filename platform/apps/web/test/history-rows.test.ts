@@ -4,6 +4,7 @@ import test from "node:test";
 import type { HistoryMark } from "@bpmn-lean/platform-contracts";
 
 import { completenessText, historyRows, joinedHistory, mappedHistory } from "../src/history-rows.ts";
+import { momentText } from "../src/moment-text.ts";
 
 type Event = Readonly<{ eventId: string }>;
 const event = (eventId: string): Event => ({ eventId });
@@ -31,11 +32,26 @@ test("the versions of an entry in doubt are shown like events", () => {
 });
 
 test("the sentence on top says whether the history is whole, and what was compared", () => {
-  assert.equal(completenessText({ comparison: "compared", damaged: 0, missing: 0, notCopied: 0 }), "All entries of this history were compared with their second record and agree with it.");
-  assert.match(completenessText({ comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 }), /local mode they are not compared/u);
-  assert.match(completenessText({ comparison: "compared", damaged: 1, missing: 2, notCopied: 0 }), /^This history is incomplete: 1 entry is damaged and 2 entries are missing\. /u);
-  assert.match(completenessText({ comparison: "oneRecordRead", damaged: 0, missing: 1, notCopied: 0 }), /^This history is incomplete: 1 entry is missing\. /u);
-  assert.match(completenessText({ comparison: "compared", damaged: 0, missing: 0, notCopied: 2 }), /^No entry of this history is damaged or missing\. 2 entries are not copied into their second record yet and could not be compared\. They are safe and keep their places, which are marked\./u);
-  assert.match(completenessText({ comparison: "compared", damaged: 1, missing: 0, notCopied: 1 }), /^This history is incomplete: 1 entry is damaged\. .*1 entry is not copied/u);
-  assert.match(completenessText({ comparison: "oneRecordUsable", damaged: 0, missing: 0, notCopied: 3 }), /^Only one of the two records of this history can be used.*3 newer entries are not shown/u);
+  assert.equal(completenessText({ comparison: "compared", damaged: 0, missing: 0, notCopied: 0 }, false), "All entries of this history were compared with their second record and agree with it.");
+  assert.match(completenessText({ comparison: "oneRecordRead", damaged: 0, missing: 0, notCopied: 0 }, false), /local mode they are not compared/u);
+  assert.match(completenessText({ comparison: "compared", damaged: 1, missing: 2, notCopied: 0 }, false), /^This history is incomplete: 1 entry is damaged and 2 entries are missing\. /u);
+  assert.match(completenessText({ comparison: "oneRecordRead", damaged: 0, missing: 1, notCopied: 0 }, false), /^This history is incomplete: 1 entry is missing\. /u);
+  assert.match(completenessText({ comparison: "compared", damaged: 0, missing: 0, notCopied: 2 }, false), /^No entry of this history is damaged or missing\. 2 entries are not copied into their second record yet and could not be compared\. They are safe and keep their places, which are marked\./u);
+  assert.match(completenessText({ comparison: "compared", damaged: 1, missing: 0, notCopied: 1 }, false), /^This history is incomplete: 1 entry is damaged\. .*1 entry is not copied/u);
+  assert.match(completenessText({ comparison: "oneRecordUsable", damaged: 0, missing: 0, notCopied: 3 }, false), /^Only one of the two records of this history can be used.*3 newer entries are not shown/u);
+});
+
+test("of a long history the sentence says what was compared now and when the rest was", () => {
+  const whole = { comparison: "compared", damaged: 0, missing: 0, notCopied: 0 } as const;
+  const beganAt = "2027-01-02T05:10:00.000Z";
+  const at = momentText(new Date(beganAt));
+  const older = { newestCompared: 10_000, lastCheck: { through: 99_000, beganAt, isLate: false } } as const;
+  const now = "The newest 10,000 entries and those shown here were compared with their second record now";
+  const complete = `This history is complete, as far as it was checked. ${now}, all others up to number 99,000 on ${at}.`;
+  assert.equal(completenessText({ ...whole, older }, false), complete);
+  assert.equal(completenessText({ ...whole, older }, true), `${complete} An entry lost since ${at} would not show here yet.`);
+  assert.equal(completenessText({ ...whole, older: { ...older, lastCheck: { ...older.lastCheck, isLate: true } } }, false), `${complete} That should happen every day. Tell whoever runs the platform.`);
+  assert.equal(completenessText({ ...whole, older: { ...older, lastCheck: null } }, true),
+    `This history is complete, as far as it was checked. ${now}. The older ones were not checked yet. One of them that was lost would not show here.`);
+  assert.ok(completenessText({ ...whole, damaged: 1, older }, false).endsWith(`Tell whoever runs the platform. ${now}, all others up to number 99,000 on ${at}.`));
 });

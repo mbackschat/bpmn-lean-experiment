@@ -1,6 +1,7 @@
 /** How PostgreSQL carries out a look at the action history once it is long. The plan of a few events says nothing of it. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { ActionHistoryCheck, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -10,11 +11,13 @@ import { createOwnDatabase, storedStreams } from "../support/postgresql-audit-ha
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** Operators act far less often than people do their tasks. */
-const streams = { work: { ...storedStreams.work, events: 100_000 }, incident: { ...storedStreams.incident, events: 20_000 } } as const;
+const streams = { work: { ...storedStreams.work, events: 200_000 }, incident: { ...storedStreams.incident, events: 20_000 } } as const;
 const portion = 10_000;
 const people = 200;
 const instances = 1_000;
 const page = { order: "newestFirst", limit: 51 } as const;
+/** The newest ten thousand entries in both records, and a little for the page, what is known to be damaged and the heads. */
+const mostRowsRead = 25_000;
 const limits = { maxEvents: 1_000, maxStoredBytes: 10_000_000 };
 const wait = { limitMs: 200, intervalMs: 50 };
 /** The person and the instance of the event behind the last one of each stream. */
@@ -22,7 +25,7 @@ const [lastPerson, lastInstance] = ["person-1", "start:36:0d9f6b54-6f0e-4a5b-9a5
 
 type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Index Name"?: string; "Temp Read Blocks"?: number; "Temp Written Blocks"?: number;
-  "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; Plans?: readonly PlanNode[];
+  "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; "Rows Removed by Index Recheck"?: number; Plans?: readonly PlanNode[];
 }>;
 type Look = Readonly<{
   name: string;
@@ -124,7 +127,7 @@ if (baseUrl === undefined) {
   });
   after(async () => { await database.drop(); });
 
-  /** The first statement of `read` with `part` as the product sends it, and what its plan does after `setting`, which is undone. */
+  /** The statements of `read` with `part` as the product sends them, and what their plans do together after `setting`, which is undone. */
   const carriedOut = async ({ stream, read }: Pick<Look, "stream" | "read">, setting = "SELECT 1", part = "") => {
     const sent: PostgresqlQuery[] = [];
     const watched = {
@@ -132,27 +135,31 @@ if (baseUrl === undefined) {
       transaction: async () => assert.fail("a look opens no transaction"),
     } as unknown as PostgresqlRuntime;
     const answer = await read(watched).catch((error: unknown) => error);
-    const { text, values = [] } = sent.find(({ text: statement }) => statement.includes(part))!;
-    const explained = await database.runtime.withDedicatedSession(async (session) => {
-      await session.query({ text: "BEGIN" });
-      try {
-        await session.query({ text: setting });
-        return (await session.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${text}`, values })).rows[0];
-      } finally {
-        await session.query({ text: "ROLLBACK" });
-      }
-    });
-    const [{ Plan: plan, "Execution Time": ms }] = (explained as { "QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }] })["QUERY PLAN"];
     const rowsOf = new Map<string, number>([[stream.source, 0], [stream.sink, 0]]);
     const nodes: string[] = [];
+    let [temporaryBlocks, ms] = [0, 0];
     const visit = (node: PlanNode): void => {
-      const [table, rows] = [`bpmn_platform.${node["Relation Name"]}`, (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"]];
+      const rows = (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0) + (node["Rows Removed by Index Recheck"] ?? 0)) * node["Actual Loops"];
+      const table = `bpmn_platform.${node["Relation Name"]}`;
       if (rowsOf.has(table)) rowsOf.set(table, rowsOf.get(table)! + rows);
       nodes.push(`${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""} ${rows}`);
       for (const child of node.Plans ?? []) visit(child);
     };
-    visit(plan);
-    const temporaryBlocks = (plan["Temp Read Blocks"] ?? 0) + (plan["Temp Written Blocks"] ?? 0);
+    for (const { text, values = [] } of sent.filter(({ text: statement }) => statement.includes(part))) {
+      const explained = await database.runtime.withDedicatedSession(async (session) => {
+        await session.query({ text: "BEGIN" });
+        try {
+          await session.query({ text: setting });
+          return (await session.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${text}`, values })).rows[0];
+        } finally {
+          await session.query({ text: "ROLLBACK" });
+        }
+      });
+      const [{ Plan: plan, "Execution Time": took }] = (explained as { "QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }] })["QUERY PLAN"];
+      visit(plan);
+      temporaryBlocks += (plan["Temp Read Blocks"] ?? 0) + (plan["Temp Written Blocks"] ?? 0);
+      ms += took;
+    }
     return { answer, statements: sent.length, source: rowsOf.get(stream.source)!, sink: rowsOf.get(stream.sink)!, temporaryBlocks, told: `${setting}: ${ms} ms, ${temporaryBlocks} temporary blocks: ${nodes}` };
   };
   const tables = Object.values(storedStreams).flatMap(({ source, sink }) => [source, sink]);
@@ -170,15 +177,13 @@ if (baseUrl === undefined) {
   const newestOf = ({ events }: Look["stream"], count: number, step: number) => Array.from({ length: count }, (_, index) => events + 1 - (index + 1) * step);
 
   for (const look of looks) {
-    test(`${look.name}: one statement reads each table once and writes no temporary file, whatever PostgreSQL expects`, async (context) => {
+    test(`${look.name}: a look reads a bounded part of the history and writes no temporary file, whatever PostgreSQL expects`, async (context) => {
       for (const setting of settings) {
         const { answer, statements, source, sink, temporaryBlocks, told } = await carriedOut(look, setting);
         context.diagnostic(told);
         assert.ok(Array.isArray(answer), String(answer));
-        assert.equal(statements, 1);
-        // The rows of parallel workers are told as rounded averages. Beside its one reading, the sink gives the events shown.
-        assert.ok(Math.abs(source - look.stream.events) <= 10, told);
-        assert.ok(Math.abs(sink - look.stream.events - answer.length) <= 10, told);
+        assert.ok(statements <= 6, String(statements));
+        assert.ok(source + sink < mostRowsRead, `${source} and ${sink} rows: ${told}`);
         assert.equal(temporaryBlocks, 0, told);
       }
     });
@@ -207,16 +212,17 @@ if (baseUrl === undefined) {
     for (const [index, look] of looks.entries()) assert.deepEqual(await look.read(database.runtime), shown[index], look.name);
   });
 
-  test("a look that has to wait reads neither table until then, and neither what is not copied nor an index that lacks an entry hides an event", async (context) => {
+  test("a look that has to wait reads neither table until then, and neither what is not copied nor a key that lacks an entry hides an event", async (context) => {
     for (const stream of Object.values(streams)) await storeSource(stream, stream.events + 1, stream.events + 1);
     const shows = (events: readonly number[], { stream }: Look) => events.length === 0 || events.includes(stream.events + 1);
     for (const look of looks) {
-      const { answer, statements, source, sink, told } = await carriedOut(look);
+      const { answer, statements, source, sink, told } = await carriedOut(look, undefined, "AS exceeds");
       context.diagnostic(`${look.name}: ${told}`);
       if (Array.isArray(answer)) assert.ok(shows(answer, look), look.name);
       else assert.match(String(answer), /notCopied/u);
       assert.ok(statements > 1);
-      assert.deepEqual([source, sink], [0, 0], told);
+      // Each look at the heads reads the last entry of both.
+      assert.ok(source <= statements && sink <= statements, told);
     }
     // An index is not written to until it is ready for it, so it lacks what is stored meanwhile, as one does that lost an entry.
     const setReady = async (ready: boolean) => { await run(`UPDATE pg_index SET indisready = $1 WHERE indrelid = ${isStored}`, [ready]); };
@@ -226,10 +232,9 @@ if (baseUrl === undefined) {
     for (const look of looks) {
       const answer: unknown = await look.read(database.runtime).catch((error: unknown) => error);
       if (Array.isArray(answer)) assert.ok(shows(answer, look), look.name);
-      else assert.match(String(answer), /unavailable/u);
+      else assert.ok(answer instanceof assert.AssertionError && isDeepStrictEqual(answer.actual, [1, 0]), `the entry is neither shown nor marked: ${String(answer)}`);
     }
-    // The other indexes stay as they are: no look relies on them.
-    for (const { sink } of Object.values(streams)) await run(`REINDEX INDEX ${sink}_pkey`);
+    for (const { sink } of Object.values(streams)) await run(`REINDEX TABLE ${sink}`);
     for (const look of looks) assert.ok(shows(await look.read(database.runtime), look), look.name);
   });
 }

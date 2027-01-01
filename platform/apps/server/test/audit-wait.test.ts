@@ -64,7 +64,7 @@ async function undeliveredServer() {
   let statements = 0;
   const query = async () => {
     statements += 1;
-    return { rows: [{ source_head: "1", sink_head: "0", ordinal: null }], rowCount: 1 };
+    return { rows: [{ source_head: "1", sink_head: "0", exceeds: false }], rowCount: 1 };
   };
   const database = { query } as unknown as PostgresqlRuntime;
   const workAudit = new PostgresqlAuditRepository(database, wait);
