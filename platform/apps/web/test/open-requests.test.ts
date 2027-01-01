@@ -397,7 +397,11 @@ test("whoever left the operations group reads why their Message was refused, and
   assert.doesNotMatch(markup, /<form/u);
   assert.match(markup, /Only members of the operations group can send a Message to a waiting instance\./u);
   assert.match(markup, /Only members can\. This request sent nothing\./u);
-  assert.match(markup, /This page has no final answer for the Message sent at/u);
+  assert.match(markup, /This page has no final answer for the Message sent at <time[^>]*>[^<]*<\/time>\. Only members of the operations group can ask what became of it\./u);
+  assert.doesNotMatch(markup, /Choose the same Message/u, "there is no form to do it in");
+  isOperator = true;
+  panel.draw();
+  assert.match(panel.markup(), /Choose the same Message, enter the same value and publish again/u);
   panel.leave();
 });
 

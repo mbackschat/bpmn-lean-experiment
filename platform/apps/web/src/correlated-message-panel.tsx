@@ -259,7 +259,7 @@ export function CorrelatedMessagePanel({
             </div>
           </form>
           </OperatorOnly>
-          <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} onForgotten={(id) => {
+          <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} {...(operator.isOperator === false ? { whyNotAgain } : {})} onForgotten={(id) => {
             // Under the ID that was sent, the engine would answer for the forgotten one.
             if (id !== commandId) return;
             setCommandId(globalThis.crypto.randomUUID());
@@ -275,6 +275,9 @@ export function CorrelatedMessagePanel({
     </section>
   );
 }
+
+/** The form goes with the right, so the notice beside it cannot ask for the Message to be entered there again. */
+const whyNotAgain = "Only members of the operations group can ask what became of it. Once you are in the group again, publish the same Message with the same value here. Sent by somebody else, it may be delivered a second time.";
 
 /** Keeps a sent Message open unless the answer says what became of it, or that nothing did and nothing was sent before. */
 function settle(sending: Sending, { resolution }: DefinitionCorrelatedMessagePublication): void {
