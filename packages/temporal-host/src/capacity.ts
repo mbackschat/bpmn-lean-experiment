@@ -100,8 +100,9 @@ export const chainCapacity = {
    * What a cancellation may publish instead, however its pairs are cut: it is the way out of an instance, and ends it in one
    * micro-step that names every open step with the instance's identifier. Of an instance as large as its state may be, with an
    * identifier of 1,024 characters, that is 0.5 MB (measured 2027-01-01). Such a pair fills a Query's answer of its own, and
-   * Temporal takes 2 MB there. Several such answers may meet in one gRPC message, which holds 4 MB: the Workflow Task is
-   * repeated then, and the cancellation comes late.
+   * Temporal takes 2 MB there. One such answer and no second stands in the answer of a Workflow Task, which Temporal takes
+   * up to 4 MiB and ends the Workflow beyond (TD-014): Server 1.31.2 lets one Query of a Workflow wait for its Task
+   * (`history.MaxBufferedQueryCount`). What else stands there is counted in `task-answer-bytes.test.ts`.
    */
   cancellationPublicationBytes: 1 * MiB,
   /**
@@ -218,6 +219,28 @@ export function utf8Bytes(text: string): number {
  */
 export function canonicalBytes(value: unknown): number {
   return utf8Bytes(JSON.stringify(value));
+}
+
+/** The bounds of what a caller sends, each judged by the caller's client and again by the Workflow that takes it. */
+const sentBytes = {
+  [CapacityBound.Program]: chainCapacity.programBytes,
+  [CapacityBound.Start]: chainCapacity.startBytes,
+  [CapacityBound.Stimulus]: chainCapacity.stimulusBytes,
+} as const;
+type SentBound = keyof typeof sentBytes;
+
+/** Whether what takes `bytes` is over `bound`; exactly at it, it is taken. */
+export function overSent(bound: SentBound, bytes: number): boolean {
+  return bytes > sentBytes[bound];
+}
+
+/**
+ * The code that refuses `value` as over `bound`, `null` for one that is not. Whoever sends it asks first, since the Workflow's
+ * refusal comes too late for one of megabytes: the answer of a Workflow Task repeats every Update that came with it, a refused
+ * one too, and Temporal ends the Workflow when that answer passes 4 MiB (TD-014). The Workflow asks again, as it cannot know who sent it.
+ */
+export function oversized<Bound extends SentBound>(bound: Bound, value: unknown): `${typeof capacityCodePrefix}${Bound}` | null {
+  return overSent(bound, canonicalBytes(value)) ? capacityCode(bound) : null;
 }
 
 /**

@@ -18,6 +18,19 @@ A version's Timer start begins instances by itself once `changeEngineTimer` made
 
 A caller names the instance it starts. An identity that begins with `timer:`, `start:` or `call:` is refused as `process-instance-identity-reserved`: these are the forms of the identities the engine gives to an occurrence of a Timer start, to an instance that a Message, a Signal or a condition starts, and to a called instance, and the caller's instance would stand at the address where the engine looks for its own.
 
+## How much one call may carry
+
+What you send is measured before it is sent. More than this is refused with the code, nothing reaches the instance or the population, and the same call is refused again however often it is made.
+
+| What you send | At most | Code |
+|---|---:|---|
+| The data of a start | 64 KiB | `host.capacity.start` |
+| A task completion, a change of variables, a Message, a Signal, a condition's evaluation or another command | 64 KiB | `host.capacity.stimulus` |
+| The identifier of a command | 1,024 bytes | `host.capacity.commandIdentifier` |
+| A deployed version: what its source and its DMN files compile to | 192 KiB | `host.capacity.program` |
+
+The sizes count the whole command as JSON text in UTF-8, its names and identifiers included. A quotation mark or a line break in a text counts as 2 bytes, another control character as up to 6, and `é` as 2. Exactly the limit is taken. Larger data belongs in a store of your own, with its key as the variable.
+
 ## Quick start
 
 ```sh

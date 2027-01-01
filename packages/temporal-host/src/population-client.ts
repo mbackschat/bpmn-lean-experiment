@@ -43,7 +43,7 @@ import {
   type WorkflowHandle,
 } from "@temporalio/client";
 
-import { Refuser } from "./capacity.js";
+import { CapacityBound, Refuser, oversized } from "./capacity.js";
 import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
 import { EarlierUnreadError, NotTakenError, inputSkippedCode, unlessNotTaken } from "./not-taken.js";
@@ -78,7 +78,7 @@ import { noUnanswered, type ToldMessage, type UnansweredMessage } from "./unansw
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
-import type { DeploymentVersions } from "./population-registration.js";
+import { requestRefusal, type DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
 import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./population-silent.js";
 import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
@@ -270,6 +270,15 @@ export class PopulationClient implements PopulationHost {
     return answer as T | PopulationRefusal;
   }
 
+  /**
+   * The refusal with `code` of a request that is too large to send (`oversized`), or that the population is gone. No earlier
+   * sending of it was ever taken either, so none is looked for.
+   */
+  private async unsent(code: string): Promise<{ readonly refused: string }> {
+    await this.requireIngress();
+    return { refused: code };
+  }
+
   /** What `call` came to once a Run of the ingress takes it, asked again while it takes nothing, `nextRunAttempts` times in all. */
   private async sent<T extends object>(call: () => Promise<T | { readonly refused: string }>): Promise<Sending<T>> {
     for (let attempt = 1, pauseMs = this.pollMs; ; attempt += 1, pauseMs = Math.min(longestPollMs, pauseMs * 1.7)) {
@@ -290,6 +299,8 @@ export class PopulationClient implements PopulationHost {
    * None shows nothing: an earlier sending may be registering, its deployment visible before its record, or on its way.
    */
   async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
+    const tooLarge = requestRefusal(request);
+    if (tooLarge !== null) return this.unsent(tooLarge);
     const sending = await this.sent<RegisteredAnswer>(() => this.ingress().executeUpdate(registerDeploymentUpdate, {
       args: [{ ...request, config: this.config }],
     }));
@@ -395,6 +406,8 @@ export class PopulationClient implements PopulationHost {
    * failure of which nothing else is known, and a refusal for the moment is judged by what the ingress holds as well.
    */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
+    const tooLarge = oversized(CapacityBound.Stimulus, command);
+    if (tooLarge !== null) return this.unsent(tooLarge);
     const sending = await this.unlessStanding(kind, command, this.sent<PopulationCommandOutcome>(() => this.update(kind, command)));
     switch (sending.kind) {
       case "answered": return sending.answer.kind === "answered" ? sending.answer.answer : this.awaited(kind, command);
@@ -498,8 +511,9 @@ export class PopulationClient implements PopulationHost {
   }
 
   /** One submission of a command, for a caller that repeats a refused one and reads a pending answer itself (`answered`). */
-  submit(kind: string, command: PopulationCommand): Promise<PopulationCommandOutcome | PopulationRefusal> {
-    return this.updated(() => this.update(kind, command));
+  async submit(kind: string, command: PopulationCommand): Promise<PopulationCommandOutcome | PopulationRefusal> {
+    const tooLarge = oversized(CapacityBound.Stimulus, command);
+    return tooLarge !== null ? this.unsent(tooLarge) : this.updated(() => this.update(kind, command));
   }
 
   /**

@@ -5,9 +5,10 @@
  * call it beside the driver (`population.ts`), whose state it reads and which imports only types from here, so the driver
  * never registers anything itself.
  */
-import { utf8Bytes } from "./capacity.js";
+import { CapacityBound, oversized, utf8Bytes } from "./capacity.js";
 import { admittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryRecords } from "./population-keys.js";
+import type { DeploymentRequest } from "./population-contract.js";
 import type { RegistrationRefusalCode, WaitAddress } from "./population-registry.js";
 import { withoutDeployments } from "./population-timers.js";
 import { instanceIdentityBoundCode, populationCapacity, readingsOf, type IngressState } from "./population.js";
@@ -110,12 +111,28 @@ export interface DeploymentRegistration<M> {
  * supersedes its key's current one, whose consumed Timer start occurrences can never decide a verdict again and leave
  * the ledger.
  */
+/** The code of the byte bound that a deployment request's identifier or digest passes, `null` for neither. */
+function identifierRefusal({ deploymentRequestId, digest }: Pick<DeploymentRequest, "deploymentRequestId" | "digest">): string | null {
+  if (utf8Bytes(deploymentRequestId) > populationCapacity.deploymentRequestIdBytes) return deploymentRequestIdBoundCode;
+  return utf8Bytes(digest) > populationCapacity.deploymentDigestBytes ? deploymentDigestBoundCode : null;
+}
+
+/**
+ * The code of the first bound that the size of a deployment request passes, `null` for none, before its program is read: its
+ * client asks before it sends it, and the ingress before it takes it (`oversized`). The label has one bound with what the program
+ * was assembled for, which names the processes that stand in the program, each in far fewer bytes than the process takes there.
+ */
+export function requestRefusal(request: Omit<DeploymentRequest, "config">): string | null {
+  const { program, label, assembledFor } = request;
+  return oversized(CapacityBound.Program, program) ?? oversized(CapacityBound.Stimulus, assembledFor === undefined ? label : { label, assembledFor }) ??
+    identifierRefusal(request);
+}
+
 /** The code of the first byte bound a deployment request passes (`populationCapacity`), `null` for none. */
 function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestId: string, digest: string,
   candidate: DeploymentCandidate): string | null {
-  if (utf8Bytes(deploymentRequestId) > populationCapacity.deploymentRequestIdBytes) return deploymentRequestIdBoundCode;
-  if (utf8Bytes(digest) > populationCapacity.deploymentDigestBytes) return deploymentDigestBoundCode;
-  if (!("summary" in candidate)) return null;
+  const refused = identifierRefusal({ deploymentRequestId, digest });
+  if (refused !== null || !("summary" in candidate)) return refused;
   const { keys, names } = port.registryReads(candidate.summary);
   if (keys.length > populationCapacity.deploymentKeys) return deploymentKeysBoundCode;
   if (names.length > populationCapacity.deploymentMessageStarts) return deploymentMessageStartsBoundCode;

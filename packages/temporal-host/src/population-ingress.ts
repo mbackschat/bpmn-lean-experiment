@@ -148,6 +148,7 @@ import {
   registrationRefusal,
   requestAnswer,
   requestAnswered,
+  requestRefusal,
   startedDeployment,
   waitingRoom,
   withRegistered,
@@ -167,7 +168,7 @@ import {
   withoutAnswers,
 } from "./population-carry.js";
 import { canonicalJson } from "./canonical-json.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, capacityCode, chainCapacity } from "./capacity.js";
 import { admissionNoVerdictCode, type ProgramVerdict } from "./host-contract.js";
 import { readOrRefusal } from "./host-machine.js";
 import {
@@ -733,8 +734,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       requireOpened();
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
-      if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
-      if (canonicalBytes(request.label) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
+      const refused = requestRefusal(request);
+      if (refused !== null) throw rejection(refused);
       const received = readOrRefusal("malformed-program", () => kernel.decodeProgram(request.program));
       if ("refused" in received) throw rejection(received.refused);
       if (!port.publishedWithinBound(received.read)) {

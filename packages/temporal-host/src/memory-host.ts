@@ -32,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import { admittingPort, type AdmittingPort } from "./admitting-port.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { FailingChains } from "./failing-step.js";
-import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity, oversized } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
   Scheduling,
@@ -80,7 +80,7 @@ import { noUnanswered } from "./unanswered-messages.js";
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
-import { registeredDeploymentIds, waitingRoom } from "./population-registration.js";
+import { registeredDeploymentIds, requestRefusal, waitingRoom } from "./population-registration.js";
 
 export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
@@ -265,7 +265,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const first = answeredInput(chain.inputs, updateId);
     if (first !== null) return rememberedReceipt(first, commandId);
     if (chain.instance === null || !this.#open(workflowId, chain)) return { kind: "refused", code: workflowClosed };
-    if (canonicalBytes(release) > chainCapacity.stimulusBytes) return { kind: "refused", code: capacityCode(CapacityBound.Stimulus) };
+    const tooLarge = oversized(CapacityBound.Stimulus, release);
+    if (tooLarge !== null) return { kind: "refused", code: tooLarge };
     if (!readsAsRelease(release)) return { kind: "refused", code: malformedRelease };
     chain.steps += 1;
     const permitted = releasedWork(chain.holds, chain.instance.view, workflowId, release);
@@ -302,8 +303,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         };
         const conflict = conflicting(recorded);
         if (conflict !== null) return conflict;
-        if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
-        if (canonicalBytes(request.label) > chainCapacity.stimulusBytes) return { refused: capacityCode(CapacityBound.Stimulus) };
+        const tooLarge = requestRefusal(request);
+        if (tooLarge !== null) return { refused: tooLarge };
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
         if ("refused" in received) return received;
         const program = received.read;
@@ -565,9 +566,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (first !== null) return first;
     if (!this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (hostScheduled(route, chain.config.scheduling)) return { outcome: "rejected", code: hostScheduledInput, revision: null };
-    if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) {
-      return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
-    }
+    const tooLarge = oversized(CapacityBound.Stimulus, stimulus);
+    if (tooLarge !== null) return { outcome: "rejected", code: tooLarge, revision: null };
     chain.steps += 1;
     const result = this.#apply(workflowId, chain, stimulus, route);
     // The answer's revision: what the input threw may have come back to the chain and committed more by now.
