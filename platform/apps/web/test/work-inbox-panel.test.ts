@@ -1109,7 +1109,12 @@ function taskListPage(api: object) {
     await settle();
   };
   const told = (row: number): boolean => cellOf(row).some(({ children }) => children === "The list had just changed, so this click was not taken. Press again.");
-  return { client, page, settle, click, told, refetch: async () => { await client.invalidateQueries({ queryKey: ["work", "tasks"] }); await settle(); } };
+  /** Leaves the task's own page for the list. */
+  const back = async (): Promise<void> => {
+    (drawn(page.result).find((props) => "onBack" in props) as unknown as Readonly<{ onBack: () => void }>).onBack();
+    await settle();
+  };
+  return { back, client, page, settle, click, told, refetch: async () => { await client.invalidateQueries({ queryKey: ["work", "tasks"] }); await settle(); } };
 }
 
 test("a quick second click claims and releases no other task, where the list has moved one under the pointer", async (t) => {
@@ -1183,6 +1188,19 @@ test("a mark that comes on a row above, which makes that row higher, holds the c
   await settle();
   list = [{ ...named("A", null), mayBeOver: true }, named("B", null)];
   await refetch();
+  await click("Claim", 1, 1, 0);
+  assert.equal(told(1), true);
+  page.leave();
+  client.clear();
+});
+
+test("the list that comes back in place of a task's page holds its clicks back for a moment", async (t) => {
+  visibleBrowser(t);
+  const list = [named("A", "demo-user"), named("B", null)];
+  const { back, client, page, settle, click, told } = taskListPage({ ...inertApi(), listTasks: async () => ({ tasks: list }) });
+  await settle();
+  await click("Edit task", 0, 1, 0);
+  await back();
   await click("Claim", 1, 1, 0);
   assert.equal(told(1), true);
   page.leave();

@@ -226,9 +226,10 @@ export function WorkInboxPanel({
       }
     },
   });
-  /* “Claim” and “Release” act at once. A claimed task has other buttons, and a mark makes a row higher, as claiming it can. */
+  /* “Claim” and “Release” act at once. A claimed task has other buttons, and a mark makes a row higher, as claiming it can. The list
+     that comes back in place of a task's page counts as moved: a button of that page stood where its rows now are. */
   const clicks = useListClicks(
-    tasks.data === undefined ? undefined : JSON.stringify([claim.error?.message ?? release.error?.message]),
+    tasks.data === undefined ? undefined : JSON.stringify([claim.error?.message ?? release.error?.message, routeTask === undefined && selected === null]),
     (tasks.data?.tasks ?? []).map((row): ListEntry => [workTaskRowId(row), JSON.stringify([row.claim === null, row.mayBeOver])]),
   );
   const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
