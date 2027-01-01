@@ -10,7 +10,7 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
   notBegun: "Workers take this step again and again, but cannot begin it",
   unanswered: "This step's service is called again and again, but has not answered in time",
-  workerLost: "This step was called at least five times without a result. At the last call that ended, the program behind the handler gave no sign of life any more: it ended, hangs or lost its connection to Temporal. Restart that program. If this comes back, a single call may stop the program each time, and all its other calls are lost too, so this step need not be the cause. Look in that program's own log for the calls that began and did not end, and have the handler corrected. Use Cancel Process only for an instance that is known to be the cause.",
+  workerLost: "At the last call that ended, the program behind this handler gave no sign of life any more: it ended, hangs or lost its connection to Temporal. Restart it. If this comes back, one call may stop it each time, and all its other calls are lost too, so this step need not be the cause. The program's log can show which call began and did not end. Use Cancel Process only for an instance that is known to be the cause.",
 };
 
 /** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
