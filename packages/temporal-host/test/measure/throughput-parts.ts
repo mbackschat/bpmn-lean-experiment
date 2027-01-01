@@ -80,6 +80,9 @@ export class Workers {
     return Object.fromEntries([...told].sort(([, left], [, right]) => right - left).slice(0, 12));
   }
 
+  /** Lets one of them stand still; what it was given stays with it. */
+  async pauseOne(name: string, isPaused: boolean): Promise<void> { await docker(isPaused ? "pause" : "unpause", name); }
+
   async stop(): Promise<void> {
     for (const name of this.names) {
       const state = await docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name).catch(() => "gone");

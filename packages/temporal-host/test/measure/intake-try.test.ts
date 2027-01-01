@@ -8,7 +8,7 @@ import type { HostConfig, HostSnapshot } from "../../src/host-contract.ts";
 import type { CommandOutcome } from "../../src/intake.ts";
 import type { EffectResult, JsonValue } from "../../src/port.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "../temporal-stand-in.ts";
-import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, waiter, type Kind } from "./throughput-model.ts";
+import { completionOf, confirmed, keyOf, keyedPublicationOf, ordinary, paid, publicationOf, startOf, suffixesOf, waiter, type Kind } from "./throughput-model.ts";
 
 Object.assign(process.env, { INTAKE_MOST: "6", INTAKE_REST: "4", INTAKE_PER_SECOND: "1000" });
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
@@ -19,7 +19,7 @@ const { populationPort } = await load("population-port") as typeof import("../..
 const workflows = await load("intake-workflows") as typeof import("../../src/intake-workflows.ts");
 const { Line, Places, createIntakeActivities, createIntakeLocalActivities } = await load("intake-activities") as typeof import("../../src/intake-activities.ts");
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
-const { partId } = await load("intake") as typeof import("../../src/intake.ts");
+const { partId, partNumber } = await load("intake") as typeof import("../../src/intake.ts");
 
 const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
 const shuffled = (seed: number): Scheduler => {
@@ -161,4 +161,10 @@ test("one troubled receiver holds four places at most, and who leaves the line g
   const held = Array.from({ length: 20 }, (_, at) => places.with(`later ${String(at)}`, Date.now() + 100, async () => { more += 1; await never; }).catch(() => "gave up"));
   await Promise.all(held.slice(12));
   assert.equal(more, 12, "the twelve places that the silent one does not hold are all there");
+});
+
+test("64 pairs of Message names have 128 parts", () => {
+  const suffixes = suffixesOf(64, partNumber);
+  assert.equal(suffixes.length, 64);
+  assert.equal(new Set([paid, confirmed].flatMap((name) => suffixes.map((suffix) => partNumber(name + suffix)))).size, 128);
 });

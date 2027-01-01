@@ -10,6 +10,7 @@
  *   premises what the design takes for granted of Temporal: the closed name (rule 17), the order of Signals (rule 1), the answer of a Query
  *            whose Workflow Task is refused (rule 7), and what one registration costs.
  *   ceilings how many entries a second one part takes, and how many Messages by variable one name takes.
+ *   first    each new piece of the modes below once, for about a minute, before they may begin: `intake-first.ts`.
  *   separate, service, own, overload, silent, shares and signals: `intake-service.ts`; their limits stand in INTAKE-2-LIMITS.md.
  *
  * The lines that begin with READING are the result; a bad number is a result, and no failure.
@@ -20,6 +21,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { WorkflowExecutionAlreadyStartedError } from "@temporalio/client";
 
 import type { CommandOutcome, EntriesMessage, PartArgs } from "../../src/intake.ts";
+import { first } from "./intake-first.ts";
 import { services as second } from "./intake-service.ts";
 import { World, counts, kind, mean, measured, mode, mostOf, rates, reading, rounded, secondsLeft, setting, share, within, type Measured } from "./intake-world.ts";
 import { kindOf, sleep, steadily, type Deployed } from "./throughput-load.ts";
@@ -326,7 +328,7 @@ reading("WHAT FOUR PROCESSORS DO NOT SHOW:", "300 or 600 instances a minute at a
 execFileSync(process.execPath, [workerProgram, "initialize-fresh-namespace", "--retention-seconds", "86400"], { env: { PATH: process.env["PATH"], ...workerEnvironment("first", 0) }, stdio: "inherit", timeout: 120_000 });
 // A Namespace is known to all parts of the server only after its next refresh.
 await sleep(5_000);
-const modes: Readonly<Record<string, (() => Promise<void>) | undefined>> = { growth, brake, counting, premises, ceilings, ...second };
+const modes: Readonly<Record<string, (() => Promise<void>) | undefined>> = { growth, brake, counting, premises, ceilings, first, ...second };
 const chosen = modes[mode];
 if (chosen === undefined) throw new Error("usage: see the head of this file");
 await chosen();

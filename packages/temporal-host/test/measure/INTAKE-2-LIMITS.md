@@ -48,9 +48,10 @@ Messages by key unless said, one machine of four processors for each job, at mos
 
 | Part | Jobs | What |
 |---|---|---|
-| separate | 3: two in mixed orders, the third is read only if they disagree | 4 eighths, 40 instances for each: 1 or 64 names, without or with cure, each twice; and 1 name without cure with people as in the first trial |
+| first | 1, at most 15 minutes | Each new piece once on the real server with few instances, no word on scale. The others begin only if it is whole |
+| separate | 3: two in mixed orders, the third runs only if the words of the first two differ | 4 eighths, 40 instances for each: 1 or 64 names, without or with cure, each twice; and 1 name without cure with people as in the first trial |
 | separate, own Workers | 1 | 1 name, with cure: everything in one process, or instances in 4 and the rest in 2 processes, the same half processor in all |
-| service | 3: order 1, 4 and 4, 1, the third is read only if they disagree | Highest rate held, with cure, section 4 |
+| service | 3: order 1, 4 and 4, 1, the third runs only if the words of the first two differ | Highest rate held, with cure, section 4 |
 | service as it was | 1 | The same without cure |
 | service, quarters | 1 | 1 and 2 Workers of a quarter |
 | service, counter-proof | 1, RED IS WANTED HERE | The shared passage of the first trial put in again |
@@ -61,7 +62,7 @@ Messages by key unless said, one machine of four processors for each job, at mos
 | shares | 1 | Section 7 |
 | signals | 1 | 4 halves, both kinds of Message, 240 a minute: 1 or 64 names, without or with cure, each twice |
 
-18 jobs in all, the two thirds among them. Dropped as the least telling: `service` with 64 names and `growth` in the two other orders, since `separate` and `service` answer the same; `overload` with one Worker.
+18 jobs behind `first`, the two thirds among them. The 64 names are chosen so that no two share a part; with the numbers 1 to 64 their 128 Message names would have had only 119 parts. Dropped as the least telling: `service` with 64 names and `growth` in the two other orders, since `separate` and `service` answer the same; `overload` with one Worker.
 
 Counted in every phase besides what was counted before: looks that shared a question, refused and given up; the people's looks; Workflow Tasks that ran out of time; locks not got in time; refused Queries and refused Signals, each by itself; Messages that found nobody although their instance waited, which the design's promise forbids; the Worker in which the part lives.
 

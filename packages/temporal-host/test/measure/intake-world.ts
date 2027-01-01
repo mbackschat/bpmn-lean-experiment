@@ -1,5 +1,6 @@
 /** What all modes of the intake's probe share: settings, one population under test with its Workers, and one measured window. Never merged. */
 import { randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
 
 import { Client, Connection } from "@temporalio/client";
 
@@ -7,12 +8,13 @@ import { PopulationClient, ProcessClient, Scheduling, inputUpdateId, processInst
 
 import type { CommandOutcome } from "../../src/intake.ts";
 import { Load, crowding, kindOf, sleep, type Deployed, type Engine, type People } from "./throughput-load.ts";
-import { ordinary, startOf, type Kind } from "./throughput-model.ts";
+import { ordinary, startOf, suffixesOf, type Kind } from "./throughput-model.ts";
 import { Workers, address, grown, namespace, refusals, requests, sampled, useOf, type Shares, type Use } from "./throughput-parts.ts";
 import { spread, windowOf, type Window } from "./throughput-statistics.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const { sendMessage } = await load("intake-client") as typeof import("../../src/intake-client.ts");
+const { partNumber } = await load("intake") as typeof import("../../src/intake.ts");
 
 export const setting = (name: string, otherwise: string): string => process.env[name] ?? otherwise;
 export const mode = process.argv[2] ?? "";
@@ -28,6 +30,8 @@ const services = ["temporal", ...setting("STORE", "postgresql") === "postgresql"
 export const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 export const reading = (what: string, told: unknown): void => { console.log(`READING ${what}${wanted} ${typeof told === "string" ? told : JSON.stringify(told)}`); };
+/** One word for the workflow, by the name that the job gives it. */
+export const output = (name: string, word: string): void => { if (name !== "" && process.env["GITHUB_OUTPUT"] !== undefined) appendFileSync(process.env["GITHUB_OUTPUT"], `${name}=${word}\n`); };
 export const secondsLeft = (): number => Math.round((endMs - Date.now()) / 1_000);
 export const rounded = (value: number, digits = 2): number => Math.round(value * 10 ** digits) / 10 ** digits;
 export const mean = (values: readonly number[]): number | null => values.length === 0 ? null : rounded(values.reduce((sum, value) => sum + value, 0) / values.length);
@@ -72,7 +76,7 @@ export class World {
       await setUpEnginePopulation(world.client, world.name);
       const { isCured = false, names = 1, ownWorkers = 0, every } = world.setup;
       await world.workers.start(world.name, workers, (index) => ({ INTAKE_CURE: isCured ? "1" : "", INTAKE_ROLE: ownWorkers === 0 ? "all" : index > workers - ownWorkers ? "parts" : "instances" }));
-      const suffixes = names === 1 ? [""] : Array.from({ length: of === "plain" ? 1 : names }, (_, at) => `-${String(at + 1)}`);
+      const suffixes = names === 1 ? [""] : suffixesOf(of === "plain" ? 1 : names, partNumber);
       // One after the other: the population takes a few at a time and refuses the rest.
       const deployed: Deployed[] = [];
       for (const suffix of suffixes) deployed.push({ ...await world.deploy(`ordinary${suffix}`, await ordinary(of, suffix)), suffix });
@@ -99,8 +103,10 @@ export class World {
     return new Load(engine, this.deployed, this.kind, name, () => this.#isOver, this.setup.people);
   }
 
+  workflowIdOf(instanceId: string): string { return processInstanceWorkflowId(this.name, instanceId); }
+
   async start(deployed: Deployed, instanceId: string): Promise<string> {
-    const workflowId = processInstanceWorkflowId(this.name, instanceId);
+    const workflowId = this.workflowIdOf(instanceId);
     const { outcome, code } = await this.processes.start({ workflowId, program: deployed.program, config,
       population: { population: this.name, deploymentId: deployed.deploymentId }, start: startOf(instanceId) });
     if (outcome !== "committed" && code !== "workflow-already-started") throw new Error(`the start of ${instanceId}: ${outcome} ${String(code)}`);

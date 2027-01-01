@@ -10,6 +10,19 @@ export const confirmed = "order-confirmed";
 /** The name for which the crowd waits, and nobody else. */
 export const called = "crowd-called";
 
+/** The ends of so many pairs of Message names that no two names share a part; with the numbers 1 to 64 the 128 names have only 119 parts. */
+export function suffixesOf(count: number, partOf: (name: string) => number): readonly string[] {
+  const taken = new Set<number>();
+  const found: string[] = [];
+  for (let at = 1; found.length < count; at += 1) {
+    const own = [paid, confirmed].map((name) => partOf(`${name}-${String(at)}`));
+    if (new Set(own).size < own.length || own.some((part) => taken.has(part))) continue;
+    for (const part of own) taken.add(part);
+    found.push(`-${String(at)}`);
+  }
+  return found;
+}
+
 const catching = (id: string, name: string): string =>
   `<bpmn:intermediateCatchEvent id="${id}"><bpmn:messageEventDefinition id="${id}D" messageRef="${name}"/></bpmn:intermediateCatchEvent>`;
 

@@ -3,7 +3,7 @@
  * them. Questions, limits and stop values stand in INTAKE-2-LIMITS.md; those that decide are code in `intake-judgement.ts`.
  */
 import { finishedInOrder, backLimitMs, growthVerdict, leastMessages, limitMs, machineLimit, messageTimes, steps, whyNotHeld, type Climb } from "./intake-judgement.ts";
-import { World, counts, kind, mean, measured, mostOf, reading, rounded, secondsLeft, setting, share, within, type Measured, type Setup } from "./intake-world.ts";
+import { World, counts, kind, mean, measured, mostOf, output, reading, rounded, secondsLeft, setting, share, within, type Measured, type Setup } from "./intake-world.ts";
 import { Load, kindOf, paced, sleep, steadily } from "./throughput-load.ts";
 import { paid, publicationOf, type Kind } from "./throughput-model.ts";
 import { namespace, useOf, type Use } from "./throughput-parts.ts";
@@ -15,16 +15,19 @@ const { entriesSignal, partId } = await load("intake") as typeof import("../../s
 const patient: Setup = { people: "patient" };
 const perInstance = (of: Kind): number => of === "message" ? 2 : of === "plain" ? 0 : 1;
 const sum = (values: readonly number[]): number => values.reduce((all, value) => all + value, 0);
-const refusedOf = (refused: Readonly<Record<string, number>>, operation: string): number =>
+export const refusedOf = (refused: Readonly<Record<string, number>>, operation: string): number =>
   sum(Object.entries(refused).filter(([name]) => name.includes("resource_exhausted") && name.includes(operation)).map(([, count]) => count));
 
-interface Told { readonly window: Window; readonly use: Use; readonly times: readonly number[]; readonly why: readonly string[] }
+/** Shorter times let `intake-first.ts` try the code itself. */
+interface Times { readonly settleMs: number; readonly seconds: number }
+
+export interface Told { readonly window: Window; readonly use: Use; readonly times: readonly number[]; readonly why: readonly string[] }
 
 /** One step of a climb: `perMinute` starts for so long that it has enough Messages, cut short once too many of them are late. */
-async function step(name: string, world: World, current: Load, perMinute: number, part: number): Promise<Told> {
-  await sleep(30_000);
+export async function step(name: string, world: World, current: Load, perMinute: number, part: number, times_?: Times): Promise<Told> {
+  await sleep(times_?.settleMs ?? 30_000);
   const each = Math.max(1, perInstance(world.kind));
-  const seconds = Math.max(150, leastMessages / (perMinute * each) * 60);
+  const seconds = times_?.seconds ?? Math.max(150, leastMessages / (perMinute * each) * 60);
   const expected = perMinute * each * seconds / 60;
   const from = await world.sample();
   const isLate = (): boolean => world.kind !== "plain" && messageTimes(current.book, from.atMs, Date.now()).filter((ms) => ms > limitMs).length > 0.05 * expected;
@@ -42,16 +45,16 @@ async function step(name: string, world: World, current: Load, perMinute: number
 }
 
 /** The rate at which one Worker of `part` would be full, from its price for one instance at a low rate. */
-async function unit(name: string, of: Kind, part: number, setup: Setup = {}): Promise<number> {
+export async function unit(name: string, of: Kind, part: number, setup: Setup = {}, { settleMs, seconds }: Times = { settleMs: 20_000, seconds: 100 }): Promise<number> {
   const perMinute = of === "plain" ? 60 : 30;
   const world = await World.open("unit", of, 1, part, { ...patient, ...setup, names: 1 });
   let isOver = false;
   try {
     const current = world.load("u");
     void steadily(current, perMinute, () => isOver);
-    await sleep(20_000);
+    await sleep(settleMs);
     const from = await world.sample();
-    await sleep(100_000);
+    await sleep(seconds * 1_000);
     const to = await world.sample();
     const use = useOf(from, to, part);
     const price = sum(use.workerSeconds) / (perMinute * (to.atMs - from.atMs) / 60_000);
@@ -66,15 +69,15 @@ async function unit(name: string, of: Kind, part: number, setup: Setup = {}): Pr
 
 /** What `service` still has to do behind its climbs. */
 const afterClimbsS = 450;
-interface Climbed extends Climb { readonly isCut: boolean; readonly lowestNotHeld: number | null; readonly perMinute: number }
+export interface Climbed extends Climb { readonly isCut: boolean; readonly lowestNotHeld: number | null; readonly perMinute: number }
 
 /** The highest step that `count` Workers hold: from 0.7 up in the same population, or down in a new one each time, since a step not held leaves work behind. */
-async function climb(name: string, of: Kind, count: number, part: number, one: number, reserveS: number, setup: Setup = {}): Promise<Climbed> {
+export async function climb(name: string, of: Kind, count: number, part: number, one: number, reserveS: number, setup: Setup = {}, times?: Times, told_: Told[] = []): Promise<Climbed> {
   const machine = new Map<number, number>();
   let [held, lowestNotHeld]: [number, number | null] = [0, null];
   let at = steps.indexOf(0.7);
   let isCut = false;
-  const needS = (): number => 90 + Math.max(150, leastMessages / (steps[at]! * one * count * perInstance(of)) * 60) + reserveS;
+  const needS = (): number => (times === undefined ? 90 + Math.max(150, leastMessages / (steps[at]! * one * count * perInstance(of)) * 60) : 40 + times.seconds) + reserveS;
   for (let goes = true; goes;) {
     if (secondsLeft() < needS()) { isCut = true; break; }
     const world = await World.open("step", of, count, part, { ...patient, ...setup });
@@ -87,7 +90,9 @@ async function climb(name: string, of: Kind, count: number, part: number, one: n
       void paced(current, () => perMinute, () => isOver);
       for (;;) {
         const now = steps[at]!;
-        const { why, use } = await step(`${name}, ${String(count)} worker(s), step ${String(now)}`, world, current, perMinute, part);
+        const one_ = await step(`${name}, ${String(count)} worker(s), step ${String(now)}`, world, current, perMinute, part, times);
+        told_.push(one_);
+        const { why, use } = one_;
         machine.set(now, use.machinePercent);
         if (why.length === 0) {
           held = now;
@@ -141,8 +146,15 @@ async function service(): Promise<void> {
       }
     });
   }
-  if (few === undefined || many === undefined || few.isCut || many.isCut) { reading(`SERVICE ${kind}:`, { verdict: "SAYS NOTHING", why: ["a climb is missing or was cut short for time"], found }); return; }
-  reading(`SERVICE ${kind} from ${String(few.workers)} to ${String(many.workers)} workers of ${String(share)}:`, { ...growthVerdict(few, many, { before: one, after }, isPlainHeld), u: { before: rounded(one, 1), after: after === null ? null : rounded(after, 1) },
+  const word = setting("OUTPUT_NAME", "");
+  if (few === undefined || many === undefined || few.isCut || many.isCut) {
+    output(word, "SAYS NOTHING");
+    reading(`SERVICE ${kind}:`, { verdict: "SAYS NOTHING", why: ["a climb is missing or was cut short for time"], found });
+    return;
+  }
+  const judged = growthVerdict(few, many, { before: one, after }, isPlainHeld);
+  output(word, judged.verdict);
+  reading(`SERVICE ${kind} from ${String(few.workers)} to ${String(many.workers)} workers of ${String(share)}:`, { ...judged, u: { before: rounded(one, 1), after: after === null ? null : rounded(after, 1) },
     held: [few, many].map(({ workers, held, perMinute }) => ({ workers, step: held, aMinute: perMinute })), plainHeldAtTheStepNotHeld: isPlainHeld });
 }
 
@@ -153,14 +165,16 @@ function rowOf(what: string, { window, use, refused }: Measured) {
     refusedSignalsForOne: rounded(refusedOf(refused, "SignalWorkflowExecution") / finished, 2), messageKeyP95Ms: window.times["message by key"]?.p95Ms ?? null, held: window.held, machinePercent: use.machinePercent, workersPercent: use.workersOfTheirSharePercent };
 }
 /** The mean of each kind, and the words of section 3 for what one kind has more than another. */
-function compared(rows: readonly ReturnType<typeof rowOf>[], pairs: readonly (readonly [more: string, less: string])[]): void {
+function compared(rows: readonly ReturnType<typeof rowOf>[], pairs: readonly (readonly [more: string, less: string])[]): readonly string[] {
   const of = (what: string): number | null => mean(rows.filter((row) => row.what === what).map(({ finishedPerMinute }) => finishedPerMinute));
   reading("ROWS", rows);
-  for (const [more, less] of pairs) {
+  return pairs.map(([more, less]) => {
     const [high, low] = [of(more), of(less)];
     const percent = high === null || low === null || low === 0 ? null : rounded((high / low - 1) * 100, 1);
-    reading(`EFFECT of ${more} over ${less}:`, { [more]: high, [less]: low, percent, word: percent === null ? "DID NOT RUN" : percent >= 20 ? "AN EFFECT" : percent >= 10 ? "NOT SHOWN" : percent > -10 ? "no difference seen" : percent > -20 ? "NOT SHOWN, the other way" : "AN EFFECT THE OTHER WAY" });
-  }
+    const word = percent === null ? "DID NOT RUN" : percent >= 20 ? "AN EFFECT" : percent >= 10 ? "NOT SHOWN" : percent > -10 ? "no difference seen" : percent > -20 ? "NOT SHOWN, the other way" : "AN EFFECT THE OTHER WAY";
+    reading(`EFFECT of ${more} over ${less}:`, { [more]: high, [less]: low, percent, word });
+    return word;
+  });
 }
 
 /** Section 3: the same crowd for each of four Workers, with one name or 64, without or with the cure. */
@@ -175,7 +189,9 @@ async function separate(): Promise<void> {
     const what = all[at]!;
     await within(`separate ${String(place + 1)}, ${what}`, 215, async () => { rows.push(rowOf(what, await mostOf(`separate ${String(place + 1)}, ${what}`, kind, 4, share, 50, 90, { ...patient, crowd: 40, ...kinds[what]! }))); });
   }
-  compared(rows, [["64 names with cure", "64 names"], ["1 name with cure", "1 name"], ["64 names", "1 name"], ["64 names with cure", "1 name with cure"], ["1 name", "1 name, people as before"]]);
+  // The two words that decide (section 3) come first.
+  const words = compared(rows, [["64 names with cure", "64 names"], ["64 names with cure", "1 name with cure"], ["1 name with cure", "1 name"], ["64 names", "1 name"], ["1 name", "1 name, people as before"]]);
+  output(setting("OUTPUT_NAME", ""), words.slice(0, 2).join("; "));
 }
 
 /** Section 7 of the design: parts, keys and commands in two processes of their own, the same half processor in all. */
@@ -271,7 +287,7 @@ async function shares(): Promise<void> {
 }
 
 /** What the senders and people got in a stretch of time, a minute. */
-function doneOf(load_: Load, fromMs: number, toMs: number) {
+export function doneOf(load_: Load, fromMs: number, toMs: number) {
   const of = (each: (step_: string) => boolean): number => rounded(load_.book.answers.filter(({ step: step_, fromMs: sent, tookMs }) => each(step_) && sent + tookMs >= fromMs && sent + tookMs < toMs).length / ((toMs - fromMs) / 60_000), 1);
   return { starts: of((name) => name === "start"), tasks: of((name) => name === "completion"), messages: of((name) => name.startsWith("message")),
     instances: rounded(load_.book.journeys.filter(({ finishedMs }) => finishedMs !== null && finishedMs >= fromMs && finishedMs < toMs).length / ((toMs - fromMs) / 60_000), 1) };
@@ -279,7 +295,64 @@ function doneOf(load_: Load, fromMs: number, toMs: number) {
 const oldestMessageMs = (load_: Load): number => Math.max(0, ...[...load_.book.open.values()].filter(({ step: name }) => name.startsWith("message")).map(({ fromMs }) => Date.now() - fromMs));
 const underWay = (load_: Load): number => load_.book.journeys.filter(({ finishedMs, lostMs }) => finishedMs === null && lostMs === null).length;
 /** A Message of this load is sent only after its instance's wait was told, so none may hear that nobody waits. */
-const foundNobody = (load_: Load): number => load_.book.efforts.filter(({ outcome }) => outcome.kind === "noMatch").length;
+export const foundNobody = (load_: Load): number => load_.book.efforts.filter(({ outcome }) => outcome.kind === "noMatch").length;
+
+interface Lasts { readonly beforeS: number; readonly overloadS: number; readonly judgedS: number; readonly backS: number; readonly finishS: number }
+
+/** Section 5 once the highest rate is known. */
+export async function overloaded(highest: Pick<Climbed, "held" | "perMinute">, { beforeS, overloadS, judgedS, backS, finishS }: Lasts = { beforeS: 120, overloadS: 180, judgedS: 120, backS: 540, finishS: 120 }) {
+  const world = await World.open("overload", kind, 4, share, patient);
+  let isOver = false;
+  try {
+    const current = world.load("o");
+    const [full, normal, overloadMs] = [highest.perMinute, highest.perMinute / 2, overloadS * 1_000];
+    const limit = backLimitMs(highest.held, overloadMs);
+    let perMinute = normal;
+    let oldest = 0;
+    const watching = setInterval(() => { oldest = Math.max(oldest, oldestMessageMs(current)); }, 500);
+    void paced(current, () => perMinute, () => isOver);
+    await sleep(beforeS * 1_000);
+    const before = underWay(current);
+    reading("overload: before it", { aMinute: rounded(normal, 1), underWay: before, messages: spread(messageTimes(current.book, Date.now() - 60_000, Date.now())) });
+    perMinute = 2 * full;
+    await sleep(overloadMs - judgedS * 1_000);
+    const [from, fromMs] = [await world.sample(), Date.now()];
+    await sleep(judgedS * 1_000);
+    const [to, endedMs] = [await world.sample(), Date.now()];
+    perMinute = normal;
+    const use = useOf(from, to, share);
+    const done = doneOf(current, fromMs, endedMs);
+    const calculated = rounded(finishedInOrder(2 * highest.held) / highest.held * full, 1);
+    const fewer = [...(done.starts < 0.95 * full ? ["starts"] : []), ...(done.tasks < 0.95 * 2 * full ? ["tasks"] : []), ...(done.messages < 0.95 * full * perInstance(kind) ? ["Messages"] : []), ...(done.instances < 0.9 * calculated ? ["instances"] : [])];
+    reading("overload: during its last two minutes", { aMinute: rounded(2 * full, 1), done, atTheHighestRate: { starts: full, tasks: 2 * full, messages: full * perInstance(kind), instances: full }, instancesCalculated: calculated, fewer,
+      underWay: underWay(current), machinePercent: use.machinePercent, workersPercent: use.workersOfTheirSharePercent, messages: spread(messageTimes(current.book, fromMs, endedMs)) });
+    let backMs: number | null = null;
+    const until = Math.min(endedMs + backS * 1_000, Date.now() + (secondsLeft() - finishS - 30) * 1_000);
+    while (backMs === null && Date.now() < until) {
+      await sleep(2_000);
+      const now = Date.now();
+      if (now - endedMs < 60_000) continue;
+      const { p95Ms } = spread(messageTimes(current.book, now - 60_000, now));
+      if (p95Ms !== null && p95Ms <= limitMs && underWay(current) <= 1.5 * before + 2) backMs = now - 60_000 - endedMs;
+    }
+    reading("overload: afterwards", { backAfterS: backMs === null ? null : Math.round(backMs / 1_000), limitS: Math.round(limit / 1_000), underWay: underWay(current), lastMinute: spread(messageTimes(current.book, Date.now() - 60_000, Date.now())) });
+    isOver = true;
+    const drained = Date.now() + finishS * 1_000;
+    // Only the starts are over; what was begun goes on.
+    while (underWay(current) > 0 && Date.now() < drained) await sleep(1_000);
+    clearInterval(watching);
+    const left = underWay(current);
+    const lost = current.book.journeys.filter(({ lostMs }) => lostMs !== null).length;
+    const why = [...fewer.map((each) => `fewer ${each}`), ...(backMs === null ? ["not back"] : backMs > limit ? ["back too late"] : []), ...(oldest > overloadMs + limit ? [`a command was open for ${String(Math.round(oldest / 1_000))} s`] : []),
+      ...(left > 0 ? [`${String(left)} instances did not finish`] : []), ...(lost > 0 ? [`${String(lost)} instances lost`] : []), ...(foundNobody(current) > 0 ? [`${String(foundNobody(current))} Messages found nobody`] : [])];
+    reading("OVERLOAD:", { verdict: why.length > 0 ? use.machinePercent > machineLimit.overload && why.every((each) => each.startsWith("fewer")) ? "SAYS NOTHING" : "REFUTED" : "NOT REFUTED", why, highest: full, step: highest.held, backAfterS: backMs === null ? null : Math.round(backMs / 1_000),
+      limitS: Math.round(limit / 1_000), oldestCommandS: Math.round(oldest / 1_000), begun: current.book.journeys.length, answeredMessages: current.book.efforts.filter(({ outcome }) => outcome.kind === "committed").length, left, lost, machinePercent: use.machinePercent });
+    return { done, calculated, backMs, oldest, machinePercent: use.machinePercent, finished: current.book.journeys.length - left - lost, left, lost };
+  } finally {
+    isOver = true;
+    await world.close();
+  }
+}
 
 /** Section 5. */
 async function overload(): Promise<void> {
@@ -291,62 +364,11 @@ async function overload(): Promise<void> {
   await within("overload: highest rate", 400, async () => { top = await climb("overload", kind, 4, share, found, 700); });
   const highest = top as Climbed | null;
   if (highest === null || highest.held === 0) { reading("OVERLOAD:", "DID NOT RUN, no step was held"); return; }
-  await within("overload: itself", 600, async () => {
-    const world = await World.open("overload", kind, 4, share, patient);
-    let isOver = false;
-    try {
-      const current = world.load("o");
-      const [full, normal, overloadMs] = [highest.perMinute, highest.perMinute / 2, 180_000];
-      const limit = backLimitMs(highest.held, overloadMs);
-      let perMinute = normal;
-      let oldest = 0;
-      const watching = setInterval(() => { oldest = Math.max(oldest, oldestMessageMs(current)); }, 500);
-      void paced(current, () => perMinute, () => isOver);
-      await sleep(120_000);
-      const before = underWay(current);
-      reading("overload: before it", { aMinute: rounded(normal, 1), underWay: before, messages: spread(messageTimes(current.book, Date.now() - 60_000, Date.now())) });
-      perMinute = 2 * full;
-      await sleep(overloadMs - 120_000);
-      const [from, fromMs] = [await world.sample(), Date.now()];
-      await sleep(120_000);
-      const [to, endedMs] = [await world.sample(), Date.now()];
-      perMinute = normal;
-      const use = useOf(from, to, share);
-      const done = doneOf(current, fromMs, endedMs);
-      const calculated = rounded(finishedInOrder(2 * highest.held) / highest.held * full, 1);
-      const fewer = [...(done.starts < 0.95 * full ? ["starts"] : []), ...(done.tasks < 0.95 * 2 * full ? ["tasks"] : []), ...(done.messages < 0.95 * full * perInstance(kind) ? ["Messages"] : []), ...(done.instances < 0.9 * calculated ? ["instances"] : [])];
-      reading("overload: during its last two minutes", { aMinute: rounded(2 * full, 1), done, atTheHighestRate: { starts: full, tasks: 2 * full, messages: full * perInstance(kind), instances: full }, instancesCalculated: calculated, fewer,
-        underWay: underWay(current), machinePercent: use.machinePercent, workersPercent: use.workersOfTheirSharePercent, messages: spread(messageTimes(current.book, fromMs, endedMs)) });
-      let backMs: number | null = null;
-      const until = Math.min(endedMs + 540_000, Date.now() + (secondsLeft() - 150) * 1_000);
-      while (backMs === null && Date.now() < until) {
-        await sleep(2_000);
-        const now = Date.now();
-        if (now - endedMs < 60_000) continue;
-        const { p95Ms } = spread(messageTimes(current.book, now - 60_000, now));
-        if (p95Ms !== null && p95Ms <= limitMs && underWay(current) <= 1.5 * before + 2) backMs = now - 60_000 - endedMs;
-      }
-      reading("overload: afterwards", { backAfterS: backMs === null ? null : Math.round(backMs / 1_000), limitS: Math.round(limit / 1_000), underWay: underWay(current), lastMinute: spread(messageTimes(current.book, Date.now() - 60_000, Date.now())) });
-      isOver = true;
-      const drained = Date.now() + 120_000;
-      // Only the starts are over; what was begun goes on.
-      while (underWay(current) > 0 && Date.now() < drained) await sleep(1_000);
-      clearInterval(watching);
-      const left = underWay(current);
-      const lost = current.book.journeys.filter(({ lostMs }) => lostMs !== null).length;
-      const why = [...fewer.map((each) => `fewer ${each}`), ...(backMs === null ? ["not back"] : backMs > limit ? ["back too late"] : []), ...(oldest > overloadMs + limit ? [`a command was open for ${String(Math.round(oldest / 1_000))} s`] : []),
-        ...(left > 0 ? [`${String(left)} instances did not finish`] : []), ...(lost > 0 ? [`${String(lost)} instances lost`] : []), ...(foundNobody(current) > 0 ? [`${String(foundNobody(current))} Messages found nobody`] : [])];
-      reading("OVERLOAD:", { verdict: why.length > 0 ? use.machinePercent > machineLimit.overload && why.every((each) => each.startsWith("fewer")) ? "SAYS NOTHING" : "REFUTED" : "NOT REFUTED", why, highest: full, step: highest.held, backAfterS: backMs === null ? null : Math.round(backMs / 1_000),
-        limitS: Math.round(limit / 1_000), oldestCommandS: Math.round(oldest / 1_000), begun: current.book.journeys.length, answeredMessages: current.book.efforts.filter(({ outcome }) => outcome.kind === "committed").length, left, lost, machinePercent: use.machinePercent });
-    } finally {
-      isOver = true;
-      await world.close();
-    }
-  });
+  await within("overload: itself", 600, async () => { await overloaded(highest); });
 }
 
 /** An instance that stands in the part of `paid`, may match every Message by that name without a key, and never answers: somebody takes its Workflow Tasks and does nothing. */
-async function silentOne(world: World, isOver: () => boolean): Promise<void> {
+export async function silentOne(world: World, isOver: () => boolean): Promise<void> {
   const [id, queue] = [`silent-${world.name}`, `nobody-${world.name}`];
   await world.client.workflow.start("runTrialReceiver", { workflowId: id, taskQueue: queue, workflowTaskTimeout: "120s" });
   void (async () => {
