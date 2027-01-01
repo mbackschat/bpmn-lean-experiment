@@ -132,7 +132,7 @@ A failing disk, or rows deleted by hand, can damage the stored history of an ins
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
-- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version count it as it was read last, or leave it out and say so; they stay unavailable only where its stored steps are damaged and have to be counted anew. If rows of its steps were deleted, these metrics can later count too few of them.
+- **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version count it as it was read last, or leave it out and say so. So they do where its stored steps are damaged and have to be counted anew, and the log of the recovery Workers then names it. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
 ## If a single record cannot be read
