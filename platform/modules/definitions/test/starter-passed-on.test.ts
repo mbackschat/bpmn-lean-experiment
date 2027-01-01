@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import {
   BpmnDefinitionMessageStartGateway,
+  DefinitionStartReadinessStatus,
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
@@ -16,6 +17,7 @@ import type { DefinitionMessageStartHost, DefinitionVersionStarter } from "@bpmn
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionStartService,
+  DefinitionStartUndecidedError,
   InMemoryConfirmedProcessInstanceRepository,
   MessageStartPublicationConflictError,
   MessageStartPublicationService,
@@ -69,14 +71,15 @@ class Rows extends InMemoryConfirmedProcessInstanceRepository {
   }
 }
 
-/** A platform of the version that `earlier` is did not hand the name on. */
-function platform({ engine, artifacts, definitions }: World, rows = new Rows(), earlier = false) {
+/** A platform of the version that `earlier` is did not hand the name on. `answers` stand in place of the engine's own. */
+function platform({ engine, artifacts, definitions }: World, rows = new Rows(), earlier = false, answers: Partial<DefinitionVersionStarter> = {}) {
   const asBefore = <R extends Readonly<{ starter?: string | null }>>(asked: R): R => earlier ? { ...asked, starter: null } : asked;
   const starter: DefinitionVersionStarter = {
     prepareDefinitionVersion: async (asked) => await engine.prepareDefinitionVersion(asBefore(asked)),
     readyDefinitionVersionStart: async (asked) => await engine.readyDefinitionVersionStart(asBefore(asked)),
     describeDefinitionVersionStart: async (asked) => await engine.describeDefinitionVersionStart(asked),
     startDefinitionVersion: async () => assert.fail("starts only what is ready"),
+    ...answers,
   };
   const confirmed = confirmedIn(rows);
   const starts = new DefinitionStartService(starter, artifacts, definitions, () => instanceId, confirmed);
@@ -157,19 +160,58 @@ for (const own of [undefined, "ben"]) {
   });
 }
 
-test("after its row was lost a start with a name is its person's alone", async () => {
+// The name stands in the intent, so only its person can ask for this start, and the row knows them again.
+test("after its row was lost a start with a name is its person's alone, also once they asked again", async () => {
   const one = await world(noTrigger);
   const first = platform(one);
   await first.start("anna");
   const { instance, locator, intent } = (await first.row())!;
-  for (const isTakenUp of [false, true]) {
+  for (const before of ["nothing is stored", "it was taken up", "another person asked"]) {
     const restored = platform(one);
-    if (isTakenUp) await restored.confirmed.takeUp({ instance, locator }, intent, false);
-    assert.deepEqual(outcome(await restored.start("carl")), ["conflict", "otherStart"]);
+    if (before === "it was taken up") await restored.confirmed.takeUp({ instance, locator }, intent, false);
+    if (before !== "nothing is stored") assert.deepEqual(outcome(await restored.start("carl")), ["conflict", "otherStart"]);
+    assert.deepEqual(outcome(await restored.start("anna")), ["started", before === "nothing is stored", true]);
+    assert.deepEqual((await restored.row())?.starter, { person: "anna" }, before);
+    assert.deepEqual(outcome(await restored.start("carl")), ["conflict", "otherPerson"], before);
     assert.deepEqual(outcome(await restored.start("anna")), ["started", false, true]);
   }
   assert.deepEqual(await one.starters(), ["anna"]);
 });
+
+test("where the engine cannot compare the start data any more, another person is told of the instance as not compared, until its starter asked again", async () => {
+  const one = await world(noTrigger);
+  const first = platform(one);
+  await first.start("anna");
+  const { instance, locator, intent } = (await first.row())!;
+  const later = platform(one, undefined, false, {
+    readyDefinitionVersionStart: async () => ({ status: DefinitionStartReadinessStatus.Rejected, failure: { code: "definitionProgramChanged", evidence: "another program" } }),
+  });
+  await later.confirmed.takeUp({ instance, locator }, intent, false);
+  assert.deepEqual([outcome(await later.start("carl")), (await later.row())?.starter], [["started", false, false], undefined]);
+  assert.deepEqual([outcome(await later.start("anna")), (await later.row())?.starter], [["started", false, true], { person: "anna" }]);
+  assert.deepEqual(outcome(await later.start("carl")), ["conflict", "otherPerson"]);
+});
+
+test("a start with its own value for the starter stays open where the engine does not tell whether it holds it, and stores nothing", async () => {
+  const one = await world(noTrigger);
+  const { start, row } = platform(one, undefined, false, { describeDefinitionVersionStart: async () => ({ status: "unavailable" }) });
+  await assert.rejects(start("anna", "ben"), DefinitionStartUndecidedError);
+  assert.deepEqual([await row(), await one.starters()], [null, []]);
+});
+
+for (const isNamed of [true, false]) {
+  test(`the recovery Worker that finds a start ${isNamed ? "with its starter's name keeps them in the row" : "from before the name went along tells nobody as its starter"}`, async () => {
+    const one = await world(noTrigger);
+    await platform(one, undefined, !isNamed).start("anna");
+    const restored = platform(one, undefined, !isNamed);
+    restored.rows.dies = true;
+    await assert.rejects(restored.start("anna"), /the server died/u);
+    const runtime = recoveryRuntime(restored.rows);
+    await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: platform(one, restored.rows).starts.directStartRecoveryHost() }), runtime, instanceId, PostgresqlDefinitionsRecoveryStepKind.Complete);
+    const { state, starter } = (await restored.row())!;
+    assert.deepEqual([state, starter], ["confirmed", isNamed ? { person: "anna" } : undefined]);
+  });
+}
 
 /** The publications of a platform, as `platform` has the starts by hand. */
 function publications({ host, context, artifacts, definitions, messageStart }: World, rows = new MessageRows(":memory:"), earlier = false) {
@@ -241,8 +283,27 @@ test("a Message start accepted before the name went along is found again after i
 
   const named = await world(message);
   await publications(named).put("anna");
-  const restored = publications(named);
-  await assert.rejects(restored.put("carl"), MessageStartPublicationConflictError);
-  assert.equal((await restored.put("anna"))[0], "accepted");
+  for (const isAskedBefore of [false, true]) {
+    const restored = publications(named);
+    if (isAskedBefore) await assert.rejects(restored.put("carl"), MessageStartPublicationConflictError);
+    assert.equal((await restored.put("anna"))[0], "accepted");
+    assert.equal((await restored.rows.get("one"))?.startedBy, "anna");
+    await assert.rejects(restored.put("carl"), (error: unknown) => error instanceof MessageStartPublicationConflictError && error.held === "otherPerson");
+    assert.equal((await restored.put("anna"))[0], "accepted");
+  }
   assert.deepEqual(await named.starters(), ["anna"]);
 });
+
+for (const isNamed of [true, false]) {
+  test(`the recovery Worker that finds a Message start ${isNamed ? "with its starter's name keeps them" : "from before the name went along tells nobody as its starter"}`, async () => {
+    const one = await world(message);
+    await publications(one, undefined, !isNamed).put("anna");
+    const restored = publications(one, undefined, !isNamed);
+    restored.rows.dies = true;
+    await assert.rejects(restored.put("anna"), /the server died/u);
+    const runtime = rowRuntime(restored.rows, "one");
+    await workerPass(new PostgresqlMessageStartRecoveryStep({ runtime, ...publications(one, restored.rows).reader }), runtime, "one", PostgresqlDefinitionsRecoveryStepKind.Complete);
+    const { state, startedBy } = (await restored.rows.get("one"))!;
+    assert.deepEqual([state, startedBy], ["accepted", isNamed ? "anna" : undefined]);
+  });
+}

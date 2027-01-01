@@ -8,6 +8,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
+import { isStarterLost } from "./confirmed-process-instance-values.js";
 import { HeldStartAddress, KeptBackStart, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMessageStartCapability,
@@ -281,9 +282,10 @@ export class MessageStartPublicationService {
     const found = await this.#describe(start);
     switch (found.status) {
       case "matching": {
-        // Whoever asks proves only that the engine holds this very start, and not that it was theirs, so they never become its starter.
-        const { startedBy: _asking, ...same } = start;
-        const startedBy = sameIntent(held.intent, start.intent) ? held.startedBy : undefined;
+        // Whoever asks proves only that the engine holds this very start, and that it was theirs only where it holds their name.
+        const { startedBy: asking, ...same } = start;
+        const isTheirs = await this.#withoutStarter(start, request) !== null;
+        const startedBy = isTheirs ? asking : sameIntent(held.intent, start.intent) ? held.startedBy : undefined;
         const accepted = await this.#dependencies.publications.takeOver(held, { ...same, ...(startedBy === undefined ? {} : { startedBy }) });
         if (accepted === null) return await this.#answer(await this.#requireCurrent(held.publicationId), request);
         await this.#publishAccepted(accepted);
@@ -472,7 +474,7 @@ export class MessageStartPublicationService {
     }
     switch (result.status) {
       case "started": {
-        const accepted = result.found === true ? await this.#acceptFound(starting) : await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
+        const accepted = isStarterLost(result) ? await this.#acceptFound(starting) : await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
         return accepted === null ? null : await this.#publishAccepted(accepted);
       }
       case "addressTaken":
@@ -503,8 +505,8 @@ export class MessageStartPublicationService {
   }
 
   /**
-   * As `#endDispatched`, for a start that the engine held already, as after a loss of its row: whoever sent it again is not known to
-   * have begun it, so the publication names no starter any more.
+   * As `#endDispatched`, for a start that the engine held already, as after a loss of its row, where whoever sent it again is not known to
+   * have begun it (`isStarterLost`), so the publication names no starter any more.
    */
   async #acceptFound(starting: MessageStartPublicationRecord): Promise<MessageStartPublicationRecord | null> {
     const { startedBy: _sender, state: _state, ...start } = starting;

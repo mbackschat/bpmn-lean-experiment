@@ -151,6 +151,41 @@ test("a stored start whose intent lacks the name of its starter is sent without 
   assert.deepEqual((await begun(host)).variables, [{ name: "starter", value: { kind: "null" } }]);
 });
 
+// A caller that lost its record of a start gets it back by asking again, and could not tell whose it is otherwise.
+test("a start found again tells that it is its asker's only where its intent holds their name", async () => {
+  const told = async (model: Uint8Array, change: Partial<EngineDefinitionStartRequest>, later = change) => {
+    const host = testHost();
+    const request = await start(host, model, change);
+    const prepared = await prepareBpmnDefinitionVersionStart(request);
+    assert.ok(prepared.status === EngineDefinitionStartStatus.Admitted);
+    const send = async (asked: Partial<EngineDefinitionStartRequest>) => {
+      const answer = await startPreparedBpmnDefinitionVersion({ ...request, ...asked, expectedIntent: prepared.intent, deployment: prepared.deployment });
+      assert.ok(answer.status === EngineDefinitionStartStatus.Started, JSON.stringify(answer));
+      return [answer.found, answer.provesStarter];
+    };
+    return [await send(change), await send(later)];
+  };
+  const first = [undefined, undefined];
+  assert.deepEqual(await told(definitions(named), { starter: "anna" }), [first, [true, true]]);
+  assert.deepEqual(await told(definitions(named), {}, { starter: "anna" }), [first, [true, undefined]], "one from before the name went along");
+  assert.deepEqual(await told(definitions(""), { starter: "anna" }), [first, [true, undefined]]);
+  assert.deepEqual(await told(definitions(named, notice("", false)), { starter: "anna" }), [first, [true, undefined]], "where the engine gives no name");
+  for (const isNamed of [true, false]) {
+    const host = testHost();
+    const request = { ...await messageRequest(host), starter: isNamed ? "anna" : null };
+    const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts });
+    assert.ok(prepared.status === EngineDefinitionMessageStartStatus.Admitted);
+    const answers = [];
+    for (const _ of [1, 2]) {
+      const ready = await readyBpmnDefinitionMessageStart({ ...request, starter: "anna", expectedIntent: prepared.intent });
+      assert.ok(ready.status === EngineStartReadinessStatus.Ready);
+      answers.push(await ready.send());
+    }
+    const { Started: status } = EngineDefinitionMessageStartStatus;
+    assert.deepEqual(answers, [{ status }, { status, found: true, ...(isNamed ? { provesStarter: true } : {}) }]);
+  }
+});
+
 // The engine sets the variable empty before the start values, so the name is a change of it, which can begin such a start once more.
 for (const [filters, isInterrupting, keeps] of [
   ["", false, false],

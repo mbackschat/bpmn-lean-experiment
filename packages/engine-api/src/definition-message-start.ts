@@ -261,19 +261,19 @@ async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineInt
   const runnable = await runnableProgram(host, compiled);
   if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };
   return asStored((starter): PreparedStart | Refusal => {
-    const variables = startedBy(runnable, snapshot.messageStart.startEventId, [], starter);
-    if ("code" in variables) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: variables };
+    const values = startedBy(runnable, snapshot.messageStart.startEventId, [], starter);
+    if ("code" in values) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: values };
     const stimulus: JsonValue = {
       kind: "start",
       commandId: snapshot.commandId,
       instanceId: snapshot.processInstanceId,
       startEvent: snapshot.messageStart.startEventId,
       trigger: { kind: "message", channel: snapshot.messageStart.channel },
-      variables: variables as unknown as JsonValue,
+      variables: values.variables as unknown as JsonValue,
       ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
     };
     const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
-      stimulus);
+      stimulus, values.namesStarter);
     return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
   }, snapshot.starter, expected);
 }

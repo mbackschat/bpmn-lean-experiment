@@ -32,7 +32,10 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
       if (/SET confirmation_stored = true/u.test(text)) return rows();
       if (/^\s*UPDATE bpmn_platform\.message_start_publications/u.test(text)) {
         const [next, , expected] = values as readonly [MessageStartPublicationState, unknown, MessageStartPublicationState];
-        return await publications.compareAndSet(await judgedIn(expected, publications.get(publicationId)), next) === null ? rows() : { rowCount: 1, rows: [] };
+        const judged = await judgedIn(expected, publications.get(publicationId));
+        const { startedBy: _starter, state: _state, ...nobodyKnown } = judged;
+        const updated = values[3] === true ? await publications.takeOver(judged, nobodyKnown) : await publications.compareAndSet(judged, next);
+        return updated === null ? rows() : { rowCount: 1, rows: [] };
       }
       if (!/^\s*SELECT \* FROM bpmn_platform\.message_start_publications/u.test(text)) throw new Error(`unexpected query ${text}`);
       const record = await publications.get(publicationId);

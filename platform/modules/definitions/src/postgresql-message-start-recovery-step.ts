@@ -5,6 +5,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { DefinitionRepository, ExactArtifactStore } from "./contracts.js";
 import type { ProcessWorkLocatorFactory } from "./confirmed-process-instance-contracts.js";
+import { isStarterLost } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import {
   messageStartPublicationHostRequest,
@@ -169,7 +170,7 @@ export class PostgresqlMessageStartRecoveryStep {
         }
         switch (result.status) {
           case "started":
-            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting), result.found === true);
+            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting), isStarterLost(result));
           case "addressTaken":
             return endDispatched(starting, MessageStartPublicationState.AddressTaken, null);
           case "rejected":
@@ -245,15 +246,15 @@ function endDispatched(
   starting: MessageStartPublicationRecord,
   next: Exclude<MessageStartState, "reserved" | "starting" | "indeterminate">,
   confirmation: Parameters<typeof applyMessageStartRecovery>[3],
-  isFound = false,
+  losesStarter = false,
 ): PostgresqlDefinitionsRecoveryStepResult {
   const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      const ended = await applyMessageStartRecovery(session, starting, next, confirmation, isFound) ||
-        await applyMessageStartRecovery(session, undecided, next, confirmation, isFound);
+      const ended = await applyMessageStartRecovery(session, starting, next, confirmation, losesStarter) ||
+        await applyMessageStartRecovery(session, undecided, next, confirmation, losesStarter);
       if (ended && isGivenUp(next)) return startGivenUp;
     },
   };

@@ -238,7 +238,10 @@ export class DefinitionStartService {
     return status === "missing" || status === "divergent" ? named : unnamed;
   }
 
-  /** `own` as the engine accepted it before the name of its starter went along; `null` where that is the same start. */
+  /**
+   * `own` as the engine accepted it before the name of its starter went along; `null` where that is the same start. Where it is another,
+   * the name stands in the intent of `own`, so that an instance with this intent was begun by that person.
+   */
   async #withoutStarter(own: DirectProcessInstanceReservation): Promise<DirectProcessInstanceReservation | null> {
     if (own.starter === undefined || own.starter.person === null) return null;
     const definition = toDefinitionMetadata(own.instance.definition);
@@ -281,8 +284,8 @@ export class DefinitionStartService {
     comparable: boolean,
     reference: DefinitionReference,
   ): Promise<DefinitionVersionStartResult> {
-    if (sameIntent(held.intent, own.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, own) ?? held, true);
     const unnamed = await this.#withoutStarter(own);
+    if (sameIntent(held.intent, own.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, own, unnamed !== null) ?? held, true);
     if (unnamed !== null && sameIntent(held.intent, unnamed.intent)) return startedBefore(await this.#confirmedInstances.takeOver(held, unnamed) ?? held, true);
     return comparable ? conflict(HeldStartAddress.OtherStart, reference) : await this.#repeatUncompared(held);
   }
@@ -336,7 +339,7 @@ export class DefinitionStartService {
     const found = await this.#describe(own);
     switch (found.status) {
       case "matching": {
-        const taken = await this.#confirmedInstances.takeOver(held, own);
+        const taken = await this.#confirmedInstances.takeOver(held, own, await this.#withoutStarter(own) !== null);
         if (taken !== null) return isOtherPerson(taken.starter, own.starter) ? conflict(HeldStartAddress.OtherPerson, reference) : startedBefore(taken, true);
         const moved = await this.#confirmedInstances.find(own.instance.processInstanceId);
         if (moved === null) throw new DefinitionStartIntegrityError(reference);
@@ -586,7 +589,7 @@ function directReadiness(
       }
       switch (result.status) {
         case EngineDefinitionStartStatus.Started:
-          return { status: "started", ...(result.found === undefined ? {} : { found: result.found }) };
+          return { status: "started", ...(result.found === undefined ? {} : { found: result.found }), ...(result.provesStarter === undefined ? {} : { provesStarter: result.provesStarter }) };
         case EngineDefinitionStartStatus.Rejected:
         case EngineDefinitionStartStatus.IntegrityFailure:
           return result.failure.code === definitionStartAddressTakenCode

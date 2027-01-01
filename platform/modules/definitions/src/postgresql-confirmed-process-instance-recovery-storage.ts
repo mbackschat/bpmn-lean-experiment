@@ -47,12 +47,12 @@ export async function readConfirmedRecoveryRecord(
   }
 }
 
-/** Applies a transition only while the exact prepared row remains current. `isFound` says that the engine held the start already, so that its starter is not known. */
+/** Applies a transition only while the exact prepared row remains current. `losesStarter` says that nobody can tell who began the start (`isStarterLost`). */
 export async function applyConfirmedRecoveryState(
   session: PostgresqlSession,
   expected: ConfirmedProcessInstanceRecord,
   next: ConfirmedProcessInstanceRecord["state"],
-  isFound = false,
+  losesStarter = false,
 ): Promise<boolean> {
   const current = await readConfirmedRecoveryRecord(
     session,
@@ -74,7 +74,7 @@ export async function applyConfirmedRecoveryState(
       next,
       encodePostgresqlText(expected.instance.processInstanceId),
       expected.state,
-      isFound,
+      losesStarter,
     ],
   });
   return result.rowCount === 1;

@@ -42,6 +42,8 @@ export type PreparedStart = Readonly<{
   processInstanceId: string;
   stimulus: JsonValue;
   intent: EngineIntent;
+  /** The name of who asked stands in the stimulus, and so in the intent (`startedBy`). */
+  namesStarter: boolean;
 }>;
 
 /** What the host retains of a start: the intent, the definition identity and the semantic instance identity. */
@@ -72,6 +74,7 @@ export const engineInstanceIdentityReservedCode = "process-instance-identity-res
  * The prepared start, or why it cannot be dispatched: its identity has a form the engine keeps for its own instances,
  * the deployment does not serve what the program needs, the program or the start exceeds its byte bound, or the stimulus
  * is not one the kernel's codec reads. Only a caller's start comes here; the engine starts its own through the population.
+ * `namesStarter` is what `startedBy` tells of the values in `stimulus`.
  */
 export function prepareStart(
   host: EngineHost,
@@ -81,6 +84,7 @@ export function prepareStart(
   workflowId: string,
   processInstanceId: string,
   stimulus: JsonValue,
+  namesStarter: boolean,
 ): PreparedStart | EngineFailure {
   const reserved = populationIdentityForms.find((form) => processInstanceId.startsWith(form));
   if (reserved !== undefined) {
@@ -115,6 +119,7 @@ export function prepareStart(
     processInstanceId,
     stimulus,
     intent: { protocol, intentSha256: sha256Hex(canonicalJson(content)) },
+    namesStarter,
   };
 }
 
@@ -165,12 +170,13 @@ export type StartRefusal = Readonly<{
 export const takenVerdict = ({ verdict }: StartRefusal): Readonly<{ verdict?: EngineStartVerdict | null }> => verdict === undefined ? {} : { verdict };
 
 /**
- * Present where the address held this very start already, so that the request began nothing: it repeats one whose answer or record was
- * lost, whoever sent that.
+ * `found` stands where the address held this very start already, so that the request began nothing: it repeats one whose answer or record
+ * was lost, whoever sent that. `provesStarter` stands beside it where the start holds the name of who asks now, so that it was theirs.
  */
-export type FoundStart = Readonly<{ found?: true }>;
+export type FoundStart = Readonly<{ found?: true; provesStarter?: true }>;
 
-export const foundStart = ({ found }: FoundStart): FoundStart => found === undefined ? {} : { found };
+export const foundStart = ({ found, provesStarter }: FoundStart): FoundStart =>
+  ({ ...(found === undefined ? {} : { found }), ...(provesStarter === undefined ? {} : { provesStarter }) });
 
 export type StartDispatch = (Readonly<{ kind: StartDispatchKind.Started }> & FoundStart) | StartRefusal;
 
@@ -265,7 +271,7 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
   const verdict = await retainedStartVerdict(host, described);
   switch (verdict) {
     case EngineStartDescriptionStatus.Matching:
-      return { kind: StartDispatchKind.Started, found: true };
+      return { kind: StartDispatchKind.Started, found: true, ...(prepared.namesStarter ? { provesStarter: true } : {}) };
     case EngineStartDescriptionStatus.NotCommitted:
       return {
         kind: StartDispatchKind.Rejected,

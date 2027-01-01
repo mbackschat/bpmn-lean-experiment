@@ -13,20 +13,20 @@ import { starterVariable } from "./starter-variable.js";
 export const engineStarterValueCode = "startStarterGiven";
 
 /**
- * The values that a start by `starter` at the start Event `startEventId` begins with. They stay as they are where nobody is named (`null`), and
- * where the engine leaves the variable to the caller (`starterVariable`).
+ * The values that a start by `starter` at the start Event `startEventId` begins with. They stay as they are, without `namesStarter`, where
+ * nobody is named (`null`), and where the engine leaves the variable to the caller (`starterVariable`).
  */
-export function startedBy({ program }: RunnableProgram, startEventId: string, values: readonly EngineBinding[], starter: string | null): readonly EngineBinding[] | EngineFailure {
-  if (starter === null) return values;
-  const name = starterVariable(decodedProgram(program), startEventId);
-  if (name === null) return values;
+export function startedBy({ program }: RunnableProgram, startEventId: string, values: readonly EngineBinding[], starter: string | null):
+  Readonly<{ variables: readonly EngineBinding[]; namesStarter: boolean }> | EngineFailure {
+  const name = starter === null ? null : starterVariable(decodedProgram(program), startEventId);
+  if (starter === null || name === null) return { variables: values, namesStarter: false };
   if (values.some((value) => value.name === name)) {
     return { code: engineStarterValueCode, evidence: `This process records who started it in \`${name}\`. Leave this value out.` };
   }
   // The kernel takes the values in the order of their names alone (`codec.bindingOrder`).
   const later = values.findIndex((value) => compareStrings(value.name, name) > 0);
   const at = later === -1 ? values.length : later;
-  return [...values.slice(0, at), { name, value: { kind: "string", value: starter } }, ...values.slice(at)];
+  return { variables: [...values.slice(0, at), { name, value: { kind: "string", value: starter } }, ...values.slice(at)], namesStarter: true };
 }
 
 /**
