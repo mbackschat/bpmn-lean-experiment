@@ -55,6 +55,7 @@ test("Docker-only launcher admits all prepared human processes and refuses alter
   const bundleRoot = path.join(temporary, "bundle");
   const launcher = path.join(bundleRoot, "deploy/evaluation/demo");
   const curlLog = path.join(temporary, "curl.log");
+  const addressLog = path.join(temporary, "address.log");
   const fakeBin = path.join(temporary, "bin");
   const revision = "a".repeat(40);
   const sourceTree = "b".repeat(64);
@@ -63,6 +64,7 @@ test("Docker-only launcher admits all prepared human processes and refuses alter
     await copyFile(fileURLToPath(publishedLauncherPath), launcher);
     await mkdir(fakeBin);
     await writeFile(path.join(fakeBin, "docker"), `#!/bin/sh
+if [ "$1" = compose ]; then printf '%s\\n' "$BPMN_EVALUATION_ADDRESS" >> "$EVALUATION_ADDRESS_LOG"; fi
 if [ "$1" = image ]; then
   case "$4" in
     *source-tree-sha256*) printf '%s\\n' '${sourceTree}' ;;
@@ -86,10 +88,13 @@ printf '201'
       `BPMN_EVALUATION_PLATFORM_RECOVERY_WORKER_IMAGE=${image("platform-recovery-worker")}`,
     ].join("\n") + "\n");
     const run = () => spawnSync("sh", [launcher, "prepare"], {
-      encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, EVALUATION_CURL_LOG: curlLog },
+      encoding: "utf8", env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}`, EVALUATION_CURL_LOG: curlLog,
+        EVALUATION_ADDRESS_LOG: addressLog, BPMN_EVALUATION_ADDRESS: "192.0.2.7" },
     });
     const prepared = run();
     assert.equal(prepared.status, 0, prepared.stderr);
+    // The origin that the launcher asks is this address, whatever the terminal says for a stack of its own.
+    assert.deepEqual([...new Set((await readFile(addressLog, "utf8")).trimEnd().split("\n"))], ["127.0.0.1"]);
     const catalog = await buildProcessShowcaseCatalog(projectRoot);
     const human = catalog.filter((entry) => entry.showcase?.mode === "human");
     const requests = (await readFile(curlLog, "utf8")).trimEnd().split("\n");
