@@ -6,7 +6,7 @@ import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSour
 import type { PostgresqlQuery, PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
-import { exerciseDamage, exerciseOneAnswerEach, exerciseTurns, message } from "../support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseOneAnswerEach, exerciseTurns, message } from "../support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "../support/sent-message-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 
@@ -37,12 +37,13 @@ if (baseUrl === undefined) {
   test("one identifier has one Message and one answer, the first", async () => { await exerciseOneAnswerEach(store); });
   test("the recovery gets what has no answer when its turn has come", async () => { await exerciseTurns(store); });
   test("a damaged row fails whoever asks for it alone", async () => { await exerciseDamage(store); });
+  test("a text is stored up to what a request can carry, and none beyond", async () => { await exerciseBounds(store); });
 
   test("the recovery Workers are told of open Messages once the turn of one has come, and of no answered one", async () => {
     const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
     const listed = async () => (await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.SentMessages, 10)).map((key) => Buffer.from(key).toString());
     for (const id of ["open", "answered"]) await store.repository.take(message(id));
-    await store.repository.answer("answered", null, { kind: "noReceiver" });
+    await store.repository.answer("answered", "ab".repeat(32), { kind: "noReceiver" });
     assert.deepEqual(await listed(), []);
     await store.age("answered", 60_000);
     assert.deepEqual(await listed(), []);
@@ -58,8 +59,8 @@ if (baseUrl === undefined) {
       await seedInPortions({ first: from, last: to }, async (first, last) => {
         await runtime.query({
           text: `
-            INSERT INTO ${table} (kind, command_id, actor_id, sent_at_epoch_ms, asks_at_epoch_ms, content_sha256, name, receivers, value_names_json, result_json, answered_at_epoch_ms)
-            SELECT 'message', convert_to('seeded ' || number, 'UTF8'), 'shop'::bytea, 1700000000000 + number, 1700000030000 + number, repeat('ab', 32), 'paid'::bytea, 'waiting', '{}',
+            INSERT INTO ${table} (kind, command_id, actor_id, sent_at_epoch_ms, asks_at_epoch_ms, content_sha256, engine_sha256, name, receivers, value_names_json, result_json, answered_at_epoch_ms)
+            SELECT 'message', convert_to('seeded ' || number, 'UTF8'), 'shop'::bytea, 1700000000000 + number, 1700000030000 + number, repeat('ab', 32), repeat('12', 32), 'paid'::bytea, 'waiting', '{}',
               CASE WHEN $3 THEN '{"kind":"noReceiver"}' END, CASE WHEN $3 THEN 1700000001000 + number END
             FROM generate_series($1::bigint, $2::bigint) AS number
           `,

@@ -52,7 +52,8 @@ export type MessageInstance = Readonly<{ processInstanceId: string; hostingProce
  * their way when this was answered; the engine brings them to their end by itself, and the answer of a command that stands does not change.
  * `noLongerWaiting`: the one instance that matched went on or ended before the Message reached it. `instanceFull`: it still waits, but had
  * done as much as it may at one stretch. `instanceSilent`: an instance that may be waiting does not answer. `refused`: the same content will
- * not work. `undecided`: nobody knows yet. `notTaken`: the engine had no room at that moment. `operatorNeeded`: the engine cannot
+ * not work. `engineUnable`: nobody received it for a reason that lies in the engine, so the same content can succeed under a new identifier,
+ * for some codes only after whoever runs the engine acted. `undecided`: nobody knows yet. `notTaken`: the engine had no room at that moment. `operatorNeeded`: the engine cannot
  * decide before whoever runs it acts. `mayHaveBeenDelivered`: nobody will find out any more, and it is not sent again.
  */
 export type MessageResult =
@@ -61,7 +62,7 @@ export type MessageResult =
   | Readonly<{ kind: "noLongerWaiting" | "instanceFull"; instance: MessageInstance }>
   | Readonly<{ kind: "instanceSilent" | "mayHaveBeenDelivered"; instance: MessageInstance | null }>
   | Readonly<{ kind: "refused"; instance: MessageInstance | null; refusal: EngineRefusal }>
-  | Readonly<{ kind: "notTaken" | "operatorNeeded"; code: string }>;
+  | Readonly<{ kind: "engineUnable" | "notTaken" | "operatorNeeded"; code: string }>;
 
 /** A result after which the same request is never sent again: it is answered with this for as long as the platform keeps it. */
 export type FinalMessageResult = Exclude<MessageResult, { kind: "undecided" | "notTaken" | "operatorNeeded" }>;
@@ -96,6 +97,7 @@ export function sentMessageAnswer(result: MessageResult): Readonly<{ status: 200
     case "noLongerWaiting":
     case "instanceFull":
     case "instanceSilent":
+    case "engineUnable":
       return { status: 409 };
     case "refused":
       return { status: 422 };
@@ -131,6 +133,7 @@ const cibMembers: Readonly<Record<string, string>> = {
   tenantId: "The platform has no such member, since it has no tenants: leave it out.",
   withoutTenantId: "The platform has no such member, since it has no tenants: leave it out.",
   resultEnabled: "The platform has no such member: leave it out, every answer tells the instance.",
+  variablesInResultEnabled: "The platform has no such member: leave it out, and read the variables on the page of the instance.",
 };
 
 /** Reads a request as it was given. What it refuses, `InvalidSendMessageRequestError` tells in a sentence. */
@@ -144,7 +147,7 @@ export function decodeSendMessageRequest(value: unknown): SendMessageRequest {
   const request = value as Readonly<Record<string, unknown>>;
   const given = (member: string): boolean => Object.hasOwn(request, member);
   const { name, receivers } = request;
-  if (!isText(name)) throw refusedRequest('"name" must be the name of the Message, as the model gives it.');
+  if (!isNameable(name)) throw refusedRequest('"name" must be the name of the Message, as the model gives it.');
   if (!isReceivers(receivers)) throw refusedRequest('"receivers" must be "waitingOrStart", "waiting" or "start".');
   const businessKey = given("businessKey") ? { businessKey: readBusinessKey(request.businessKey) } : {};
   if (given("processInstanceId")) {
@@ -217,6 +220,7 @@ export function decodeMessageResult(value: unknown): MessageResult {
     case "refused":
       exactly("instance", "refusal");
       return { kind, instance: instanceOrNone(), refusal: decodeEngineRefusal(readOwn(value, "refusal"), `${label}.refusal`) };
+    case "engineUnable":
     case "notTaken":
     case "operatorNeeded":
       exactly("code");
@@ -244,8 +248,8 @@ export function matchSentMessagePath(pathname: string): Readonly<{ commandId: st
 }
 
 function requireCommandId(value: string): string {
-  if (!isText(value) || [...value].length > maximumMessageCommandIdLength) {
-    throw refusedRequest(`The identifier in the address must have 1 to ${maximumMessageCommandIdLength} characters. Choose another one.`);
+  if (!isNameable(value) || [...value].length > maximumMessageCommandIdLength) {
+    throw refusedRequest(`The identifier in the address must have 1 to ${maximumMessageCommandIdLength} characters, none of them NUL. Choose another one.`);
   }
   return value;
 }
@@ -277,6 +281,11 @@ function isReceivers(value: unknown): value is MessageReceivers {
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.isWellFormed();
+}
+
+/** No model names a Message with a NUL, and no number of a payment has one. */
+function isNameable(value: unknown): value is string {
+  return isText(value) && !value.includes("\0");
 }
 
 function readBusinessKey(value: unknown): string {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,10 @@ const undecided: MessageResult = { kind: "undecided" };
 const lost: FinalMessageResult = { kind: "mayHaveBeenDelivered", instance: null };
 
 type Sent = Awaited<ReturnType<MessageSender["send"]>>;
+type Settled = Awaited<ReturnType<MessageSender["settled"]>>;
 const answered = (result: MessageResult): Sent => ({ kind: "answered", result });
+const settledAs = (result: FinalMessageResult): Settled => ({ kind: "answered", result });
+const digestOf = (form: string, commandId: string, request: SendMessageRequest): string => createHash("sha256").update(JSON.stringify([form, commandId, request])).digest("hex");
 
 /** One store in a file, which every server here opens anew, and an engine whose words a test sets. */
 function platform(context: TestContext) {
@@ -29,9 +33,12 @@ function platform(context: TestContext) {
   const at = { now: 1_000 * day };
   const engine = {
     sent: [] as string[], asked: [] as string[],
+    /** In which form this version of the platform hands a Message to the engine. */
+    form: "a",
     send: async (_commandId: string): Promise<Sent> => answered(delivered),
-    settled: async (_commandId: string): Promise<FinalMessageResult | null> => null,
+    settled: async (_commandId: string, _digest: string): Promise<Settled> => null,
     retentionMs: 3 * day as number | null,
+    retentionAsked: 0,
   };
   const reports: unknown[] = [];
   const opened: SqliteSentMessageRepository[] = [];
@@ -44,9 +51,10 @@ function platform(context: TestContext) {
     opened.push(repository);
     const sender: MessageSender = {
       send: async (commandId) => { engine.sent.push(commandId); return await engine.send(commandId); },
-      settled: async (commandId) => { engine.asked.push(commandId); return await engine.settled(commandId); },
+      contentSha256: (commandId, request) => digestOf(engine.form, commandId, request),
+      settled: async (commandId, digest) => { engine.asked.push(commandId); return await engine.settled(commandId, digest); },
     };
-    const retention = { read: async () => ({ retentionMs: engine.retentionMs, failure: null }) };
+    const retention = { read: async () => { engine.retentionAsked += 1; return { retentionMs: engine.retentionMs, failure: null }; } };
     const service = new SentMessageService({
       repository, sender, retention,
       actors: { resolveActor: () => ({ id: who, groups: [] }) },
@@ -149,7 +157,7 @@ test("a server that ended before or after the sending loses nothing: the next on
   const { service, settle } = server();
   assert.deepEqual([await settle(), engine.asked], [{ again: false, failure: null }, []], "not before half a minute");
   at.now += 31 * second;
-  engine.settled = async (commandId) => commandId === "after" ? delivered : null;
+  engine.settled = async (commandId, digest) => commandId === "after" && digest === digestOf("a", "after", waits) ? settledAs(delivered) : null;
   await settle();
   assert.deepEqual(engine.asked.sort(), ["after", "before"]);
   assert.deepEqual((await service.find("after"))?.result, delivered);
@@ -160,37 +168,82 @@ test("a server that ended before or after the sending loses nothing: the next on
   assert.deepEqual(engine.sent, ["before", "after", "before"]);
 });
 
-test("a Message whose answer Temporal may have forgotten is not sent again", async (context) => {
-  const { at, engine, server, result } = platform(context);
+test("a Message whose answer Temporal may soon forget is not sent again, and the engine is asked a last time by whoever comes first", async (context) => {
+  const { at, engine, reports, server, result } = platform(context);
   const { service, settle } = server();
   engine.send = async () => answered(undecided);
-  for (const id of ["asked", "sent", "young"]) await service.send(id, waits);
+  for (const id of ["asked", "sent", "answered", "young"]) await service.send(id, waits);
   at.now += 3 * day - hour - 1;
   await service.send("young", waits);
-  assert.equal(engine.sent.length, 4, "the last moment");
+  assert.equal(engine.sent.length, 5, "the last moment");
   engine.retentionMs = null;
   at.now += 1;
   assert.deepEqual(await result(service.send("sent", waits)), undecided, "nobody says how long it is kept");
-  assert.equal(engine.sent.length, 4);
+  assert.deepEqual([engine.sent.length, engine.asked], [5, []]);
   engine.retentionMs = 3 * day;
+  const silence = new Error("Temporal does not answer");
+  engine.settled = async () => { throw silence; };
+  assert.deepEqual(await result(service.send("sent", waits)), undecided, "nobody answered the last question, so it is asked again");
+  assert.deepEqual(reports, [silence]);
+  engine.settled = async (commandId, digest) => digest === digestOf("a", commandId, waits) && ["answered", "young"].includes(commandId) ? settledAs(delivered) : null;
   assert.deepEqual(await result(service.send("sent", waits)), lost);
-  engine.settled = async (commandId) => commandId === "young" ? delivered : null;
+  assert.deepEqual(await result(service.send("answered", waits)), delivered, "the engine knew it");
+  assert.deepEqual(engine.asked, ["sent", "sent", "answered"]);
   await settle();
-  assert.deepEqual([(await service.find("asked"))?.result, (await service.find("young"))?.result], [lost, delivered], "the engine is asked a last time");
+  assert.deepEqual([(await service.find("asked"))?.result, (await service.find("young"))?.result], [lost, delivered]);
   engine.send = async () => answered(delivered);
-  assert.deepEqual(await result(service.send("asked", waits)), lost);
-  assert.equal(engine.sent.length, 4);
+  for (const [id, expected] of [["asked", lost], ["sent", lost], ["answered", delivered]] as const) assert.deepEqual(await result(server().service.send(id, waits)), expected);
+  assert.deepEqual([engine.sent.length, engine.asked.length], [5, 5]);
 });
 
-test("after a restored backup an identifier that the engine knows for another Message is no row of this one", async (context) => {
-  const { engine, server, result, rows, forget } = platform(context);
+test("the last question does not hold up its request, and asking again adds none", async (context) => {
+  const { at, engine, server, result } = platform(context);
+  const { service } = server("operator", 20);
+  engine.send = async () => answered(undecided);
+  await service.send("m", waits);
+  at.now += 3 * day;
+  let end: (told: Settled) => void = () => undefined;
+  engine.settled = async () => await new Promise<Settled>((resolve) => { end = resolve; });
+  for (let time = 0; time < 2; time += 1) assert.deepEqual(await result(service.send("m", waits)), undecided);
+  assert.deepEqual([engine.sent.length, engine.asked.length], [1, 1]);
+  end(settledAs(delivered));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual((await service.find("m"))?.result, delivered);
+});
+
+test("after a restored backup an identifier that the engine knows for another Message is no row of this one, whoever finds out", async (context) => {
+  const { at, engine, server, result, rows, forget } = platform(context);
+  const other = { ...waits, businessKey: "4712" };
+  engine.settled = async (commandId, digest) => digest === digestOf("a", commandId, waits) ? settledAs(delivered) : { kind: "conflict" };
   await server().service.send("m", waits);
   forget();
   engine.send = async () => ({ kind: "conflict" });
-  assert.equal(await result(server().service.send("m", { ...waits, businessKey: "4712" })), "conflict");
+  assert.equal(await result(server().service.send("m", other)), "conflict");
+  assert.deepEqual(rows(), []);
+  engine.send = async () => { throw new Error("the server ended"); };
+  const { service, settle } = server();
+  assert.deepEqual(await result(service.send("m", other)), undecided);
+  at.now += 31 * second;
+  assert.deepEqual(await settle(), { again: false, failure: null });
+  assert.deepEqual([rows(), await service.find("m")], [[], null], "the first payment's answer is not the second's");
+  assert.deepEqual(await result(service.send("m", other)), undecided);
+  at.now += 3 * day;
+  assert.equal(await result(service.send("m", other)), "conflict", "the last question tells it too");
   assert.deepEqual(rows(), []);
   engine.send = async () => answered(delivered);
   assert.deepEqual(await result(server().service.send("m", waits)), delivered, "the same Message gets its answer from the engine");
+});
+
+test("a Message sent before an upgrade that hands it to the engine in another form is asked for in the form it was sent in", async (context) => {
+  const { engine, server, result, rows } = platform(context);
+  engine.send = async () => answered(undecided);
+  await server().service.send("m", waits);
+  engine.form = "b";
+  engine.send = async () => ({ kind: "conflict" });
+  assert.deepEqual(await result(server().service.send("m", waits)), undecided, "it is still under way");
+  engine.settled = async (commandId, digest) => digest === digestOf("a", commandId, waits) ? settledAs(delivered) : { kind: "conflict" };
+  assert.deepEqual(await result(server().service.send("m", waits)), delivered);
+  assert.equal(rows().length, 1);
 });
 
 test("the engine's word is told although the platform cannot store it", async (context) => {
@@ -200,6 +253,33 @@ test("the engine's word is told although the platform cannot store it", async (c
   assert.deepEqual(await result(service.send("m", waits)), delivered);
   assert.equal(reports.length, 1);
   assert.deepEqual((await server().service.find("m"))?.result, undecided);
+});
+
+test("a question that fails each time takes no other Message its turn", async (context) => {
+  const { at, engine, server } = platform(context);
+  const { service, settle } = server();
+  engine.send = async () => answered(undecided);
+  for (let number = 0; number < openAskedAtOnce + 1; number += 1) await service.send(`m${String(number)}`, waits);
+  const unreadable = new Error("the answer cannot be read");
+  engine.settled = async (commandId) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (["m0", "m1", "m2", "m3"].includes(commandId)) throw unreadable;
+    return settledAs(delivered);
+  };
+  at.now += 2 * day;
+  const { again, failure } = await settle();
+  assert.deepEqual([again, failure?.error, engine.asked.length], [true, unreadable, openAskedAtOnce]);
+  assert.equal(engine.retentionAsked, 0);
+  await settle();
+  const open = await Promise.all(Array.from({ length: openAskedAtOnce + 1 }, async (_, number) => (await service.find(`m${String(number)}`))?.result.kind === "undecided"));
+  assert.deepEqual(open.flatMap((isOpen, number) => isOpen ? [number] : []), [0, 1, 2, 3]);
+  engine.settled = async () => null;
+  await service.send("m51", waits);
+  await service.send("m52", waits);
+  at.now += 2 * hour;
+  engine.retentionAsked = 0;
+  assert.equal((await settle()).failure, null);
+  assert.equal(engine.retentionAsked, 1, "how long Temporal keeps answers is asked once for all");
 });
 
 test("one step of the recovery asks for so many at most, and while the engine does not answer for a few", async (context) => {
@@ -216,7 +296,9 @@ test("one step of the recovery asks for so many at most, and while the engine do
   engine.asked.length = 0;
   const silence = new Error("Temporal does not answer");
   engine.settled = async () => { await new Promise((resolve) => setImmediate(resolve)); throw silence; };
-  const { failure } = await settle();
-  assert.equal(failure?.error, silence);
-  assert.ok(engine.asked.length <= 5, String(engine.asked.length));
+  for (let number = 0; number < openAskedAtOnce; number += 1) await service.send(`later${String(number)}`, waits);
+  at.now += 31 * second;
+  const { again, failure } = await settle();
+  assert.deepEqual([again, failure?.error], [false, silence]);
+  assert.ok(engine.asked.length < 10, `five in a row tell that the engine is silent, and four more were under way: ${String(engine.asked.length)}`);
 });

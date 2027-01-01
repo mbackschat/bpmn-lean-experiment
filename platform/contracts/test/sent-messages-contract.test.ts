@@ -43,7 +43,7 @@ test("a request that could reach another instance than its sender meant is refus
   assert.match(refused({ ...base, receivers: "all" }), /receivers/u);
   assert.match(refused({ receivers: "waiting" }), /name/u);
   assert.match(refused({ ...base, name: "" }), /name/u);
-  assert.match(refused({ ...base, name: "\ud800" }), /name/u);
+  for (const name of ["\ud800", "\u0000paid", "paid\u0000"]) assert.match(refused({ ...base, name }), /name/u);
   assert.match(refused({ ...base, receivers: "waitingOrStart", processInstanceId: "i" }), /processInstanceId.*"waiting"/u);
   assert.match(refused({ ...base, receivers: "start", match: whole.match }), /match.*"start"/u);
   assert.match(refused({ ...base, receivers: "start", matchLocal: whole.matchLocal }), /matchLocal.*"start"/u);
@@ -64,7 +64,7 @@ test("a member nobody knows is named, and for one of CIB Seven's the sentence sa
   for (const [member, ours] of [["messageName", "name"], ["correlationKeys", "match"], ["localCorrelationKeys", "matchLocal"], ["processVariables", "variables"]] as const) {
     assert.match(told(member), new RegExp(`"${member}".*"${ours}"`, "u"));
   }
-  for (const member of ["processVariablesLocal", "processVariablesToTriggeredScope", "all", "tenantId", "withoutTenantId", "resultEnabled"]) {
+  for (const member of ["processVariablesLocal", "processVariablesToTriggeredScope", "all", "tenantId", "withoutTenantId", "resultEnabled", "variablesInResultEnabled"]) {
     const sentence = told(member);
     assert.ok(sentence.includes(`"${member}"`) && sentence.includes("has no such member"), sentence);
   }
@@ -80,6 +80,7 @@ const results: readonly (readonly [MessageResult, number, number | null, final: 
   [{ kind: "noLongerWaiting", instance: { ...instance, hostingProcessInstanceId: null } }, 409, null, true],
   [{ kind: "instanceFull", instance }, 409, null, true],
   [{ kind: "instanceSilent", instance: null }, 409, null, true],
+  [{ kind: "engineUnable", code: "host.population.historyBudget" }, 409, null, true],
   [{ kind: "refused", instance: null, refusal }, 422, null, true],
   [{ kind: "undecided" }, 503, 5, false],
   [{ kind: "notTaken", code: "host.capacity.queue" }, 503, 5, false],
@@ -112,6 +113,6 @@ test("an identifier of 1 to 255 characters has an address of its own", () => {
   }
   assert.equal(matchSentMessagePath("/api/v1/messages"), null);
   assert.equal(matchSentMessagePath("/api/v1/messages/a/b"), null);
-  for (const path of ["/api/v1/messages/", "/api/v1/messages/%ff", `/api/v1/messages/${"x".repeat(256)}`]) assert.throws(() => matchSentMessagePath(path), TypeError);
+  for (const path of ["/api/v1/messages/", "/api/v1/messages/%ff", "/api/v1/messages/%00payment", "/api/v1/messages/payment%00", `/api/v1/messages/${"x".repeat(256)}`]) assert.throws(() => matchSentMessagePath(path), TypeError);
   assert.throws(() => sentMessagePath("x".repeat(256)), TypeError);
 });

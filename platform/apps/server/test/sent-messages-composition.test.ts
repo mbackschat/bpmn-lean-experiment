@@ -1,5 +1,7 @@
 /** Sending a Message by its name through the composed local server, to processes as they are made for CIB Seven. */
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
@@ -69,5 +71,39 @@ test("a payment reaches the order that waits for it, a complaint begins its proc
     assert.deepEqual(await get("none"), [409, { kind: "noReceiver" }]);
     assert.equal((await send("GET", sentMessagePath("unknown"))).status, 404);
     assert.deepEqual(failures.reports.map(({ error }) => error), []);
+  });
+});
+
+test("local mode learns by itself what became of a Message whose server ended before it stored the answer", { timeout: 60_000 }, async () => {
+  await withSilenceableServer(async ({ dataDirectory, engine, send, deploy, close, restart }) => {
+    await deploy("complaint.bpmn", "cibseven-2.2.0", complaint);
+    assert.equal((await send("PUT", sentMessagePath("open"), JSON.stringify({ name: "complaint received", receivers: "start" }))).status, 200);
+    await close();
+    const database = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
+    try { assert.equal(database.prepare("UPDATE sent_commands SET result_json = NULL, answered_at_epoch_ms = NULL").run().changes, 1); } finally { database.close(); }
+    await restart(undefined, undefined, undefined, 20);
+    await setTimeout(200);
+    assert.equal((await send("GET", sentMessagePath("open"))).status, 503, "not asked for in its first half minute");
+    engine.pass(31_000);
+    for (const deadline = Date.now() + 10_000; (await send("GET", sentMessagePath("open"))).status !== 200 && Date.now() < deadline;) await setTimeout(20);
+    assert.equal(decodeSentMessage((await send("GET", sentMessagePath("open"))).body).result.kind, "started", "nobody sent it again");
+  });
+});
+
+test("a person outside the operations group begins a process, reaches no instance that waits and is told nothing of others' Messages", { timeout: 60_000 }, async () => {
+  await withSilenceableServer(async ({ send, deploy, restart, signIn }) => {
+    await deploy("complaint.bpmn", "cibseven-2.2.0", complaint);
+    const put = async (id: string, receivers: SendMessageRequest["receivers"]) => await send("PUT", sentMessagePath(id), JSON.stringify({ name: "complaint received", receivers }));
+    assert.equal((await put("an operator's", "start")).status, 200);
+    signIn("clerk", ["reviewers"]);
+    await restart();
+    for (const receivers of ["waiting", "waitingOrStart"] as const) {
+      const { status, body } = await put("m", receivers);
+      assert.deepEqual([status, (body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [403, "forbidden"]);
+    }
+    assert.equal((await send("GET", sentMessagePath("m"))).status, 404, "nothing was kept");
+    assert.equal((await put("m", "start")).status, 200);
+    assert.equal((await send("GET", sentMessagePath("m"))).status, 200);
+    assert.equal((await send("GET", sentMessagePath("an operator's"))).status, 404);
   });
 });

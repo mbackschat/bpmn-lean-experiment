@@ -39,6 +39,7 @@ test("each answer of a PUT has its status with the whole message as its body, an
     [{ kind: "noLongerWaiting", instance }, 409, null],
     [{ kind: "instanceFull", instance }, 409, null],
     [{ kind: "instanceSilent", instance: null }, 409, null],
+    [{ kind: "engineUnable", code: "host.population.historyBudget" }, 409, null],
     [{ kind: "undecided" }, 503, "5"],
     [{ kind: "notTaken", code: "engine.notTaken" }, 503, "5"],
     [{ kind: "operatorNeeded", code: "host.message" }, 503, null],

@@ -18,7 +18,7 @@ export type SentMessageStore = Readonly<{
 }>;
 
 export const message = (commandId: string, over: Partial<SentMessageToStore> = {}): SentMessageToStore => ({
-  commandId, actorId: "shop\u0000", contentSha256: "ab".repeat(32), name: "payment received \u{1F4B6}", receivers: "waitingOrStart", businessKey: "", processInstanceId: null,
+  commandId, actorId: "shop\u0000", contentSha256: "ab".repeat(32), engineSha256: "12".repeat(32), name: "payment received \u{1F4B6}", receivers: "waitingOrStart", businessKey: "", processInstanceId: null,
   valueNames: { match: ["order"], variables: ["amount"] }, ...over,
 });
 
@@ -32,17 +32,17 @@ export async function exerciseOneAnswerEach({ repository, texts }: SentMessageSt
   assert.equal(await repository.find(id), null);
   const taken = await repository.take(message(id));
   assert.deepEqual({ ...taken, sentAtEpochMs: 0, ageMs: 0 }, {
-    commandId: id, actorId: "shop\u0000", contentSha256: "ab".repeat(32), name: "payment received \u{1F4B6}", receivers: "waitingOrStart", sentAtEpochMs: 0, ageMs: 0, result: null,
+    commandId: id, actorId: "shop\u0000", contentSha256: "ab".repeat(32), engineSha256: "12".repeat(32), name: "payment received \u{1F4B6}", receivers: "waitingOrStart", sentAtEpochMs: 0, ageMs: 0, result: null,
   });
-  const other = await repository.take(message(id, { actorId: "another", contentSha256: "cd".repeat(32), name: "other", receivers: "start" }));
+  const other = await repository.take(message(id, { actorId: "another", contentSha256: "cd".repeat(32), engineSha256: "34".repeat(32), name: "other", receivers: "start" }));
   assert.deepEqual({ ...other, ageMs: 0 }, { ...taken, ageMs: 0 }, "the Message that came first stays");
   const both = await Promise.all([repository.take(message("twice", { actorId: "one" })), repository.take(message("twice", { actorId: "two" }))]);
   assert.equal(both[0].actorId, both[1].actorId, "two at once are one");
 
   assert.equal(await repository.answer(id, "cd".repeat(32), nobody), null, "the answer to another content");
-  assert.equal(await repository.answer("unknown", null, nobody), null);
+  assert.equal(await repository.answer("unknown", "ab".repeat(32), nobody), null);
   assert.deepEqual(await repository.answer(id, "ab".repeat(32), delivered), delivered);
-  assert.deepEqual(await repository.answer(id, null, nobody), delivered, "the first answer stands");
+  assert.deepEqual(await repository.answer(id, "ab".repeat(32), nobody), delivered, "the first answer stands");
   assert.deepEqual((await repository.find(id))?.result, delivered);
   assert.deepEqual((await repository.take(message(id))).result, delivered);
   await repository.withdraw(id, "ab".repeat(32));
@@ -61,10 +61,11 @@ export async function exerciseTurns({ repository, age, turnIn }: SentMessageStor
   for (const id of ["new", "first", "second", "third", "old", "answered"]) await repository.take(message(id));
   assert.deepEqual(await repository.takeDue(10), []);
   near(await turnIn("new"), 30 * second);
-  await repository.answer("answered", null, nobody);
+  await repository.answer("answered", "ab".repeat(32), nobody);
   for (const [id, ms] of [["third", 50], ["first", 200], ["second", 100], ["answered", 300]] as const) await age(id, ms * second);
   const due = await repository.takeDue(2);
   assert.deepEqual(due.map(({ commandId }) => commandId).sort(), ["first", "second"]);
+  for (const { contentSha256, engineSha256 } of due) assert.deepEqual([contentSha256, engineSha256], ["ab".repeat(32), "12".repeat(32)]);
   for (const { commandId, ageMs } of due) near(ageMs, commandId === "first" ? 200 * second : 100 * second);
   assert.deepEqual((await repository.takeDue(10)).map(({ commandId }) => commandId), ["third"], "whoever had its turn waits");
   near(await turnIn("first"), 200 * second);
@@ -74,10 +75,22 @@ export async function exerciseTurns({ repository, age, turnIn }: SentMessageStor
   near(await turnIn("new"), 30 * second);
 }
 
+/** What a request can carry at most is taken, and nothing longer, however it came there. */
+export async function exerciseBounds({ repository }: SentMessageStore): Promise<void> {
+  const longest = { name: "n".repeat(65_536), businessKey: "\u{1F4B6}".repeat(255), processInstanceId: "i".repeat(65_536) };
+  assert.equal((await repository.take(message("\u{1F4B6}".repeat(255), longest))).name, longest.name);
+  await repository.take(message("\u0000", { name: "\u0000" }));
+  assert.equal((await repository.find("\u0000"))?.name, "\u0000");
+  for (const [commandId, over] of [["\u{1F4B6}".repeat(256), {}], ["a", { name: `${longest.name}n` }], ["b", { name: "" }], ["c", { businessKey: `${longest.businessKey}k` }],
+    ["d", { processInstanceId: `${longest.processInstanceId}i` }], ["e", { valueNames: { match: ["m".repeat(65_536)] } }], ["f", { engineSha256: "12" }]] as const) {
+    await assert.rejects(repository.take(message(commandId, over)), `${commandId.slice(0, 2)} is taken`);
+  }
+}
+
 /** A damaged row fails whoever asks for it, and nobody else. */
 export async function exerciseDamage({ repository, damage }: SentMessageStore): Promise<void> {
   await repository.take(message("damaged"));
-  await repository.answer("damaged", null, nobody);
+  await repository.answer("damaged", "ab".repeat(32), nobody);
   await repository.take(message("whole"));
   await damage("damaged");
   await assert.rejects(repository.find("damaged"));

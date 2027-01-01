@@ -213,6 +213,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   businessKeyRoundEveryMs?: number;
   /** How often local mode asks the engine for what it has not taken; `engineRoundEveryMs` when absent. */
   engineRoundEveryMs?: number;
+  /** How often local mode asks for the Messages without an answer whose turn has come; `openAskedAfterMs` when absent. */
+  messageRoundEveryMs?: number;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -227,7 +229,7 @@ export async function createPlatformServer(
   const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine, overrides.businessKeyRoundEveryMs ?? businessKeyRoundEveryMs, overrides.engineRoundEveryMs ?? engineRoundEveryMs)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine, overrides.businessKeyRoundEveryMs ?? businessKeyRoundEveryMs, overrides.engineRoundEveryMs ?? engineRoundEveryMs, overrides.messageRoundEveryMs ?? openAskedAfterMs)))(snapshot);
     case PlatformStorageMode.Shared:
       return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs, writeEngineLine })))(snapshot);
   }
@@ -244,6 +246,7 @@ async function createLocalPlatformServer(
   writeEngineLine: (line: string) => void,
   keyRoundEveryMs: number,
   engineRoundPauseMs: number,
+  messageRoundEveryMs: number,
 ): Promise<PlatformServerRuntime> {
   const web = snapshot.webAssetDirectory === null ? null : await createStaticAssets(snapshot.webAssetDirectory);
   await mkdir(snapshot.dataDirectory, { recursive: true });
@@ -795,7 +798,7 @@ async function createLocalPlatformServer(
         if (step.failure !== null) reportServiceFailure(ServiceFailureFamily.SentMessage, step.failure.error);
         again = step.again;
       }
-    }, openAskedAfterMs, (error) => reportServiceFailure(ServiceFailureFamily.SentMessage, error)));
+    }, messageRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.SentMessage, error)));
     resources.push(startTimerRounds({
       timers: timerStarts,
       due: timerStartRepository,

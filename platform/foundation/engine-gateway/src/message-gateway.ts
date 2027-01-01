@@ -10,6 +10,8 @@ import {
   EnginePopulationResultStatus,
   engineHostRefusalCodes,
   engineInstanceIdAt,
+  engineMessageContentSha256,
+  engineOwnStateCodes,
   engineProcessLocatorForCanonicalProcess,
   engineReceiverUnansweredCode,
   observeEnginePopulationResult,
@@ -17,6 +19,7 @@ import {
   publishedEngineStart,
   type EngineCorrelationMatch,
   type EngineHost,
+  type EngineMessagePublicationRequest,
   type EngineProcessLocator,
 } from "@bpmn-lean/engine-api";
 import type { FinalMessageResult, MessageInstance, MessageReceivers, MessageResult, SendMessageRequest } from "@bpmn-lean/platform-contracts";
@@ -27,14 +30,21 @@ import { engineRefusal, engineRefusalReason } from "./refusal-reason.js";
 /** What became of a Message, `conflict` where the engine keeps another one under its identifier. */
 export type MessageSending = Readonly<{ kind: "answered"; result: MessageResult }> | Readonly<{ kind: "conflict" }>;
 
+export type SettledSending = Readonly<{ kind: "answered"; result: FinalMessageResult }> | Readonly<{ kind: "conflict" }>;
+
 export interface MessageHost {
   /**
    * Sends `request` under the sender's identifier, which reaches a receiver once however often it is sent, and answers once the engine
    * did. A Signal that the receiver's step throws is waited for ten seconds at most. What the engine threw instead of an answer is given to `reportFailure`.
    */
   send(commandId: string, request: SendMessageRequest, reportFailure: (error: unknown) => void): Promise<MessageSending>;
-  /** What is settled of the Message that `commandId` names, `null` while nothing is or the engine does not know it. It sends nothing. */
-  settled(commandId: string): Promise<FinalMessageResult | null>;
+  /** The digest by which the engine tells the content of that sending from another one, which a later version of the platform may form in another way. */
+  contentSha256(commandId: string, request: SendMessageRequest): string;
+  /**
+   * What is settled of the Message that `commandId` names and that was sent with that digest, `null` while nothing is or the engine does not
+   * know it, and `conflict` where the identifier belongs to another one, which this one therefore never reached. It sends nothing.
+   */
+  settled(commandId: string, contentSha256: string): Promise<SettledSending | null>;
 }
 
 const commandDomain = "bpmn-platform-message";
@@ -65,30 +75,39 @@ export class BpmnMessageGateway implements MessageHost {
   constructor(private readonly host: EngineHost, private readonly lookEveryMs = signalLookEveryMs) {}
 
   async send(commandId: string, request: SendMessageRequest, reportFailure: (error: unknown) => void): Promise<MessageSending> {
-    const engineId = messageCommandId(commandId);
+    const publication = publicationOf(commandId, request);
     const answered = new AbortController();
     try {
-      return await Promise.race([this.#publish(engineId, request, reportFailure), this.#ownPart(engineId, answered.signal)]);
+      return await Promise.race([this.#publish(publication, reportFailure), this.#ownPart(publication, answered.signal)]);
     } finally {
       answered.abort();
     }
   }
 
-  async settled(commandId: string): Promise<FinalMessageResult | null> {
-    return await this.#settled(messageCommandId(commandId));
+  contentSha256(commandId: string, request: SendMessageRequest): string {
+    return engineMessageContentSha256(publicationOf(commandId, request));
   }
 
-  async #publish(commandId: string, request: SendMessageRequest, reportFailure: (error: unknown) => void): Promise<MessageSending> {
+  async settled(commandId: string, contentSha256: string): Promise<SettledSending | null> {
+    const engineId = messageCommandId(commandId);
+    const told = await observeEnginePopulationResult({ host: this.host, commandId: engineId, contentSha256 });
+    switch (told.status) {
+      case EnginePopulationResultStatus.Settled: return { kind: "answered", result: await this.#resultOf(engineId, settledMessage(told.result.resolution)) };
+      case EnginePopulationResultStatus.Pending:
+        return told.reached === undefined ? null : { kind: "answered", result: withSignalsUnderWay(await this.#resultOf(engineId, settledMessage(told.reached))) };
+      case EnginePopulationResultStatus.Unknown: return null;
+      case EnginePopulationResultStatus.OtherContent: return { kind: "conflict" };
+    }
+  }
+
+  async #publish(publication: Publication, reportFailure: (error: unknown) => void): Promise<MessageSending> {
     try {
-      const answer = messageAnswer(await publishEngineMessage({
-        host: this.host, commandId, message: { kind: "name", name: request.name }, definition: null, criteria: criteriaOf(request), payload: null,
-        variables: request.variables ?? [], businessKey: request.businessKey ?? null, mode: modes[request.receivers],
-      }));
+      const answer = messageAnswer(await publishEngineMessage({ host: this.host, definition: null, ...publication }));
       switch (answer.kind) {
         case "identityConflict": return { kind: "conflict" };
-        case "settled": return { kind: "answered", result: await this.#resultOf(commandId, answer.settled) };
+        case "settled": return { kind: "answered", result: await this.#resultOf(publication.commandId, answer.settled) };
         case "notTaken": return { kind: "answered", result: unsettledResult(answer) };
-        case "notAccepted": return { kind: "answered", result: await this.#notAccepted(commandId, answer) };
+        case "notAccepted": return await this.#notAccepted(publication, answer);
       }
     } catch (error: unknown) {
       reportFailure(error);
@@ -97,39 +116,32 @@ export class BpmnMessageGateway implements MessageHost {
   }
 
   /** A content that the engine never takes is refused for good, unless an earlier engine took it. */
-  async #notAccepted(commandId: string, answer: Extract<UnsettledMessage, { kind: "notAccepted" }>): Promise<MessageResult> {
-    if (answer.code === engineHostRefusalCodes.messages || engineRefusalReason(answer.code) === null) return unsettledResult(answer);
-    const earlier = await observeEnginePopulationResult({ host: this.host, commandId });
+  async #notAccepted(publication: Publication, answer: Extract<UnsettledMessage, { kind: "notAccepted" }>): Promise<MessageSending> {
+    if (answer.code === engineHostRefusalCodes.messages || engineRefusalReason(answer.code) === null) return { kind: "answered", result: unsettledResult(answer) };
+    const { commandId } = publication;
+    const earlier = await observeEnginePopulationResult({ host: this.host, commandId, contentSha256: engineMessageContentSha256(publication) });
     switch (earlier.status) {
-      case EnginePopulationResultStatus.Settled: return await this.#resultOf(commandId, settledMessage(earlier.result.resolution));
-      case EnginePopulationResultStatus.Pending: return { kind: "undecided" };
-      case EnginePopulationResultStatus.Unknown: return { kind: "refused", instance: null, refusal: engineRefusal("rejected", answer.code) };
+      case EnginePopulationResultStatus.Settled: return { kind: "answered", result: await this.#resultOf(commandId, settledMessage(earlier.result.resolution)) };
+      case EnginePopulationResultStatus.Pending: return { kind: "answered", result: { kind: "undecided" } };
+      case EnginePopulationResultStatus.Unknown: return { kind: "answered", result: { kind: "refused", instance: null, refusal: engineRefusal("rejected", answer.code) } };
+      case EnginePopulationResultStatus.OtherContent: return { kind: "conflict" };
     }
   }
 
   /** Answers once the Message did its own part and only its Signals hold up its answer, and never where the publication is answered sooner. */
-  async #ownPart(commandId: string, answered: AbortSignal): Promise<MessageSending> {
+  async #ownPart(publication: Publication, answered: AbortSignal): Promise<MessageSending> {
+    const { commandId } = publication;
     let seen = false;
     for (let look = 0; look < signalLooks; look += 1) {
       await pause(this.lookEveryMs, undefined, { signal: answered }).catch(() => undefined);
       if (answered.aborted) break;
       // The publication tells what fails.
-      const told = await observeEnginePopulationResult({ host: this.host, commandId }).catch(() => null);
+      const told = await observeEnginePopulationResult({ host: this.host, commandId, contentSha256: engineMessageContentSha256(publication) }).catch(() => null);
       const reached = told?.status === EnginePopulationResultStatus.Pending ? told.reached : undefined;
       if (reached !== undefined && seen) return { kind: "answered", result: withSignalsUnderWay(await this.#resultOf(commandId, settledMessage(reached))) };
       seen = reached !== undefined;
     }
     return await new Promise<never>(() => undefined);
-  }
-
-  async #settled(commandId: string): Promise<FinalMessageResult | null> {
-    const told = await observeEnginePopulationResult({ host: this.host, commandId });
-    switch (told.status) {
-      case EnginePopulationResultStatus.Settled: return await this.#resultOf(commandId, settledMessage(told.result.resolution));
-      case EnginePopulationResultStatus.Pending:
-        return told.reached === undefined ? null : withSignalsUnderWay(await this.#resultOf(commandId, settledMessage(told.reached)));
-      case EnginePopulationResultStatus.Unknown: return null;
-    }
   }
 
   async #resultOf(commandId: string, settled: SettledMessage): Promise<FinalMessageResult> {
@@ -141,6 +153,7 @@ export class BpmnMessageGateway implements MessageHost {
       case "noMatch": return { kind: "noReceiver" };
       case "ambiguous": return { kind: "severalReceivers" };
       case "refused": {
+        if (engineOwnStateCodes.includes(settled.code)) return { kind: "engineUnable", code: publicCode(settled) };
         const instance = settled.target !== null ? await this.#instance(settled.target.processInstanceId, settled.locator)
           : settled.locator === null ? null : await this.#chainInstance(settled.locator);
         return settled.code === engineReceiverUnansweredCode ? { kind: "instanceSilent", instance } : { kind: "refused", instance, refusal: settled.refusal };
@@ -149,7 +162,8 @@ export class BpmnMessageGateway implements MessageHost {
         const start = publishedEngineStart(commandId, settled.entries);
         if (start === null) throw new TypeError("a Message that only its own start can answer names none");
         // A process that a Message starts was called by none.
-        return start.kind === "started" ? { kind: "started", instance: { processInstanceId: start.processInstanceId, hostingProcessInstanceId: start.processInstanceId } }
+        if (start.kind === "started") return { kind: "started", instance: { processInstanceId: start.processInstanceId, hostingProcessInstanceId: start.processInstanceId } };
+        return engineOwnStateCodes.includes(start.code) ? { kind: "engineUnable", code: publicCode(start) }
           : { kind: "refused", instance: null, refusal: engineRefusal(start.outcome, start.code) };
       }
     }
@@ -169,6 +183,15 @@ export class BpmnMessageGateway implements MessageHost {
 
 function withSignalsUnderWay(result: FinalMessageResult): FinalMessageResult {
   return result.kind === "delivered" || result.kind === "started" ? { ...result, signalsUnderWay: true } : result;
+}
+
+type Publication = Omit<EngineMessagePublicationRequest, "host" | "definition">;
+
+function publicationOf(commandId: string, request: SendMessageRequest): Publication {
+  return {
+    commandId: messageCommandId(commandId), message: { kind: "name", name: request.name }, criteria: criteriaOf(request), payload: null,
+    variables: request.variables ?? [], businessKey: request.businessKey ?? null, mode: modes[request.receivers],
+  };
 }
 
 function criteriaOf({ processInstanceId, match = [], matchLocal = [] }: SendMessageRequest): readonly EngineCorrelationMatch[] {

@@ -7,13 +7,14 @@ import { test } from "node:test";
 
 import { SqliteSentMessageRepository } from "@bpmn-lean/platform-operate";
 
-import { exerciseDamage, exerciseOneAnswerEach, exerciseTurns } from "./support/sent-message-repository-contract.ts";
+import { exerciseBounds, exerciseDamage, exerciseOneAnswerEach, exerciseTurns } from "./support/sent-message-repository-contract.ts";
 import type { SentMessageStore } from "./support/sent-message-repository-contract.ts";
 
 for (const [name, exercise] of [
   ["one identifier has one Message and one answer, the first", exerciseOneAnswerEach],
   ["the recovery gets what has no answer when its turn has come", exerciseTurns],
   ["a damaged row fails whoever asks for it alone", exerciseDamage],
+  ["a text is stored up to what a request can carry, and none beyond", exerciseBounds],
 ] as const) {
   test(name, async () => {
     const directory = mkdtempSync(join(tmpdir(), "bpmn-lean-sent-messages-"));

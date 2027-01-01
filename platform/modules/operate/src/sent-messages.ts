@@ -6,11 +6,15 @@ import type { ActorContext, ActorResolver } from "@bpmn-lean/platform-identity-p
 
 import type { EngineRetention } from "./engine-retention.js";
 
-/** A Message as it is kept: no value of it, only the names of those it gave, and the digest by which a repeat is told from another Message. */
+/**
+ * A Message as it is kept: no value of it, only the names of those it gave, `contentSha256`, by which a repeat is told from another Message, and
+ * `engineSha256`, by which the engine's answer to it is told from that to another one under its identifier.
+ */
 export type SentMessageToStore = Readonly<{
   commandId: string;
   actorId: string;
   contentSha256: string;
+  engineSha256: string;
   name: string;
   receivers: MessageReceivers;
   businessKey: string | null;
@@ -18,7 +22,7 @@ export type SentMessageToStore = Readonly<{
   valueNames: Readonly<Partial<Record<"match" | "matchLocal" | "variables", readonly string[]>>>;
 }>;
 
-export type StoredSentMessage = Readonly<Pick<SentMessageToStore, "commandId" | "actorId" | "contentSha256" | "name" | "receivers">> & Readonly<{
+export type StoredSentMessage = Readonly<Pick<SentMessageToStore, "commandId" | "actorId" | "contentSha256" | "engineSha256" | "name" | "receivers">> & Readonly<{
   sentAtEpochMs: number;
   /** In the time of the store. */
   ageMs: number;
@@ -26,7 +30,7 @@ export type StoredSentMessage = Readonly<Pick<SentMessageToStore, "commandId" | 
   result: FinalMessageResult | null;
 }>;
 
-export type OpenSentMessage = Readonly<{ commandId: string; ageMs: number }>;
+export type OpenSentMessage = Pick<StoredSentMessage, "commandId" | "contentSha256" | "engineSha256" | "ageMs">;
 
 /** Every sent Message has one row, written before it is sent and completed by its first answer, which no later one replaces. */
 export interface SentMessageRepository {
@@ -34,7 +38,7 @@ export interface SentMessageRepository {
   take(message: SentMessageToStore): Promise<StoredSentMessage>;
   find(commandId: string): Promise<StoredSentMessage | null>;
   /** Completes the row with that content where it has no answer yet, and returns the answer that stands, `null` without such a row. */
-  answer(commandId: string, contentSha256: string | null, result: FinalMessageResult): Promise<FinalMessageResult | null>;
+  answer(commandId: string, contentSha256: string, result: FinalMessageResult): Promise<FinalMessageResult | null>;
   /** Removes a row without an answer, whose Message the engine never took since its identifier belongs to another. */
   withdraw(commandId: string, contentSha256: string): Promise<void>;
   /**
@@ -61,7 +65,8 @@ const neverForgottenWithinMs = 3_600_000;
 /** What the service needs of the engine (`BpmnMessageGateway`). */
 export type MessageSender = Readonly<{
   send(commandId: string, request: SendMessageRequest, reportFailure: (error: unknown) => void): Promise<Readonly<{ kind: "answered"; result: MessageResult }> | Readonly<{ kind: "conflict" }>>;
-  settled(commandId: string): Promise<FinalMessageResult | null>;
+  contentSha256(commandId: string, request: SendMessageRequest): string;
+  settled(commandId: string, contentSha256: string): Promise<Readonly<{ kind: "answered"; result: FinalMessageResult }> | Readonly<{ kind: "conflict" }> | null>;
 }>;
 
 export type SendMessageAnswer =
@@ -97,16 +102,15 @@ export class SentMessageService {
   async send(commandId: string, request: SendMessageRequest): Promise<SendMessageAnswer> {
     const actor = this.options.actors.resolveActor();
     if (request.receivers !== "start" && !this.options.mayOperate(actor)) return { kind: "forbidden" };
-    const message = sentMessage(commandId, actor.id, request);
+    const message = sentMessage(commandId, actor.id, request, this.options.sender.contentSha256(commandId, request));
     const stored = await this.options.repository.take(message);
     if (stored.actorId !== message.actorId || stored.contentSha256 !== message.contentSha256) return { kind: "conflict" };
     if (stored.result !== null) return told(stored, stored.result);
     const { kept, failure } = await answerIsKept(this.options.retention, stored.ageMs);
     if (failure !== null) this.options.reportFailure(failure.error);
-    if (kept === false) return told(stored, await closed(this.options.repository, commandId));
     // Unknown whether the engine could act a second time.
     if (kept === null) return told(stored, { kind: "undecided" });
-    const result = await this.#withinLimit(this.#underWay.get(commandId) ?? this.#begin(message, request));
+    const result = await this.#withinLimit(this.#underWay.get(commandId) ?? this.#begin(commandId, kept ? this.#send(stored, request) : this.#settle(stored, true)));
     return result === "conflict" ? { kind: "conflict" } : told(stored, result);
   }
 
@@ -118,33 +122,40 @@ export class SentMessageService {
     return told(stored, stored.result ?? { kind: "undecided" }).message;
   }
 
-  #begin(message: SentMessageToStore, request: SendMessageRequest): Promise<MessageResult | "conflict"> {
-    const { commandId, contentSha256 } = message;
-    const sending = this.#send(commandId, contentSha256, request).finally(() => { this.#underWay.delete(commandId); });
-    this.#underWay.set(commandId, sending);
-    return sending;
+  #begin(commandId: string, work: Promise<MessageResult | "conflict">): Promise<MessageResult | "conflict"> {
+    const underWay = work.finally(() => { this.#underWay.delete(commandId); });
+    this.#underWay.set(commandId, underWay);
+    return underWay;
   }
 
-  async #send(commandId: string, contentSha256: string, request: SendMessageRequest): Promise<MessageResult | "conflict"> {
+  async #send(message: StoredSentMessage, request: SendMessageRequest): Promise<MessageResult | "conflict"> {
     const { repository, sender, reportFailure } = this.options;
     let sent: Awaited<ReturnType<MessageSender["send"]>>;
     try {
-      sent = await sender.send(commandId, request, reportFailure);
+      sent = await sender.send(message.commandId, request, reportFailure);
     } catch (error: unknown) {
       reportFailure(error);
       return { kind: "undecided" };
     }
+    // The identifier belongs to another Message, or to this very one, sent before an upgrade that hands it to the engine in another form.
+    if (sent.kind === "conflict") return await this.#settle(message, false);
+    if (!isFinalMessageResult(sent.result)) return sent.result;
     try {
-      if (sent.kind === "conflict") {
-        await repository.withdraw(commandId, contentSha256);
-        return "conflict";
-      }
-      if (isFinalMessageResult(sent.result)) return await repository.answer(commandId, contentSha256, sent.result) ?? sent.result;
+      return await repository.answer(message.commandId, message.contentSha256, sent.result) ?? sent.result;
     } catch (error: unknown) {
       // The engine's word is told all the same, and the recovery asks for it again.
       reportFailure(error);
+      return sent.result;
     }
-    return sent.kind === "conflict" ? "conflict" : sent.result;
+  }
+
+  async #settle(message: OpenSentMessage, isLast: boolean): Promise<MessageResult | "conflict"> {
+    try {
+      return await settleOpen(this.options, message, async () => isLast) ?? { kind: "undecided" };
+    } catch (error: unknown) {
+      this.options.reportFailure(error);
+      return { kind: "undecided" };
+    }
   }
 
   async #withinLimit(sending: Promise<MessageResult | "conflict">): Promise<MessageResult | "conflict"> {
@@ -164,14 +175,14 @@ export class SentMessageService {
  */
 export class SentMessageRecovery {
   constructor(private readonly options: Readonly<{
-    repository: Pick<SentMessageRepository, "takeDue" | "answer">;
+    repository: Pick<SentMessageRepository, "takeDue" | "answer" | "withdraw">;
     sender: Pick<MessageSender, "settled">;
     retention: Pick<EngineRetention, "read">;
   }>) {}
 
   /**
-   * Asks for those whose turn has come until half of the time to `deadlineEpochMs` is over, or a question fails, which `failure` tells.
-   * Whoever was not asked for then waits for its next turn. `again` where others may be waiting.
+   * Asks for those whose turn has come until half of the time to `deadlineEpochMs` is over, or so many questions in a row fail that the engine
+   * seems silent. Whoever was not asked for then waits for its next turn. `failure` is the first one, and `again` where others may be waiting.
    */
   async step(deadlineEpochMs: number): Promise<Readonly<{ again: boolean; failure: Readonly<{ error: unknown }> | null }>> {
     const { repository, sender, retention } = this.options;
@@ -179,26 +190,45 @@ export class SentMessageRecovery {
     const open = [...await repository.takeDue(openAskedAtOnce)];
     const again = open.length === openAskedAtOnce;
     let failure: Readonly<{ error: unknown }> | null = null;
+    let failedInARow = 0;
+    let read: ReturnType<EngineRetention["read"]> | undefined;
+    const readOnce = { read: () => read ??= retention.read() };
     const ask = async (): Promise<void> => {
-      for (let next = open.shift(); next !== undefined && failure === null && Date.now() < lastQuestionEpochMs; next = open.shift()) {
-        const { commandId, ageMs } = next;
+      for (let next = open.shift(); next !== undefined && failedInARow < questionsAtOnce && Date.now() < lastQuestionEpochMs; next = open.shift()) {
+        const { ageMs } = next;
         try {
-          const result = await sender.settled(commandId);
-          if (result !== null) {
-            await repository.answer(commandId, null, result);
-            continue;
-          }
-          const told = await answerIsKept(retention, ageMs);
-          if (told.kept === false) await closed(repository, commandId);
-          failure ??= told.failure;
+          await settleOpen({ repository, sender }, next, async () => {
+            const { kept, failure: unread } = await answerIsKept(readOnce, ageMs);
+            failure ??= unread;
+            return kept === false;
+          });
+          failedInARow = 0;
         } catch (error: unknown) {
           failure ??= { error };
+          failedInARow += 1;
         }
       }
     };
     await Promise.all(Array.from({ length: questionsAtOnce }, ask));
-    return { again: again && failure === null, failure };
+    return { again: again && failedInARow < questionsAtOnce, failure };
   }
+}
+
+/**
+ * Asks the engine for a Message that is not sent now and stores what is settled. `isLast` says whether the engine may act a second time from now
+ * on: one that it does not know then ends as `mayHaveBeenDelivered`. `null` while it stays open, and `conflict` where its identifier belongs to
+ * another one, so that it reached nobody and its row goes.
+ */
+async function settleOpen({ repository, sender }: Readonly<{ repository: Pick<SentMessageRepository, "answer" | "withdraw">; sender: Pick<MessageSender, "settled"> }>,
+  { commandId, contentSha256, engineSha256 }: OpenSentMessage, isLast: () => Promise<boolean>): Promise<FinalMessageResult | "conflict" | null> {
+  const settled = await sender.settled(commandId, engineSha256);
+  if (settled?.kind === "conflict") {
+    await repository.withdraw(commandId, contentSha256);
+    return "conflict";
+  }
+  if (settled === null && !await isLast()) return null;
+  const result: FinalMessageResult = settled?.result ?? { kind: "mayHaveBeenDelivered", instance: null };
+  return await repository.answer(commandId, contentSha256, result) ?? result;
 }
 
 /** Whether the engine still has what it answered to a Message of that age, so that it cannot act on it again, `null` where nobody says. */
@@ -208,18 +238,13 @@ async function answerIsKept(retention: Pick<EngineRetention, "read">, ageMs: num
   return { kept: retentionMs === null ? null : ageMs < retentionMs - forgottenSoonerMs, failure };
 }
 
-/** Ends a Message that may have been delivered and is not sent again, unless it has an answer. */
-async function closed(repository: Pick<SentMessageRepository, "answer">, commandId: string): Promise<FinalMessageResult> {
-  const result: FinalMessageResult = { kind: "mayHaveBeenDelivered", instance: null };
-  return await repository.answer(commandId, null, result) ?? result;
-}
-
-function sentMessage(commandId: string, actorId: string, request: SendMessageRequest): SentMessageToStore {
+function sentMessage(commandId: string, actorId: string, request: SendMessageRequest, engineSha256: string): SentMessageToStore {
   const names = (bindings: SendMessageRequest["variables"]) => bindings?.map(({ name }) => name);
   const [match, matchLocal, variables] = [names(request.match), names(request.matchLocal), names(request.variables)];
   return {
-    commandId, actorId, contentSha256: createHash("sha256").update(serializeSendMessageRequest(request)).digest("hex"), name: request.name, receivers: request.receivers,
-    businessKey: request.businessKey ?? null, processInstanceId: request.processInstanceId ?? null,
+    commandId, actorId, contentSha256: createHash("sha256").update(serializeSendMessageRequest(request)).digest("hex"), engineSha256,
+    name: request.name, receivers: request.receivers, businessKey: request.businessKey ?? null,
+    processInstanceId: request.processInstanceId ?? null,
     valueNames: { ...match === undefined ? {} : { match }, ...matchLocal === undefined ? {} : { matchLocal }, ...variables === undefined ? {} : { variables } },
   };
 }

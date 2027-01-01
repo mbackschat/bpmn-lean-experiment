@@ -12,16 +12,16 @@ export const askedAgainSql = (now: string, sent: string, least: string, most: st
 
 /** A row with its texts decoded, and the store's present time beside it. */
 export function readSentMessage(row: Row): StoredSentMessage {
-  const { command_id: commandId, actor_id: actorId, content_sha256: contentSha256, name, result_json: result } = row;
+  const { command_id: commandId, actor_id: actorId, content_sha256: contentSha256, engine_sha256: engineSha256, name, result_json: result } = row;
   const receivers = messageReceivers.find((each) => each === row.receivers);
-  if (!isText(commandId) || !isText(actorId) || !isText(contentSha256) || !isText(name) || receivers === undefined) throw damaged();
+  if (!isText(commandId) || !isText(actorId) || !isText(contentSha256) || !isText(engineSha256) || !isText(name) || receivers === undefined) throw damaged();
   const sentAtEpochMs = whole(row.sent_at_epoch_ms);
-  return { commandId, actorId, contentSha256, name, receivers, sentAtEpochMs, ageMs: Math.max(0, whole(row.now_epoch_ms) - sentAtEpochMs), result: result === null ? null : readResult(result) };
+  return { commandId, actorId, contentSha256, engineSha256, name, receivers, sentAtEpochMs, ageMs: Math.max(0, whole(row.now_epoch_ms) - sentAtEpochMs), result: result === null ? null : readResult(result) };
 }
 
-export function readOpenSentMessage({ command_id: commandId, age_ms: ageMs }: Row): OpenSentMessage {
-  if (!isText(commandId)) throw damaged();
-  return { commandId, ageMs: whole(ageMs) };
+export function readOpenSentMessage({ command_id: commandId, content_sha256: contentSha256, engine_sha256: engineSha256, age_ms: ageMs }: Row): OpenSentMessage {
+  if (!isText(commandId) || !isText(contentSha256) || !isText(engineSha256)) throw damaged();
+  return { commandId, contentSha256, engineSha256, ageMs: whole(ageMs) };
 }
 
 export function readResult(encoded: unknown): FinalMessageResult {

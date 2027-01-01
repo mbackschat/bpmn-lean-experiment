@@ -1,5 +1,7 @@
 -- What was sent into the platform from outside by a name, each once under its identifier: a Message now, a Signal later. The row is
--- written before the sending and completed by the first answer. It keeps no value that was sent, only the names of the values.
+-- written before the sending and completed by the first answer. It keeps no value that was sent, only the names of the values, and two digests:
+-- that of the request, by which a repeat is told from another Message, and that by which the engine tells its answer from another one's. The
+-- longest texts are what a request can carry.
 CREATE TABLE bpmn_platform.operate_sent_commands (
   kind text NOT NULL,
   command_id bytea NOT NULL,
@@ -7,6 +9,7 @@ CREATE TABLE bpmn_platform.operate_sent_commands (
   sent_at_epoch_ms bigint NOT NULL,
   asks_at_epoch_ms bigint NOT NULL,
   content_sha256 text NOT NULL,
+  engine_sha256 text NOT NULL,
   name bytea NOT NULL,
   receivers text,
   business_key bytea,
@@ -17,10 +20,11 @@ CREATE TABLE bpmn_platform.operate_sent_commands (
   PRIMARY KEY (kind, command_id),
   CONSTRAINT operate_sent_commands_kind CHECK (kind IN ('message', 'signal')),
   CONSTRAINT operate_sent_commands_texts CHECK (
-    octet_length(command_id) BETWEEN 1 AND 1020 AND octet_length(actor_id) > 0 AND octet_length(name) > 0 AND octet_length(value_names_json) > 0
-      AND (result_json IS NULL OR octet_length(result_json) > 0)
+    octet_length(command_id) BETWEEN 1 AND 1020 AND octet_length(actor_id) > 0 AND octet_length(name) BETWEEN 1 AND 65536
+      AND (business_key IS NULL OR octet_length(business_key) <= 1020) AND (process_instance_id IS NULL OR octet_length(process_instance_id) <= 65536)
+      AND octet_length(value_names_json) BETWEEN 1 AND 65536 AND (result_json IS NULL OR octet_length(result_json) > 0)
   ),
-  CONSTRAINT operate_sent_commands_content CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+  CONSTRAINT operate_sent_commands_content CHECK (content_sha256 ~ '^[0-9a-f]{64}$' AND engine_sha256 ~ '^[0-9a-f]{64}$'),
   CONSTRAINT operate_sent_commands_receivers CHECK (
     (kind = 'message') = (receivers IS NOT NULL) AND (receivers IS NULL OR receivers IN ('waitingOrStart', 'waiting', 'start'))
   ),

@@ -44,8 +44,12 @@ async function engineWith(...deployed: readonly (keyof typeof models)[]) {
     const sent = await new BpmnMessageGateway(asked, lookEveryMs).send(commandId, { name, receivers: "waiting", ...request }, (error) => { failures.push(error); });
     return sent.kind === "answered" ? sent.result : sent.kind;
   };
-  const settled = async (commandId: string) => await new BpmnMessageGateway(host).settled(commandId);
-  return { host, start, send: sending(host), sending, settled, failures };
+  const settling = (asked: typeof host) => async (commandId: string, request: Partial<SendMessageRequest> = {}) => {
+    const gateway = new BpmnMessageGateway(asked);
+    const told = await gateway.settled(commandId, gateway.contentSha256(commandId, { name, receivers: "waiting", ...request }));
+    return told?.kind === "answered" ? told.result : told?.kind ?? null;
+  };
+  return { host, start, send: sending(host), sending, settled: settling(host), settling, failures };
 }
 
 type Host = ReturnType<typeof testHost>;
@@ -63,7 +67,8 @@ test("a Message reaches the one instance that everything given agrees with, and 
   assert.deepEqual(await send("m", { businessKey: "ORDER-2", variables: [{ name: "paid", value: { kind: "boolean", value: true } }] }), delivered);
   assert.deepEqual(await send("m", { businessKey: "ORDER-2", variables: [{ name: "paid", value: { kind: "boolean", value: true } }] }), delivered);
   assert.equal(await send("m", { businessKey: "ORDER-1" }), "conflict");
-  assert.deepEqual(await settled("m"), delivered);
+  assert.equal(await settled("m"), "conflict", "the answer is another Message's");
+  assert.deepEqual(await settled("m", { businessKey: "ORDER-2", variables: [{ name: "paid", value: { kind: "boolean", value: true } }] }), delivered);
   assert.deepEqual(await send("by-name", { processInstanceId: "b" }), { kind: "noReceiver" }, "b went on");
   assert.deepEqual(await send("by-variable", { match: [{ name: "orderId", value: text("A") }] }), { kind: "delivered", instance: own("a") });
 });
@@ -116,6 +121,12 @@ test("an answer that settles nothing says whether time, whoever runs the engine 
   assert.deepEqual(await failed("unknown-message-subscription"), { kind: "noLongerWaiting", instance: own("a") });
   assert.deepEqual(await failed("host.capacity.updates"), { kind: "instanceFull", instance: own("a") });
   assert.deepEqual(await answeringWith({ kind: "rejected", code: "host.population.receiverUnanswered" }), { kind: "instanceSilent", instance: null });
+  const start = { kind: "start", deploymentId: 1, startEventId: "Start" };
+  for (const code of ["host.population.historyBudget", "host.population.deploymentLost"]) {
+    assert.deepEqual(await answeringWith({ kind: "rejected", code }), { kind: "engineUnable", code }, "no other content helps");
+    const entry = { kind: "failed", target: { ...start, startEvent: "Start" }, outcome: "unsupported", code };
+    assert.deepEqual(await answeringWith({ kind: "fanOut", entries: [entry] }), { kind: "engineUnable", code });
+  }
   assert.deepEqual(await answeringWith({ kind: "unsupported", code: "message-variables-local" }),
     { kind: "refused", instance: null, refusal: { outcome: "unsupported", code: "message-variables-local" } });
 });
@@ -126,27 +137,35 @@ test("a content that the engine never takes is refused for good, unless it took 
   const result = await refusing({ kind: "unknown" });
   assert.ok(typeof result === "object" && result.kind === "refused" && result.instance === null && result.refusal.code === "host.capacity.stimulus", JSON.stringify(result));
   assert.deepEqual(await refusing({ kind: "pending" }), { kind: "undecided" });
+  assert.equal(await refusing({ kind: "otherContent" }), "conflict");
   assert.deepEqual(await refusing({ kind: "settled", answer: { commandId: "m", ordinal: 1, atMs: 1, chain: null, resolution: { kind: "noMatch" } } }), { kind: "noReceiver" });
 });
 
 test("a Message that did its own part is answered though a Signal it caused is still under way, and one that did not is waited for", { timeout: 20_000 }, async () => {
-  const { host, sending, settled } = await engineWith("waits");
+  const { host, sending, settled, settling } = await engineWith("waits");
   const target = { processInstanceId: "a", elementId: "AwaitConfirmation", activation: 1 };
   const chain = decodeURIComponent(engineProcessLocatorForCanonicalProcess(host.population.population, "a").slice("bpmn-process:".length));
   const delivered = { resolution: { kind: "committed", target }, chain };
   let looks = 0;
   const pendingUntil = (own: number): Partial<Host["population"]> => ({
     command: async () => await new Promise<never>(() => undefined),
-    result: async (commandId) => {
+    result: async (commandId, digest) => {
       assert.equal(commandId, messageCommandId("m"));
+      assert.match(digest ?? "", /^[0-9a-f]{64}$/u, "the part of another Message is not taken for its own");
       looks += 1;
       return { kind: "pending", ...looks >= own ? { reached: delivered } : {} } as never;
     },
   });
   const expected = { kind: "delivered", instance: own("a"), signalsUnderWay: true };
+  const other = await engineWith("starts");
+  const started = await other.send("m", { receivers: "start" });
+  const began = await other.host.population.result(messageCommandId("m"));
+  assert.ok(typeof started === "object" && started.kind === "started" && began.kind === "settled");
+  const starting = await settling(answering(host, { result: async () => ({ kind: "pending", reached: began.answer }) as never }))("m");
+  assert.deepEqual(starting, { ...started, signalsUnderWay: true });
   assert.deepEqual(await sending(answering(host, pendingUntil(3)), 1)("m"), expected);
   assert.equal(looks, 4, "the second look that finds it answers");
-  assert.deepEqual(await new BpmnMessageGateway(answering(host, pendingUntil(0))).settled("m"), expected);
+  assert.deepEqual(await settling(answering(host, pendingUntil(0)))("m"), expected);
   looks = -1_000;
   const open = sending(answering(host, pendingUntil(0)), 1)("m");
   assert.equal(await Promise.race([open, new Promise((resolve) => { setTimeout(() => { resolve("open"); }, 100); })]), "open");

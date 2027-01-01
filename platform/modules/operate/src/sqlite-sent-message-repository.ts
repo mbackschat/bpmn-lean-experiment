@@ -30,9 +30,9 @@ export class SqliteSentMessageRepository implements SentMessageRepository {
   async take(message: SentMessageToStore): Promise<StoredSentMessage> {
     const now = this.now();
     this.#database.prepare(`
-      INSERT INTO sent_commands (kind, command_id, actor_id, sent_at_epoch_ms, asks_at_epoch_ms, content_sha256, name, receivers, business_key, process_instance_id, value_names_json)
-      VALUES ('message', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind, command_id) DO NOTHING
-    `).run(message.commandId, message.actorId, now, now + openAskedAfterMs, message.contentSha256, message.name, message.receivers, message.businessKey, message.processInstanceId,
+      INSERT INTO sent_commands (kind, command_id, actor_id, sent_at_epoch_ms, asks_at_epoch_ms, content_sha256, engine_sha256, name, receivers, business_key, process_instance_id, value_names_json)
+      VALUES ('message', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (kind, command_id) DO NOTHING
+    `).run(message.commandId, message.actorId, now, now + openAskedAfterMs, message.contentSha256, message.engineSha256, message.name, message.receivers, message.businessKey, message.processInstanceId,
       JSON.stringify(message.valueNames));
     const stored = await this.find(message.commandId);
     if (stored === null) throw new Error("a sent Message that is there cannot be read");
@@ -44,14 +44,14 @@ export class SqliteSentMessageRepository implements SentMessageRepository {
     return row === undefined ? null : readSentMessage(row);
   }
 
-  async answer(commandId: string, contentSha256: string | null, result: FinalMessageResult): Promise<FinalMessageResult | null> {
+  async answer(commandId: string, contentSha256: string, result: FinalMessageResult): Promise<FinalMessageResult | null> {
     const { changes } = this.#database.prepare(`
       UPDATE sent_commands SET result_json = ?, answered_at_epoch_ms = ?
-      WHERE kind = 'message' AND command_id = ? AND content_sha256 = coalesce(?, content_sha256) AND answered_at_epoch_ms IS NULL
+      WHERE kind = 'message' AND command_id = ? AND content_sha256 = ? AND answered_at_epoch_ms IS NULL
     `).run(JSON.stringify(result), this.now(), commandId, contentSha256);
     if (Number(changes) === 1) return result;
     const [row] = exactRows(this.#database.prepare(
-      "SELECT result_json FROM sent_commands WHERE kind = 'message' AND command_id = ? AND content_sha256 = coalesce(?, content_sha256) AND answered_at_epoch_ms IS NOT NULL"),
+      "SELECT result_json FROM sent_commands WHERE kind = 'message' AND command_id = ? AND content_sha256 = ? AND answered_at_epoch_ms IS NOT NULL"),
     commandId, contentSha256);
     return row === undefined ? null : readResult(row.result_json);
   }
@@ -67,7 +67,7 @@ export class SqliteSentMessageRepository implements SentMessageRepository {
       WHERE kind = 'message' AND command_id IN (
         SELECT command_id FROM sent_commands WHERE kind = 'message' AND answered_at_epoch_ms IS NULL AND asks_at_epoch_ms <= ? ORDER BY asks_at_epoch_ms LIMIT ?
       )
-      RETURNING command_id, max(0, ${String(now)} - sent_at_epoch_ms) AS age_ms
+      RETURNING command_id, content_sha256, engine_sha256, max(0, ${String(now)} - sent_at_epoch_ms) AS age_ms
     `), now, limit).map(readOpenSentMessage);
   }
 }
