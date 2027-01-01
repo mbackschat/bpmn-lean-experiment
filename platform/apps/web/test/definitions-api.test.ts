@@ -178,6 +178,37 @@ test("sends each DMN file as a part of its own, and reads a version's files only
   await assert.rejects(client.listDecisionFiles(definition), DefinitionProtocolError);
 });
 
+test("reads one DMN file whole through the page's own requests, and takes no other page for it", async () => {
+  const file = { processId: "Process/A", version: 2, name: "rate 1.dmn", byteLength: 4, sha256: sha256(encoder.encode("<a/>")) };
+  const xml = (text: string) => () => new Response(text, { headers: { "content-type": "application/xml" } });
+  let answer = xml("<a/>");
+  const asked: string[] = [];
+  const client = new DefinitionApiClient("https://platform.test/", async (url) => { asked.push(String(url)); return answer(); });
+  const read = await client.getDecisionFile(file);
+  assert.deepEqual([read.type, await read.text()], ["application/xml", "<a/>"]);
+  assert.deepEqual(asked, ["https://platform.test/api/v1/definitions/Process%2FA/versions/2/decision-files/rate%201.dmn"]);
+  for (const other of [xml("<a"), xml("<b/>")]) {
+    answer = other;
+    await assert.rejects(client.getDecisionFile(file), DefinitionProtocolError);
+  }
+  answer = () => new Response("Who are you?", { headers: { "content-type": "text/html" } });
+  await assert.rejects(client.getDecisionFile(file), DefinitionProtocolError);
+  answer = () => jsonResponse(404, { error: { code: "notFound", message: "The definition version has no DMN file of this name." } });
+  await assert.rejects(client.getDecisionFile(file), { name: "DefinitionApiError", message: "The definition version has no DMN file of this name." });
+});
+
+test("takes a deployed file by its bytes, whatever a proxy that compresses made of its ETag", async () => {
+  const bytes = encoder.encode("<a/>");
+  const { definition } = deployedResult(bytes);
+  const file = { processId: definition.processId, version: definition.version, name: "rate.dmn", byteLength: bytes.byteLength, sha256: sha256(bytes) };
+  for (const etag of [`W/"sha256-${file.sha256}"`, `"sha256-${file.sha256}-gzip"`, null]) {
+    const client = new DefinitionApiClient("https://platform.test/", async () =>
+      new Response(bytes, { headers: { "content-type": "application/xml", ...(etag === null ? {} : { etag }) } }));
+    assert.deepEqual(await client.getSource(definition), bytes);
+    assert.equal(await (await client.getDecisionFile(file)).text(), "<a/>");
+  }
+});
+
 test("reads a version's notices only as that version's, and those nobody can tell as none told", async () => {
   const { definition } = deployedResult(encoder.encode("<definitions/>"));
   const requested: string[] = [];

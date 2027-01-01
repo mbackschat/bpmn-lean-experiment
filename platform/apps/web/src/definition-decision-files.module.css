@@ -21,6 +21,8 @@
 }
 
 .files li {
+  display: grid;
+  gap: var(--ui-space-3);
   border: var(--ui-border);
   border-radius: var(--ui-radius-control);
   padding: var(--ui-space-3) var(--ui-space-4);
@@ -28,16 +30,17 @@
   overflow-wrap: anywhere;
 }
 
-.files a {
-  display: inline-flex;
+.files .file {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: 44px;
-  color: var(--ui-color-accent-hover);
-  text-decoration: underline;
+  gap: var(--ui-space-3);
 }
 
-.files a:hover { color: var(--ui-color-accent); }
-.files a:focus-visible { outline: 2px solid var(--ui-color-focus); outline-offset: 2px; }
+.files .file span {
+  min-width: 0;
+  font-weight: 650;
+}
 
 .files dl {
   display: grid;

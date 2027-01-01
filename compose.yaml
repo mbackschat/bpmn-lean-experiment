@@ -146,9 +146,10 @@ services:
       temporal:
         condition: service_healthy
     ports:
-      - "${BPMN_EVALUATION_PORT:-3000}:3000"
+      # On this computer alone, because Product 2 has no sign-in: how others reach it on purpose is in README.md, Open the page to other computers.
+      - "${BPMN_EVALUATION_ADDRESS:-127.0.0.1}:${BPMN_EVALUATION_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/definitions').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 2s
       timeout: 3s
       retries: 30
