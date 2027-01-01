@@ -42,18 +42,18 @@ function instanceOf(queue: string) {
   };
 }
 const say = (context: TestContext, what: string): void => { context.diagnostic(`READING ${what}`); };
-/** The longest Workflow Task, from its start to its completion, how many there were, and how many ran out of time. */
-function tasksOf(events: readonly RunHistoryEvent[]): readonly [longestMs: number, tasks: number, ranOut: number] {
-  let longest = 0, tasks = 0, ranOut = 0, startedMs = 0;
+/** The longest Workflow Task, from its start to its completion, how many there were, how many a Worker took too long for (timeout type 1, START_TO_CLOSE), and how many no Worker took (type 2, as in the queue of one that has left). */
+function tasksOf(events: readonly RunHistoryEvent[]): readonly [longestMs: number, tasks: number, tooLong: number, untaken: number] {
+  let longest = 0, tasks = 0, tooLong = 0, untaken = 0, startedMs = 0;
   for (const event of events) {
     if (event.workflowTaskStartedEventAttributes != null) startedMs = atMs(event);
-    if (event.workflowTaskTimedOutEventAttributes != null) ranOut += 1;
+    if (event.workflowTaskTimedOutEventAttributes != null) { if (Number(event.workflowTaskTimedOutEventAttributes.timeoutType) === 1) tooLong += 1; else untaken += 1; }
     if (event.workflowTaskCompletedEventAttributes != null) { tasks += 1; longest = Math.max(longest, atMs(event) - startedMs); }
   }
-  return [Math.round(longest), tasks, ranOut];
+  return [Math.round(longest), tasks, tooLong, untaken];
 }
-const mostOf = (all: readonly (readonly [number, number, number])[]): string =>
-  `longest Task ${String(Math.max(...all.map(([ms]) => ms)))} ms of ${String(all.reduce((sum, [, tasks]) => sum + tasks, 0))}, ${String(all.reduce((sum, [, , out]) => sum + out, 0))} ran out`;
+const mostOf = (all: readonly (readonly [number, number, number, number])[]): string =>
+  `longest Task ${String(Math.max(...all.map(([ms]) => ms)))} ms of ${String(all.reduce((sum, [, tasks]) => sum + tasks, 0))}, ${String(all.reduce((sum, [, , tooLong]) => sum + tooLong, 0))} took too long, ${String(all.reduce((sum, [, , , untaken]) => sum + untaken, 0))} taken by no Worker`;
 
 const effects = [{ ...probe, handler: async () => { await pause(2_000); return { kind: EffectResultKind.Success as const, outputs: [] }; } }];
 const atEnd = ({ view }: HostSnapshot): number => view?.openWaits.filter(({ id }) => id.elementId.startsWith("V")).length ?? 0;
