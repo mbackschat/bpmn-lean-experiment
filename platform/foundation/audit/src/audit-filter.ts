@@ -11,23 +11,51 @@ import type { IncidentAuditRepositoryQuery } from "./incident-audit-contracts.js
 export type AuditFilter = Readonly<{
   columns: readonly (readonly [column: string, value: string | number])[];
   eventText: string;
+  /** An event without any of these texts does not say what the filter asks, so it cannot be left out for that. */
+  judgedBy: readonly string[];
 }>;
 
+const hostingColumn = "hosting_process_instance_id";
+
+/** Where a text of a record says nothing about one of `filters`, or is no event at all: every event is written with its identity first. */
+export function unjudgedSql(filters: readonly AuditFilter[], parameter: AuditFilterParameter): string {
+  const isNoEvent = `event_json IS NOT JSON OBJECT OR NOT starts_with(event_json, ${parameter('{"eventId":"', null)})`;
+  const tells = (text: string) => `strpos(event_json, ${parameter(text, null)}) > 0`;
+  const silent = filters.map(({ judgedBy }) => `NOT (${joined(judgedBy.map(tells), "OR")})`);
+  return joined([isNoEvent, ...silent], "OR");
+}
+
+/** Where the column for the hosting process says something else about `filters` than the text. An event from before the column can have none. */
+export function contradictsHostingSql(filters: readonly AuditFilter[], parameter: AuditFilterParameter): string {
+  const ofHosting = filters.filter(asksForHosting);
+  return ofHosting.length === 0 ? "false" : `(${hostingColumn} IS NOT NULL AND (${contradictsFiltersSql(ofHosting, parameter, "strpos")}))`;
+}
+
+/** Whether `filters` select an event whose text is `text`, where the column for the hosting process is `hosting`. */
+export function selectsByHosting(filters: readonly AuditFilter[], text: string, hosting: Uint8Array): boolean {
+  return filters.every((filter) => asksForHosting(filter)
+    ? filter.columns.every(([, value]) => Buffer.from(hosting).equals(Buffer.from(String(value)))) : text.includes(filter.eventText));
+}
+
+function asksForHosting({ columns }: AuditFilter): boolean {
+  return columns.every(([column]) => column === hostingColumn);
+}
+
 export function hostingProcessInstanceFilter(id: string): AuditFilter {
-  return { columns: [["hosting_process_instance_id", id]], eventText: member("hostingProcessInstanceId", id) };
+  return { columns: [[hostingColumn, id]], ...named("hostingProcessInstanceId", id) };
 }
 
 export function workAuditFilters(query: AuditRepositoryQuery): readonly AuditFilter[] {
-  const filters: AuditFilter[] = [{ columns: [["actor_id", query.actorId]], eventText: member("actorId", query.actorId) }];
+  const filters: AuditFilter[] = [{ columns: [["actor_id", query.actorId]], ...named("actorId", query.actorId) }];
   if (query.taskProcessInstanceId !== undefined) {
     filters.push({
       columns: [["task_process_instance_id", query.taskProcessInstanceId]],
-      eventText: `"taskId":{${member("processInstanceId", query.taskProcessInstanceId)}`,
+      ...named("processInstanceId", query.taskProcessInstanceId, '"taskId":{'),
     });
   }
   if (query.hostingProcessInstanceId !== undefined) filters.push(hostingProcessInstanceFilter(query.hostingProcessInstanceId));
   if (query.actionKind !== undefined) {
-    filters.push({ columns: [["action_kind", query.actionKind]], eventText: `"action":{${member("kind", query.actionKind)}` });
+    filters.push({ columns: [["action_kind", query.actionKind]], ...named("kind", query.actionKind, '"action":{') });
   }
   return filters;
 }
@@ -36,7 +64,7 @@ export function workAuditFilters(query: AuditRepositoryQuery): readonly AuditFil
 export function incidentAuditFilters(query: IncidentAuditRepositoryQuery): readonly AuditFilter[] {
   const filters: AuditFilter[] = [];
   if (query.actorId !== undefined) {
-    filters.push({ columns: [["actor_id", query.actorId]], eventText: member("actorId", query.actorId) });
+    filters.push({ columns: [["actor_id", query.actorId]], ...named("actorId", query.actorId) });
   }
   if (query.hostingProcessInstanceId !== undefined) filters.push(hostingProcessInstanceFilter(query.hostingProcessInstanceId));
   if (query.incidentId !== undefined) {
@@ -49,10 +77,12 @@ export function incidentAuditFilters(query: IncidentAuditRepositoryQuery): reado
         ["incident_generation", generation],
       ],
       eventText: member("incidentId", query.incidentId),
+      // An event about a held step or a whole instance has no incident.
+      judgedBy: ['"incidentId":{"effectId":{"processInstanceId":"', '"heldStepId":{', member("actionKind", "cancelInstance")],
     });
   }
   if (query.actionKind !== undefined) {
-    filters.push({ columns: [["action_kind", query.actionKind]], eventText: member("actionKind", query.actionKind) });
+    filters.push({ columns: [["action_kind", query.actionKind]], ...named("actionKind", query.actionKind) });
   }
   return filters;
 }
@@ -93,6 +123,11 @@ function matchesColumnsSql(filter: AuditFilter, parameter: AuditFilterParameter)
 
 function joined(conditions: readonly string[], operator: "AND" | "OR"): string {
   return conditions.reduce((sql, condition) => sql === "" ? condition : `${sql} ${operator} ${condition}`, "");
+}
+
+/** How an event names `value`, the text member `key` that stands behind `place`. */
+function named(key: string, value: string, place = ""): Pick<AuditFilter, "eventText" | "judgedBy"> {
+  return { eventText: `${place}${member(key, value)}`, judgedBy: [`${place}${JSON.stringify(key)}:"`] };
 }
 
 /** A quote inside a JSON string is escaped, so this text occurs in canonical JSON only as the member itself. */

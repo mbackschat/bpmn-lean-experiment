@@ -20,11 +20,18 @@ export function history(head: number) {
   const heads = { first: head, second: head };
   /** The records that the database refuses to read. */
   const unreadable = new Set<Stored>();
+  /** Those of which it reads the head and counts the entries in the index, and refuses the texts. */
+  const unreadableTexts = new Set<Stored>();
+  /** The kinds of statement that take too long. */
+  const late = new Set<string>();
+  /** What a look waits for before its first statement is answered. */
+  const held: Promise<unknown>[] = [];
   let statements: string[] = [];
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
+    if (late.has(kind)) throw new Error("Query read timeout");
     return { rows, rowCount: rows.length };
   };
   const textOf = (record: Stored, ordinal: number) => record.get(ordinal)?.event_json as string | undefined;
@@ -34,6 +41,7 @@ export function history(head: number) {
     return { count: String(left.length), first: left.length === 0 ? null : String(left[0]), last: left.length === 0 ? null : String(left.at(-1)), sum: left.length === 0 ? null : String(left.reduce((sum, ordinal) => sum + ordinal, 0)) };
   };
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
+    await held.shift();
     if (text.includes("bpmn_platform.action_history_checks")) {
       if (text.includes("INSERT")) check = Object.fromEntries([...text.matchAll(/(\w+) = EXCLUDED/gu)].map(([, column], index) => [column!, values[index + 1] ?? null]));
       return answers("check", [{ ...check, now_epoch_ms: "1" }]);
@@ -43,10 +51,11 @@ export function history(head: number) {
       return answers("heads", [{ source_head: String(heads.first), sink_head: String(heads.second), exceeds }]);
     }
     const [ofFirst, ofSecond] = ["bpmn_platform.work_audit_outbox", "bpmn_platform.audit_work_events"].map((table) => text.includes(table));
-    if ((ofFirst && unreadable.has(first)) || (ofSecond && unreadable.has(second))) {
+    const refused = /AS own_(?:head|count)\b/u.test(text) ? unreadable : new Set([...unreadable, ...unreadableTexts]);
+    if ((ofFirst && refused.has(first)) || (ofSecond && refused.has(second))) {
       throw Object.assign(new Error("invalid page in block 1"), { code: "XX001" });
     }
-    const [record, recordHead] = ofFirst ? [first, heads.first] : [second, heads.second];
+    const record = ofFirst ? first : second;
     if (text.includes("ordinal BETWEEN $1::bigint AND $2::bigint") && !/AS found\b/u.test(text)) {
       const [from, to] = values as readonly [number, number];
       return answers("portion", sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to).map((ordinal) => record.get(ordinal)!));
@@ -57,9 +66,10 @@ export function history(head: number) {
       return answers("count", [{ own_count: count, ...totals }]);
     }
     if (text.includes("IS NOT JSON OBJECT")) {
-      const [after, through] = text.includes("generate_series") ? values as readonly number[] : [0, recordHead];
-      const places = Array.from({ length: through! - after! }, (_, index) => after! + index + 1);
-      return answers("lost", places.filter((ordinal) => !textOf(record, ordinal)?.endsWith("}")).map((ordinal) => ({ found: String(ordinal) })));
+      // Only the looks for an actor are asked here: the beginning of an event, and the member that names its actor.
+      const [beginning, member] = values as readonly string[];
+      const isSilent = (ordinal: number) => !textOf(record, ordinal)!.endsWith("}") || !textOf(record, ordinal)!.startsWith(beginning!) || !textOf(record, ordinal)!.includes(member!);
+      return answers("unjudged", sorted(record.keys()).filter(isSilent).map((ordinal) => ({ found: String(ordinal) })));
     }
     if (/AS found\b/u.test(text)) {
       const last = Math.min(heads.first, values[1] as number);
@@ -68,9 +78,11 @@ export function history(head: number) {
       return answers("search", text.includes("LIMIT") ? differing.map((ordinal) => ({ found: String(ordinal) })) : differing.length > 0 || heads.second > heads.first ? [{ found: "1" }] : []);
     }
     const direction = text.includes("DESC") ? -1 : 1;
+    if (text.includes("WHERE ordinal = ANY ($1::bigint[])") && /AS stored\b/u.test(text)) {
+      return answers("suspects", (values[0] as readonly number[]).flatMap((ordinal) => record.has(ordinal) ? [record.get(ordinal)!] : []));
+    }
     if (/AS stored\b/u.test(text)) {
-      const [after, through, but] = values as readonly [number, number, readonly number[]];
-      const rows = sorted(record.keys()).filter((ordinal) => ordinal > after && ordinal <= through && !but.includes(ordinal) && textOf(record, ordinal)!.includes(String(values[3])));
+      const rows = sorted(record.keys()).filter((ordinal) => !(values[0] as readonly number[]).includes(ordinal) && textOf(record, ordinal)!.includes(String(values[1])));
       return answers("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
     if (!text.includes("WITH heads")) {
@@ -97,7 +109,7 @@ export function history(head: number) {
   const service = new AuditSearchService(new PostgresqlAuditRepository(
     { query } as unknown as PostgresqlRuntime, { limitMs: 20, intervalMs: 5 }, (completeness) => { told.push(completeness); }));
   return {
-    records: { first, second }, heads, unreadable, told,
+    records: { first, second }, heads, unreadable, unreadableTexts, late, held, told,
     sent: () => statements,
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {

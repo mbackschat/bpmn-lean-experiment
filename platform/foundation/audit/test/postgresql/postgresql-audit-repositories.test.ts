@@ -454,7 +454,8 @@ if (baseUrl === undefined) {
       ]);
     }
     for (const [column, value, filter] of workFilters) {
-      await damaged("audit_work_events", column, value, [2], ({ work }) => [
+      // As is each about a task of its own.
+      await damaged("audit_work_events", column, value, "taskProcessInstanceId" in filter ? [] : [2], ({ work }) => [
         ...pages.map((page) => () => work.search({ actorId: "actor", ...filter, ...page })),
       ]);
     }

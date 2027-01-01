@@ -2,6 +2,7 @@ import { DiagnosedFailure, FailureDiagnosis, HistoryMarkKind, isHistoryWhole } f
 import type { AuditOrder, EventMarkKind, HistoryCompleteness, HistoryMark } from "@bpmn-lean/platform-contracts";
 
 import type { AuditFilter } from "./audit-filter.js";
+import { equalAuditBytes } from "./postgresql-audit-values.js";
 
 /** One place of a history in its order, with what can be shown there. */
 export type HistoryEntry<Event> = Readonly<{ ordinal: number }> & Readonly<
@@ -22,6 +23,9 @@ export const maximumDifferingEntries = 1_000;
 /** Tells that a look found the history otherwise than the one before, unless it is whole and copied now; `completeness` is that of the whole history. */
 export type HistoryDamageReport = (completeness: HistoryCompleteness) => void;
 
+/** Every event names the instance in whose place the engine runs it. */
+export type HostedEvent = Readonly<{ hostingProcessInstanceId: string }>;
+
 /** What one record holds of an entry: the event if it is whole, null if it is damaged, undefined if it is gone. */
 export type HistoryCopy<Event> = Event | null | undefined;
 
@@ -31,6 +35,11 @@ export function readableCopy<Event>(read: () => Event): Event | null {
   } catch {
     return null;
   }
+}
+
+/** Whether the first record names the process of `event` beside it. An event from before that column was added can have none (migration 0052). */
+export function namesItsProcess(stored: unknown, { hostingProcessInstanceId }: HostedEvent): boolean {
+  return stored === null || equalAuditBytes(stored, Buffer.from(hostingProcessInstanceId));
 }
 
 /** What the two records of one entry say together. Nobody decides between two whole ones that differ. */

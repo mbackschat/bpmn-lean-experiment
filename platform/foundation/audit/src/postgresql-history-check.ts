@@ -1,12 +1,12 @@
 import { DiagnosedFailure, FailureDiagnosis, HistoryMarkKind } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { judgedEntry, maximumDifferingEntries, readableCopy } from "./history-entry.js";
+import { judgedEntry, maximumDifferingEntries, namesItsProcess, readableCopy } from "./history-entry.js";
 import { isUnreadableRecord } from "./postgresql-audit-record.js";
 import { workStream } from "./postgresql-audit-repository.js";
 import { sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
-import { decodeAuditInteger, equalAuditBytes, requireAuditOrdinal } from "./postgresql-audit-values.js";
+import { decodeAuditInteger, requireAuditOrdinal } from "./postgresql-audit-values.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 const checksTable = "bpmn_platform.action_history_checks";
@@ -112,11 +112,11 @@ export class ActionHistoryCheck {
     return { nowEpochMs, running: { beganAtEpochMs, through, checked, damaged, missing } };
   }
 
-  /** Null where a record has no head of use, or holds an entry behind its head. An entry and the head that counts it are stored in one transaction. */
+  /** Null where a record has no head of use, or holds an entry behind its head. An entry and the head that counts it are stored in one transaction. The last entry is read from the end of the key, however many there are. */
   async #heads({ source, sourceHead, sink, sinkHead }: PostgresqlAuditTables): Promise<Readonly<{ source: number; sink: number }> | null> {
     const { rows: [row] } = await this.database.query<PostgresqlRow>({ text: `
       SELECT source_head.head::text AS source_head, sink_head.head::text AS sink_head,
-        EXISTS (SELECT 1 FROM ${source} WHERE ordinal > source_head.head) OR EXISTS (SELECT 1 FROM ${sink} WHERE ordinal > sink_head.head) AS exceeds
+        COALESCE((SELECT max(ordinal) FROM ${source}) > source_head.head, false) OR COALESCE((SELECT max(ordinal) FROM ${sink}) > sink_head.head, false) AS exceeds
       FROM ${sourceHead} AS source_head CROSS JOIN ${sinkHead} AS sink_head
       WHERE source_head.singleton = true AND sink_head.singleton = true
     ` });
@@ -147,11 +147,6 @@ export class ActionHistoryCheck {
     }
     return { damaged, missing };
   }
-}
-
-/** An event from before that column was added can have none (migration 0052). */
-function namesItsProcess(stored: unknown, { hostingProcessInstanceId }: Readonly<{ hostingProcessInstanceId: string }>): boolean {
-  return stored === null || equalAuditBytes(stored, Buffer.from(hostingProcessInstanceId));
 }
 
 /** `result` ends the check, and null leaves the last one in its place. */
