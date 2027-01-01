@@ -147,6 +147,7 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import { createReadinessRoute } from "./readiness-route.js";
 import {
   NodePlatformServerRuntime,
   closeAfterFailure,
@@ -761,6 +762,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     reportInternalFailure,
   });
   return [
+    createReadinessRoute(async () => await definitions.hasRegisteredVersion(), reportInternalFailure),
     (request: Request) => operatorAuditRoutes.handle(request),
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),

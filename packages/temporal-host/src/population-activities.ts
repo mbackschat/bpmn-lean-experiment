@@ -863,7 +863,11 @@ const wakeDeadlineMs = (scheduledMs: number, nowMs: number): number =>
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
-    judgeProgram: ({ program }) => judgedDeployment(program, (given, waitMs, report) => programAdmission.admit(given, waitMs, report)),
+    judgeProgram: ({ program }) => {
+      // Read now: an admission reports from its process's event, where no Activity is the current one.
+      const { log } = Context.current();
+      return judgedDeployment(program, (given, waitMs, report) => programAdmission.admit(given, waitMs, report), (message, about) => { log.warn(message, about); });
+    },
     askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,

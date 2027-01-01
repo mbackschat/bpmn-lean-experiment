@@ -16,6 +16,7 @@ import {
   decodePublicApiErrorResponse,
   definitionCallersPath,
   definitionCallsPath,
+  definitionDecisionFilePath,
   definitionDecisionFilesPath,
   definitionNoticesPath,
   definitionsCollectionPath,
@@ -58,6 +59,7 @@ import {
   sameExactDefinition,
   snapshotExactDefinition,
 } from "./exact-definition.ts";
+import { sha256 } from "./sha256.ts";
 
 /** Caller-owned bytes are borrowed; deploy captures every byte and literal before I/O. */
 export type DefinitionDeploymentInput = Readonly<{
@@ -197,19 +199,7 @@ export class DefinitionApiClient {
     if (response.status !== 200) {
       return await this.#throwApiError(response);
     }
-    requireXml(response);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength !== definition.source.byteLength) {
-      throw new DefinitionProtocolError("definition source byte length does not match its deployed identity");
-    }
-    const digest = await sha256(bytes);
-    if (digest !== definition.source.sha256) {
-      throw new DefinitionProtocolError("definition source digest does not match its deployed identity");
-    }
-    if (response.headers.get("etag") !== `"sha256-${digest}"`) {
-      throw new DefinitionProtocolError("definition source ETag does not match its deployed identity");
-    }
-    return bytes.slice();
+    return await deployedBytes(response, definition.source, "definition source");
   }
 
   /** The DMN files of `definition`, which must be the answer for that very version. */
@@ -222,6 +212,13 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("decision-files response does not match the requested definition version");
     }
     return files;
+  }
+
+  /** One DMN file of a version as it was deployed. An answer that is something else, as a page that a proxy puts in between, is refused. */
+  async getDecisionFile({ processId, version, name, ...identity }: Readonly<{ processId: string; version: number; name: string }> & DeployedIdentity): Promise<Blob> {
+    const response = await this.#fetch(this.#url(definitionDecisionFilePath(processId, version, name)), { headers: { accept: "application/xml" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    return new Blob([await deployedBytes(response, identity, "decision file")], { type: "application/xml" });
   }
 
   /** The notices about the model of `definition`, which must be the answer for that very version. */
@@ -441,7 +438,25 @@ function decodeResponse<Result>(
   }
 }
 
-function requireXml(response: Response): void {
+type DeployedIdentity = Readonly<{ byteLength: number; sha256: string }>;
+
+/**
+ * The XML file that `response` brings, refused unless it is byte for byte the one with this `identity`. Its ETag is not looked at:
+ * a proxy that compresses the answer changes or drops it (nginx 1.7.3 makes it weak, Apache's `DeflateAlterETag` adds the coding).
+ */
+async function deployedBytes(response: Response, identity: DeployedIdentity, label: string): Promise<Uint8Array<ArrayBuffer>> {
+  requireXml(response, label);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength !== identity.byteLength) {
+    throw new DefinitionProtocolError(`${label} byte length does not match its deployed identity`);
+  }
+  if (await sha256(bytes) !== identity.sha256) {
+    throw new DefinitionProtocolError(`${label} digest does not match its deployed identity`);
+  }
+  return bytes;
+}
+
+function requireXml(response: Response, label: string): void {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   switch (mediaType) {
     case "application/bpmn+xml":
@@ -449,17 +464,8 @@ function requireXml(response: Response): void {
     case "text/xml":
       return;
     default:
-      throw new DefinitionProtocolError("definition source response has an unexpected media type");
+      throw new DefinitionProtocolError(`${label} response has an unexpected media type`);
   }
-}
-
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const ownedBytes = new Uint8Array(bytes.byteLength);
-  ownedBytes.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", ownedBytes);
-  return [...new Uint8Array(digest)]
-    .map((value) => value.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 function requireNonempty(value: string, label: string): void {

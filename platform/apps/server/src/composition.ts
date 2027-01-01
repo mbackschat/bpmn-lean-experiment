@@ -153,6 +153,7 @@ import { engineRoundEveryMs, startRegistrationRounds } from "./local-registratio
 import { startTimerRounds } from "./local-timer-starts.js";
 import { localStore } from "./local-store-damage.js";
 import { requireSoundLocalStores } from "./local-store-epochs.js";
+import { createReadinessRoute } from "./readiness-route.js";
 import {
   NodePlatformServerRuntime,
   closeAfterFailure,
@@ -735,6 +736,7 @@ async function createLocalPlatformServer(
       unanswered: unansweredDefinitionRequest,
       webBuild: web?.webBuild ?? null,
       routes: [
+        createReadinessRoute(async () => await repository.hasRegisteredVersion(), reportInternalFailure),
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),

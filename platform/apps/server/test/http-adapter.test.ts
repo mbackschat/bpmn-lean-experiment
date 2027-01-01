@@ -186,6 +186,33 @@ test("returns closed generic errors for unknown routes and route exceptions", as
   }]);
 });
 
+test("nobody may keep an answer whose route says nothing about it, a failure and an unknown address neither", async () => {
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: () => undefined,
+    routes: [async (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/told": return new Response("{}");
+        case "/kept": return new Response("file", { headers: { "cache-control": "public, max-age=31536000, immutable" } });
+        case "/failing": throw new Error("no database");
+        default: return null;
+      }
+    }],
+  });
+  await withListeningServer(server, async (port) => {
+    const answers = [];
+    for (const [method, path] of [["GET", "/told"], ["HEAD", "/told"], ["POST", "/told"], ["GET", "/unknown"], ["GET", "/failing"], ["GET", "/kept"]] as const) {
+      const { status, headers } = await nodeRequest(port, { method, path });
+      answers.push([method, path, status, headers["cache-control"]]);
+    }
+    assert.deepEqual(answers, [
+      ["GET", "/told", 200, "no-store"], ["HEAD", "/told", 200, "no-store"], ["POST", "/told", 200, "no-store"],
+      ["GET", "/unknown", 404, "no-store"], ["GET", "/failing", 500, "no-store"],
+      ["GET", "/kept", 200, "public, max-age=31536000, immutable"],
+    ]);
+  });
+});
+
 test("reports a request target that cannot become a Fetch request, without its query", async () => {
   const recorded = recordingInternalFailures();
   const server = createPlatformHttpServer({

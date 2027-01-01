@@ -83,6 +83,8 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { definitions: [] });
+    const ready = await fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(1_000) });
+    assert.deepEqual([ready.status, await ready.text()], [200, ""]);
     const processInstances = await fetch(
       `${origin}/api/v1/process-instances`,
       { signal: AbortSignal.timeout(1_000) },

@@ -92,11 +92,11 @@ for (const name of localStoreNames) test(`${name} is named where it is no databa
   });
 });
 
-for (const [name, path] of [
-  ["definitions.sqlite", "/api/v1/definitions"], ["process-instances.sqlite", processInstancesPath({})], ["work.sqlite", workTasksPath()],
-  ["audit.sqlite", workAuditPath()], ["incident-audit.sqlite", incidentAuditPath()],
+for (const [name, path, status] of [
+  ["definitions.sqlite", "/api/v1/definitions", 500], ["definitions.sqlite", "/readyz", 503], ["process-instances.sqlite", processInstancesPath({}), 500],
+  ["work.sqlite", workTasksPath(), 500], ["audit.sqlite", workAuditPath(), 500], ["incident-audit.sqlite", incidentAuditPath(), 500],
 ] as const) {
-  test(`a request that meets a damaged page of ${name} names the file in the log and not in its answer`, async () => {
+  test(`a request to ${path} that meets a damaged page of ${name} names the file in the log and not in its answer`, async () => {
     await withLocalStores(async (dataDirectory) => {
       const port = await freePort();
       const lines: string[] = [];
@@ -116,7 +116,7 @@ for (const [name, path] of [
         lines.length = 0;
         const answer = await fetch(`${origin}${path}`, { signal: AbortSignal.timeout(5_000) });
         const body = await answer.text();
-        assert.deepEqual([answer.status, body.includes(name), body.includes(dataDirectory)], [500, false, false], body);
+        assert.deepEqual([answer.status, body.includes(name), body.includes(dataDirectory)], [status, false, false], body);
       } finally {
         await runtime.close();
       }

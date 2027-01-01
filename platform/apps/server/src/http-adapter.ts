@@ -314,6 +314,8 @@ async function writeFetchResponse(
     return;
   }
   outgoing.statusCode = response.status;
+  // An answer shows what one person may see, and a cache would give it to the next one. Only the files of the web build, the same for all, say otherwise.
+  outgoing.setHeader("cache-control", "no-store");
   for (const [name, value] of response.headers) {
     if (name !== "set-cookie") {
       outgoing.setHeader(name, value);
