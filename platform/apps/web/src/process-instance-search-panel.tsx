@@ -48,6 +48,8 @@ export type ProcessInstanceSearchPanelProps = Readonly<{
   /** Whether the answer that led to `initialInstance` said that the platform found it in the engine. */
   initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
+  /** Leads to the form that sends a Message, with an instance. Absent for a person who may send it none. */
+  onSendMessage?: (processInstanceId: string) => void;
 }>;
 
 /** Global search surface for confirmed Product 2 starts and their public identity only. */
@@ -61,6 +63,7 @@ export function ProcessInstanceSearchPanel({
   initialInstance,
   initialFound = false,
   navigation,
+  onSendMessage,
 }: ProcessInstanceSearchPanelProps) {
   const [processInstanceId, setProcessInstanceId] = useState("");
   const [processId, setProcessId] = useState("");
@@ -297,6 +300,7 @@ export function ProcessInstanceSearchPanel({
         startedBy={detailInstance === undefined ? null : starterLine(starters, detailInstance.processInstanceId)}
         released={detailInstance === undefined ? null : released.get(detailInstance.processInstanceId) ?? null}
         {...(navigation === undefined ? {} : { navigation })}
+        {...(onSendMessage === undefined ? {} : { onSendMessage })}
       />
     );
   }

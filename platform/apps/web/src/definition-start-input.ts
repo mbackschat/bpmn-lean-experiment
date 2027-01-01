@@ -30,7 +30,8 @@ export function prepareDefinitionStartCommand(
   return decodeDefinitionVersionStartCommand({ initialVariables, ...key });
 }
 
-function compareScalarNames(left: string, right: string): number {
+/** The order of the names in a request, by code points. */
+export function compareScalarNames(left: string, right: string): number {
   const leftScalars = Array.from(left, (scalar) => scalar.codePointAt(0) ?? 0);
   const rightScalars = Array.from(right, (scalar) => scalar.codePointAt(0) ?? 0);
   for (let index = 0; index < Math.min(leftScalars.length, rightScalars.length); index += 1) {

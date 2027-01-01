@@ -1,12 +1,11 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
 
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
-import type { OpenRequests } from "./open-requests.ts";
+import type { OpenRequests, RequestedVersion } from "./open-requests.ts";
 
 const told = {
   [OpenRequestKind.Start]: {
@@ -27,20 +26,28 @@ const told = {
     does: "delivers",
     forget: "Forget it: a further publication is a new one",
   },
+  [OpenRequestKind.SentMessage]: {
+    one: "Message",
+    again: "Ask what became of it, or enter the same and send it again: neither delivers it twice. With other entries it is a new Message.",
+    does: "delivers",
+    forget: "Forget it: a further sending is a new Message",
+  },
 } as const satisfies Record<OpenRequestKind, Readonly<{ one: string; again: string; does: string; forget: string }>>;
 
 /**
  * What this tab sent for one version and knows no outcome of, also after a reload, so that the person decides whether to ask after it
  * or to send anew.
  */
-export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten }: Readonly<{
+export function OpenRequestNotice({ requests, kind, definition, afterwards, onForgotten, onAsk }: Readonly<{
   requests: OpenRequests;
   kind: OpenRequestKind;
-  definition: DeployedDefinitionVersion;
+  definition: RequestedVersion;
   /** What the focus goes on to when no request is left: the first field of the panel's form. */
   afterwards: RefObject<HTMLElement | null>;
   /** Told which identity the person gave up, which a field may still hold. */
   onForgotten?: (id: string) => void;
+  /** Asks what became of the request with this identity, where that needs none of its values. */
+  onAsk?: (id: string) => void;
 }>) {
   const open = useSyncExternalStore(requests.watch, () => requests.open(kind, definition), () => requests.open(kind, definition));
   const entries = useId();
@@ -60,6 +67,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
           <p id={`${entries}${index}`}>{taken === true
             ? <>The ID <code>{id}</code> of the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time> is used up. Sending the same again brings the same answer and {does} nothing.</>
             : <>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</>}</p>
+          {onAsk === undefined ? null : <Button everyPress variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => { onAsk(id); }}>Ask what became of it</Button>}
           <Button variant={ButtonVariant.Secondary} aria-describedby={`${entries}${index}`} onPress={() => {
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);

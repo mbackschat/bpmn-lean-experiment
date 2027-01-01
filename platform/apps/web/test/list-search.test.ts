@@ -35,6 +35,7 @@ test("a search among the claimed tasks counts them and says what this list does 
   assert.deepEqual([sentence, reasons[0]], ["No matches found in the claimed tasks.", "A task that nobody has claimed is not in this list. Whoever may claim it finds it under Work."]);
   assert.doesNotMatch(reasons.join(" "), /somebody else has claimed are not shown/u);
   assert.deepEqual(validateOperationsSearch({ tab: "claimed-tasks", findClaimed: "ada", find: "charge" }), { tab: "claimed-tasks", findClaimed: "ada", find: "charge" });
+  assert.deepEqual(validateOperationsSearch({ tab: "messages", sendTo: "order-1" }), { tab: "messages", sendTo: "order-1" });
 });
 
 test("a search among the incidents counts both kinds, and says which names and keys it could not look at", () => {

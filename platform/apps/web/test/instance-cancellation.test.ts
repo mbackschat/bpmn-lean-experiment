@@ -40,6 +40,15 @@ test("a cancellation is offered while the instance runs, and not once it has end
   }
 });
 
+test("the way to send the instance a Message stands while it may wait for one, and goes with its end", () => {
+  const way = (current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}, released = false) =>
+    renderToStaticMarkup(createElement(page.SendMessageToInstance, { cancellation: cancellationOf(over), current, released, onSendMessage: () => undefined }));
+  for (const current of [running, null]) assert.match(way(current), />Send a Message<\/button>$/u);
+  assert.equal(way(executionOf("completed")), "");
+  assert.equal(way(running, { notice: { message: "Told.", tone: "status", resubmit: false, end: "known" } }), "");
+  assert.equal(way(running, {}, true), "");
+});
+
 test("an instance whose page cannot be read is cancelled all the same, and the person is told that its state is not known", () => {
   assert.match(offered(null), /^<button(?![^>]* disabled=)[^>]*>Cancel Process<\/button>$/u);
   assert.match(noteOf(null), /^<p[^>]*>Whether this instance still runs is not known here\. You can cancel it all the same: if it is over already, nothing changes and you are told so\.<\/p>$/u);
@@ -185,6 +194,7 @@ function told(over: Partial<InstanceCancellation>): string {
 }
 
 type Page = Readonly<{
+  SendMessageToInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; released: boolean; onSendMessage: () => void }>>;
   CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; isActive: boolean; processInstanceId: string; onDialogLost: () => void; released: boolean }>>;
   UnknownStateNote: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; released: boolean }>>;
   CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation; onNoticeLost: () => void }>>;
