@@ -1,4 +1,4 @@
-import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
+import { definitionSchedulesIndexesSql, definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
 import { exactRows, readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
@@ -67,7 +67,7 @@ implements DefinitionScheduleRepository {
         return { inserted: false, record: existing };
       }
       const holder = this.#database.prepare(
-        "SELECT process_id, version, schedule_id, state FROM definition_schedules WHERE process_instance_id = ?",
+        "SELECT process_id, version, schedule_id, state FROM definition_schedules WHERE process_instance_id = ? AND state <> 'cancelled'",
       ).get(record.identity.processInstanceId);
       if (holder !== undefined) throw dateHeld(record.reference, decodeReference(holder), holder.state);
       this.#insert(record);
@@ -291,6 +291,7 @@ FROM definition_schedules`;
 
 function initializeSchema(database: DatabaseSync): void {
   database.exec(definitionSchedulesTableSql);
+  database.exec(definitionSchedulesIndexesSql);
 }
 
 function decodeReference(row: Record<string, SQLOutputValue>): DefinitionScheduleReference {

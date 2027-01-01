@@ -4,6 +4,7 @@ import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platfor
 import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api.ts";
+import { holdsItsDate } from "./definition-schedule-dates.ts";
 import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
 import { DefinitionApiError } from "./definitions-api.ts";
 import { useSpentPress } from "./use-spent-press.ts";
@@ -26,8 +27,11 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   const planned = useSpentPress();
   const [isStoredOnly, setStoredOnly] = useState(false);
 
-  /** The planned start that has the chosen date already. A date takes only one, and a cancelled one keeps it for good. */
-  const holder = listed?.find(({ dueAt }) => dueAt === page?.selected) ?? null;
+  const ofDate = listed?.filter(({ dueAt }) => dueAt === page?.selected) ?? [];
+  /** The planned start that has the chosen date already. A date takes only one at a time. */
+  const holder = ofDate.find(holdsItsDate) ?? null;
+  /** The entry that has the ID of the form, which stays with it for good, also once it is cancelled. */
+  const idHolder = listed?.find((schedule) => schedule.scheduleId === scheduleId) ?? null;
 
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
   const loadOccurrences = useCallback(async (from: string | null) => {
@@ -93,11 +97,14 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
 
   async function create(): Promise<void> {
     const dueAt = page?.selected ?? null;
-    if (dueAt === null || holder !== null || planned.refuses(dueAt)) return;
+    if (dueAt === null || holder !== null || idHolder !== null || planned.refuses(dueAt)) return;
     setBusy("create");
     setError(null);
     try {
-      replace(await api.create(definition, scheduleId, { dueAt }));
+      const answer = await api.create(definition, scheduleId, { dueAt });
+      replace(answer);
+      // The ID belonged to a start that was cancelled, so nothing was planned: the form keeps it, and the page says whose it is.
+      if (!holdsItsDate(answer)) return;
       planned.spend(dueAt);
       setStoredOnly(false);
       setScheduleId(globalThis.crypto.randomUUID());
@@ -129,7 +136,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     setBusy(schedule.scheduleId);
     setError(null);
     setRemoved(null);
-    // What the list tells of the date holds from here on.
+    // What the list tells of the date holds from here on: once the cancellation is confirmed, it can be planned again.
     planned.again();
     try {
       const answer = await api.cancel(definition, schedule.scheduleId);
@@ -152,7 +159,9 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     isListed: listed !== null,
     /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
     isKnownEmpty: listed?.length === 0 && unnamed === undefined && listError === null && error === null && busy !== "list",
-    listError, scheduleId, setScheduleId, page, pageFrom, holder,
+    listError, scheduleId, setScheduleId, page, pageFrom, holder, idHolder,
+    /** A cancelled start of the chosen date, where no other has it. */
+    freed: holder === null ? ofDate[0] ?? null : null,
     /** Whether the chosen date has just been planned, so that its button takes no press. */
     isPlanned: page !== null && page.selected !== null && planned.isSpentOn(page.selected),
     /** Whether the plan of that date is stored without standing in the engine. */

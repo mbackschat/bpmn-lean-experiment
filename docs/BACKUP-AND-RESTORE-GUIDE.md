@@ -276,7 +276,7 @@ SELECT convert_from(host_schedule_id, 'UTF8'), state, due_at FROM bpmn_platform.
 WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
 ```
 
-Delete that Schedule in Temporal first, or it still starts its instance on its date and nothing here names it any more. If it is not there, look at the state. With `creating` or `creatingHost` the start may never have been placed in Temporal, as while the engine was away: nothing starts then, so plan it again if it is still needed. With `scheduled` its date has passed and it was made or missed, or somebody deleted the Schedule. A closed Workflow of the type `runTimerStartFiring` from that time shows in Temporal that it was made; an instance that it began runs on. Then delete the row. The date can be planned again, under another ID:
+Delete that Schedule in Temporal first, or it still starts its instance on its date and nothing here names it any more. If it is not there, look at the state. With `creating` or `creatingHost` the start may never have been placed in Temporal, as while the engine was away: nothing starts then, so plan it again if it is still needed. With `scheduled` its date has passed and it was made or missed, or somebody deleted the Schedule. A closed Workflow of the type `runTimerStartFiring` from that time shows in Temporal that it was made; an instance that it began runs on. Then delete the row. Unless another entry has the date by now, it can be planned again, under another ID:
 
 ```sql
 DELETE FROM bpmn_platform.definition_schedules
@@ -501,6 +501,8 @@ A single start that a user planned for a time stands in two places: as a Schedul
 #### A start that was cancelled since the backup
 
 The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version lists it as “Not confirmed” beside the others. Choose “Cancel” there: the cancellation is confirmed at once. Never do that for a start that is to fire.
+
+Somebody may have planned its date again since the backup, under another ID. That start is one of those that nothing here shows, and it still fires. If you cannot tell, plan the date again: it begins one instance, however many starts are planned for it.
 
 If you do not know which versions have such starts, this query only reads; run it on the database that was put back, with `psql -X --dbname="$DATABASE"`. It names every start that waits:
 

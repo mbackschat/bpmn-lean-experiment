@@ -18,6 +18,7 @@ import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 import { StartKeptBackError } from "./contracts.js";
 import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
@@ -29,7 +30,6 @@ import {
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionSchedule,
-  DefinitionScheduleHolder,
   DefinitionScheduleReference,
 } from "./definition-schedule-contracts.js";
 import type {
@@ -108,11 +108,29 @@ function notInForceWords({ record: { reference: { scheduleId }, state }, status 
     : `The planned start "${scheduleId}" is stored here, but not confirmed: ${doubt} ${ask} Before you start the process by hand, look in the list of process instances whether it began one.`;
 }
 
-/** Why a date that another planned start holds cannot be planned, and what to do instead. One that is being cancelled may still start its instance, so only a cancelled one leads to a start by hand. */
-function heldDateWords({ scheduleId, isCancelled }: DefinitionScheduleHolder): string {
-  return isCancelled
-    ? `This date cannot be planned again for this version: its planned start "${scheduleId}" was cancelled, and that is final. Plan another date with another ID, or start the process by hand at that time, unless its own timer is active, which starts an instance at that date by itself.`
-    : `This version already has the planned start "${scheduleId}" for this date, and a date takes only one. Read how it stands. To plan a further one, choose another date and another ID.`;
+/**
+ * Why a planned start that is stored is in the way, and what to do instead. Advice that can begin an instance comes with what to look at first, so
+ * that nobody gets two.
+ */
+function conflictWords({ conflict, scheduleId }: DefinitionScheduleConflictError): string {
+  const named = scheduleId === null ? "another planned start, which the list of this version does not show," : `the planned start "${scheduleId}"`;
+  const start = `${named[0]!.toUpperCase()}${named.slice(1)}`;
+  switch (conflict) {
+    case DefinitionScheduleConflict.DateHeld:
+      return `${start} has this date already, and a date of a version takes only one at a time. Read how it stands. To plan a further one, choose another date and another ID.`;
+    case DefinitionScheduleConflict.DateNotFreed:
+      return `${start} still has this date: its cancellation is stored, but not confirmed, so it may still start its instance. Cancel it once more. When the answer tells it as cancelled, the date can be planned again with another ID.`;
+    case DefinitionScheduleConflict.IdUsed:
+      return `${start} has another date. An ID keeps its date for good, also after a cancellation, so nothing was planned now. Choose another ID for this date.`;
+    case DefinitionScheduleConflict.PastCancelling:
+      return `${start} cannot be cancelled any more, since its date has come. Read it again: it tells whether it started an instance, and that instance can be cancelled by itself. While it is still told as scheduled, the engine has not answered yet, so ask again after a moment.`;
+    case DefinitionScheduleConflict.NotRemovableYet:
+      return `${start} cannot be removed yet, because a late request for it may still reach the engine. Remove it again in a few minutes.`;
+    case DefinitionScheduleConflict.Removed:
+      return `${start} was removed by another request in the meantime. Read the planned starts of this version again before you plan anew.`;
+    default:
+      return assertNever(conflict);
+  }
 }
 
 /** Fetch-compatible definition scheduling boundary with no Temporal representation. */
@@ -164,7 +182,7 @@ export class DefinitionScheduleHttpRoutes {
       return errorResponse(
         409,
         PublicApiErrorCode.Conflict,
-        error.holder === null ? "The definition schedule conflicts with an existing immutable schedule." : heldDateWords(error.holder),
+        conflictWords(error),
       );
     }
     if (error instanceof DefinitionScheduleNotInForceError) {

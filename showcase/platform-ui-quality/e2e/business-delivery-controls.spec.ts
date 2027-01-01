@@ -544,8 +544,15 @@ test("a double click on “Remove from the list” cancels no other planned star
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
   await page.waitForTimeout(300);
+  const question = page.getByRole("dialog", { name: "Cancel this planned start?", exact: true });
+  await expect(question).toHaveCount(0);
+  await cancel.click();
+  await expect(question.getByText(`version ${definition.version}`, { exact: false })).toContainText("2030-01-01T00:00:00.000Z");
+  await question.getByRole("button", { name: "Keep it planned", exact: true }).click();
+  await expect(question).toHaveCount(0);
   expect(cancelled).toEqual(["first"]);
   await cancel.click();
+  await question.getByRole("button", { name: "Cancel planned start", exact: true }).click();
   await expect.poll(() => cancelled).toEqual(["first", "second"]);
   await expect(list.getByRole("alert")).toHaveCount(0);
 });
@@ -593,6 +600,7 @@ test.describe("on a touch screen", () => {
     await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Cancel", exact: true })));
     // Nothing is to happen, which only time shows.
     await page.waitForTimeout(600);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(cancelled).toEqual(["first"]);
   });
 

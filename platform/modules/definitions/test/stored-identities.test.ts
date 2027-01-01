@@ -13,6 +13,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   decodeDefinitionsRecoveryCandidateKey,
+  DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   DefinitionsRecoveryFamily,
@@ -384,6 +385,21 @@ test("a delivery is acknowledged for the instance that was delivered, and not fo
   });
   await assert.rejects(service.publishConfirmed({ instance: instance("a").instance, locator: "locator:a" }), ConfirmedProcessInstanceIntegrityError);
   assert.deepEqual([row().operate_pending, row().work_pending], [true, true]);
+});
+
+test("a date that is free again by the time its holder is looked up is planned, and a private identity in use for good is told after a few tries", async () => {
+  for (const [collisions, isPlanned] of [[1, true], [2, true], [Infinity, false]] as const) {
+    const stored = new ByteKeyedPostgresql();
+    let inserts = 0;
+    const query: PostgresqlRuntime["query"] = async (asked) => {
+      if (asked.text.includes("INSERT INTO") && (inserts += 1) <= collisions) throw Object.assign(new Error("duplicate key"), { code: "23505" });
+      return await stored.runtime.query(asked);
+    };
+    const { schedules } = overPostgresql({ ...stored.runtime, query });
+    if (isPlanned) assert.equal((await schedules.reserve(schedule("a"))).inserted, true);
+    else await assert.rejects(schedules.reserve(schedule("a")), DefinitionScheduleIntegrityError);
+    assert.equal(inserts, isPlanned ? collisions + 1 : 3);
+  }
 });
 
 test("a Schedule rewritten while the host answered for it is asked about anew", async () => {

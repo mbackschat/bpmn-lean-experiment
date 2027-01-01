@@ -156,6 +156,7 @@ export {
 } from "./postgresql-definition-repository.js";
 export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./database-schema-epoch.js";
 export {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleNotInForceError,

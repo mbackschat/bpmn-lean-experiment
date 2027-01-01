@@ -5,10 +5,12 @@ import type { ReactNode } from "react";
 
 import { useHasPassed } from "./answer-age.ts";
 import styles from "./definition-schedule-panel.module.css";
+import { PlanPlace } from "./definition-schedule-dates.ts";
 import { refusedDateMessage } from "./start-refusal.ts";
 
 export type DefinitionScheduleItemProps = Readonly<{
   schedule: DefinitionSchedule;
+  place: PlanPlace;
   busy: boolean;
   /** Whether the running request is this schedule's. */
   working: boolean;
@@ -39,12 +41,13 @@ function label(schedule: DefinitionSchedule): string {
 }
 
 /** One schedule with what may be done to it. */
-export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onCancel, dropped = null }: DefinitionScheduleItemProps) {
+export function DefinitionScheduleItem({ schedule, place, busy, working, onRefresh, onCancel, dropped = null }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
   const isUnanswered = useHasPassed(schedule.status === DefinitionScheduleStatus.Scheduled ? Date.parse(schedule.dueAt) + answeredWithinMs : undefined);
+  const hasPassed = useHasPassed(place === PlanPlace.Freed ? Date.parse(schedule.dueAt) : undefined);
   const canCancel = schedule.status === DefinitionScheduleStatus.Scheduled || ("cancelling" in schedule && !schedule.cancelling);
   return (
-    <li>
+    <li className={place === PlanPlace.Earlier ? styles.earlier : undefined}>
       <div className={styles.identity}>
         <strong>{label(schedule)}</strong>
         <code>{schedule.scheduleId}</code>
@@ -112,7 +115,13 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
             : "Cancel stores the cancellation, which can stay unconfirmed as well until that is repaired."}
         </p>
       ) : null}
-      {canCancel ? <p className={styles.hint}>Cancel is final: this version cannot be planned for this date again.</p> : null}
+      {place === PlanPlace.Earlier ? (
+        <p className={styles.hint}>An earlier plan for this date, which was cancelled. The entry above for the same date counts.</p>
+      ) : place === PlanPlace.Freed && !hasPassed ? (
+        <p className={styles.hint}>
+          No start is planned for this date now. You can plan it again above. If the timer of the process is active, it still starts an instance then.
+        </p>
+      ) : null}
       <div className={styles.actions}>
         <Button
           variant={ButtonVariant.Secondary}

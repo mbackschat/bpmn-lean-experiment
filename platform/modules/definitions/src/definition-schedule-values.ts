@@ -12,6 +12,7 @@ import {
   equalDefinitionMetadata,
 } from "./definition-values.js";
 import {
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
@@ -55,6 +56,8 @@ export function requireSameScheduleIntent(
   ) {
     throw new DefinitionScheduleConflictError(
       "schedule identity is already bound to another immutable request",
+      DefinitionScheduleConflict.IdUsed,
+      record.reference.scheduleId,
     );
   }
 }
@@ -68,7 +71,8 @@ export function dateHeld(
   const isListed = holder.processId === requested.processId && holder.version === requested.version;
   return new DefinitionScheduleConflictError(
     "the occurrence's process instance already belongs to another schedule",
-    isListed ? { scheduleId: holder.scheduleId, isCancelled: state === DefinitionScheduleState.Cancelled } : null,
+    state === DefinitionScheduleState.Cancelling ? DefinitionScheduleConflict.DateNotFreed : DefinitionScheduleConflict.DateHeld,
+    isListed ? holder.scheduleId : null,
   );
 }
 

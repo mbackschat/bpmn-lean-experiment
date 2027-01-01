@@ -33,9 +33,9 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(runnable)
 }>;
 
 const noop = () => undefined;
-const render = (status: DefinitionSchedule["status"], more: object = {}) => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
+const render = (status: DefinitionSchedule["status"], more: object = {}, place: DefinitionScheduleItemProps["place"] = "counts") => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
   schedule: { scheduleId: "s", dueAt: "2026-08-11T12:00:01.250Z", timerStart: { startEventId: "TimerStart" }, status, instance: null, ...more } as unknown as DefinitionSchedule,
-  busy: false, working: false, onRefresh: noop, onCancel: noop,
+  place, busy: false, working: false, onRefresh: noop, onCancel: noop,
 }));
 
 test("a schedule whose outcome nobody can tell any more says so, claims nothing else, and can be removed", () => {
@@ -66,12 +66,15 @@ test("one that the engine has not taken says why, whom to tell and when it count
   for (const html of [unserved, unconfirmed, cancelled]) assert.doesNotMatch(html, /unserved|unconfirmed<|Temporal|Namespace|Task Queue/u);
 });
 
-test("before somebody cancels a planned start, its entry says that the date cannot be planned again", () => {
-  const final = /Cancel is final: this version cannot be planned for this date again\./u;
-  assert.match(render(DefinitionScheduleStatus.Scheduled), final);
-  assert.match(render(DefinitionScheduleStatus.Unserved, { cancelling: false }), final);
-  assert.doesNotMatch(render(DefinitionScheduleStatus.Unserved, { cancelling: true }), final);
-  assert.doesNotMatch(render(DefinitionScheduleStatus.Cancelled), final);
+test("a cancelled one says whether its date has another plan that counts, and otherwise that it can be planned again", () => {
+  const toCome = { dueAt: "2100-01-01T00:00:00.000Z" };
+  const earlier = render(DefinitionScheduleStatus.Cancelled, toCome, "earlier");
+  assert.match(earlier, /<li class="[^"]+">.*An earlier plan for this date, which was cancelled\. The entry above for the same date counts\./su);
+  const freed = render(DefinitionScheduleStatus.Cancelled, toCome, "freed");
+  assert.match(freed, /<li>.*No start is planned for this date now\. You can plan it again above\. If the timer of the process is active, it still starts an instance then\./su);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Cancelled, {}, "freed"), /plan it again/u, "its date has passed");
+  for (const html of [earlier, freed]) assert.doesNotMatch(html, />Cancel</u);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled, toCome), /planned for this date|final/u);
 });
 
 test("only a scheduled one offers the cancellation, and a finished one neither that nor the removal", () => {

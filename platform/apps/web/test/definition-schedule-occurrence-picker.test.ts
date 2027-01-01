@@ -48,10 +48,10 @@ test("offers exactly the listed occurrences as one radio choice each, the select
   assert.doesNotMatch(html, /Next occurrences/u, "the first page offers no return");
 });
 
-test("marks a date that a planned start holds already, and whether that one was cancelled", () => {
-  const held = new Map([[hourly[0]!.dueAt, "cancelled"]]);
+test("marks a date that a planned start holds already", () => {
+  const held = new Map([[hourly[0]!.dueAt, "already planned"]]);
   const html = render({ page: occurrencePage(hourly, null, 3), markOf: (dueAt) => held.get(dueAt) ?? null });
-  assert.match(html, /12:00:01\.250Z<\/time><span[^>]*>cancelled<\/span>/u);
+  assert.match(html, /12:00:01\.250Z<\/time><span[^>]*>already planned<\/span>/u);
   assert.equal(html.match(/<span/gu)?.length, 1, "a free date has no mark");
 });
 

@@ -290,7 +290,7 @@ Another installation in the same Namespace, or your own from before an update, c
 
 - `GET` and the list have the new status `idTaken`, with the field `cancelling`: a program that reads statuses has to take it.
 - `PUT` and `DELETE` answer 409 with the new error code `scheduleIdTaken`. The planned date or its cancellation is stored all the same.
-- A second `scheduleId` for the same date is refused, since the first one keeps the date, also once it is cancelled. Start the process by hand then, or plan another date.
+- A second `scheduleId` for the same date is refused while the first one's cancellation is [not confirmed](#planned-dates-that-were-cancelled), which here is until the ID is free. Start the process by hand then, or plan another date.
 - A recovery Worker asks for such a date again, where it gave it up for good before. The log names it by `PlannedStartIdTaken` and says what to do.
 
 No migration belongs to it.
@@ -428,6 +428,14 @@ With a shared database `GET` of the execution of an instance and of the step met
 - A program that took a 200 for a present state must now compare the three headers `Bpmn-Projection-Now-Epoch-Ms`, `Bpmn-Projection-Observed-After-Epoch-Ms` and `Bpmn-Projection-Max-Age-Ms`, which each such answer had before too ([contract](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#projection-backed-read-contract)). An export is still refused above that age, and so is the page of an instance whose history was never read whole.
 - The step metrics are no longer 503 because of one instance whose steps were not read in full, that nobody has read since an update, or whose stored steps are damaged or not counted yet: they leave it out, and `notYetCounted` in their population counts it, which until now counted new instances alone. Whoever adds up these numbers has to look at it.
 - The step metrics have the new optional field `aged` in their snapshot while an instance that goes on is so old. A strict reader of the former answer refuses it, and so does a page that was opened before the update until it is reloaded.
+
+### Planned dates that were cancelled
+
+Migration 0055 frees the date of every planned start that was cancelled, those of before the update too: it [can be planned again](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#planning-a-date-again) with a new `scheduleId`. That was 409 `conflict` before. It changes no row and builds two small indexes. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
+
+- A program that plans its dates with a new `scheduleId` at each run now plans a date again that somebody cancelled. Give each date a `scheduleId` of its own: then `PUT` answers `cancelled` for it and plans nothing.
+- The list of a version can hold several entries with the same `dueAt`, at most one of which is not `cancelled`. A program that looks a date up has to read `status` as well.
+- The messages of 409 `conflict` now say what to do in each case. Status and code are as before.
 
 ## Tests
 

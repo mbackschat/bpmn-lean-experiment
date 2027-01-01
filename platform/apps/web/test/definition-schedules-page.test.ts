@@ -96,7 +96,7 @@ test("a list that lacks a damaged planned start says how many, and never that th
   page.leave();
 });
 
-test("a press after a planned start was made sends nothing until another date is chosen, also once the plan is cancelled", async () => {
+test("a press after a planned start was made sends nothing until another date is chosen or the plan is cancelled", async () => {
   const [one, two] = ["2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z"];
   const planned: string[] = [];
   const page = await opened({
@@ -120,25 +120,51 @@ test("a press after a planned start was made sends nothing until another date is
   const made = page.result.schedules.find(({ dueAt }) => dueAt === two)!;
   await page.result.cancel(made);
   await page.settle();
-  assert.deepEqual([page.result.isPlanned, page.result.holder?.scheduleId, page.result.holder?.status], [false, made.scheduleId, DefinitionScheduleStatus.Cancelled]);
+  assert.deepEqual([page.result.isPlanned, page.result.holder, page.result.schedules.find(({ scheduleId }) => scheduleId === made.scheduleId)?.status], [false, null, DefinitionScheduleStatus.Cancelled]);
   await page.result.create();
   await page.settle();
-  assert.deepEqual([planned, page.result.error], [[one, two], null], "the server would refuse it");
+  assert.deepEqual([planned, page.result.error], [[one, two, two], null], "a cancelled date is free again");
+  assert.notEqual(page.result.holder?.scheduleId, made.scheduleId);
   page.leave();
 });
 
 test("a date that another person's planned start holds by now is refused, and that entry shown", async () => {
   const dueAt = "2027-01-01T00:00:00.000Z";
-  const theirs = entry("evening", DefinitionScheduleStatus.Cancelled, { definition, dueAt });
+  const theirs = entry("evening", DefinitionScheduleStatus.Scheduled, { definition, dueAt });
   const lists: DefinitionSchedule[][] = [[], [theirs]];
   const page = await opened({
     list: async () => ({ definition, schedules: lists.shift() }),
-    create: async () => { throw new DefinitionApiError(409, PublicApiErrorCode.Conflict, "This date cannot be planned again."); },
+    create: async () => { throw new DefinitionApiError(409, PublicApiErrorCode.Conflict, "This date is taken."); },
   });
   assert.equal(page.result.holder, null);
   await page.result.create();
   await page.settle();
-  assert.deepEqual([page.result.schedules, page.result.holder, page.result.error], [[theirs], theirs, "This date cannot be planned again."]);
+  assert.deepEqual([page.result.schedules, page.result.holder, page.result.error], [[theirs], theirs, "This date is taken."]);
+  page.leave();
+});
+
+test("an ID that a planned start has already is held back, and one answered with its cancelled start is told as not planned", async () => {
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const sent: string[] = [];
+  const page = await opened({
+    list: async () => ({ definition, schedules: [entry("later", DefinitionScheduleStatus.Scheduled, { definition, dueAt: "2027-01-02T00:00:00.000Z" })] }),
+    // Cancelled by somebody else since the list was read.
+    create: async (_definition: unknown, scheduleId: string) => { sent.push(scheduleId); return entry(scheduleId, scheduleId === "evening" ? DefinitionScheduleStatus.Cancelled : DefinitionScheduleStatus.Scheduled, { definition, dueAt }); },
+  });
+  const press = async (scheduleId: string): Promise<void> => {
+    page.result.setScheduleId(scheduleId);
+    await page.settle();
+    await page.result.create();
+    await page.settle();
+  };
+  await press("later");
+  assert.deepEqual([sent, page.result.idHolder?.scheduleId], [[], "later"]);
+  await press("evening");
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual([sent, page.result.isPlanned, page.result.holder, page.result.idHolder?.status], [["evening"], false, null, DefinitionScheduleStatus.Cancelled]);
+  await press("evening-2");
+  assert.deepEqual([sent, page.result.isPlanned, page.result.holder?.scheduleId, page.result.idHolder], [["evening", "evening-2"], true, "evening-2", null]);
   page.leave();
 });
 
@@ -186,15 +212,16 @@ const textOf = (node: ReactNode): string => Array.isArray(node) ? node.map(textO
 test("a quick second click cancels no planned start, where the entry that went has moved another up", async () => {
   const DefinitionSchedulePanel = await loadPanel();
   const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
-  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, { timerStart: { startEventId: "S" } });
-  const planned = entry("b", DefinitionScheduleStatus.Scheduled, { timerStart: { startEventId: "S" } });
+  const [dueAt, timerStart] = ["2027-01-01T00:00:00.000Z", { startEventId: "S" }];
+  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, { dueAt, timerStart });
+  const planned = entry("b", DefinitionScheduleStatus.Scheduled, { dueAt, timerStart });
   const cancelled: string[] = [];
   const api = {
     list: async () => ({ definition, schedules: [gone, planned] }),
     occurrences: async () => ({ occurrences: [] }),
     cancel: async (_definition: unknown, scheduleId: string) => {
       cancelled.push(scheduleId);
-      return scheduleId === "a" ? gone : entry(scheduleId, DefinitionScheduleStatus.Cancelled);
+      return scheduleId === "a" ? gone : entry(scheduleId, DefinitionScheduleStatus.Cancelled, { dueAt, timerStart });
     },
   };
   const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
@@ -207,10 +234,60 @@ test("a quick second click cancels no planned start, where the entry that went h
   // The mouse's second click of the pair, and a finger's second tap, which may come without a count.
   await click(2, performance.now() + 600);
   await click(1, 0);
-  assert.deepEqual(cancelled, ["a"]);
+  assert.equal(dialogOf(page.result).isOpen, false);
   await click(1, performance.now() + 600);
+  assert.deepEqual([cancelled, dialogOf(page.result).isOpen], [["a"], true]);
   page.leave();
-  assert.deepEqual(cancelled, ["a", "b"]);
+});
+
+/** The question before a cancellation: whether it stands, what it says and its two answers. */
+function dialogOf(panel: ReactNode) {
+  const { isOpen, children, onCancel, onConfirm } = elementsOf(panel).find((element) => "confirmLabel" in element) as unknown as
+    Readonly<{ isOpen: boolean; children: ReactNode; onCancel: () => void; onConfirm: () => void }>;
+  return { isOpen, said: (children as readonly ReactNode[]).map(textOf).join(" "), onCancel, onConfirm };
+}
+
+test("a cancellation asks first, names the version and the date, and says that the timer of the process may still start an instance then", async () => {
+  const DefinitionSchedulePanel = await loadPanel();
+  const [dueAt, timerStart] = ["2027-01-04T08:00:00.000Z", { startEventId: "S" }];
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const cancelled: string[] = [];
+  const api = {
+    list: async () => ({ definition, schedules: [entry("monday", DefinitionScheduleStatus.Scheduled, { dueAt, timerStart })] }), occurrences: async () => ({ occurrences: [] }),
+    cancel: async (_definition: unknown, scheduleId: string) => { cancelled.push(scheduleId); return entry(scheduleId, DefinitionScheduleStatus.Cancelled, { dueAt, timerStart }); },
+  };
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+  await page.settle();
+  const ask = async (): Promise<void> => {
+    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail: 0, timeStamp: 0 });
+    await page.settle();
+  };
+  await ask();
+  const { isOpen, said } = dialogOf(page.result);
+  assert.equal(isOpen, true);
+  assert.equal(said, "Planned start monday of Order, version 2, for 2027-01-04T08:00:00.000Z. Once its cancellation is confirmed, it starts no instance on this date, and the date can be planned again with another ID. " +
+    "If the timer of the process itself is active, it still starts an instance on this date. Operations, Timers, shows whether it is.");
+  dialogOf(page.result).onCancel();
+  await page.settle();
+  assert.deepEqual([dialogOf(page.result).isOpen, cancelled], [false, []]);
+  await ask();
+  dialogOf(page.result).onConfirm();
+  await page.settle();
+  assert.deepEqual([dialogOf(page.result).isOpen, cancelled], [false, ["monday"]]);
+  page.leave();
+});
+
+test("the entries stand by date, the one that counts first and the cancelled plans of the same date beneath it", async () => {
+  const DefinitionSchedulePanel = await loadPanel();
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const of = (scheduleId: string, day: string, status: DefinitionSchedule["status"]) => entry(scheduleId, status, { dueAt: `2027-01-${day}T08:00:00.000Z`, timerStart: { startEventId: "S" } });
+  const { Cancelled, Scheduled, Started } = DefinitionScheduleStatus;
+  const schedules = [of("a", "11", Cancelled), of("b", "04", Cancelled), of("c", "18", Cancelled), of("d", "04", Cancelled), of("e", "04", Scheduled), of("f", "01", Started), of("g", "18", Cancelled)];
+  const page = pageOf(() => DefinitionSchedulePanel({ api: { list: async () => ({ definition, schedules }), occurrences: async () => ({ occurrences: [] }) }, definition: timed }));
+  await page.settle();
+  const shown = (elementsOf(page.result) as ReadonlyArray<Entry & Readonly<{ place?: string }>>).flatMap(({ schedule, place }) => schedule === undefined ? [] : [[schedule.scheduleId, place]]);
+  page.leave();
+  assert.deepEqual(shown, [["f", "counts"], ["e", "counts"], ["b", "earlier"], ["d", "earlier"], ["a", "freed"], ["c", "freed"], ["g", "freed"]]);
 });
 
 test("the page names the planned start that holds the chosen date, before anybody tries, and its button takes no press", async () => {
@@ -228,11 +305,11 @@ test("the page names the planned start that holds the chosen date, before anybod
     page.leave();
     return [button["aria-disabled"], said];
   };
-  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Cancelled), [true,
-    "This date cannot be planned again for this version: its planned start evening was cancelled, and that is final. Choose another date, or start the process by hand at that time, unless its own timer is active, which starts an instance at that date by itself. Operations, Timers, shows whether it is."]);
+  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Cancelled), [undefined, "The planned start evening for this date was cancelled. You can plan the date again."]);
   const taken = "This version already has the planned start evening for this date, and a date takes only one. The list below tells how it stands. Choose another date to plan a further one.";
   assert.deepEqual(await shownWith(DefinitionScheduleStatus.Scheduled), [true, taken]);
-  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Unconfirmed, { cancelling: true }), [true, taken], "it may still start its instance");
+  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Unconfirmed, { cancelling: true }), [true,
+    "The planned start evening still has this date, since its cancellation is not confirmed yet. Refresh it in the list below. Once it is told as cancelled, the date can be planned again."], "it may still start its instance");
 });
 
 test("a click that the rule drops is told at its button until the next press", async (t) => {
@@ -244,9 +321,10 @@ test("a click that the rule drops is told at its button until the next press", a
   t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
   const DefinitionSchedulePanel = await loadPanel();
   const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
-  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, { timerStart: { startEventId: "S" } });
+  const date = { dueAt: "2027-01-01T00:00:00.000Z", timerStart: { startEventId: "S" } };
+  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, date);
   const api = {
-    list: async () => ({ definition, schedules: [gone, entry("b", DefinitionScheduleStatus.Scheduled, { timerStart: { startEventId: "S" } })] }),
+    list: async () => ({ definition, schedules: [gone, entry("b", DefinitionScheduleStatus.Scheduled, date)] }),
     occurrences: async () => ({ occurrences: [] }),
     // Removing the first entry is what moves the other, whose own cancellation gets no answer here.
     cancel: async (_definition: unknown, scheduleId: string) => scheduleId === "a" ? gone : await new Promise(() => undefined),

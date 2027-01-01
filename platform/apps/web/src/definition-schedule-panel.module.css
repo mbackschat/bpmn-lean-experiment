@@ -140,6 +140,10 @@
   padding: var(--ui-space-3);
 }
 
+.list > li.earlier {
+  margin-inline-start: var(--ui-space-6);
+}
+
 .list > li > .hint {
   grid-column: 1 / -1;
   order: 1;

@@ -6,6 +6,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionArtifactIntegrityError,
+  DefinitionScheduleConflict,
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleIntegrityError,
@@ -171,7 +172,7 @@ test("a changed occurrence under one public key conflicts without a Schedule hos
       ...reference(),
       dueAt: "2026-08-11T13:00:01.250Z",
     }),
-    (error: unknown) => error instanceof DefinitionScheduleConflictError,
+    conflictOf(DefinitionScheduleConflict.IdUsed),
   );
   assert.deepEqual(fixture.host.scheduleCalls, []);
 });
@@ -249,7 +250,7 @@ test("a second schedule identity of an occurrence already scheduled conflicts", 
 
   await assert.rejects(
     fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt }),
-    (error: unknown) => error instanceof DefinitionScheduleConflictError,
+    conflictOf(DefinitionScheduleConflict.DateHeld),
   );
   assert.deepEqual(fixture.host.scheduleCalls, []);
   assert.equal(await fixture.schedules.get({ ...reference(), scheduleId: "schedule-2" }), null);
@@ -295,7 +296,7 @@ test("a refused firing is terminal, cleaned up, and public with the engine's cod
   assert.equal(stored?.processLocator, null);
   await assert.rejects(
     fixture.service.delete(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleConflictError,
+    conflictOf(DefinitionScheduleConflict.PastCancelling),
   );
 });
 
@@ -308,7 +309,7 @@ test("an unanswered firing keeps the schedule scheduled, and a cancellation it w
   fixture.host.pauseResults.push({ phase: DefinitionScheduleHostPhase.Firing, paused: true });
   await assert.rejects(
     fixture.service.delete(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleConflictError,
+    conflictOf(DefinitionScheduleConflict.PastCancelling),
   );
   assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Cancelling);
   // The conflict changed nothing public: item GET and the list still answer what they answered before the DELETE.
@@ -365,7 +366,7 @@ test("started host action wins a cancellation race and remains privately address
 
   await assert.rejects(
     fixture.service.delete(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleConflictError,
+    conflictOf(DefinitionScheduleConflict.PastCancelling),
   );
   const stored = await fixture.schedules.get(reference());
   assert.equal(stored?.state, DefinitionScheduleState.Started);
@@ -639,6 +640,9 @@ class MemoryDefinitionRepository implements DefinitionRepository {
   }
 }
 
+const conflictOf = (conflict: DefinitionScheduleConflict) => (error: unknown): boolean =>
+  error instanceof DefinitionScheduleConflictError && error.conflict === conflict;
+
 class MemoryScheduleRepository implements DefinitionScheduleRepository {
   readonly records = new Map<string, DefinitionScheduleRecord>();
   beforeFirstCreatingHost: (() => Promise<void>) | null = null;
@@ -652,8 +656,8 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     if (found !== undefined) {
       return { inserted: false, record: found };
     }
-    if ([...this.records.values()].some((held) => held.identity.processInstanceId === value.identity.processInstanceId)) {
-      throw new DefinitionScheduleConflictError("the occurrence is already scheduled");
+    if ([...this.records.values()].some((held) => held.identity.processInstanceId === value.identity.processInstanceId && held.state !== DefinitionScheduleState.Cancelled)) {
+      throw new DefinitionScheduleConflictError("the occurrence is already scheduled", DefinitionScheduleConflict.DateHeld, null);
     }
     const record: DefinitionScheduleRecord = {
       ...structuredClone(value),
