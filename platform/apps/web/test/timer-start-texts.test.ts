@@ -28,8 +28,8 @@ test("a date is told in UTC and in the zone of the reader, with its day where th
 
 test("a state that the engine has not confirmed is never told as if it held already", () => {
   assert.equal(stateText({ state: "held", pending: false, engineLacks: null }), "Automatic starts are paused. Starts by hand are available.");
-  assert.match(stateText({ state: "held", pending: true, engineLacks: null }), /^Held\. The engine has not confirmed it yet; if this version already runs, an instance can still start by itself\.$/u);
-  assert.match(stateText({ state: "active", pending: true, engineLacks: null }), /not confirmed it yet, so a start may not come\.$/u);
+  assert.match(stateText({ state: "held", pending: true, engineLacks: null }), /^Held\. The engine has not confirmed it yet; until then an instance can still start by itself, of this version if it already runs, or of a version before it\.$/u);
+  assert.match(stateText({ state: "active", pending: true, engineLacks: null }), /not confirmed it yet, so a start may not come\. Until then a version before it goes on starting instances if its timer is active\.$/u);
   for (const state of ["finished", "replaced", "stopped"] as const) assert.notEqual(stateText({ state, pending: false, engineLacks: null }), pausedText);
 });
 
