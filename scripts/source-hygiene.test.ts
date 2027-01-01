@@ -368,6 +368,30 @@ test("no shipped composite value is built with an unescaped separator", () => {
   );
 });
 
+/**
+ * Where a statement may sort by the text of a number. In PostgreSQL a bare name after `ORDER BY` is first a column of the answer, and
+ * `sent_at::text` is given out under the name `sent_at`: then no index serves the order, and "10" comes before "9".
+ */
+function textOrders(path: string, source: string): string[] {
+  const texts = new Set(source.matchAll(/\b(\w+)::text\b(?:\s+AS\s+(\w+))?/giu).map(([, column, name]) => name ?? column));
+  return [...source.matchAll(/\bORDER BY\s+([^;`)]*)/gu)].flatMap(({ 1: order = "", index }) =>
+    order.split(/\bLIMIT\b/u)[0]!.split(",").some((part) => texts.has(/^\s*(\w+)(?![\w.(:])/u.exec(part)?.[1]))
+      ? [`${path}:${String(source.slice(0, index).split("\n").length)}`] : []);
+}
+
+test("the order policy sees a bare name that is given out as text, and lets one with its table pass", () => {
+  assert.deepEqual(textOrders("probe.ts", [
+    "SELECT sent_at::text FROM sent ORDER BY sent_at DESC LIMIT 1;",
+    "SELECT x.ordinal::text AS ordinal FROM x ORDER BY id, ordinal;",
+    "SELECT sent_at::text FROM sent ORDER BY sent.sent_at DESC;",
+    "SELECT head::text AS newest FROM x ORDER BY head;",
+  ].join("\n")), ["probe.ts:1", "probe.ts:2"]);
+});
+
+test("no shipped statement sorts a number by its text", () => {
+  assert.deepEqual(shippedTypeScriptFiles().flatMap((path) => textOrders(path, readFileSync(path, "utf8"))), [], "name the column with its table: ORDER BY sent.sent_at");
+});
+
 test("hand-written source stays within the module-size ceiling", () => {
   const sourceFiles = worktreeSourceFiles();
   const sources = readWorktreeSources(sourceFiles);
