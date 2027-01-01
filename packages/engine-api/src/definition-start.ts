@@ -42,7 +42,7 @@ import {
   type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
-import { startedBy } from "./starter.js";
+import { asStored, startedBy } from "./starter.js";
 
 /** The intent protocol of a direct start. */
 export const engineDirectStartProtocol = "bpmn-kernel-direct-start";
@@ -188,7 +188,7 @@ async function sendable(request: EngineDefinitionStartReadinessRequest):
   Promise<EngineDefinitionStartRefusal | Readonly<{ send: () => Promise<EngineDefinitionStartResult> }>> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host, deployment: given } = request;
-  const prepared = await prepare(snapshot(request), host);
+  const prepared = await prepare(snapshot(request), host, expected);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;
   const deployment = given ?? await engineDeploymentScope(host, definition);
@@ -282,7 +282,8 @@ function expectedIdentity(snapshot: Snapshot): EngineDefinitionIdentity {
   };
 }
 
-async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | EngineDefinitionStartRefusal> {
+/** `expected` is the intent of a stored start, which decides whether the name of its starter belongs to it (`asStored`). */
+async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineIntent | null = null): Promise<PreparedStart | EngineDefinitionStartRefusal> {
   const read = await compileStoredProgram({ ...snapshot, host });
   const definition = expectedIdentity(snapshot);
   if (!("program" in read)) {
@@ -305,24 +306,23 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
   if ("code" in runnable) {
     return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: runnable };
   }
-  const variables = startedBy(runnable, snapshot.initialVariables, snapshot.starter);
-  if ("code" in variables) {
-    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: variables };
-  }
-  const stimulus: JsonValue = {
-    kind: "start",
-    commandId: `start:${snapshot.processInstanceId}`,
-    instanceId: snapshot.processInstanceId,
-    ...(startEventId === null ? {} : { startEvent: startEventId }),
-    ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
-    variables: variables as unknown as JsonValue,
-  };
-  const prepared = prepareStart(host, engineDirectStartProtocol, compiled, runnable,
-    engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus);
-  if ("code" in prepared) {
-    return { status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure: prepared };
-  }
-  return prepared;
+  const rejected = (failure: EngineFailure): EngineDefinitionStartRefusal =>
+    ({ status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure });
+  return asStored((starter) => {
+    const variables = startedBy(runnable, snapshot.initialVariables, starter);
+    if ("code" in variables) return rejected(variables);
+    const stimulus: JsonValue = {
+      kind: "start",
+      commandId: `start:${snapshot.processInstanceId}`,
+      instanceId: snapshot.processInstanceId,
+      ...(startEventId === null ? {} : { startEvent: startEventId }),
+      ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
+      variables: variables as unknown as JsonValue,
+    };
+    const prepared = prepareStart(host, engineDirectStartProtocol, compiled, runnable,
+      engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus);
+    return "code" in prepared ? rejected(prepared) : prepared;
+  }, snapshot.starter, expected);
 }
 
 /**

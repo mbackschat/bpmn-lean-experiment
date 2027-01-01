@@ -40,7 +40,7 @@ import {
   type EngineStartVerdict,
   type StartRefusal,
 } from "./start-dispatch.js";
-import { startedBy } from "./starter.js";
+import { asStored, startedBy } from "./starter.js";
 
 export const engineMessageStartProtocol = "bpmn-kernel-message-start";
 
@@ -153,7 +153,7 @@ async function sendable(request: EngineDefinitionMessageStartReadinessRequest, g
   Promise<Refusal | Readonly<{ send: () => Promise<EngineDefinitionMessageStartResult> }>> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const prepared = await prepare(snapshot(request), host);
+  const prepared = await prepare(snapshot(request), host, expected);
   if ("failure" in prepared) return prepared;
   const deployment = given ?? await engineDeploymentScope(host, prepared.compiled.compilation.definition);
   if ("code" in deployment) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: deployment };
@@ -226,7 +226,8 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
   };
 }
 
-async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | Refusal> {
+/** `expected` as of a direct start (`asStored`). */
+async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineIntent | null = null): Promise<PreparedStart | Refusal> {
   const tooLong = commandIdentifierRefusal(snapshot.commandId);
   if (tooLong !== null) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: tooLong };
   const read = await compileStoredProgram({ ...snapshot, host });
@@ -259,20 +260,22 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
   }
   const runnable = await runnableProgram(host, compiled);
   if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };
-  const variables = startedBy(runnable, [], snapshot.starter);
-  if ("code" in variables) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: variables };
-  const stimulus: JsonValue = {
-    kind: "start",
-    commandId: snapshot.commandId,
-    instanceId: snapshot.processInstanceId,
-    startEvent: snapshot.messageStart.startEventId,
-    trigger: { kind: "message", channel: snapshot.messageStart.channel },
-    variables: variables as unknown as JsonValue,
-    ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
-  };
-  const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
-    stimulus);
-  return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
+  return asStored((starter): PreparedStart | Refusal => {
+    const variables = startedBy(runnable, [], starter);
+    if ("code" in variables) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: variables };
+    const stimulus: JsonValue = {
+      kind: "start",
+      commandId: snapshot.commandId,
+      instanceId: snapshot.processInstanceId,
+      startEvent: snapshot.messageStart.startEventId,
+      trigger: { kind: "message", channel: snapshot.messageStart.channel },
+      variables: variables as unknown as JsonValue,
+      ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
+    };
+    const prepared = prepareStart(host, engineMessageStartProtocol, compiled, runnable, snapshot.workflowId, snapshot.processInstanceId,
+      stimulus);
+    return "code" in prepared ? { status: EngineDefinitionMessageStartStatus.Rejected, failure: prepared } : prepared;
+  }, snapshot.starter, expected);
 }
 
 function identityMatches(compiled: CompiledDefinition, snapshot: Snapshot): boolean {

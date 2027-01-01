@@ -4,8 +4,9 @@
  */
 import { VariableEvent, compareStrings, elementScope, elementStart, hooks, programChildren, programInitiatorOf, triggerCondition, type Program } from "@bpmn-lean/kernel";
 
-import type { EngineBinding, EngineFailure } from "./common.js";
+import type { EngineBinding, EngineFailure, EngineIntent } from "./common.js";
 import { decodedProgram, type RunnableProgram } from "./definition-deployment.js";
+import { sameIntent, type PreparedStart } from "./start-dispatch.js";
 
 /** The start gives a value of its own to the variable that holds who asked for it. */
 export const engineStarterValueCode = "startStarterGiven";
@@ -26,6 +27,18 @@ export function startedBy({ program }: RunnableProgram, values: readonly EngineB
   const later = values.findIndex((value) => compareStrings(value.name, name) > 0);
   const at = later === -1 ? values.length : later;
   return [...values.slice(0, at), { name, value: { kind: "string", value: starter } }, ...values.slice(at)];
+}
+
+/**
+ * The start that `prepare` makes with `starter`, or without it where only that one has the intent `expected` of a stored start: who asked may
+ * stand beside a start whose intent was made without the name, and such a start is sent as it was accepted.
+ */
+export function asStored<Refusal extends object>(prepare: (starter: string | null) => PreparedStart | Refusal, starter: string | null, expected: EngineIntent | null): PreparedStart | Refusal {
+  const isExpected = (start: PreparedStart | Refusal): boolean => expected === null || ("intent" in start && sameIntent(start.intent, expected));
+  const named = prepare(starter);
+  if (starter === null || isExpected(named)) return named;
+  const unnamed = prepare(null);
+  return isExpected(unnamed) ? unnamed : named;
 }
 
 /**

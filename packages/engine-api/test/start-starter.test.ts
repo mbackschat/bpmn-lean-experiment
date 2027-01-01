@@ -108,6 +108,28 @@ test("a stored start is made ready with the name it was prepared with, and with 
   assert.deepEqual((await begun(host)).variables, [anna]);
 });
 
+// Who asked may stand beside a stored start whose intent was made without the name. It was accepted, so it is sent as it was made.
+test("a stored start whose intent lacks the name of its starter is sent without it, also with a value of the caller's own", async () => {
+  for (const initialVariables of [[], [text("starter", "carl")]]) {
+    const host = testHost();
+    const request = await start(host, definitions(named), { initialVariables });
+    const prepared = await prepareBpmnDefinitionVersionStart(request);
+    assert.ok(prepared.status === EngineDefinitionStartStatus.Admitted);
+    const ready = await readyBpmnDefinitionVersionStart({ ...request, starter: "anna", expectedIntent: prepared.intent, deployment: null });
+    assert.ok(ready.status === EngineStartReadinessStatus.Ready, JSON.stringify(ready));
+    assert.equal((await ready.send()).status, EngineDefinitionStartStatus.Started);
+    assert.deepEqual((await begun(host)).variables, initialVariables.length === 0 ? [{ name: "starter", value: { kind: "null" } }] : initialVariables);
+  }
+  const host = testHost();
+  const request = await messageRequest(host);
+  const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts });
+  assert.ok(prepared.status === EngineDefinitionMessageStartStatus.Admitted);
+  const ready = await readyBpmnDefinitionMessageStart({ ...request, starter: "anna", expectedIntent: prepared.intent });
+  assert.ok(ready.status === EngineStartReadinessStatus.Ready, JSON.stringify(ready));
+  assert.equal((await ready.send()).status, EngineDefinitionMessageStartStatus.Started);
+  assert.deepEqual((await begun(host)).variables, [{ name: "starter", value: { kind: "null" } }]);
+});
+
 // The engine sets the variable empty before the start values, so the name is a change of it, which can begin such a start once more.
 for (const [filters, isInterrupting, keeps] of [
   ["", false, false],
