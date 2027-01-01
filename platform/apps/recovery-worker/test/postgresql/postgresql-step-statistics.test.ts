@@ -250,7 +250,7 @@ if (baseUrl === undefined) {
     assert.equal((await counter().runOnce()).claimed, 0);
     assert.equal(failures.splice(0).length, 1);
     assert.equal(await held(), 3);
-    assert.equal(await read(), "unavailable");
+    assert.deepEqual(await read(), [4, { StartEvent_1: 3, Task_1: 3 }], "the damaged one is left out, and the log names it");
   });
 
   test("many short instances finish at once, and what they wait for each other stays far below the time a lock may take", async (context) => {

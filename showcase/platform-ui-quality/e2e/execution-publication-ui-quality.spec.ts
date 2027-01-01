@@ -198,28 +198,39 @@ test("a publication unavailable for a moment appears by itself and leaves the fo
   await expect(operatorTab).toBeFocused();
 });
 
-test("a page that reads by itself keeps the reader's control and tab through a failed read, also where that tab goes for a moment", async ({ page }) => {
+test("an instance of which only an old state is there is shown with its age at the top, until a fresh one comes @responsive", async ({ page }) => {
+  const { engine } = await openExecutionDetail(page, ExecutionPublicationFixtureState.Old);
+  const detail = page.locator('[data-ui="process-execution-detail"]');
+  const old = detail.locator('[data-ui="old-part"]');
+  await expect(old).toContainText(/This Process instance is shown as of .*, 6 minutes ago\. It may have gone on since\./u);
+  await expect(old.getByRole("status")).toContainText("the engine may not be answering or no longer know this instance, or the platform may be behind with its reading");
+  await expect(old.getByRole("status")).not.toContainText("ago");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const tabs = detail.getByRole("tablist", { name: "Process instance detail" });
+  await expect(tabs.getByRole("tab")).toHaveCount(4);
+  expect((await old.boundingBox())!.y).toBeLessThan((await tabs.boundingBox())!.y);
+  const overview = detail.locator('[data-ui="execution-overview"]');
+  await expect(overview).toContainText("Last known status");
+  await expect(overview).not.toContainText("Exact current fact");
+  await expect(detail.getByRole("button", { name: "Cancel Process" })).toBeEnabled();
+  await assertNoOverflow(detail, "execution detail");
+
+  engine.isSilent = false;
+  await expect(old).toHaveCount(0, { timeout: 15_000 });
+  await expect(overview).toContainText("Current status");
+});
+
+test("a page that reads by itself keeps what it shows, and the reader's control and tab, through a reading without an answer", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
-  const unavailable = page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." });
-  const failsOnce = () => page.route("**/execution?**", (route) => route.fulfill({
-    status: 503,
-    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
-  }), { times: 1 });
+  const notRead = page.locator('[data-ui="not-read-again"]');
   const overview = page.getByRole("tab", { name: "Overview" });
-
-  const operatorTab = page.getByRole("tab", { name: "Operator history" });
-  await operatorTab.click();
-  await failsOnce();
-  await expect(unavailable).toBeVisible();
-  await expect(operatorTab).toBeFocused();
-  await expect(overview).toBeVisible();
-  await expect(operatorTab).toBeFocused();
-
   await overview.click();
   await expect(overview).toBeFocused();
-  await failsOnce();
-  await expect(unavailable).toBeVisible();
-  await expect(overview).toBeVisible();
+  await page.route("**/execution?**", (route) => route.abort(), { times: 3 });
+  await expect(notRead).toContainText(/This Process instance could not be read again since .* It is shown as it was then\./u);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(overview).toBeFocused();
+  await expect(notRead).toHaveCount(0, { timeout: 15_000 });
   await expect(overview).toHaveAttribute("aria-selected", "true");
   await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
 });

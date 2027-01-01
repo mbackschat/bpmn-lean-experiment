@@ -16,6 +16,7 @@ import type { HeldInstance, HeldRegistration } from "./instance-release-storage.
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
+import { lastReadAtSql } from "./postgresql-projection-read.js";
 import { decodePostgresqlOperateRegistration, storedKey } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
@@ -45,8 +46,7 @@ const registrationSql = `process.ordinal, process.process_instance_id, process.p
 const countedJsonSql = (instance: string) =>
   `CASE WHEN ${instance}.counted THEN (SELECT contribution_json FROM ${contributions} AS contribution WHERE contribution.process_instance_id = ${instance}.process_instance_id) END`;
 
-/** When the instance was last read whole. A registration begins with its own time, which is none of a reading. */
-const lastReadSql = "CASE WHEN execution.head_revision > 0 THEN NULLIF(process.history_read_at_epoch_ms, 0) END";
+const lastReadSql = lastReadAtSql("process", "execution");
 
 /** The shared store's releases, in the time of the database. */
 export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepository {

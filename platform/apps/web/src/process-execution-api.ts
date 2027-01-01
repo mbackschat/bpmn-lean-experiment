@@ -94,6 +94,14 @@ export class ProcessExecutionProtocolError extends Error {
   }
 }
 
+/** An error that is not the platform's own, as a proxy answers while the server is started anew: it says nothing of the instance. */
+export class ProcessExecutionForeignAnswerError extends ProcessExecutionProtocolError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ProcessExecutionForeignAnswerError";
+  }
+}
+
 /** HTTP-only client for one complete committed publication and its exact canonical export. */
 export class ProcessExecutionApiClient implements ProcessExecutionApi {
   readonly #origin: string;
@@ -245,7 +253,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         ExecutionPublicationApiErrorCodes,
       );
     } catch (cause: unknown) {
-      throw new ProcessExecutionProtocolError(
+      throw new ProcessExecutionForeignAnswerError(
         "execution publication API error violates the public contract",
         { cause },
       );
@@ -276,15 +284,17 @@ export function downloadExecutionPublication(
   }
 }
 
-/** Whether the server refused the cursor or answered what does not go on from what is held. */
+/** Whether the server refused the cursor or answered what does not go on from what is held. Of an error page that is not the server's neither is known. */
 function doesNotGoOn(error: unknown): boolean {
-  return error instanceof ProcessExecutionProtocolError || (error instanceof ProcessExecutionApiError && error.status === 400);
+  return (error instanceof ProcessExecutionProtocolError && !(error instanceof ProcessExecutionForeignAnswerError)) || (error instanceof ProcessExecutionApiError && error.status === 400);
 }
 
 async function readStrictJson(response: Response): Promise<unknown> {
   requireJsonMediaType(response, "execution publication");
+  // A body that breaks off is no answer, and its error stays what it is: only what came in full can break the contract.
+  const bytes = new Uint8Array(await response.arrayBuffer());
   try {
-    return parseWireJson(new Uint8Array(await response.arrayBuffer()));
+    return parseWireJson(bytes);
   } catch (cause: unknown) {
     throw new ProcessExecutionProtocolError(
       "execution publication API returned malformed JSON",

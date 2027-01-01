@@ -1,4 +1,5 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
+import type { PublicAgedReadings } from "./aged-readings.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
 import type { ProcessStop } from "./execution-publications.js";
 
@@ -37,8 +38,9 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
      */
     withoutSteps: number;
     /**
-     * How many of the instances were started a short time ago and add no steps, because these were never read yet. They
-     * are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
+     * How many of the instances add no steps, because the platform cannot count them at the moment: it is new, the engine is silent since
+     * its start, nobody has read it or counted its stored steps since an update, something keeps it from being read, or its stored steps are
+     * damaged. They are not among the `stopped` ones, also where they have stopped by then. While it is not 0, every count in `flowNodes` is incomplete.
      */
     notYetCounted: number;
     /**
@@ -56,6 +58,11 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
     lostRecords?: number;
   };
   flowNodes: FlowNodeMetric[];
+  /**
+   * How many of the instances that go on count as they were longer ago than the permitted age, and how old the oldest is. `ofProcessInstances`
+   * are all that go on. Present exactly when there is one, so that a single instance that cannot be read is not taken for the age of all.
+   */
+  aged?: PublicAgedReadings;
 }>;
 
 export const FlowNodeMetricsResultKind = {

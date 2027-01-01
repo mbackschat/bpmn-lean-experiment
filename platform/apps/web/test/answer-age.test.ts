@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 
 import { projectionFreshnessResponseHeaders } from "@bpmn-lean/platform-contracts";
 
-import { readAgainWhileFresh, thisInstant, useHasPassed, useNowAmong, useOldSince, withAge } from "../src/answer-age.ts";
+import { readAgainWhileFresh, thisInstant, useHasPassed, useIsFirstTime, useNowAmong, useOldAge, useOldSince, withAge } from "../src/answer-age.ts";
 import type { AnswerAge } from "../src/answer-age.ts";
 import { pageOf } from "./hook-page.ts";
 
@@ -89,6 +89,47 @@ test("a clock that is set back makes no answer younger", async (t) => {
   clock.pass(30_000);
   await page.settle();
   assert.equal(page.result, oldestEpochMs);
+  page.leave();
+});
+
+test("the age of an old answer goes on counting while the same answer is shown, also through a sleep, and is gone with the first fresh one", async (t) => {
+  const clock = clocks(t);
+  let age: AnswerAge | undefined = answered(10_000);
+  let drawn = 0;
+  const page = pageOf(() => { drawn += 1; return useOldAge(age); });
+  assert.equal(page.result, null);
+  const after = async (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 1_000) clock.pass(1_000);
+    await page.settle();
+    return page.result?.words;
+  };
+  assert.deepEqual([await after(20_000), page.result?.cameOld, page.result?.sinceEpochMs], ["less than a minute", false, oldestEpochMs]);
+  assert.equal(await after(30_000), "1 minute");
+  const before = drawn;
+  assert.equal(await after(59_000), "1 minute");
+  assert.ok(drawn <= before + 1, "nothing is drawn while the words stay");
+  assert.equal(await after(1_000), "2 minutes");
+  clock.set(3_600_000);
+  assert.equal(await after(1_000), "1 hour");
+  age = answered(360_000);
+  page.draw();
+  assert.deepEqual([page.result?.words, page.result?.cameOld], ["6 minutes", true]);
+  age = answered(49 * 3_600_000);
+  page.draw();
+  assert.equal(page.result?.words, "2 days");
+  age = answered(0);
+  page.draw();
+  assert.equal(page.result, null);
+  page.leave();
+});
+
+test("a sentence that comes and goes on a page is announced when it comes first, for as long as it stands then, and never again", async () => {
+  let isShown = false;
+  const page = pageOf(() => useIsFirstTime(isShown));
+  const then = async (next: boolean) => { isShown = next; page.draw(); await page.settle(); return page.result; };
+  assert.deepEqual([await then(true), await then(true)], [true, true]);
+  await then(false);
+  assert.deepEqual([await then(true), await then(false), await then(true)], [false, false, false]);
   page.leave();
 });
 

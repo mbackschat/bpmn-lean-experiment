@@ -86,6 +86,20 @@ test("tells of lost records only where there are some", () => {
   for (const lostRecords of [0, -1, undefined, null, "1"]) assert.throws(() => decode(lostRecords), TypeError);
 });
 
+test("tells how many instances count as they were too long ago only where there are some, and no more than there are", () => {
+  const available = availableMetrics();
+  const aged = { processInstances: 1, ofProcessInstances: 3, oldestEpochMs: 5, nothingReadSinceEpochMs: null };
+  const decode = (told: unknown) => decodeFlowNodeMetricsResult({ ...available, snapshot: { ...available.snapshot, aged: told } }, definition);
+  for (const told of [aged, { ...aged, nothingReadSinceEpochMs: 7 }]) {
+    const decoded = decode(told);
+    assert.deepEqual(decoded.kind === "available" ? decoded.snapshot.aged : null, told);
+  }
+  for (const told of [undefined, null, {}, { ...aged, processInstances: 0 }, { ...aged, processInstances: 4 }, { ...aged, nothingReadSinceEpochMs: 4 }]) {
+    assert.throws(() => decode(told), TypeError, JSON.stringify(told));
+  }
+  assert.throws(() => decode({ ...aged, ofProcessInstances: 4 }), /aged counts more than the process instances/u);
+});
+
 test("counts the open steps of stopped instances apart, and never without such an instance", () => {
   const available = availableMetrics();
   const counting = (stopped: object, steps: number, withoutSteps = 0) => {

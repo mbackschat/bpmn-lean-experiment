@@ -113,16 +113,30 @@ test("Process metrics marks its step numbers as incomplete when a stopped instan
   await expect(page.getByText(/incomplete/u)).toHaveCount(0);
 });
 
-test("Process metrics keeps its numbers while new instances are not counted yet, and says how many @responsive", async ({ page }) => {
+test("Process metrics keeps its numbers while instances are not counted yet, and says how many @responsive", async ({ page }) => {
   await installFlowNodeMetricsFixtures(page, { withoutSteps: true, notYetCounted: true });
   await openMetrics(page);
   const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
-  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 new Process instances, whose steps have not been read yet.";
+  const notice = "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end, and 2 Process instances, whose steps the platform cannot count at the moment. The last usually passes by itself while the engine answers. If one of those stays left out, the Incidents page or the platform's log names it.";
   await expect(detail.getByRole("status").getByText(notice, { exact: true })).toBeVisible();
   const table = detail.getByRole("table", { name: "Process metric values" });
   await expect(table).toHaveAccessibleDescription(notice);
   await expect(table.getByRole("row")).toHaveCount(7);
   await assertNoOverflow(page.locator("html"), "document");
+});
+
+test("Process metrics keeps its numbers while one instance is old, says how old that one is, and nothing once it was read again @responsive", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page, { oldOnce: true });
+  await openMetrics(page);
+  const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
+  const old = detail.locator('[data-ui="old-part"]');
+  await expect(old).toContainText(/1 of 3 open Process instances counts here as it was read last, as of .*, 6 minutes ago\./u);
+  await expect(old.getByRole("status")).toHaveCount(0);
+  await expect(detail.getByRole("table", { name: "Process metric values" }).getByRole("row")).toHaveCount(7);
+  await assertNoOverflow(page.locator("html"), "document");
+  await old.getByRole("button", { name: "Read again" }).click();
+  await expect(old).toHaveCount(0);
+  await expect(detail.getByRole("heading", { name: "Process metrics" })).toBeFocused();
 });
 
 for (const failure of [

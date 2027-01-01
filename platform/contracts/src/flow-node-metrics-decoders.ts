@@ -6,6 +6,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
 import { ProcessStop } from "./execution-publications.js";
@@ -57,7 +58,9 @@ function requireSnapshot(
   expectedDefinition: DeployedDefinitionVersion,
 ): void {
   requireObject(value, "flow-node metrics snapshot");
+  const isAged = Object.hasOwn(value, "aged");
   requireExactKeys(value, "flow-node metrics snapshot", [
+    ...(isAged ? ["aged"] : []),
     "definition",
     "population",
     "flowNodes",
@@ -114,6 +117,12 @@ function requireSnapshot(
     throw new TypeError("flow-node metrics snapshot.population.released counts more than the instances with a gap that did not stop");
   }
   if (lostRecords) requirePositiveSafeInteger(readOwn(population, "lostRecords"), "flow-node metrics snapshot.population.lostRecords");
+  if (isAged) {
+    const { ofProcessInstances } = decodePublicAgedReadings(readOwn(value, "aged"), "flow-node metrics snapshot.aged");
+    if (ofProcessInstances > processInstances) {
+      throw new TypeError("flow-node metrics snapshot.aged counts more than the process instances");
+    }
+  }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must be a dense array");

@@ -1,3 +1,7 @@
+/**
+ * The headers by which an answer of shared mode tells its age. A success can be older than the permitted age: the lists, the page of an
+ * instance and the step metrics then answer with the last known state, and nothing but these headers says so for all of them alike.
+ */
 export const ProjectionFreshnessHttpHeader = {
   ObservedAfterEpochMs: "Bpmn-Projection-Observed-After-Epoch-Ms",
   NowEpochMs: "Bpmn-Projection-Now-Epoch-Ms",
