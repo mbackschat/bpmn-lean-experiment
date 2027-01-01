@@ -163,6 +163,8 @@ test("the health address says with its status alone whether the database answers
     assert.deepEqual(await ask("GET", "/readyz"), [503, "", "no-store"]);
     assert.deepEqual(reports, [{ route: "readiness", method: "GET", path: "/readyz", error: refusal }]);
     assert.equal((await ask("POST", "/readyz"))[0], 404);
+    assert.equal((await ask("GET", "/"))[0], 200, "the guide names the page for the liveness probe, which an outage of the database must not fail");
+    assert.equal(reports.length, 1);
   } finally {
     await runtime.close();
     await rm(webAssetDirectory, { recursive: true, force: true });
