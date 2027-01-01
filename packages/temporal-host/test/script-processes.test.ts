@@ -23,7 +23,7 @@ import { childrenOf, ends, lives } from "./fixtures/living-processes.ts";
 
 const { ScriptBroken, ScriptNotBegun, ScriptProcessLost, ScriptProcesses, scriptProcessLimits } =
   await import(new URL("../dist/script-processes.js", import.meta.url).href) as typeof import("../src/script-processes.ts");
-const { createScriptActivity } = await import(new URL("../dist/script-activity.js", import.meta.url).href) as typeof import("../src/script-activity.ts");
+const { createScriptActivity, lostProcessBudget } = await import(new URL("../dist/script-activity.js", import.meta.url).href) as typeof import("../src/script-activity.ts");
 const { evaluateScript } = await import(new URL("../dist/script-handler.js", import.meta.url).href) as typeof import("../src/script-handler.ts");
 
 const standIn = new URL("./fixtures/script-processes/stand-in.ts", import.meta.url);
@@ -42,6 +42,19 @@ const technicalFailure = (scriptFailure: string) => ({ kind: "technicalFailure",
 const own = (limits: Partial<ScriptProcessLimits> = {}, entry?: URL) => new ScriptProcesses({ ...scriptProcessLimits, idleMs: 2_000, ...limits }, entry);
 const shared = own();
 const failing = (work: Promise<unknown>): Promise<Error> => work.then((answer) => assert.fail(`it answered ${JSON.stringify(answer)}`), (error: Error) => error);
+
+const failedV8Check = "V8 ended the process of a Script by a failed check of its own (SIGTRAP)";
+
+/**
+ * How a Script fails that fills a real heap. There V8 may fail a check of its own instead (`HelperEnd.V8Check`), and the Script is
+ * evaluated anew as often as the Activity would have it. Every other end is its answer.
+ */
+async function failingAtItsHeap(evaluate: () => Promise<unknown>): Promise<Error> {
+  for (let evaluations = 1; ; evaluations += 1) {
+    const error = await failing(evaluate());
+    if (!(error instanceof ScriptProcessLost && error.message === failedV8Check) || evaluations === lostProcessBudget) return error;
+  }
+}
 
 interface Told { readonly pid: number; readonly heapLimit: number; readonly flags: readonly string[]; readonly given: readonly string[]; readonly env: Readonly<Record<string, string>> }
 const told = (result: EffectResult): Told => JSON.parse(String((result as unknown as { outputs: { value: { value: string } }[] }).outputs[0]!.value.value)) as Told;
@@ -63,7 +76,7 @@ for (const [what, source, expected] of [
 
 test("a Script that fills its memory ends its process alone and is told so, and the next one gets its answer from a new one", async () => {
   const processes = own({ places: 1 });
-  const error = await failing(processes.evaluate(scripted("const kept = []; for (;;) kept.push(kept.length + 0.5);"), { ...patient, timeoutMs: 20_000 }));
+  const error = await failingAtItsHeap(() => processes.evaluate(scripted("const kept = []; for (;;) kept.push(kept.length + 0.5);"), { ...patient, timeoutMs: 20_000 }));
   assert.ok(error instanceof ScriptBroken, String(error));
   assert.deepEqual([error.failure, error.message], ["script-memory-exceeded", "the Script needed more than the 64 MB of memory it may use"]);
   assert.deepEqual(await processes.evaluate(scripted("1 + 1"), patient), written(2));
@@ -262,6 +275,15 @@ test("a process that ends itself or gives no answer is the Script's own fault, o
   assert.ok(killed instanceof ScriptProcessLost, String(killed));
 });
 
+test("V8's end over what a Script asks of it is the Script's own, and so is an end with an exit code beside V8's words", async () => {
+  // V8 says "# Fatal error with no security impact" of an array this long, as it does each time.
+  const tooLong = await failingAtItsHeap(() => shared.evaluate(scripted("'x'.repeat(2 ** 28).split('')"), { ...patient, timeoutMs: 20_000 }));
+  assert.ok(tooLong instanceof ScriptBroken && tooLong.failure === "script-process-ended" && /\(SIG[A-Z]+\)$/u.test(tooLong.message), String(tooLong));
+  // Node writes an error that nobody catches, which may quote anything, and ends the process with code 1.
+  const quoting = await failing(own({ places: 1 }, standIn).evaluate(scripted("throws V8's words"), patient));
+  assert.ok(quoting instanceof ScriptBroken && quoting.message === "the Script ended its process (code 1)", String(quoting));
+});
+
 test("a process without a Script ends after a while, and the next Script gets a new one", async () => {
   const processes = own({ idleMs: 50 }, standIn);
   const { pid } = told(await processes.evaluate(scripted("tell"), patient));
@@ -330,7 +352,7 @@ function attempt(processes: InstanceType<typeof ScriptProcesses>, source: string
 
 for (const [how, source, last] of [
   ["from outside", "killed", "the process of a Script was ended from outside by SIGKILL"],
-  ["by a failed check of V8's own", "fails a V8 check", "V8 ended the process of a Script by a failed check of its own (SIGTRAP)"],
+  ["by a failed check of V8's own", "fails a V8 check", failedV8Check],
 ] as const) {
   test(`a process ended ${how} is repeated twice, and the third time is the Script's technical failure`, async () => {
     const processes = own({ places: 1 }, standIn);

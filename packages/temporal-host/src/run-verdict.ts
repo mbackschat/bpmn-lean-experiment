@@ -4,7 +4,7 @@
  * admission's process (`admission-service.ts`) each time it builds the Workflow, before the Workflow exists, and hands over
  * the answer as the Run's second argument (`engine-worker.ts`). It counts for this one building only, and no history holds it.
  */
-import { AdmissionOutOfMemory, AdmissionTookTooLong, type AdmissionReporter, type AdmissionVerdict } from "./admission-service.js";
+import { AdmissionOutOfMemory, AdmissionRepeated, AdmissionTookTooLong, type AdmissionReporter, type AdmissionVerdict } from "./admission-service.js";
 import { RunKind, admissionNoVerdictCode, type ProgramVerdict } from "./host-contract.js";
 import { assertNever } from "./host-machine.js";
 import type { JsonValue } from "./port.js";
@@ -44,6 +44,11 @@ export class UnfitRelease extends Error {
   override readonly name = "UnfitRelease";
 }
 
+/** Tells the Worker's log of an admission that needed its repeat. Why one gave no verdict reaches the log by what becomes of the Run or the Activity. */
+const tellingRepeat = (warn: Judges["warn"], about: Readonly<Record<string, unknown>> = {}): AdmissionReporter => (error) => {
+  if (error instanceof AdmissionRepeated) warn(error.message, { ...about, reason: error.cause.message });
+};
+
 const goesOn: ProgramVerdict = { refused: null };
 
 /**
@@ -59,7 +64,7 @@ export async function programVerdict(run: RunToBuild, judges: Judges): Promise<P
   const { kind, program, population } = (run.args ?? {}) as { readonly kind?: unknown; readonly program?: JsonValue; readonly population?: unknown };
   // The Workflow tells its caller itself what a program is that nobody can decode.
   if (program === undefined) return goesOn;
-  const answer = await unlessStopping(judges.stopping, judges.admit(program, verdictWaitMs(run.taskTimeoutMs), () => undefined));
+  const answer = await unlessStopping(judges.stopping, judges.admit(program, verdictWaitMs(run.taskTimeoutMs), tellingRepeat(judges.warn, { workflowId: run.workflowId })));
   const judged = judgement(answer);
   if (judged.kind === "admitted") return goesOn;
   const first = kind !== RunKind.Continue;
@@ -104,8 +109,8 @@ const deploymentWaitMs = 40_000;
  * The verdict on a program that is to be registered, `admissionNoVerdictCode` where its check does not finish: an Activity of
  * the ingress asks, before it computes anything of the program (`PopulationActivities.judgeProgram`).
  */
-export async function judgedDeployment(program: JsonValue, admit: Judges["admit"]): Promise<ProgramVerdict> {
-  const judged = judgement(await admit(program, deploymentWaitMs, () => undefined));
+export async function judgedDeployment(program: JsonValue, admit: Judges["admit"], warn: Judges["warn"]): Promise<ProgramVerdict> {
+  const judged = judgement(await admit(program, deploymentWaitMs, tellingRepeat(warn)));
   switch (judged.kind) {
     case "admitted": return goesOn;
     case "refused": return { refused: judged.code };

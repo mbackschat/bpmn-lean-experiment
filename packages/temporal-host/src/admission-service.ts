@@ -79,6 +79,16 @@ export class AdmissionProcessFailed extends AdmissionUnfinished {
   override readonly evidence = `The check of the model failed inside the engine, whose log says why, so the engine did not accept the model. ${noJudgement} Send it again.`;
 }
 
+/** V8 ended its first process by a failed check of its own (`HelperEnd.V8Check`) and its repeat answered: told once for such an admission, so that its frequency is seen. */
+export class AdmissionRepeated extends Error {
+  override readonly cause: Error;
+
+  constructor(cause: Error) {
+    super("V8 ended the process of an admission by a failed check of its own, and the repeat answered");
+    this.cause = cause;
+  }
+}
+
 /** Admission's answer, or that it gave none in time. */
 export type AdmissionVerdict = AdmissionAnswer | Readonly<{ unfinished: AdmissionUnfinished }>;
 
@@ -93,8 +103,8 @@ class Job {
   settle!: (verdict: AdmissionVerdict) => void;
   /** How many still wait for it. */
   callers = 0;
-  /** Whether it has had its one repeat. */
-  repeated = false;
+  /** The end that its one repeat follows, `null` before that. */
+  repeatedAfter: Error | null = null;
 
   constructor(readonly digest: string, readonly program: string, readonly report: AdmissionReporter) {
     this.settled = new Promise((resolve) => { this.settle = resolve; });
@@ -108,8 +118,8 @@ function toldError({ name, message, stack }: Extract<AdmissionReply, { fault: un
   return Object.assign(new (builtInErrors.get(name) ?? Error)(message), { name, stack });
 }
 
-/** Told why an admission did not finish. */
-export type AdmissionReporter = (error: AdmissionUnfinished) => void;
+/** Told why an admission did not finish, or that it needed its repeat. */
+export type AdmissionReporter = (error: AdmissionUnfinished | AdmissionRepeated) => void;
 
 /** An admission in its process; `timer` ends its stay in its place. */
 type Run = Readonly<{ job: Job; helper: HelperProcess; timer: ReturnType<typeof setTimeout> }>;
@@ -135,7 +145,7 @@ export class AdmissionService {
 
   /**
    * What admission says of `program`, or no verdict after `waitMs`, whatever keeps it. `report` is told once why an
-   * admission this call began did not finish, and that this call could not wait longer; a remembered answer is told nobody.
+   * admission this call began did not finish or needed its repeat, and that this call could not wait longer; a remembered answer is told nobody.
    */
   async admit(program: JsonValue, waitMs: number, report: AdmissionReporter): Promise<AdmissionVerdict> {
     const text = JSON.stringify(program);
@@ -240,6 +250,7 @@ export class AdmissionService {
     else this.#keep(helper);
     this.#jobs.delete(run.job.digest);
     if (answer !== "undecodable" && answer.refusals.length === 0) this.#remember(run.job.digest);
+    if (run.job.repeatedAfter !== null) run.job.report(new AdmissionRepeated(run.job.repeatedAfter));
     run.job.settle(answer);
     this.#goOn();
   }
@@ -262,7 +273,7 @@ export class AdmissionService {
   }
 
   /** `helper` failed or ended, though nobody here ended it. */
-  #lost(helper: HelperProcess, cause: unknown, end: HelperEnd): void {
+  #lost(helper: HelperProcess, cause: Error, end: HelperEnd): void {
     if (this.#idle?.helper === helper) {
       clearTimeout(this.#idle.timer);
       this.#idle = null;
@@ -270,8 +281,8 @@ export class AdmissionService {
     const run = this.#leave(helper);
     if (run === null) return;
     const { job, slow } = run;
-    if (end === HelperEnd.V8Check && !job.repeated && job.callers > 0) {
-      job.repeated = true;
+    if (end === HelperEnd.V8Check && job.repeatedAfter === null && job.callers > 0) {
+      job.repeatedAfter = cause;
       (slow ? this.#slowLine : this.#quickLine).push(job);
     } else if (end === HelperEnd.Memory) this.#unfinishedFor(job, new AdmissionOutOfMemory(this.#limits, cause));
     else this.#unanswered(job, new AdmissionProcessFailed("the process of an admission failed", { cause }));

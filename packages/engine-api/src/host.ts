@@ -31,7 +31,7 @@ export type EngineHost = Readonly<{
   /** The Task Queue the deployment's Workers poll; retained by Temporal and compared on recovery. */
   taskQueue: string;
   served: EngineServedRequirements;
-  /** Told each error that an operation answers with a value naming no cause; what it throws changes no answer. */
+  /** Told each error that an operation answers with a value naming no cause, and each check of a model that V8 broke off and a repeat answered (`AdmissionRepeated`); what it throws changes no answer. */
   reportFailure: (error: unknown) => void;
 }>;
 

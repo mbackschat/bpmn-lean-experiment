@@ -34,7 +34,7 @@ export enum HelperEnd {
   Memory = "memory",
   /**
    * It says nothing of the work. Node 26.14.0 on Linux ended 6 of 7,746 processes at a heap limit of 8 MB with
-   * `Check failed: GetTimerForCollectionRequest(kind).IsStarted()` and no word of memory (2027-01-01): in V8's
+   * `Check failed: GetTimerForCollectionRequest(kind).IsStarted()` and no word of memory (hosted run 53157288880, 2027-01-01): in V8's
    * `heap/collection-barrier.cc`, `AwaitCollectionBackground` waits for a collection whose timer the main thread has just stopped.
    * Nothing there shows that this race needs a full heap, so it is never told as a lack of memory.
    */

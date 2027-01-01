@@ -3,6 +3,7 @@
  * Workflows, Activities and clients on the stand-in for Temporal.
  */
 import assert from "node:assert/strict";
+import { AsyncResource } from "node:async_hooks";
 import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 
@@ -17,7 +18,7 @@ import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
-const { programAdmission } = await load("admission-service") as typeof import("../src/admission-service.ts");
+const { AdmissionRepeated, programAdmission } = await load("admission-service") as typeof import("../src/admission-service.ts");
 const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
 const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
@@ -222,6 +223,19 @@ test("a check that never ends is told as a deployment that waits, since its own 
   const [stand, ...others] = await ask(async () => (await population.standing()).stands);
   assert.deepEqual([stand?.cause, others, slow.settled], ["deploymentWaits", [], false]);
   assert.ok(stand!.sinceMs! >= began && stand!.sinceMs! < began + 60_000);
+});
+
+test("the Activity logs a check that V8 broke off once, which its process tells where no Activity is the current one", async (context) => {
+  const elsewhere = new AsyncResource("the event of a process");
+  context.mock.method(programAdmission, "admit", async (...[, , report]: Parameters<typeof programAdmission.admit>) => {
+    elsewhere.runInAsyncScope(() => { report(new AdmissionRepeated(new Error("a helper process ended by SIGTRAP"))); });
+    return { refusals: [], skipped: [] };
+  });
+  const logged: unknown[] = [];
+  const quiet = (): void => undefined;
+  const logger = { log: quiet, trace: quiet, debug: quiet, info: quiet, error: quiet, warn: (message: string, meta = {}): void => { logged.push([message, (meta as { reason?: unknown }).reason]); } };
+  assert.deepEqual(await new MockActivityEnvironment({}, { logger }).run(createPopulationActivities().judgeProgram, { program: good }), { refused: null });
+  assert.deepEqual(logged, [["V8 ended the process of an admission by a failed check of its own, and the repeat answered", "a helper process ended by SIGTRAP"]]);
 });
 
 test("the Activity itself asks the admission's process", async () => {

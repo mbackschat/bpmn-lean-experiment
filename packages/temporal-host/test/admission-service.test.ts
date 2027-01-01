@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import childProcess, { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import type { Checking } from "./fixtures/admission-processes/checking.ts";
 import { childrenOf, ends, lives } from "./fixtures/living-processes.ts";
 import { joined, meshed, programOf } from "./fixtures/programs.ts";
 
-const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionService, AdmissionTookTooLong, admissionLimits } =
+const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionRepeated, AdmissionService, AdmissionTookTooLong, admissionLimits } =
   await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
 
 /** Longer than any wait here lasts, so a test that reaches it fails by its assertion. */
@@ -177,27 +177,46 @@ for (const [how, program] of [["bit by bit", {}], ["with one array far past the 
 }
 
 /** Programs that `checking.ts` notes each time a process is given one, and what it has noted. */
-async function checked(): Promise<{ checking: (program: Omit<Checking, "log">) => JsonValue; given: () => Promise<string[]> }> {
+async function checked(): Promise<{ directory: string; checking: (program: Omit<Checking, "log">) => JsonValue; given: () => Promise<string[]> }> {
   const directory = await mkdtemp(join(tmpdir(), "admission-checks-"));
   after(() => rm(directory, { recursive: true, force: true }));
   const log = join(directory, "given");
-  return { checking: (program) => ({ ...program, log }), given: async () => (await readFile(log, "utf8")).trimEnd().split("\n") };
+  return { directory, checking: (program) => ({ ...program, log }), given: async () => (await readFile(log, "utf8")).trimEnd().split("\n") };
 }
 
 for (const [place, quickMs] of [["quick", 20_000], ["slow", 20]] as const) {
-  test(`an admission whose process V8 ends by a failed check of its own is run once more, in the ${place} place as well`, async () => {
+  test(`an admission whose process V8 ends by a failed check of its own is run once more, in the ${place} place as well, and told once`, async () => {
     const service = new AdmissionService({ ...admissionLimits, quickMs }, standIn("checking"));
     const { checking, given } = await checked();
-    assert.deepEqual(await service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, assert.fail), { refusals: [], skipped: [] });
+    const { reported, report } = errors();
+    assert.deepEqual(await service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, report), { refusals: [], skipped: [] });
     assert.deepEqual(await given(), ["A", "A"]);
+    assert.deepEqual(reported.map((error) => [error.constructor, String(error.cause)]), [[AdmissionRepeated, "Error: a helper process ended by SIGTRAP"]]);
   });
 }
 
+test("an admission repeated in the slow place goes behind the one that waits for it", async () => {
+  const service = new AdmissionService({ ...admissionLimits, quickMs: 300, runMs: 3_000 }, standIn("checking"));
+  const { directory, checking, given } = await checked();
+  const gate = join(directory, "gate");
+  const order: string[] = [];
+  const asked = (program: Omit<Checking, "log">) => service.admit(checking(program), patientMs, () => undefined).then((verdict) => { order.push(program.name); return verdict; });
+  const both = [asked({ name: "A", times: 1, gate, then: "answer" }), asked({ name: "B", times: 0, then: "nothing" })];
+  // After 300 ms A holds the slow place, after 600 ms B waits for it. Repeated anywhere else, A would answer long before B's 3 s are over.
+  await new Promise((resolve) => { setTimeout(resolve, 1_500); });
+  await writeFile(gate, "");
+  const [a, b] = await Promise.all(both);
+  assert.deepEqual(a, { refusals: [], skipped: [] });
+  unfinishedAs(b!, AdmissionTookTooLong);
+  assert.deepEqual(order, ["B", "A"]);
+  assert.equal((await given()).filter((name) => name === "A").length, 2);
+});
+
 test("a repeated admission that runs out of memory says so, once and for the time of that answer", async () => {
-  const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, standIn("checking"));
+  const service = new AdmissionService(admissionLimits, standIn("checking"));
   const { checking, given } = await checked();
   const { reported, report } = errors();
-  const program = checking({ name: "A", times: 1, then: "fill" });
+  const program = checking({ name: "A", times: 1, then: "memory" });
   const unfinished = unfinishedAs(await service.admit(program, patientMs, report), AdmissionOutOfMemory);
   assert.equal(unfinishedOf(await service.admit(program, 0, assert.fail)), unfinished);
   assert.deepEqual(reported, [unfinished]);
@@ -228,15 +247,17 @@ test("only a failed check of V8's own is repeated: no lack of memory that V8 tel
 
 test("a repeated admission goes behind the programs that waited meanwhile, and one that nobody waits for is not repeated", async () => {
   const service = new AdmissionService({ ...admissionLimits, quickMs: 20_000 }, standIn("checking"));
-  const { checking, given } = await checked();
+  const { directory, checking, given } = await checked();
   const { reported, report } = errors();
   await Promise.all([
-    service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, assert.fail),
+    service.admit(checking({ name: "A", times: 1, then: "answer" }), patientMs, () => undefined),
     service.admit(checking({ name: "B", times: 0, then: "answer" }), patientMs, assert.fail),
   ]);
-  const left = service.admit(checking({ name: "C", times: 1, then: "answer" }), 0, report);
+  const gate = join(directory, "gate");
+  await service.admit(checking({ name: "C", times: 1, gate, then: "answer" }), 0, report);
+  // Its caller is gone, and only now V8 ends its process.
+  await writeFile(gate, "");
   await service.admit(checking({ name: "D", times: 0, then: "answer" }), patientMs, assert.fail);
-  await left;
   assert.deepEqual(await given(), ["A", "B", "A", "C", "D"]);
   assertKinds(reported, [AdmissionNotReached, AdmissionProcessFailed]);
 });
@@ -278,7 +299,6 @@ test("an admission outlives a server that is killed by no more than its limit", 
 });
 
 test("after a process failed, the next request gets a new one", async () => {
-  const { writeFile } = await import("node:fs/promises");
   const directory = await mkdtemp(`${tmpdir()}/admission-process-`);
   try {
     const file = new URL(`file://${directory}/process.mjs`);
