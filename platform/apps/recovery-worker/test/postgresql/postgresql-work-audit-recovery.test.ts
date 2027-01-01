@@ -30,6 +30,7 @@ import {
 } from "@bpmn-lean/platform-audit";
 import {
   PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
   RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
@@ -187,7 +188,7 @@ if (baseUrl === undefined) {
     /** A Worker that does `meanwhile` between its reading and its writing. */
     const worker = (name: string, meanwhile: () => Promise<void> = async () => undefined) => new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
       family: RecoveryWorkerFamily.ActionsHistoryCheck, workerId: new TextEncoder().encode(name), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 1_000,
-      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys: async () => [new TextEncoder().encode("work")], reportFailure: () => undefined,
+      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys: async () => await new RecoveryCandidatePager().singleton(runtime, new TextEncoder().encode("work"), "SELECT 1"), reportFailure: () => undefined,
       handle: async ({ itemKey }, context) => {
         const outcome = await handleActionHistoryCheck(check, itemKey, context);
         await meanwhile();
