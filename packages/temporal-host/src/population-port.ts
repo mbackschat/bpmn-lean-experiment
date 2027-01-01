@@ -29,7 +29,6 @@ import {
   cascadeBound,
   cascadeStopCode,
   channelToJson,
-  criteriaRefusal,
   defaultBounds,
   definitionCapabilities,
   deploymentSummary,
@@ -49,6 +48,7 @@ import {
   linearizeReceivers,
   messageStartCandidates,
   populationCommandFromJson,
+  publicationCriteriaRefusal,
   publicationFormRefusal,
   broadcastFormRefusal,
   evaluationFormRefusal,
@@ -567,7 +567,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const publication = publicationOf(command);
     const readings = decode<CompactRegistry>(registry).readings;
     return commandRefusalParts(publicationFormRefusal(publication)
-      ?? criteriaRefusal(readings, publication.mode === PublishMode.StartOnly, publication.criteria));
+      ?? publicationCriteriaRefusal(readings, publication));
   },
   broadcastRefusal: (command) => commandRefusalParts(broadcastFormRefusal(broadcastOf(command))),
   evaluationRefusal: (command) => commandRefusalParts(evaluationFormRefusal(evaluationOf(command))),

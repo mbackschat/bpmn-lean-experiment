@@ -2,7 +2,7 @@
  * Who asks for a start, as the variable that the model names with `camunda:initiator` (CIB-EXT-0062). It is one more start value and not the
  * kernel's issuer, which would go on with a Signal that the same step throws and refuse a start that crosses an asynchronous boundary.
  */
-import { VariableEvent, compareStrings, elementScope, elementStart, hooks, programChildren, programElement, programInitiatorOf, rootStarts, triggerCondition, type Program } from "@bpmn-lean/kernel";
+import { ScopeKindTag, VariableEvent, compareStrings, elementScope, elementStart, programChildren, programElement, programInitiatorOf, rootStarts, triggerCondition, type Program } from "@bpmn-lean/kernel";
 
 import type { EngineBinding, EngineFailure, EngineIntent } from "./common.js";
 import { decodedProgram, type RunnableProgram } from "./definition-deployment.js";
@@ -56,9 +56,8 @@ function waitsForItsJob(program: Program, startEventId: string): boolean {
  */
 function beginsOnItsChange(program: Program, name: string): boolean {
   return programChildren(program, null).some((element) => {
-    const scope = elementScope(element);
-    const [start, interrupts] = (scope === null ? null : hooks.eventStart(scope[1])) ?? [null, true];
-    const condition = start === null || interrupts ? null : triggerCondition(start.trigger);
+    const kind = elementScope(element)?.[1].kind;
+    const condition = kind?.tag !== ScopeKindTag.EventSubProcess || kind.interrupting ? null : triggerCondition(kind.start.trigger);
     return condition !== null && (condition.variableName === null || condition.variableName === name) &&
       (condition.variableEvents.length === 0 || condition.variableEvents.includes(VariableEvent.Update));
   });
