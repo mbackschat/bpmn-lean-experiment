@@ -98,8 +98,9 @@ Nothing is sent again to an address that was once seen with another start. The e
 
 Who began the instance is not known from then on. The engine holds the start already when the repeat reaches it, so the platform does not store the person who repeats it as [the one who started it](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#who-started-an-instance), and another person may repeat it too. Only where the answer to that one repeat is lost as well does the repeating person stay in the row, because nothing then tells the two cases apart.
 
-A model that asks for its starter with `camunda:initiator` has the name among its start data. There the repeat of another person is another start and gets 409, and whoever repeats their own start is stored as its starter again, because nobody else could have asked for it: a start that gives the same name as a value of its own is another start too. Two cases are as in the paragraph before:
+A model that asks for its starter with `camunda:initiator` has the name among its start data. There the repeat of another person is another start and gets 409, and whoever repeats their own start is stored as its starter again, because nobody else could have asked for it: a start that gives the same name as a value of its own is another start too. Three cases are as in the paragraph before:
 
+- The engine gives this model no name, which the deployment tells with [`engine.starterNotGiven`](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user). Another person who sends the same start data then gets the instance.
 - The instance was started before the platform handed the name on.
 - The engine cannot compare the start data any more, as above. Another person too then gets 200 with `contentCompared: false` and the instance that somebody else began.
 
