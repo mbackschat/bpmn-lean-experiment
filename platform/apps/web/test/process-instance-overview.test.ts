@@ -32,9 +32,10 @@ test("the Overview names the revisions that are missing, and says nothing where 
 });
 
 /** The note about an answer that was `cameOldMs` old when it came, `ageMs` ago. */
-const note = (ageMs: number, status = "running", cameOldMs = 0) => renderToStaticMarkup(createElement(OldInstanceNote, {
+const note = (ageMs: number, status = "running", cameOldMs = 0, unanswered = 0, isLocal = false) => renderToStaticMarkup(createElement(OldInstanceNote, {
+  answeredAtMs: Date.UTC(2026, 11, 31, 10), unanswered,
   publication: {
-    age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), ageMs: cameOldMs, freshForMs: 30_000 - cameOldMs, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } },
+    age: isLocal ? undefined : { oldestEpochMs: Date.UTC(2026, 11, 31, 9), ageMs: cameOldMs, freshForMs: 30_000 - cameOldMs, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } },
     current: { revision: 7, state: { status } },
   },
   released: false, onReadAgain: () => undefined,
@@ -53,6 +54,18 @@ test("a page that gets only an old state says how old it is, blames the engine f
   const announced = /<p role="status">(.*?)<\/p>/u.exec(html)?.[1];
   assert.equal(announced, "Nothing newer can be read at the moment: the engine may not be answering or no longer know this instance, or the platform may be behind with its reading. This page tries again by itself.");
   assert.equal(note(600_000, "completed", 360_000), "");
+});
+
+test("a page whose readings get no answer says so beside the age of what it shows, and blames the engine for nothing", () => {
+  const html = note(1_000, "running", 360_000, 1);
+  assert.match(html, /This Process instance is shown as of <time [^>]*>[^<]*<\/time>, 6 minutes ago\./u);
+  assert.match(html, /<p role="status">The platform has given no newer answer since <time dateTime="2026-12-31T10:00:00\.000Z">[^<]*<\/time>\. This page tries again by itself\.<\/p>/u);
+  assert.doesNotMatch(html, /engine/u);
+  assert.equal(note(1_000, "running", 0, 5), "", "what it shows is still as fresh as permitted");
+  assert.equal(note(600_000, "completed", 360_000, 5), "");
+  assert.equal(note(1_000, "running", 0, 1, true), "", "one failure passes unnoticed");
+  assert.match(note(1_000, "running", 0, 2, true), /role="status">This Process instance could not be read again since <time dateTime="2026-12-31T10:00:00\.000Z">[^<]*<\/time>\. It is shown as it was then\./u);
+  assert.equal(note(1_000, "completed", 0, 2, true), "");
 });
 
 test("the Overview calls an old state the last known one, and a fresh one the present one", () => {

@@ -220,28 +220,17 @@ test("an instance of which only an old state is there is shown with its age at t
   await expect(overview).toContainText("Current status");
 });
 
-test("a page that reads by itself keeps the reader's control and tab through a failed read, also where that tab goes for a moment", async ({ page }) => {
+test("a page that reads by itself keeps what it shows, and the reader's control and tab, through a reading without an answer", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
-  const unavailable = page.getByRole("alert").filter({ hasText: "Committed execution publication unavailable." });
-  const failsOnce = () => page.route("**/execution?**", (route) => route.fulfill({
-    status: 503,
-    json: { error: { code: "executionPublicationUnavailable", message: "The committed execution publication is unavailable." } },
-  }), { times: 1 });
+  const notRead = page.locator('[data-ui="not-read-again"]');
   const overview = page.getByRole("tab", { name: "Overview" });
-
-  const operatorTab = page.getByRole("tab", { name: "Operator history" });
-  await operatorTab.click();
-  await failsOnce();
-  await expect(unavailable).toBeVisible();
-  await expect(operatorTab).toBeFocused();
-  await expect(overview).toBeVisible();
-  await expect(operatorTab).toBeFocused();
-
   await overview.click();
   await expect(overview).toBeFocused();
-  await failsOnce();
-  await expect(unavailable).toBeVisible();
-  await expect(overview).toBeVisible();
+  await page.route("**/execution?**", (route) => route.abort(), { times: 3 });
+  await expect(notRead).toContainText(/This Process instance could not be read again since .* It is shown as it was then\./u);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(overview).toBeFocused();
+  await expect(notRead).toHaveCount(0, { timeout: 15_000 });
   await expect(overview).toHaveAttribute("aria-selected", "true");
   await expect(page.locator('[data-ui="process-execution-detail"] :focus')).toHaveCount(1);
 });

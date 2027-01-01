@@ -39,7 +39,7 @@ import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { currentStatus, processStopLabels, releasedLabel, stopReasonText } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { InstanceSignalFailures } from "./signal-failure-note.tsx";
-import { OldPart } from "./unread-instances.tsx";
+import { NoNewerAnswer, NotReadAgain, OldPart } from "./unread-instances.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 import { useExecutionDownload } from "./use-execution-download.ts";
@@ -143,7 +143,8 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
-  const isOld = useOldSince(state.kind === ProcessExecutionDetailLoadKind.Current ? changingAge(state.publication, released !== null) : undefined) !== null;
+  const isOld = useOldSince(state.kind === ProcessExecutionDetailLoadKind.Current ? changingAge(state.publication, released !== null) : undefined) !== null
+    || (state.kind === ProcessExecutionDetailLoadKind.Current && isToldUnanswered(state, released !== null));
   const waits = useInstanceWaits(incidentApi, instance.processInstanceId, current, isActive && tab === "diagram" && current !== null && isCancellable(current) && released === null);
   const download = useExecutionDownload(api, instance, isActive);
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, isActive ? onReadAgain : null);
@@ -240,7 +241,7 @@ function ProcessInstanceExecutionDetail({
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
       {state.kind !== ProcessExecutionDetailLoadKind.Current ? null
         // The button goes with the answer, and the focus is not to go with it.
-        : <OldInstanceNote publication={state.publication} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
+        : <OldInstanceNote publication={state.publication} answeredAtMs={state.answeredAtMs} unanswered={state.unanswered} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
       {takenUp ? <TakenUpNote /> : null}
       {released === null ? null : <ReleasedNote release={released} />}
       {isKnownOver(current, cancellation.notice, released !== null) ? null
@@ -274,19 +275,26 @@ function changingAge({ age, current }: Pick<ShownExecution, "age" | "current">, 
   return isKnownOver(current, null, released) ? undefined : age;
 }
 
+/** Whether the page tells of an instance without an age, as in local mode, that it is not read again. One failure can be a server that is just started anew. */
+function isToldUnanswered({ publication: { age, current }, unanswered }: Readonly<{ publication: Pick<ShownExecution, "age" | "current">; unanswered: number }>, released: boolean): boolean {
+  return age === undefined && unanswered > 1 && !isKnownOver(current, null, released);
+}
+
 /**
  * Says of an instance that was read longer ago than permitted since when it may have gone on. Why the server has nothing newer is not
- * told, since it cannot tell a silent engine from a reading that is late for this one instance.
+ * told, since it cannot tell a silent engine from a reading that is late for this one instance. Where the server itself gave no answer since
+ * `answeredAtMs`, it says only that.
  */
-export function OldInstanceNote({ publication, released, onReadAgain }: Readonly<{
-  publication: Pick<ShownExecution, "age" | "current">; released: boolean; onReadAgain: () => void;
+export function OldInstanceNote({ publication, answeredAtMs, unanswered, released, onReadAgain }: Readonly<{
+  publication: Pick<ShownExecution, "age" | "current">; answeredAtMs: number; unanswered: number; released: boolean; onReadAgain: () => void;
 }>) {
   const old = useOldAge(changingAge(publication, released));
+  if (isToldUnanswered({ publication, unanswered }, released)) return <NotReadAgain sinceMs={answeredAtMs} what="This Process instance" />;
   return (
     <OldPart
       old={old}
       what="This Process instance is shown"
-      nothingNewer={old?.cameOld === true
+      nothingNewer={unanswered > 0 ? <NoNewerAnswer sinceMs={answeredAtMs} what="answer" /> : old?.cameOld === true
         ? "Nothing newer can be read at the moment: the engine may not be answering or no longer know this instance, or the platform may be behind with its reading. This page tries again by itself."
         : null}
       onReadAgain={onReadAgain}

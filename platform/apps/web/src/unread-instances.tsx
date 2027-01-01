@@ -151,6 +151,11 @@ export function OldPart({ old, what, nothingNewer = null, children, onReadAgain 
   );
 }
 
+/** What `OldPart` announces where the server itself gave no answer since `sinceMs`, which is later than the time that the old part is from. */
+export function NoNewerAnswer({ sinceMs, what }: Readonly<{ sinceMs: number; what: "answer" | "numbers" }>) {
+  return <>The platform has given no newer {what} since <Since epochMs={sinceMs} />. This page tries again by itself.</>;
+}
+
 /** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */
 export function OldReading({ sinceMs, what = "This list" }: Readonly<{ sinceMs: number | null; what?: string }>) {
   return sinceMs === null ? null : <RefreshNote>{what} is from <Since epochMs={sinceMs} />. It is being read again…</RefreshNote>;

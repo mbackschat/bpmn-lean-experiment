@@ -94,6 +94,14 @@ export class ProcessExecutionProtocolError extends Error {
   }
 }
 
+/** An error that is not the platform's own, as a proxy answers while the server is started anew: it says nothing of the instance. */
+export class ProcessExecutionForeignAnswerError extends ProcessExecutionProtocolError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ProcessExecutionForeignAnswerError";
+  }
+}
+
 /** HTTP-only client for one complete committed publication and its exact canonical export. */
 export class ProcessExecutionApiClient implements ProcessExecutionApi {
   readonly #origin: string;
@@ -245,7 +253,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         ExecutionPublicationApiErrorCodes,
       );
     } catch (cause: unknown) {
-      throw new ProcessExecutionProtocolError(
+      throw new ProcessExecutionForeignAnswerError(
         "execution publication API error violates the public contract",
         { cause },
       );
