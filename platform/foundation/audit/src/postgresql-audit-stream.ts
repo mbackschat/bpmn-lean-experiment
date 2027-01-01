@@ -324,7 +324,8 @@ function readSql(
 ): Readonly<{ text: string; values: readonly unknown[] }> {
   const values: unknown[] = [throughHead, ...(but.length === 0 ? [] : [but])];
   const parameter = numberedParameters(values);
-  const isAsked = but.length === 0 ? "" : "AND ordinal <> ALL ($2::bigint[])";
+  // No entry stands behind both heads, so one that does is counted even if it was remembered as damaged, and the totals then tell of it.
+  const isAsked = but.length === 0 ? "" : "AND (ordinal <> ALL ($2::bigint[]) OR ordinal > (SELECT greatest(source_head, sink_head) FROM heads))";
   const selects = selectsByFiltersSql(filters, parameter);
   const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
   const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);

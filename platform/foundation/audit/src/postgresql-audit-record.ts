@@ -72,40 +72,46 @@ export class PostgresqlAuditRecord<Event extends HostedEvent> {
    * are read whatever the plan is: PostgreSQL can count entries in the index alone and so say nothing of a page that it cannot read.
    */
   async alone(selection: HistorySelection): Promise<RecordReading<Event> & Readonly<{ head: number }> | null> {
-    const head = await this.head();
-    if (head === null || !await this.#holdsEveryEntry(head)) return null;
+    const head = await this.#wholeHead();
+    if (head === null) return null;
     const values: unknown[] = [];
     const parameter = numberedParameters(values);
     const { rows: found } = await this.#database.query<PostgresqlRow>({
       text: `SELECT ordinal::text AS found FROM ${this.#source.table}
-        WHERE ${unjudgedSql(selection.filters, parameter)} OR ${this.#source.contradictsSql(selection.filters, parameter)}
+        WHERE (${unjudgedSql(selection.filters, parameter)} OR ${this.#source.contradictsSql(selection.filters, parameter)})
+          AND ordinal <= ${parameter(head, "ordinal")}::bigint
         LIMIT ${String(maximumDifferingEntries + 1)}`,
       values,
     });
     if (found.length > maximumDifferingEntries) return null;
     const suspects = found.map(({ found: place }) => requireAuditOrdinal(place, `place of the ${this.#source.name}`));
     const rows = suspects.length === 0 ? new Map<number, PostgresqlRow>() : await this.#rows({ text: "ordinal = ANY ($1::bigint[])", values: [suspects] });
-    const judged = [...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, suspects)]
+    const judged = [...suspects.map((ordinal) => [ordinal, rows.get(ordinal)] as const), ...await this.#page(selection, head, suspects)]
       .map(([ordinal, row]) => this.#judged(ordinal, row, selection));
     return { head, entries: mergedEntries([], selectedOf(judged, selection), selection), notWhole: judged.flatMap(({ entry }) => entry.kind === "whole" ? [] : [entry]) };
   }
 
-  async #holdsEveryEntry(head: number): Promise<boolean> {
+  /** The head if the record holds every entry up to it once and none behind it. One statement reads both, since an action can be stored between two. */
+  async #wholeHead(): Promise<number | null> {
     const { rows } = await this.#database.query<PostgresqlRow>({
-      text: `SELECT count(*)::text AS own_count, min(ordinal)::text AS first, max(ordinal)::text AS last, sum(ordinal)::text AS sum FROM ${this.#source.table}`,
+      text: `SELECT own.head::text AS own_head, totals.* FROM ${this.#source.headTable} AS own CROSS JOIN (
+        SELECT count(*)::text AS own_count, min(ordinal)::text AS first, max(ordinal)::text AS last, sum(ordinal)::text AS sum FROM ${this.#source.table}
+      ) AS totals WHERE own.singleton = true`,
     });
     const totals = rows[0];
-    return totals !== undefined && isPrefix(head, [], totals.own_count, totals.first, totals.last, totals.sum);
+    if (totals === undefined) return null;
+    const head = decodeAuditInteger(totals.own_head, `head of the ${this.#source.name}`);
+    return isPrefix(head, [], totals.own_count, totals.first, totals.last, totals.sum) ? head : null;
   }
 
-  /** The entries whose texts `selection` selects, without those of `but`. */
-  async #page({ filters, order, afterOrdinal, limit }: HistorySelection, but: readonly number[]): Promise<ReadonlyMap<number, PostgresqlRow>> {
+  /** The entries up to `head` whose texts `selection` selects, without those of `but`. */
+  async #page({ filters, order, afterOrdinal, limit }: HistorySelection, head: number, but: readonly number[]): Promise<ReadonlyMap<number, PostgresqlRow>> {
     const values: unknown[] = [but];
     const parameter = numberedParameters(values);
     const tells = filters.reduce((sql, { eventText }) => `${sql} AND strpos(stored.event_json, ${parameter(eventText, null)}) > 0`, "");
     const { begins, direction } = auditPageSql({ ...(order === undefined ? {} : { order }), ...(afterOrdinal === undefined ? {} : { afterOrdinal }) }, parameter);
     // The order names the table, because the text of an ordinal goes by the same name.
-    return await this.#rows({ text: `ordinal <> ALL ($1::bigint[])${tells} AND ${begins} ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
+    return await this.#rows({ text: `ordinal <> ALL ($1::bigint[])${tells} AND ${begins} AND ordinal <= ${parameter(head, "ordinal")}::bigint ORDER BY stored.ordinal ${direction} LIMIT ${parameter(limit, "limit")}::bigint`, values });
   }
 
   async #rows({ text, values }: Readonly<{ text: string; values: readonly unknown[] }>): Promise<ReadonlyMap<number, PostgresqlRow>> {

@@ -20,13 +20,13 @@ const streams = [
     ...storedStreams.work, name: "task actions", unavailable: AuditStreamUnavailableError, actor: "actor", item: workItem, seesOthers: false,
     first: ({ work }: AuditRepositoryHarness): Promise<Shown> => work.search({ actorId: "actor", limit: 1 }),
     all: ({ work }: AuditRepositoryHarness, person = "actor"): Promise<Shown> => work.search({ actorId: person, limit: 10 }),
-    instance: ({ work }: AuditRepositoryHarness) => work.snapshotHostingProcessInstance("host", limits),
+    instance: ({ work }: AuditRepositoryHarness, id = "host") => work.snapshotHostingProcessInstance(id, limits),
   },
   {
     ...storedStreams.incident, name: "operator actions", unavailable: IncidentAuditStreamUnavailableError, actor: "operator", item: incidentItem, seesOthers: true,
     first: ({ incident }: AuditRepositoryHarness): Promise<Shown> => incident.search({ limit: 1 }),
     all: ({ incident }: AuditRepositoryHarness, person = "operator"): Promise<Shown> => incident.search({ actorId: person, limit: 10 }),
-    instance: ({ incident }: AuditRepositoryHarness) => incident.snapshotHostingProcessInstance("host", limits),
+    instance: ({ incident }: AuditRepositoryHarness, id = "host") => incident.snapshotHostingProcessInstance(id, limits),
   },
 ] as const;
 
@@ -171,8 +171,12 @@ if (baseUrl === undefined) {
     test(`${name}: an entry beside which the first record names another process is in doubt where nothing else tells of it`, async () => {
       const another = `UPDATE ${source} SET hosting_process_instance_id = 'another'::bytea WHERE ordinal = 2`;
       for (const statements of [[`DELETE FROM ${sink} WHERE ordinal > 1`, `UPDATE ${sinkHead} SET head = 1`], [`UPDATE ${sinkHead} SET head = 1`]]) {
-        const { marks, completeness } = await instance(await damagedBy([...statements, another]));
+        const harness = await damagedBy([...statements, another]);
+        const { marks, completeness } = await instance(harness);
         assert.deepEqual([marks[0]?.kind, marks[0]?.position, completeness.damaged], ["inDoubt", 1, 1], statements[0]);
+        // Nothing but the column leads to it from there.
+        const ofAnother = await instance(harness, "another");
+        assert.deepEqual([ofAnother.events, ofAnother.marks.map(({ kind, position }) => [kind, position]), ofAnother.completeness.damaged], [[], [["inDoubt", 0]], 1], statements[0]);
       }
     });
 
