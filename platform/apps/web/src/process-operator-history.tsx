@@ -238,7 +238,7 @@ function occurrenceLabel(value: WorkAuditEvent["taskId"]): string {
 function workActionLabel(event: WorkAuditEvent): string {
   switch (event.action.kind) {
     case "claim": return "Claim";
-    case "release": return "Release";
+    case "release": return event.action.heldBy === undefined ? "Release" : `Free task held by ${event.action.heldBy}`;
     case "completion": return "Complete";
   }
 }

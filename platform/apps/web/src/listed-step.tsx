@@ -1,4 +1,4 @@
-import type { PublicCalledProcess, PublicEntryBusinessKeys } from "@bpmn-lean/platform-contracts";
+import type { PublicCalledProcess, PublicEntryBusinessKeys, PublicWorkTask } from "@bpmn-lean/platform-contracts";
 
 import { businessKeyLines } from "./business-key-lines.ts";
 import styles from "./listed-step.module.css";
@@ -12,6 +12,17 @@ export function ListedStep({ elementId, stepName }: Readonly<{ elementId: string
 export function CalledInstance({ hosting, own, calledProcess }: Readonly<{ hosting: string; own: string; calledProcess?: PublicCalledProcess | undefined }>) {
   if (own === hosting) return null;
   return <> in called instance <code>{own}</code>{calledProcess === undefined ? null : <> of process <code>{calledProcess.processId}</code>, version {calledProcess.version}</>}</>;
+}
+
+/** Where a task is open, with the business keys by which a person knows its instances. */
+export function TaskInstance({ entry: { hostingInstance: { processInstanceId }, task, businessKeys } }: Readonly<{ entry: PublicWorkTask }>) {
+  return (
+    <span>
+      <code>{processInstanceId}</code>
+      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code>{task.calledProcess === undefined ? null : <> of process <code>{task.calledProcess.processId}</code></>}</>}
+      <BusinessKeyLines keys={businessKeys} />
+    </span>
+  );
 }
 
 export function BusinessKeyLines({ keys }: Readonly<{ keys: PublicEntryBusinessKeys | undefined }>) {

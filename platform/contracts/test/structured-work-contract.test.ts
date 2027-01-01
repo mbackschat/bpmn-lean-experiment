@@ -178,6 +178,11 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
     },
   } as const;
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
+  const { metadata: _, ...withoutGroup } = workTask.task;
+  const ofNoGroup = { ...detail, workTask: { ...workTask, task: withoutGroup } };
+  assert.deepEqual(decodePublicTaskDetail(ofNoGroup), ofNoGroup, "a form in the catalog needs no group");
+  const twoForms = { ...detail, workTask: { ...workTask, task: { ...withoutGroup, metadata: { form: { fields: [{ key: "approved", type: "boolean" }] } } } } };
+  assert.throws(() => decodePublicTaskDetail(twoForms), /a form of its own/u);
   assert.throws(() => decodePublicTaskDetail({
     ...detail,
     form: {

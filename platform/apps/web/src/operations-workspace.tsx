@@ -6,6 +6,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { WorkspaceTabs } from "@bpmn-lean/platform-ui-kit";
 
 import { ActionHistoryPanel } from "./action-history-panel.tsx";
+import { ClaimedTasksPanel } from "./claimed-tasks-panel.tsx";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { IncidentsPanel } from "./incidents-panel.tsx";
@@ -23,7 +24,7 @@ export type OperationsWorkspaceProps = Readonly<{
   definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation" | "listDefinitions" | "listVersions">;
   metricsApi: FlowNodeMetricsApi;
   incidentApi: IncidentOperationsApi;
-  workAuditApi: Pick<WorkApiClient, "readAudit">;
+  workApi: Pick<WorkApiClient, "freeTask" | "listClaimedTasks" | "readAudit">;
   operatorAuditApi: OperatorAuditApi;
   processExecutionApi: ProcessExecutionApi;
   processInstanceSearchApi: ProcessInstanceSearchApi;
@@ -38,7 +39,7 @@ export function OperationsWorkspace({
   definitionApi,
   metricsApi,
   incidentApi,
-  workAuditApi,
+  workApi,
   operatorAuditApi,
   processExecutionApi,
   processInstanceSearchApi,
@@ -48,6 +49,7 @@ export function OperationsWorkspace({
   navigation,
 }: OperationsWorkspaceProps) {
   const [localTab, setTab] = useState("process-instances");
+  const [localFindClaimed, setFindClaimed] = useState<string>();
   const tab = navigation?.search.tab ?? (navigation === undefined ? localTab : "process-instances");
   useEffect(() => {
     if (initialInstance !== undefined) setTab("process-instances");
@@ -101,13 +103,26 @@ export function OperationsWorkspace({
             />
           ),
         }, {
+          id: "claimed-tasks",
+          label: "Claimed tasks",
+          content: (
+            <ClaimedTasksPanel
+              api={workApi}
+              find={navigation === undefined ? localFindClaimed : navigation.search.findClaimed}
+              onFind={(find) => {
+                if (navigation === undefined) setFindClaimed(find);
+                else navigation.navigate({ tab: "claimed-tasks", ...(find === undefined ? {} : { findClaimed: find }) });
+              }}
+            />
+          ),
+        }, {
           id: "metrics",
           label: "Process metrics",
           content: <ProcessMetricsWorkspace definitionApi={definitionApi} metricsApi={metricsApi} {...(navigation === undefined ? {} : { navigation })} />,
         }, {
           id: "audit",
           label: "Action history",
-          content: <ActionHistoryPanel workApi={workAuditApi} incidentApi={incidentApi} {...(navigation === undefined ? {} : { navigation })} />,
+          content: <ActionHistoryPanel workApi={workApi} incidentApi={incidentApi} {...(navigation === undefined ? {} : { navigation })} />,
         }]}
       />
     </div>

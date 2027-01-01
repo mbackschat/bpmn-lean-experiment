@@ -22,7 +22,6 @@ export const UnsupportedTaskReason = {
   FormFieldKey: "formFieldKey",
   FormFieldType: "formFieldType",
   FormKey: "formKey",
-  FormWithoutGroup: "formWithoutGroup",
   GroupName: "groupName",
   SeveralFormFields: "severalFormFields",
   SeveralGroups: "severalGroups",

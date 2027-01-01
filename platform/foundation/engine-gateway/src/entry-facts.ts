@@ -37,10 +37,9 @@ export const userTaskFacts: FactRules<EngineUserTaskDetail, UnsupportedTaskReaso
     return group === undefined || isWorkCandidateGroup(group) ? null : UnsupportedTaskReason.GroupName;
   },
   formKey: ({ formKey }) => formKey === null ? null : UnsupportedTaskReason.FormKey,
-  formFields: ({ candidateGroups, formFields: [field, ...others] }) => {
+  formFields: ({ formFields: [field, ...others] }) => {
     if (field === undefined) return null;
-    if (others.length > 0) return UnsupportedTaskReason.SeveralFormFields;
-    return candidateGroups.length === 0 ? UnsupportedTaskReason.FormWithoutGroup : unsupportedBy(formFieldFacts, field);
+    return others.length > 0 ? UnsupportedTaskReason.SeveralFormFields : unsupportedBy(formFieldFacts, field);
   },
   description: FactUse.LeftOut,
   dueDate: FactUse.LeftOut,

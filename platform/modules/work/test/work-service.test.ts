@@ -526,7 +526,7 @@ function createService(
     ends: { hasKnownEnd: options.hasKnownEnd ?? (async () => false) },
     hasUnrecordedInstances: async () => options.unrecorded ?? false,
     actors: new FakeActorResolver({ id: "demo-user", groups: options.actorGroups ?? ["reviewers"] }),
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: {
       readHumanTaskCatalog: options.readHumanTaskCatalog ?? (async () => null),

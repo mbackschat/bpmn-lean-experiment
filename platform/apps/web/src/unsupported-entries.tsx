@@ -13,7 +13,6 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
   [UnsupportedTaskReason.FormFieldKey]: "The name of its form field is not supported",
   [UnsupportedTaskReason.FormFieldType]: "The type of its form field is not supported",
   [UnsupportedTaskReason.FormKey]: "It uses a form key, so its form and the entries it needs belong to another application",
-  [UnsupportedTaskReason.FormWithoutGroup]: "It has a form but no candidate group",
   [UnsupportedTaskReason.GroupName]: "The name of its candidate group is not supported",
   [UnsupportedTaskReason.SeveralFormFields]: "Its form has several fields",
   [UnsupportedTaskReason.SeveralGroups]: "It has several candidate groups",

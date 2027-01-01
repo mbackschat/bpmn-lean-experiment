@@ -200,6 +200,39 @@ test("same exact definition selection preserves settled version choices", async 
   await expect(page).toHaveURL(selectedUrl);
 });
 
+test("another version or process asks before it takes a half-filled start away, and whoever stays still has it", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const newer = { ...definition, version: 8 };
+  const other = { ...definition, processId: "Process_Other" };
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [newer, other] } }));
+  await page.route("**/Process_Responsive_Human_Work_Review/versions", (route) => route.fulfill({ json: { processId: definition.processId, versions: [definition, newer] } }));
+  await page.route("**/Process_Other/versions", (route) => route.fulfill({ json: { processId: other.processId, versions: [other] } }));
+  await page.goto(`/#/definitions?process=${definition.processId}&version=7`);
+  const key = page.getByRole("region", { name: "Ready to start", exact: true }).getByLabel("Business key (optional)", { exact: true });
+  const versions = page.getByRole("combobox", { name: "Version", exact: true });
+  const processes = page.getByRole("combobox", { name: "Definition", exact: true });
+  await key.fill("Order 4711");
+  let [asked, goesOn] = [0, false];
+  page.on("dialog", (question) => {
+    asked += 1;
+    void (goesOn ? question.accept() : question.dismiss());
+  });
+  await versions.selectOption("8");
+  await expect.poll(() => asked).toBe(1);
+  await expect(versions).toHaveValue("7");
+  await processes.selectOption(other.processId);
+  await expect.poll(() => asked).toBe(2);
+  await expect(processes).toHaveValue(definition.processId);
+  await expect(key).toHaveValue("Order 4711");
+  goesOn = true;
+  await versions.selectOption("8");
+  await expect(page.getByRole("button", { name: "Start version 8", exact: true })).toBeVisible();
+  await expect(key).toHaveValue("");
+  await versions.selectOption("7");
+  await expect(page.getByRole("button", { name: "Start version 7", exact: true })).toBeVisible();
+  expect(asked).toBe(3);
+});
+
 test("start results stay with the exact version that was started", async ({ page }) => {
   await installPublicApiFixtures(page);
   const newer = { ...definition, version: 8 };

@@ -29,6 +29,7 @@ export {
 export type {
   PostgresqlWorkSnapshotServiceOptions,
 } from "./postgresql-work-snapshot-service.js";
+export { ClaimsForbiddenError, WorkTaskList } from "./work-task-projection.js";
 export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,
@@ -46,6 +47,7 @@ export type {
   WorkStructuredTaskReader,
   WorkTaskAccess,
   WorkTaskCandidateReader,
+  WorkTaskReader,
   WorkVisibleTaskReader,
 } from "./work-service.js";
 export {

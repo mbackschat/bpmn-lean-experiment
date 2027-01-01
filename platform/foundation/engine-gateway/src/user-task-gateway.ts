@@ -7,11 +7,13 @@ import type { GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 /** Why nobody can claim a task in Tasks: always, or only where an expression gives the fact as the task opens. */
-export type ClaimHindrance = Readonly<{ reason: UnsupportedTaskReason | "noGroup"; always: boolean }>;
+export type ClaimHindrance = Readonly<{ reason: UnsupportedTaskReason; always: boolean }>;
 
 export type DefinitionUserTask = Pick<EngineDefinitionUserTask, "elementId" | "expectedEntries" | "lostEntries" | "counterFields" | "undeclaredReads"> & Readonly<{
   /** The first reason found, `null` where the definition gives none. */
   claimHindrance: ClaimHindrance | null;
+  /** Then only the operations group may claim the task, unless something hinders that too. */
+  namesNoGroup: boolean;
 }>;
 
 export type DefinitionUserTasksRequest = Readonly<{
@@ -37,11 +39,13 @@ export class BpmnDefinitionUserTaskGateway {
 }
 
 export function definitionUserTask({ elementId, expectedEntries, lostEntries, counterFields, undeclaredReads, written, computed }: EngineDefinitionUserTask): DefinitionUserTask {
-  return { elementId, expectedEntries, lostEntries, counterFields, undeclaredReads, claimHindrance: claimHindrance(written, computed) };
+  return {
+    elementId, expectedEntries, lostEntries, counterFields, undeclaredReads, claimHindrance: claimHindrance(written, computed),
+    namesNoGroup: written.candidateGroups.length === 0 && !computed.includes("candidateGroups"),
+  };
 }
 
 function claimHindrance(written: EngineDefinitionUserTask["written"], computed: EngineDefinitionUserTask["computed"]): ClaimHindrance | null {
-  if (written.candidateGroups.length === 0 && !computed.includes("candidateGroups")) return { reason: "noGroup", always: true };
   const always = unsupportedTaskReason({
     kind: "userTask", name: null, dueDate: null, followUpDate: null, priority: null, inputs: [], ...written,
     // Nobody knows yet which groups an expression gives, so it stands for one that can be presented.

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  claimedTasksPath,
   decodeWorkAuditRequest,
+  freedClaimPath,
+  matchClaimedTasksPath,
+  matchFreedClaimPath,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -60,6 +64,20 @@ test("builds and matches every closed Work task route with percent-encoded ident
     "/api/v1/work-task-completions/completion%2Fid%20%3F",
   );
   assert.equal(matchWorkTaskCompletionPath(completion), "completion/id ?");
+});
+
+test("the operator's list of claimed tasks and the freeing of one have their own routes", () => {
+  assert.equal(claimedTasksPath(), "/api/v1/claimed-tasks");
+  assert.deepEqual(matchClaimedTasksPath(claimedTasksPath("ada review")), { find: "ada review" });
+  assert.deepEqual([matchClaimedTasksPath(workTasksPath()), matchWorkTasksPath(claimedTasksPath())], [null, null]);
+  assert.throws(() => matchClaimedTasksPath("/api/v1/claimed-tasks?holder=ada"), /must contain find alone/u);
+
+  const freed = freedClaimPath("free/id ?");
+  assert.equal(freed, "/api/v1/freed-claims/free%2Fid%20%3F");
+  assert.equal(matchFreedClaimPath(freed), "free/id ?");
+  for (const other of ["/api/v1/freed-claims", "/api/v1/freed-claims/a/b", workTaskCompletionPath("a")]) assert.equal(matchFreedClaimPath(other), null, other);
+  assert.throws(() => matchFreedClaimPath("/api/v1/freed-claims/a?holder=ada"));
+  assert.throws(() => matchFreedClaimPath(freedClaimPath("x".repeat(1_025))), /at most 1,024/u);
 });
 
 test("rejects malformed paths, unsafe activations, fragments, and non-release queries", () => {

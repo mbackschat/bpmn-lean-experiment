@@ -20,8 +20,11 @@ const heldBy = (field: Field): string => {
   }
 };
 
+type Entry = Readonly<{ before: string | undefined; entry: number }>;
+const isOpenEntry = ([field, { before }]: readonly [Field, Entry]): boolean => heldBy(field) !== before;
+
 /**
- * What was typed or chosen in the fields of this page and not sent, which is lost when the page goes.
+ * What was typed or chosen in the fields of this page and not sent, which is lost when the page goes, or the part of it that the field stands in.
  *
  * The fields of the browser tell of every entry themselves, so a form needs to do nothing to be heard. One whose fields only choose
  * what the page shows, as a search does, says so with `data-only-shows`. One that stays on the page after it was sent tells so by
@@ -31,7 +34,7 @@ export class TypedEntries {
   /** What each field held when the person came to it. */
   readonly #before = new WeakMap<Field, string>();
   /** The fields that were entered since, with the number of the last entry. */
-  readonly #typed = new Map<Field, Readonly<{ before: string | undefined; entry: number }>>();
+  readonly #typed = new Map<Field, Entry>();
   #entries = 0;
 
   /** Hears the entries on their way down to the field, which nothing on the page can keep from it. */
@@ -54,7 +57,19 @@ export class TypedEntries {
 
   isOpen(): boolean {
     this.#forgetGone();
-    return [...this.#typed].some(([field, { before }]) => heldBy(field) !== before);
+    return [...this.#typed].some(isOpenEntry);
+  }
+
+  /**
+   * Forgets the entries of the fields that `isGoing` names, so that nobody is asked about them again. While one of them is open it does so
+   * only if `mayGo` allows it, and tells whether it did.
+   */
+  giveUp(isGoing: (field: Pick<Element, "closest">) => boolean, mayGo: () => boolean): boolean {
+    this.#forgetGone();
+    const going = [...this.#typed].filter(([field]) => isGoing(field));
+    if (going.some(isOpenEntry) && !mayGo()) return false;
+    for (const [field] of going) this.#typed.delete(field);
+    return true;
   }
 
   /** Notes what the form around `inside` is sent with, for the answer that took it to call. What was typed since then stays open. */

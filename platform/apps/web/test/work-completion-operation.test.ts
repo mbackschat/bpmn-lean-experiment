@@ -16,7 +16,7 @@ import type {
   WorkCompletionResolution,
 } from "../src/work-completion-operation.ts";
 import { rejectedCompletionMessage } from "../src/work-completion-refusal.ts";
-import { WorkApiClient } from "../src/work-tasks-api.ts";
+import { WorkApiClient, WorkApiError } from "../src/work-tasks-api.ts";
 
 const taskId = { processInstanceId: "process-1", elementId: "Review", activation: 1 } as const;
 const detail = {
@@ -37,6 +37,8 @@ const answers = {
   forbidden: { status: 403, firstSubmission: "notAccepted" },
   notFound: { status: 404, firstSubmission: "notAccepted" },
   conflict: { status: 409, firstSubmission: "notAccepted" },
+  // It answers a release alone, so no completion counts on it.
+  completionUnderway: { status: 409, firstSubmission: "transportFailed" },
   formValueIncompatible: { status: 422, firstSubmission: "notAccepted" },
   formValidationFailed: { status: 422, firstSubmission: "validationFailed" },
   workSnapshotUnavailable: { status: 503, firstSubmission: "notAccepted" },
@@ -46,6 +48,15 @@ const answers = {
   status: number;
   firstSubmission: "notAccepted" | "validationFailed" | "transportFailed";
 }>>;
+
+test("whoever no longer holds the task is told why that can be, and that their entries are still there", () => {
+  const operation = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-1");
+  for (const [status, code] of [[404, "notFound"], [409, "conflict"]] as const) {
+    const { view } = resolveCompletionError(operation, new WorkApiError(status, code, "private"));
+    assert.deepEqual(view, { kind: "notAccepted", submitAgain: false,
+      message: "Completion was not accepted because the task claim is no longer current. The task may be done, or an operator may have freed it. What you entered is still on this page." });
+  }
+});
 
 test("each refusal of the engine tells the person what became of the task and what to do, and never the engine's word for it", () => {
   const told = (engineResult: object) =>

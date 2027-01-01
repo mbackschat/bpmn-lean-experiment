@@ -70,12 +70,9 @@ export function useListedDefinitions(
   const openDefinition = useCallback(async (definition: DeployedDefinitionVersion) => {
     if (navigationRef.current !== undefined) {
       const { process, version } = navigationRef.current.search;
-      // The refresh effect observes these keys; unchanged keys retain their current loader.
-      if (process !== definition.processId || version !== definition.version) {
-        requests.current.invalidate();
-        selectDefinition(null);
-        showVersions([]);
-      }
+      // The refresh effect observes these keys; unchanged keys retain their current loader. What is shown goes only with the address,
+      // since a person with a half-filled form is asked first and may stay.
+      if (process !== definition.processId || version !== definition.version) stopReading();
       navigationRef.current.navigate({ process: definition.processId, version: definition.version });
       return;
     }

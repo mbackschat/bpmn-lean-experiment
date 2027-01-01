@@ -52,10 +52,13 @@ import {
   isStoredClaimAction,
   isStoredReleaseAction,
   outcomeDisposition,
+  releaseBinding,
+  releaseHindrance,
+  releaseResult,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
-  sameAuditLogicalEvent,
+  isToldBy,
   validateClaimInput,
   validateReleaseInput,
 } from "./work-transition-values.js";
@@ -307,33 +310,20 @@ export class SqliteWorkRepository {
     return this.#transaction(() => {
       const retained = this.#getClaimReleaseAction(input.actionId);
       if (retained !== null) {
-        const expectedBinding = {
-          actionId: input.actionId,
-          actorId: input.actorId,
-          task,
-          kind: "release" as const,
-          generation: input.generation,
-        };
-        if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, expectedBinding)) {
+        if (!isStoredReleaseAction(retained) || !sameJson(retained.binding, releaseBinding(input, task))) {
           this.#outbox(input.audit.conflict);
           return { kind: "conflict" };
         }
         this.#outbox(input.audit.idempotent);
         return { kind: "idempotent", result: retained.result };
       }
-      const current = this.#getClaim(task);
-      if (current.claim === null) return { kind: "notFound" };
-      if (
-        current.claim.actorId !== input.actorId ||
-        current.claim.generation !== input.generation ||
-        this.#mayHaveBeenSent(task, input.generation)
-      ) {
-        this.#outbox(input.audit.conflict);
-        return { kind: "conflict" };
+      const hindrance = releaseHindrance(this.#getClaim(task), input) ?? (this.#mayHaveBeenSent(task, input.generation) ? "completionUnderway" : null);
+      if (hindrance !== null) {
+        if (hindrance !== "notFound") this.#outbox(input.audit.conflict);
+        return { kind: hindrance };
       }
-      const claimGeneration = current.claimGeneration + 1;
-      const result = { taskId: task.taskId, claimGeneration, released: true as const };
-      this.#upsertClaim(task, claimGeneration, null);
+      const result = releaseResult(input, task);
+      this.#upsertClaim(task, result.claimGeneration, null);
       this.#insertAction(input.actionId, "release", input.actorId, task, input.generation, result);
       this.#outbox(input.audit.released);
       return { kind: "released", result };
@@ -609,7 +599,7 @@ export class SqliteWorkRepository {
     `).get(exact.action.actionId, exact.action.outcome);
     if (logical !== undefined) {
       const retained = decodeStoredAuditEvent(logical.event_json);
-      if (!sameAuditLogicalEvent(retained, exact)) {
+      if (!isToldBy(retained, exact)) {
         throw new WorkRepositoryIntegrityError(
           `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
         );
