@@ -424,6 +424,38 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  test(`${label}: an action ID that is refused again, for another task, person or claim, changes nothing and keeps the first refusal`, async () => {
+    const harness = await create();
+    const other: WorkTaskReference = { ...task, taskId: { ...task.taskId, activation: 2 } };
+    const on = <Input extends WorkClaimTransitionInput | WorkReleaseTransitionInput>(input: Input): Input => ({
+      ...input, task: other, audit: Object.fromEntries(Object.entries(input.audit).map(([outcome, event]) => [outcome, { ...event, taskId: other.taskId }])),
+    });
+    const conflict = { kind: "conflict" };
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await harness.first.claimTask(on(claimInput("claim-other", "actor\u0000a", 0, "claim-other")));
+      assert.deepEqual(await harness.first.claimTask(claimInput("taken", "actor-b", 0, "taken-1")), conflict);
+      assert.deepEqual(await harness.second.claimTask(on(claimInput("taken", "actor-b", 0, "taken-2"))), conflict);
+      assert.deepEqual(await harness.second.claimTask(claimInput("taken", "actor-c", 0, "taken-3")), conflict);
+      assert.deepEqual(await harness.second.releaseTask(releaseInput("taken", "actor-b", 1, "taken-4")), conflict);
+      assert.deepEqual(await harness.first.releaseTask(releaseInput("free", "olga", 1, "free-1", "actor-b")), conflict);
+      assert.deepEqual(await harness.second.releaseTask(on(releaseInput("free", "olga", 1, "free-2", "actor-c"))), conflict);
+      // An ID that did something once is refused for everything else.
+      assert.deepEqual(await harness.first.claimTask(on(claimInput("claim", "actor\u0000a", 0, "claim-2"))), conflict);
+      assert.deepEqual(await harness.second.releaseTask(releaseInput("claim", "actor\u0000a", 1, "claim-3")), conflict);
+      for (const reference of [task, other]) {
+        assert.deepEqual(await harness.first.getClaim(reference), { claimGeneration: 1, claim: { actorId: "actor\u0000a", generation: 1 } });
+      }
+      assert.deepEqual(
+        (await harness.first.listUndeliveredAuditEvents()).map(({ event: { eventId } }) => eventId),
+        ["claim-claimed", "claim-other-claimed", "taken-1-conflict", "free-1-conflict", "claim-2-conflict"],
+      );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   test(`${label}: an operator does not free a task whose completion may have been sent, and may once it was refused`, async () => {
     const harness = await create();
     const binding = completionBinding("completion-open");

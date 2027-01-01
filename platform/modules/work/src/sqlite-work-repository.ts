@@ -58,7 +58,7 @@ import {
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
-  sameAuditLogicalEvent,
+  isToldBy,
   validateClaimInput,
   validateReleaseInput,
 } from "./work-transition-values.js";
@@ -599,7 +599,7 @@ export class SqliteWorkRepository {
     `).get(exact.action.actionId, exact.action.outcome);
     if (logical !== undefined) {
       const retained = decodeStoredAuditEvent(logical.event_json);
-      if (!sameAuditLogicalEvent(retained, exact)) {
+      if (!isToldBy(retained, exact)) {
         throw new WorkRepositoryIntegrityError(
           `audit outcome ${exact.action.actionId}/${exact.action.outcome} conflicts`,
         );

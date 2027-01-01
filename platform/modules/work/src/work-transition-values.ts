@@ -19,14 +19,18 @@ import {
   sameJson,
 } from "./work-repository-values.js";
 
-export function sameAuditLogicalEvent(
-  left: WorkAuditEvent,
-  right: WorkAuditEvent,
-): boolean {
-  return left.actorId === right.actorId &&
-    left.hostingProcessInstanceId === right.hostingProcessInstanceId &&
-    sameJson(left.taskId, right.taskId) &&
-    sameJson(left.action, right.action);
+/**
+ * Whether the history already tells the event by the one it holds for the same action and outcome.
+ *
+ * A refusal changes nothing and binds its action ID to nothing, so the ID can be refused again for another task, person or claim. The
+ * history holds one event for each outcome of an ID, and the first refusal stays.
+ */
+export function isToldBy(held: WorkAuditEvent, event: WorkAuditEvent): boolean {
+  return event.action.outcome === "conflict" ||
+    held.actorId === event.actorId &&
+    held.hostingProcessInstanceId === event.hostingProcessInstanceId &&
+    sameJson(held.taskId, event.taskId) &&
+    sameJson(held.action, event.action);
 }
 
 export function isStoredClaimAction(
