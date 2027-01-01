@@ -302,12 +302,12 @@ test("refuses a secret that is short, has a space, is missing, or is the third",
 test("shared mode says who people are, and the single user has no setting of a gateway", () => {
   assert.throws(() => readPlatformServerConfig(shared), /PLATFORM_IDENTITY is required in shared storage mode/u);
   for (const PLATFORM_IDENTITY of ["", "Gateway", "single"]) for (const environment of [shared, { PLATFORM_ENGINE_DEPLOYMENT_JSON }]) {
-    assert.throws(() => readPlatformServerConfig({ ...environment, PLATFORM_IDENTITY }), /PLATFORM_IDENTITY must be singleUser or gateway/u);
+    assert.throws(() => readPlatformServerConfig({ ...environment, PLATFORM_IDENTITY }), /PLATFORM_IDENTITY must be singleUser$/u);
   }
   assert.equal(readPlatformServerConfig({ PLATFORM_ENGINE_DEPLOYMENT_JSON, PLATFORM_IDENTITY: "singleUser" }).gateway, null);
   for (const name of ["SECRET_FILE", "GROUPS_FORMAT", "PERSON_HEADER", "GROUPS_HEADER", "SIGN_OUT_URL"].map((each) => `PLATFORM_GATEWAY_${each}`)) {
     for (const environment of [{ ...shared, PLATFORM_IDENTITY: "singleUser" }, { PLATFORM_ENGINE_DEPLOYMENT_JSON }]) {
-      assert.throws(() => readPlatformServerConfig({ ...environment, [name]: "json" }), new RegExp(`${name} is available only with PLATFORM_IDENTITY gateway`, "u"));
+      assert.throws(() => readPlatformServerConfig({ ...environment, [name]: "json" }), new RegExp(`${name} is not available with PLATFORM_IDENTITY singleUser`, "u"));
     }
   }
 });

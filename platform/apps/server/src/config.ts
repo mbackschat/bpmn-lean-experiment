@@ -238,7 +238,7 @@ function readIdentity(environment: NodeJS.ProcessEnv, isShared: boolean): Gatewa
   switch (identity) {
     case undefined:
     case PlatformIdentity.SingleUser:
-      for (const name of gatewaySettingNames) requireAbsent(environment, name, "available only with PLATFORM_IDENTITY gateway");
+      for (const name of gatewaySettingNames) requireAbsent(environment, name, "not available with PLATFORM_IDENTITY singleUser");
       return null;
     case PlatformIdentity.Gateway:
       requireSharedForGateway(true, isShared);
@@ -249,7 +249,7 @@ function readIdentity(environment: NodeJS.ProcessEnv, isShared: boolean): Gatewa
       }
       return readGatewaySettings(environment);
     default:
-      throw new PlatformConfigurationError("PLATFORM_IDENTITY must be singleUser or gateway");
+      throw new PlatformConfigurationError("PLATFORM_IDENTITY must be singleUser");
   }
 }
 
