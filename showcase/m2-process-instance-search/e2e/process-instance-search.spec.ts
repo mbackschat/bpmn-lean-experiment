@@ -58,6 +58,9 @@ function requireApiOrigin(): string {
   return value;
 }
 
+/** What stands beside an instance to the operations group: who started it, or that nobody did. */
+const [byPerson, byDate] = ["Started by · demo-user", "Begun by a date, a Timer, a Signal or a Message"];
+
 test("searches three exact confirmed starts through the global public panel", async ({ page, request }) => {
   const token = `${Date.now()}_${process.pid}`;
   const sharedProcessId = `Process_Search_Browser_Shared_${token}`;
@@ -114,15 +117,15 @@ test("searches three exact confirmed starts through the global public panel", as
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Search", exact: true }).click();
 
-  await assertRenderedIdentity(panel, message);
-  await assertRenderedIdentity(panel, scheduled);
+  await assertRenderedIdentity(panel, message, byPerson);
+  await assertRenderedIdentity(panel, scheduled, byDate);
   await expect(panel.getByRole("row")).toHaveCount(3);
   const loadMore = panel.getByRole("button", { name: "Load more" });
   await expect(loadMore).toBeVisible();
 
   await panel.getByRole("textbox", { name: "Process ID" }).fill("unsent-filter-mutation");
   await loadMore.click();
-  await assertRenderedIdentity(panel, direct);
+  await assertRenderedIdentity(panel, direct, byPerson);
   await expect(panel.getByRole("row")).toHaveCount(4);
   await expect(loadMore).toHaveCount(0);
 
@@ -132,7 +135,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: "",
   });
-  await assertOnlyRenderedIdentity(panel, direct);
+  await assertOnlyRenderedIdentity(panel, direct, byPerson);
 
   await searchBy(panel, {
     processInstanceId: "",
@@ -140,8 +143,8 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: "",
   });
-  await assertRenderedIdentity(panel, scheduled);
-  await assertRenderedIdentity(panel, direct);
+  await assertRenderedIdentity(panel, scheduled, byDate);
+  await assertRenderedIdentity(panel, direct, byPerson);
   await expect(panel.getByRole("row")).toHaveCount(3);
 
   await searchBy(panel, {
@@ -150,7 +153,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: String(scheduleDefinition.version),
     sourceSha256: "",
   });
-  await assertOnlyRenderedIdentity(panel, scheduled);
+  await assertOnlyRenderedIdentity(panel, scheduled, byDate);
 
   await searchBy(panel, {
     processInstanceId: "",
@@ -158,7 +161,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: message.definition.source.sha256,
   });
-  await assertOnlyRenderedIdentity(panel, message);
+  await assertOnlyRenderedIdentity(panel, message, byPerson);
   await expect(panel).not.toContainText(
     /workflow(?: id)?|run id|task queue|memo|history|ordinal|status|timestamp|origin/iu,
   );
@@ -184,14 +187,16 @@ async function searchBy(
 async function assertOnlyRenderedIdentity(
   panel: Locator,
   expected: PublicProcessInstanceIdentity,
+  starter: string,
 ): Promise<void> {
-  await assertRenderedIdentity(panel, expected);
+  await assertRenderedIdentity(panel, expected, starter);
   await expect(panel.getByRole("row")).toHaveCount(2);
 }
 
 async function assertRenderedIdentity(
   panel: Locator,
   expected: PublicProcessInstanceIdentity,
+  starter: string,
 ): Promise<void> {
   expect(
     expected.processInstanceId,
@@ -203,7 +208,7 @@ async function assertRenderedIdentity(
     .filter({ hasText: expected.processInstanceId });
   await expect(row, `Process-instance row ${expected.processInstanceId}`).toHaveCount(1);
   await expect(row.locator('[data-label="Instance ID"]'), "Process-instance ID rendering")
-    .toHaveText(expected.processInstanceId);
+    .toHaveText(`${expected.processInstanceId}${starter}`);
   await expect(row.locator('[data-label="Process"]'), "BPMN Process ID rendering")
     .toHaveText(expected.definition.processId);
   await expect(row.locator('[data-label="Definition version"]'), "exact deployed version rendering")
