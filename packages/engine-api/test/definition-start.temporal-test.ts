@@ -105,7 +105,7 @@ test("a committed start is described matching", async () => {
   assert.deepEqual([started.found, retried.found], [undefined, true], "only the repeat is told that the engine held the start already");
 });
 
-test("the instance holds who started it, and a start under another name or under none is not the one that the server holds", async () => {
+test("the instance holds who started it, and a start under another name, under none or with the name as its own value is not the one that the server holds", async () => {
   const start = await request("open-rows/initiator/process.bpmn", "Process_Initiator", `asked-${randomUUID()}`, await cibProfile());
   const { started, description, retried } = await startAndDescribe({ ...start, starter: "anna" });
   assert.equal(description, EngineStartDescriptionStatus.Matching);
@@ -113,8 +113,9 @@ test("the instance holds who started it, and a start under another name or under
   assert.deepEqual([started.provesStarter, retried.found, retried.provesStarter], [undefined, true, true], "the start that is there already was this person's");
   const { variables } = await runtime.host.processes.observation(engineProcessWorkflowId(runtime.host.population.population, start.processInstanceId)) as unknown as Readonly<{ variables: unknown }>;
   assert.deepEqual(variables, [{ name: "starter", value: { kind: "string", value: "anna" } }]);
-  for (const starter of ["ben", null]) {
-    const other = await prepareBpmnDefinitionVersionStart({ ...start, starter });
+  const given = [{ name: "starter", value: { kind: "string" as const, value: "anna" } }];
+  for (const asked of [{ starter: "ben" }, { starter: null }, { starter: null, initialVariables: given }]) {
+    const other = await prepareBpmnDefinitionVersionStart({ ...start, ...asked });
     assert.ok(other.status === EngineDefinitionStartStatus.Admitted);
     const held = await describeBpmnDefinitionVersionStart({ host: runtime.host, processInstanceId: start.processInstanceId, expectedIntent: other.intent });
     assert.equal(held, EngineStartDescriptionStatus.Divergent);

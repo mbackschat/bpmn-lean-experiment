@@ -42,7 +42,7 @@ export type PreparedStart = Readonly<{
   processInstanceId: string;
   stimulus: JsonValue;
   intent: EngineIntent;
-  /** The name of who asked stands in the stimulus, and so in the intent (`startedBy`). */
+  /** The name of who asked stands in the stimulus (`startedBy`), and the intent tells it from the same name as a value of the caller's own. */
   namesStarter: boolean;
 }>;
 
@@ -110,6 +110,8 @@ export function prepareStart(
     definition: compiled.compilation.definition,
     programSha256: digest,
     stimulus,
+    // A caller may give the same name as a value of its own, and the stimulus does not tell who put it there.
+    ...(namesStarter ? { namesStarter } : {}),
   };
   return {
     compiled,

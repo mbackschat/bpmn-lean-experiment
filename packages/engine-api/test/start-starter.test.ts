@@ -151,6 +151,19 @@ test("a stored start whose intent lacks the name of its starter is sent without 
   assert.deepEqual((await begun(host)).variables, [{ name: "starter", value: { kind: "null" } }]);
 });
 
+// The instance holds the same value either way, so only the intent can tell who put it there.
+test("a name that the caller gives as its own value is another start than the same name as who asked", async () => {
+  for (const [first, second] of [[{ starter: "anna" }, { initialVariables: [anna] }], [{ initialVariables: [anna] }, { starter: "anna" }]]) {
+    const host = testHost();
+    const request = await start(host, definitions(named));
+    assert.equal((await startBpmnDefinitionVersion({ ...request, ...first })).status, EngineDefinitionStartStatus.Started);
+    assert.deepEqual((await begun(host)).variables, [anna]);
+    const other = await startBpmnDefinitionVersion({ ...request, ...second });
+    assert.ok(other.status === EngineDefinitionStartStatus.IntegrityFailure, JSON.stringify(other));
+    assert.equal(other.failure.code, "startAddressTaken");
+  }
+});
+
 // A caller that lost its record of a start gets it back by asking again, and could not tell whose it is otherwise.
 test("a start found again tells that it is its asker's only where its intent holds their name", async () => {
   const told = async (model: Uint8Array, change: Partial<EngineDefinitionStartRequest>, later = change) => {

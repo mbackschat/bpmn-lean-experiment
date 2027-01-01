@@ -240,7 +240,7 @@ export class DefinitionStartService {
 
   /**
    * `own` as the engine accepted it before the name of its starter went along; `null` where that is the same start. Where it is another,
-   * the name stands in the intent of `own`, so that an instance with this intent was begun by that person.
+   * the intent of `own` names that person as who asked, so that they began an instance with this intent.
    */
   async #withoutStarter(own: DirectProcessInstanceReservation): Promise<DirectProcessInstanceReservation | null> {
     if (own.starter === undefined || own.starter.person === null) return null;

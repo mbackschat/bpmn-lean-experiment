@@ -179,6 +179,35 @@ test("after its row was lost a start with a name is its person's alone, also onc
   assert.deepEqual(await one.starters(), ["anna"]);
 });
 
+test("a start that gives its starter's name as its own value is not the start of the person whom the platform named", async () => {
+  const one = await world(noTrigger);
+  const first = platform(one);
+  await first.start("anna");
+  const { instance, locator, intent } = (await first.row())!;
+  for (const isTakenUp of [false, true]) {
+    for (const person of ["carl", null]) {
+      const restored = platform(one);
+      if (isTakenUp) await restored.confirmed.takeUp({ instance, locator }, intent, false);
+      const answer = await restored.start(person, "anna");
+      if (person !== null && !isTakenUp) assert.equal(answer.status === "rejected" && answer.failure.code, "startStarterGiven");
+      else assert.deepEqual(outcome(answer), ["conflict", "otherStart"]);
+      assert.equal((await restored.start("anna")).status, "started");
+      assert.deepEqual((await restored.row())?.starter, { person: "anna" });
+    }
+  }
+  assert.deepEqual(await one.starters(), ["anna"]);
+});
+
+test("the person whom a program named as its own value before the name went along does not get the program's instance", async () => {
+  const one = await world(noTrigger);
+  await platform(one, undefined, true).start("portal", "anna");
+  const restored = platform(one);
+  assert.deepEqual(outcome(await restored.start("anna")), ["conflict", "otherStart"]);
+  assert.equal((await restored.start("portal", "anna")).status, "started");
+  assert.equal((await restored.row())?.starter, undefined, "nothing tells whose it is");
+  assert.deepEqual(await one.starters(), ["anna"]);
+});
+
 test("where the engine cannot compare the start data any more, another person is told of the instance as not compared, until its starter asked again", async () => {
   const one = await world(noTrigger);
   const first = platform(one);
