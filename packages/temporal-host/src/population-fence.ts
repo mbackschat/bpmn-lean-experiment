@@ -87,7 +87,7 @@ const step: Load = { bytes: 1_024, events: 6 };
 const recordLoad = (frame: IngressFrame): Load => ({ bytes: 2 * frame.queryBytes + step.bytes, events: step.events });
 
 /** An address key as a shard takes it at its widest, a Message's channel and name, and its comma. */
-const addressKeyBytes = 102;
+export const addressKeyBytes = 102;
 
 export const receiverLoad = {
   /**
@@ -130,7 +130,7 @@ export const loads = {
 } as const;
 
 /** The widest key records one deployment leaves: 4 Message start names, each with 64 subscribing keys of 255 bytes, and 16 keys. */
-const deploymentKeyRecordBytes = 96 * 1_024;
+export const deploymentKeyRecordBytes = 96 * 1_024;
 
 /** The most key shards one deployment writes: for its keys, the names its version before and it subscribe, and its request. */
 const writtenShards = populationCapacity.deploymentKeys + 2 * populationCapacity.deploymentMessageStarts + 1;

@@ -22,7 +22,7 @@ import {
   type WorkflowUpdateHandle,
 } from "@temporalio/client";
 
-import { CapacityBound, Refuser, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
+import { CapacityBound, Refuser, capacityCode, instanceTaskTimeout, oversized, oversizedStart, readPages } from "./capacity.js";
 import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./closed-chain.js";
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
@@ -95,6 +95,9 @@ export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from 
 
 type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 
+/** The refusal of a start under a Workflow ID that a chain holds or held. */
+const startedAlready = "workflow-already-started";
+
 /** How many Runs one call sends an input to, each of them once the one before it closed without it. */
 const runsAsked = 3;
 
@@ -106,6 +109,8 @@ const closingWaitsMs = [100, 200, 400, 800, 1_600, ...Array<number>(14).fill(2_0
 
 /** What a caller sends to a chain as an Update: `Told` is what the Update answers, `Answer` what the caller is told. */
 interface Submission<Told, Answer> {
+  /** The code of a content too large to be sent at all (`oversized`), `null` for any other. */
+  readonly tooLarge: string | null;
   /** Sends it to `run` as the Update `updateId`, until the Run accepted it. */
   readonly send: (run: WorkflowHandle<ProcessWorkflow>, updateId: string) => Promise<WorkflowUpdateHandle<Told>>;
   readonly told: (answer: Told) => Answer;
@@ -119,12 +124,14 @@ interface Submission<Told, Answer> {
 
 /** An input, whose answer says that its waits are registered, which what the chain remembers of it does not. */
 const inputTo = (update: typeof commandUpdate, stimulus: JsonValue): Submission<CommandResult, CommandResult> => ({
+  tooLarge: oversized(CapacityBound.Stimulus, stimulus),
   send: (run, updateId) => run.startUpdate(update, { args: [stimulus], updateId, waitForStage: "ACCEPTED" }),
   told: (answer) => answer, refused: (code) => ({ outcome: "rejected", code, revision: null }), remembered: (first) => first, owes: true,
 });
 
 /** The release of a held step, whose receipt promises no registration, so what the chain remembers says all of it. */
 const releaseOf = (release: HoldRelease): Submission<ReleaseReceipt, ReleaseAnswer> => ({
+  tooLarge: oversized(CapacityBound.Stimulus, release),
   send: (run, updateId) => run.startUpdate(releaseHoldUpdate, { args: [release], updateId, waitForStage: "ACCEPTED" }),
   told: (receipt) => receipt, refused: (code) => ({ kind: "refused", code }),
   remembered: (first) => rememberedReceipt(first, release.commandId), owes: false,
@@ -153,6 +160,8 @@ const releaseOf = (release: HoldRelease): Submission<ReleaseReceipt, ReleaseAnsw
  * A caller that waits only until `sendBeforeEpochMs` has the call send nothing from then on, whatever it still waits for:
  * whoever took the matter over may have settled it. What was sent before is not taken back.
  *
+ * One too large to be sent is refused with the code of the chain's validator, which says first as well that the chain is closed.
+ *
  * A submission the chain's fence did not take is judged anew when repeated. The fence refuses a repeat too, whose first
  * submission may have committed in an earlier Run, and an input whose Runs all closed before it came may be such a repeat as
  * well. So a chain that did not take a named input is asked whether it remembers it, and one that does still owes its
@@ -180,6 +189,10 @@ async function submitUpdate<Told, Answer>(
       throw new Error(`the chain ${workflowId} gave way to another one while an input was sent to it`);
     }
     firstRunId = current.firstRunId;
+    if (submission.tooLarge !== null) {
+      const { status } = await client.workflow.getHandle(workflowId).describe();
+      return submission.refused(closedForGood[status.code] ? workflowClosed : submission.tooLarge);
+    }
     const told = await answerOfRun(client, workflowId, current, submission, name, new Transmissions(sendBeforeEpochMs));
     if (told !== null) return told;
     const missed = await missedBy(client, workflowId, current.runId, name);
@@ -364,8 +377,14 @@ export class ProcessClient implements ProcessHost {
    * says whether the start was answered for: if so it is committed, a committed one that was not is thrown, as a lost
    * answer is, and one that did not commit answers the Run's own verdict. Only the Run this start began is asked: once
    * Temporal retains it no longer, another start may hold the Workflow ID, whose verdict is not this one's.
+   *
+   * A start too large to be sent gets the verdict its Run would give, and begins none, so its Workflow ID stays free.
    */
   async start(request: StartRequest): Promise<CommandResult> {
+    const tooLarge = oversizedStart(request);
+    if (tooLarge !== null) {
+      return { outcome: "rejected", code: await currentRun(this.client, request.workflowId) === null ? tooLarge : startedAlready, revision: null };
+    }
     const startWorkflowOperation = new WithStartWorkflowOperation<ProcessWorkflow>(workflowType, {
       taskQueue: this.taskQueue,
       workflowId: request.workflowId,
@@ -397,7 +416,7 @@ export class ProcessClient implements ProcessHost {
       return { outcome: "committed", code: null, revision };
     } catch (error) {
       if (error instanceof WorkflowExecutionAlreadyStartedError) {
-        return { outcome: "rejected", code: "workflow-already-started", revision: null };
+        return { outcome: "rejected", code: startedAlready, revision: null };
       }
       // A settle that failed, or found the Run already closed, says nothing about the start itself; the chain does.
       if (!(error instanceof WorkflowUpdateFailedError) && !(error instanceof WorkflowNotFoundError)) throw error;

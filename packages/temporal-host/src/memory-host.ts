@@ -32,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import { admittingPort, type AdmittingPort } from "./admitting-port.js";
 import { canonicalJson } from "./canonical-json.js";
 import type { FailingChains } from "./failing-step.js";
-import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity, oversized, oversizedStart } from "./capacity.js";
 import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import {
   Scheduling,
@@ -80,7 +80,7 @@ import { noUnanswered } from "./unanswered-messages.js";
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
-import { registeredDeploymentIds, waitingRoom } from "./population-registration.js";
+import { registeredDeploymentIds, requestRefusal, waitingRoom } from "./population-registration.js";
 
 export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
@@ -184,6 +184,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async start(request: StartRequest): Promise<CommandResult> {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
+    const tooLarge = oversizedStart(request);
+    if (tooLarge !== null) return { outcome: "rejected", code: tooLarge, revision: null };
     const answer = this.#started(request);
     if (answer.outcome !== "committed") this.#refusedStarts.set(request.workflowId, answer);
     return answer;
@@ -217,8 +219,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       steps: 0,
     };
     this.#chains.set(request.workflowId, chain);
-    const oversized = startBound(this.#frame(chain), request.start);
-    if (oversized !== null) return { outcome: "rejected", code: capacityCode(oversized), revision: null };
+    const bound = startBound(this.#frame(chain), request.start);
+    if (bound !== null) return { outcome: "rejected", code: capacityCode(bound), revision: null };
     chain.steps += 1;
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
     return started.outcome === "committed" ? started : { ...started, revision: null };
@@ -265,7 +267,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const first = answeredInput(chain.inputs, updateId);
     if (first !== null) return rememberedReceipt(first, commandId);
     if (chain.instance === null || !this.#open(workflowId, chain)) return { kind: "refused", code: workflowClosed };
-    if (canonicalBytes(release) > chainCapacity.stimulusBytes) return { kind: "refused", code: capacityCode(CapacityBound.Stimulus) };
+    const tooLarge = oversized(CapacityBound.Stimulus, release);
+    if (tooLarge !== null) return { kind: "refused", code: tooLarge };
     if (!readsAsRelease(release)) return { kind: "refused", code: malformedRelease };
     chain.steps += 1;
     const permitted = releasedWork(chain.holds, chain.instance.view, workflowId, release);
@@ -300,10 +303,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           const record = driver.requested(request.deploymentRequestId);
           return record?.digest === request.digest ? record.answer : null;
         };
+        const besideEarlier = (code: string): PopulationRefusal<DeploymentAnswer> => {
+          const known = recorded();
+          return { refused: code, ...(known === null ? {} : { earlier: known }) };
+        };
         const conflict = conflicting(recorded);
         if (conflict !== null) return conflict;
-        if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
-        if (canonicalBytes(request.label) > chainCapacity.stimulusBytes) return { refused: capacityCode(CapacityBound.Stimulus) };
+        const tooLarge = requestRefusal(request);
+        if (tooLarge !== null) return besideEarlier(tooLarge);
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
         if ("refused" in received) return received;
         const program = received.read;
@@ -316,8 +323,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label, runId: randomUUID() }); },
           request.assembledFor ?? null);
         if (!("refused" in answer)) return answer;
-        const known = recorded();
-        return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
+        return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, besideEarlier(answer.refused));
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
         // A copy, as a Query answers one: the caller's record is not the registry's.
@@ -565,9 +571,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (first !== null) return first;
     if (!this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (hostScheduled(route, chain.config.scheduling)) return { outcome: "rejected", code: hostScheduledInput, revision: null };
-    if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) {
-      return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
-    }
+    const tooLarge = oversized(CapacityBound.Stimulus, stimulus);
+    if (tooLarge !== null) return { outcome: "rejected", code: tooLarge, revision: null };
     chain.steps += 1;
     const result = this.#apply(workflowId, chain, stimulus, route);
     // The answer's revision: what the input threw may have come back to the chain and committed more by now.

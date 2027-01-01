@@ -19,7 +19,7 @@ import { leastScanRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
 import { soughtMessage, type SoughtMessage, type ToldMessage } from "./unanswered-messages.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
+import { CapacityBound, oversized, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
@@ -463,7 +463,8 @@ export function enqueueCommand<M>(frame: IngressFrame, state: IngressState<M>, c
 
 /** The refusal a command meets before the ingress measures what it would carry: its own size, or a full queue. */
 export function commandRefusal<M>(state: IngressState<M>, command: JsonValue): string | null {
-  if (canonicalBytes(command) > chainCapacity.stimulusBytes) return capacityCode(CapacityBound.Stimulus);
+  const tooLarge = oversized(CapacityBound.Stimulus, command);
+  if (tooLarge !== null) return tooLarge;
   if (state.queue.filter((item) => item.kind === "command").length >= populationCapacity.queue) return queueFullCode;
   return null;
 }

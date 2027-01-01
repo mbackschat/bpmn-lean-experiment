@@ -5,7 +5,7 @@
  * published or started. A candidate over a bound is refused whole (`capacity.ts`). What the chain carries once the
  * candidate commits is composed here alone (`carryAfter`) and comes with the verdict, so a host holds what was judged.
  */
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, textWithin } from "./capacity.js";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, overSent, textWithin } from "./capacity.js";
 import { RunKind, Scheduling, type CarriedHolds, type CommandResult, type Halt, type HostConfig } from "./host-contract.js";
 import { handlerKeyRefusal } from "./handler-queue.js";
 import { planHost } from "./host-machine.js";
@@ -125,9 +125,9 @@ function carryAfter(held: HeldCarry, origin: Origin, commandId: string, answer: 
 
 /** The bound that `start` or the program it starts breaks, before the kernel sees either; `null` for none. */
 export function startBound<P, S, I>(frame: ChainFrame<P, S, I>, start: JsonValue): CapacityBound | null {
-  return frame.programBytes > chainCapacity.programBytes ? CapacityBound.Program
+  return overSent(CapacityBound.Program, frame.programBytes) ? CapacityBound.Program
     : !frame.populationPort.publishedWithinBound(frame.program) ? CapacityBound.ElementIdentifier
-    : canonicalBytes(start) > chainCapacity.startBytes ? CapacityBound.Start : null;
+    : overSent(CapacityBound.Start, canonicalBytes(start)) ? CapacityBound.Start : null;
 }
 
 /**
@@ -137,7 +137,7 @@ export function startBound<P, S, I>(frame: ChainFrame<P, S, I>, start: JsonValue
  */
 export function derivedRefusal<P, S, I>(frame: ChainFrame<P, S, I>, origin: PopulationOrigin, input: JsonValue): Extract<ReachOutcome, { kind: "failed" }> | null {
   const bound = origin.kind === InputOrigin.PopulationStart ? startBound(frame, input)
-    : canonicalBytes(input) > chainCapacity.stimulusBytes ? CapacityBound.Stimulus : null;
+    : overSent(CapacityBound.Stimulus, canonicalBytes(input)) ? CapacityBound.Stimulus : null;
   return bound === null ? null : { kind: "failed", failure: frame.populationPort.capacityFailure(capacityCode(bound)) };
 }
 

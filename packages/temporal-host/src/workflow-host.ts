@@ -124,9 +124,9 @@ import {
   CapacityBound,
   canonicalBytes,
   capacityCode,
-  chainCapacity,
   eventBudget,
   chainRolloverDue,
+  oversized,
   textPage,
   type RunUsage,
 } from "./capacity.js";
@@ -745,7 +745,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const admitted = (route: Route, stimulus: JsonValue): DecodedStimulus<I> => {
     if (over()) throw rejection(workflowClosed);
     if (hostScheduled(route, config.scheduling)) throw rejection(hostScheduledInput);
-    if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
+    const tooLarge = oversized(CapacityBound.Stimulus, stimulus);
+    if (tooLarge !== null) throw rejection(tooLarge);
     const clocked = timed(stimulus);
     if (clocked === null) throw rejection(hostOwnsLogicalTime);
     const decoded = decodeRouted(port, route, clocked, instance === null ? null : { program, state: instance.state });
@@ -1047,7 +1048,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       if (!known && over()) throw rejection(workflowClosed);
       refuseWithoutRoom(runRoom[known ? WayIn.Repeated : WayIn.HoldRelease](used()));
       if (known) return;
-      if (canonicalBytes(release) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
+      const tooLarge = oversized(CapacityBound.Stimulus, release);
+      if (tooLarge !== null) throw rejection(tooLarge);
       if (!readsAsRelease(release)) throw rejection(malformedRelease);
     },
   });
