@@ -7,7 +7,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import styles from "./open-request-notice.module.css";
 import { OpenRequestKind } from "./open-requests.ts";
 import type { OpenRequests } from "./open-requests.ts";
-import { isMeantClick, useSpentPress } from "./use-spent-press.ts";
+import { isMeantClick, useMovedAt, useSpentPress } from "./use-spent-press.ts";
 
 const told = {
   [OpenRequestKind.Start]: {
@@ -50,15 +50,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
   const entries = useId();
   const notice = useRef<HTMLDivElement>(null);
   const hasForgotten = useRef(false);
-  /** When the list last changed while it was shown: what was under a finger then may be another button since. */
-  const changedAt = useRef(-Infinity);
-  const listed = JSON.stringify(open.map(({ digest, id }) => [digest, id]));
-  const seen = useRef(listed);
-  useEffect(() => {
-    if (seen.current === listed) return;
-    seen.current = listed;
-    changedAt.current = performance.now();
-  }, [listed]);
+  const movedAt = useMovedAt(JSON.stringify(open.map(({ digest, id }) => [digest, id])));
   useEffect(() => {
     // A notice that comes back later answers its first press.
     if (open.length === 0) forgetting.again();
@@ -74,7 +66,7 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
         <div key={`${digest}:${id}`}>
           <p id={`${entries}${index}`}>This page has no final answer for the {one} sent at <time dateTime={sentAt}>{new Date(sentAt).toLocaleString()}</time>. {again}</p>
           <Button variant={ButtonVariant.Secondary} aria-describedby={forgetting.isSpentOn(kind) ? `${entries}${index} ${waits}` : `${entries}${index}`} {...(forgetting.isSpentOn(kind) ? { "aria-disabled": true } : {})} onClick={(event) => {
-            if (!isMeantClick(event, changedAt.current) || forgetting.refuses(kind)) return;
+            if (!isMeantClick(event, movedAt.current) || forgetting.refuses(kind)) return;
             forgetting.spend(kind);
             hasForgotten.current = true;
             requests.drop(kind, definition, id, digest);

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Takes a button out of use once what it sent has been done, until the person changes what it would send or asks for another.
@@ -37,3 +37,17 @@ const pairMs = 500;
  */
 export const isMeantClick = ({ detail, timeStamp }: Readonly<{ detail: number; timeStamp: number }>, since: number): boolean =>
   detail === 0 || (detail === 1 && !(timeStamp - since < pairMs));
+
+/**
+ * When what `shown` stands for last changed while it was shown, `undefined` while there is nothing to show yet: an entry that went,
+ * or a message that came above it, can have brought another button under a pointer or a finger since.
+ */
+export function useMovedAt(shown: string | undefined) {
+  const movedAt = useRef(-Infinity);
+  const seen = useRef(shown);
+  useEffect(() => {
+    if (seen.current !== undefined && seen.current !== shown) movedAt.current = performance.now();
+    seen.current = shown;
+  }, [shown]);
+  return movedAt;
+}

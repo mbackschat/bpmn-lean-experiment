@@ -15,6 +15,7 @@ import {
 import { failedChangeText, failureSentence } from "./timer-starts-api.ts";
 import type { TimerStartsApi } from "./timer-starts-api.ts";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
+import { isMeantClick, useMovedAt } from "./use-spent-press.ts";
 import styles from "./timer-starts-panel.module.css";
 
 export type TimerStartsPanelProps = Readonly<{ api: TimerStartsApi; openInstance?: (processInstanceId: string) => void }>;
@@ -159,6 +160,9 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   const timers = list?.timerStarts ?? [];
   const missed = timers.flatMap((timer) => timer.notMade.filter((entry) => openNotMade(entry) > 0).map((entry): MissedDates => ({ timer, entry })));
   const question = asked === null ? null : changeQuestion(asked.timer, asked.wish);
+  /* The dates, and what stands above them: “Mark as done” acts at once. */
+  const movedAt = useMovedAt(list === null ? undefined
+    : JSON.stringify([notice?.message, unread, missed.map(({ timer, entry }) => [timerName(timer), entry.reason, entry.refusal])]));
   return (
     <section className={styles.panel} data-ui="timer-starts" aria-labelledby="timer-starts-heading">
       <div className={styles.heading}>
@@ -177,7 +181,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
           <p>Mark an entry as done once you have looked at it. That starts nothing, and the entry comes back at the next such date.</p>
           <DataTable
             aria-label="Dates without an instance"
-            columns={missedColumns(busy, onDone)}
+            columns={missedColumns(busy, onDone, movedAt)}
             responsiveMode={DataTableResponsiveMode.Cards}
             rowId={({ timer, entry }) => `${timerName(timer)} ${entry.reason} ${entry.refusal ?? ""}`}
             rows={missed}
@@ -212,7 +216,7 @@ export function TimerStarts({ list, nowMs, notice, told, unread, busy, openInsta
   );
 }
 
-function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): readonly DataTableColumn<MissedDates>[] {
+function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"], movedAt: Readonly<{ current: number }>): readonly DataTableColumn<MissedDates>[] {
   return [{
     id: "process", header: "Process", responsiveLabel: "Process",
     cell: ({ timer: { processId, version } }) => <><code>{processId}</code> version {version}</>,
@@ -225,7 +229,7 @@ function missedColumns(busy: boolean, onDone: TimerStartsProps["onDone"]): reado
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
     cell: ({ timer, entry }) => (
-      <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onPress={() => { onDone(timer, entry); }}>
+      <Button aria-label={doneActionName(timer, entry)} variant={ButtonVariant.Secondary} isDisabled={busy} onClick={(click) => { if (isMeantClick(click, movedAt.current)) onDone(timer, entry); }}>
         Mark as done
       </Button>
     ),

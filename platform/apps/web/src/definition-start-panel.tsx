@@ -19,7 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { isMeantClick, useSpentPress } from "./use-spent-press.ts";
+import { isMeantClick, useMovedAt, useSpentPress } from "./use-spent-press.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 
@@ -61,6 +61,8 @@ export function DefinitionStartPanel({
   const startAnother = useId();
   const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
   const isSpent = spent.isSpentOn(typed);
+  /* The input rows, and what comes and goes above them: “Remove input” acts at once. */
+  const rowsMovedAt = useMovedAt(JSON.stringify([isSpent, inputs.map(({ id }) => id)]));
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
   /** This mounting of the panel, which stays the same while the panel is only hidden. */
   const [panel] = useState(() => ({}));
@@ -158,7 +160,8 @@ export function DefinitionStartPanel({
                   setInputs((rows) => rows.map((row) => row.id === input.id ? { ...row, value } : row));
                 }} />
               </label>
-              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onPress={() => {
+              <Button variant={ButtonVariant.Secondary} isDisabled={starting} aria-label={`Remove input ${index + 1}`} onClick={(click) => {
+                if (!isMeantClick(click, rowsMovedAt.current)) return;
                 setInputs((rows) => rows.filter((row) => row.id !== input.id));
                 addInputButton.current?.focus();
               }}>Remove input</Button>

@@ -4,12 +4,13 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import type { PublicTimerStart, TimerStartListResponse } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import { TimerStartsApiClient, failedChangeText } from "../src/timer-starts-api.ts";
+import { pageOf } from "./hook-page.ts";
 
 type PanelModule = typeof import("../src/timer-starts-panel.tsx");
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
@@ -142,3 +143,39 @@ async function loadPanel(): Promise<PanelModule> {
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as PanelModule;
 }
+
+type Click = Readonly<{ detail: number; timeStamp: number }>;
+type Row = Readonly<{ entry: Readonly<{ reason: string }> }>;
+type Table = Readonly<{
+  children?: ReactNode;
+  rows?: readonly Row[];
+  columns?: readonly Readonly<{ id: string; cell: (row: Row) => ReactElement<Readonly<{ onPress?: (click: Click) => void; onClick?: (click: Click) => void }>> }>[];
+}>;
+const elementsOf = (node: ReactNode): readonly Table[] => Array.isArray(node) ? node.flatMap(elementsOf)
+  : isValidElement<Table>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+
+test("a quick second click marks no other date as done, where the entry that went has moved it up", async () => {
+  const open = { ...timer, notMade: [{ ...timer.notMade[0]!, done: null }, timer.notMade[1]!] };
+  let list: TimerStartListResponse = { timerStarts: [open], more: false };
+  const done: string[] = [];
+  const page = pageOf(() => (TimerStarts as unknown as (props: object) => ReactElement)({
+    list, nowMs: Date.parse(at), notice: null, unread: null, busy: false, onChange: () => undefined, onReload: () => undefined,
+    onDone: (_timer: unknown, entry: Readonly<{ reason: string }>) => { done.push(entry.reason); },
+  }));
+  await page.settle();
+  const click = (detail: number, timeStamp: number): void => {
+    const table = elementsOf(page.result).find(({ columns }) => columns?.some(({ id }) => id === "action"))!;
+    const { onClick, onPress } = table.columns!.find(({ id }) => id === "action")!.cell(table.rows![0]!).props;
+    (onClick ?? onPress)!({ detail, timeStamp });
+  };
+  click(1, performance.now() + 600);
+  list = { timerStarts: [{ ...open, notMade: [timer.notMade[1]!] }], more: false };
+  page.draw();
+  await page.settle();
+  click(2, performance.now() + 600);
+  click(1, 0);
+  assert.deepEqual(done, ["skipped"]);
+  click(1, performance.now() + 600);
+  page.leave();
+  assert.deepEqual(done, ["skipped", "refused"]);
+});

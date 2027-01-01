@@ -1,9 +1,13 @@
 /** What the page of a version's planned starts holds while its server answers, refuses or is away. */
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { isValidElement } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { build } from "vite";
 
 import { DefinitionApiError } from "../src/definitions-api.ts";
 import type { DefinitionScheduleApiClient } from "../src/definition-schedule-api.ts";
@@ -134,4 +138,58 @@ test("a plan that is stored without standing in the engine is not told as create
   await created.settle();
   assert.deepEqual([created.result.isPlanned, created.result.isStoredOnly], [true, false]);
   created.leave();
+});
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+
+async function loadPanel(): Promise<(props: object) => ReactElement> {
+  const built = await build({
+    configFile: false, logLevel: "silent",
+    build: {
+      minify: false, ssr: fileURLToPath(new URL("../src/definition-schedule-panel.tsx", import.meta.url)), target: "esnext", write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected schedule panel build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The schedule panel test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) for (const quote of ["'", '"']) {
+    runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+  }
+  return (await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{ DefinitionSchedulePanel: (props: object) => ReactElement }>).DefinitionSchedulePanel;
+}
+
+type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; onCancel?: (click: Readonly<{ detail: number; timeStamp: number }>) => void }>;
+const elementsOf = (node: ReactNode): readonly Entry[] => Array.isArray(node) ? node.flatMap(elementsOf)
+  : isValidElement<Entry>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+
+test("a quick second click cancels no planned start, where the entry that went has moved another up", async () => {
+  const DefinitionSchedulePanel = await loadPanel();
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const gone = entry("a", DefinitionScheduleStatus.OutcomeUnknown, { timerStart: { startEventId: "S" } });
+  const planned = entry("b", DefinitionScheduleStatus.Scheduled, { timerStart: { startEventId: "S" } });
+  const cancelled: string[] = [];
+  const api = {
+    list: async () => ({ definition, schedules: [gone, planned] }),
+    occurrences: async () => ({ occurrences: [] }),
+    cancel: async (_definition: unknown, scheduleId: string) => {
+      cancelled.push(scheduleId);
+      return scheduleId === "a" ? gone : entry(scheduleId, DefinitionScheduleStatus.Cancelled);
+    },
+  };
+  const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+  await page.settle();
+  const click = async (detail: number, timeStamp: number): Promise<void> => {
+    elementsOf(page.result).find((element) => element.schedule !== undefined)!.onCancel!({ detail, timeStamp });
+    await page.settle();
+  };
+  await click(1, performance.now() + 600);
+  // The mouse's second click of the pair, and a finger's second tap, which may come without a count.
+  await click(2, performance.now() + 600);
+  await click(1, 0);
+  assert.deepEqual(cancelled, ["a"]);
+  await click(1, performance.now() + 600);
+  page.leave();
+  assert.deepEqual(cancelled, ["a", "b"]);
 });

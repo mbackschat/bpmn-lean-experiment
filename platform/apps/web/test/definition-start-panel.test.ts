@@ -100,6 +100,7 @@ type Drawn = Readonly<{
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
+  "aria-label"?: string;
 }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
@@ -289,5 +290,28 @@ test("“Start another” takes a second pointer press only half a second after 
   // A key has no count and waits for nothing.
   await click(0, 10_650);
   assert.equal(sent.length, 4);
+  page.leave();
+});
+
+test("a quick second click removes no other input, where the row that went has moved it up", async () => {
+  const { page } = startPage();
+  const rows = (): number => elementsOf(page.result).filter((element) => element["aria-label"]?.startsWith("Remove input") === true).length;
+  for (const row of [1, 2]) {
+    elementsOf(page.result).find(({ children }) => children === "Add input")!.onPress!();
+    await page.settle();
+    assert.equal(rows(), row);
+  }
+  const remove = async (detail: number, timeStamp: number): Promise<void> => {
+    const { onClick, onPress } = elementsOf(page.result).find((element) => element["aria-label"] === "Remove input 1")!;
+    if (onClick !== undefined) onClick({ detail, timeStamp });
+    else onPress!();
+    await page.settle();
+  };
+  await remove(1, performance.now() + 600);
+  await remove(2, performance.now() + 600);
+  await remove(1, 0);
+  assert.equal(rows(), 1);
+  await remove(1, performance.now() + 600);
+  assert.equal(rows(), 0);
   page.leave();
 });

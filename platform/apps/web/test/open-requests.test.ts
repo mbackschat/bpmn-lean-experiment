@@ -537,7 +537,8 @@ test("a “Forget it” that has only just come or moved takes a pointer press h
   (await requests.send(start("one"), () => "first")).unanswered();
   await notice.settle();
   const forget = "Forget it: a further start is a new one";
-  await notice.press(forget, 1, performance.now() + 100);
+  // A time before the change, so that no slow run of the test can make it late enough.
+  await notice.press(forget, 1, 0);
   assert.equal(requests.open(OpenRequestKind.Start, definition).length, 1);
   await notice.press(forget, 1, performance.now() + 600);
   notice.leave();

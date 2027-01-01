@@ -12,7 +12,8 @@ export type DefinitionScheduleItemProps = Readonly<{
   /** Whether the running request is this schedule's. */
   working: boolean;
   onRefresh: () => void;
-  onCancel: () => void;
+  /** Told the click, since a button of a further entry may have just moved to where it was made. */
+  onCancel: (click: Readonly<{ detail: number; timeStamp: number }>) => void;
 }>;
 
 /** A date fires with its next whole second, and the engine needs a moment to answer it. */
@@ -120,7 +121,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
           <Button
             variant={ButtonVariant.Danger}
             isPending={busy}
-            onPress={onCancel}
+            onClick={onCancel}
           >
             Cancel
           </Button>
@@ -129,7 +130,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
           <Button
             variant={ButtonVariant.Secondary}
             isPending={busy}
-            onPress={onCancel}
+            onClick={onCancel}
           >
             Remove from the list
           </Button>

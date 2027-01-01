@@ -357,7 +357,10 @@ test("String drafts survive permitted navigation and a failed Start without edit
     { name: "request", value: { kind: "string", value: " Invoice 17 · Δ " } },
   ] };
   expect(commands).toEqual([expected, expected]);
+  // What the answer, and then the removal, moved takes no pointer for half a second.
+  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
+  await page.waitForTimeout(600);
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
   await expect(panel.getByRole("group")).toHaveCount(0);
   await businessKey.fill("");
@@ -484,6 +487,61 @@ test("where the browser stores nothing for the page, an open start lasts as long
   await expect(panel.getByText("no final answer", { exact: false })).toHaveCount(0);
 });
 
+/** Two planned starts, the first of which can only be removed from the list and the second cancelled, and what was cancelled. */
+async function openSchedules(page: Page): Promise<string[]> {
+  await installPublicApiFixtures(page);
+  const timerStart = { startEventId: "TimerStart", durationMs: 60_000 };
+  const planned = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [timerStart] } };
+  const entry = (scheduleId: string, status: string) => ({ scheduleId, definition: planned, timerStart, dueAt: "2030-01-01T00:00:00.000Z", status, instance: null });
+  const cancelled: string[] = [];
+  await page.route("**/api/v1/definitions", (route) => route.fulfill({ json: { definitions: [planned] } }));
+  await page.route(`**/api/v1/definitions/${definition.processId}/versions`, (route) => route.fulfill({ json: { processId: definition.processId, versions: [planned] } }));
+  await page.route("**/versions/7/schedules", (route) => route.fulfill({ json: { definition: planned, schedules: [entry("first", "outcomeUnknown"), entry("second", "scheduled")] } }));
+  await page.route("**/versions/7/schedule-occurrences*", (route) => route.fulfill({ json: { definition: planned, timerStart, occurrences: [] } }));
+  await page.route("**/versions/7/schedules/*", async (route) => {
+    const scheduleId = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    cancelled.push(scheduleId);
+    await route.fulfill({ json: entry(scheduleId, scheduleId === "first" ? "outcomeUnknown" : "cancelled") });
+  });
+  await openDefinitions(page);
+  const dates = page.waitForResponse("**/versions/7/schedule-occurrences*");
+  await page.getByRole("button", { name: "Show Triggers", exact: true }).click();
+  await dates;
+  await expect(page.getByRole("list", { name: "Definition schedules", exact: true }).getByRole("listitem")).toHaveCount(2);
+  // The dates come after the list and move it, and what was moved takes no pointer for half a second.
+  await page.waitForTimeout(600);
+  return cancelled;
+}
+
+async function centreOf(button: Locator): Promise<readonly [number, number]> {
+  await button.scrollIntoViewIfNeeded();
+  const box = (await button.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
+test("a double click on “Remove from the list” cancels no other planned start", async ({ page }) => {
+  const cancelled = await openSchedules(page);
+  const list = page.getByRole("list", { name: "Definition schedules", exact: true });
+  const remove = await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true }));
+  await page.mouse.click(...remove);
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  // For whoever reads the run: whether the next entry's button has come to where the second click of the pair goes.
+  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "no button", remove);
+  console.log(`under the pointer after the entry went: ${under}`);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // And on the button itself, wherever the style sheets put it, later than any rule of time holds it.
+  await page.waitForTimeout(600);
+  const cancel = list.getByRole("button", { name: "Cancel", exact: true });
+  await page.mouse.move(...await centreOf(cancel));
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(300);
+  expect(cancelled).toEqual(["first"]);
+  await cancel.click();
+  await expect.poll(() => cancelled).toEqual(["first", "second"]);
+});
+
 test("a double click on “Start another” whose start fails at once forgets nothing", async ({ page }) => {
   await installPublicApiFixtures(page);
   let isAway = false;
@@ -518,6 +576,17 @@ test("a double click on “Start another” whose start fails at once forgets no
 
 test.describe("on a touch screen", () => {
   test.use({ hasTouch: true });
+
+  test("a second tap right after “Remove from the list” cancels no other planned start", async ({ page }) => {
+    const cancelled = await openSchedules(page);
+    const list = page.getByRole("list", { name: "Definition schedules", exact: true });
+    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Remove from the list", exact: true })));
+    await expect(list.getByRole("listitem")).toHaveCount(1);
+    await page.touchscreen.tap(...await centreOf(list.getByRole("button", { name: "Cancel", exact: true })));
+    // Nothing is to happen, which only time shows.
+    await page.waitForTimeout(600);
+    expect(cancelled).toEqual(["first"]);
+  });
 
   test("two quick taps on “Start” and on “Start another” start one instance each", async ({ page }) => {
     await installPublicApiFixtures(page);
