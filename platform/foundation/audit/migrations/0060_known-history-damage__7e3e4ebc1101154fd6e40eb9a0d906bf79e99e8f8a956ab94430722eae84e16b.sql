@@ -28,18 +28,19 @@ ALTER TABLE bpmn_platform.action_history_checks
   ADD CONSTRAINT action_history_checks_counting_check CHECK (num_nulls(through_ordinal, counting) IN (0, 2)),
   ADD CONSTRAINT action_history_checks_result_began_check CHECK (num_nulls(result_at_epoch_ms, result_began_at_epoch_ms, result_index_losses, result_uncounted_tables) IN (0, 4));
 
+-- Whoever has so many entries that an index takes longer than a migration may builds them before the update, as its README says.
 -- A page of one kind of a person's actions is read from its end, and no longer from among all that the person ever did.
-CREATE INDEX audit_work_actor_kind_ordinal_idx ON bpmn_platform.audit_work_events (actor_id, action_kind, ordinal);
-CREATE INDEX audit_incident_actor_kind_ordinal_idx ON bpmn_platform.audit_incident_events (actor_id, action_kind, ordinal);
+CREATE INDEX IF NOT EXISTS audit_work_actor_kind_ordinal_idx ON bpmn_platform.audit_work_events (actor_id, action_kind, ordinal);
+CREATE INDEX IF NOT EXISTS audit_incident_actor_kind_ordinal_idx ON bpmn_platform.audit_incident_events (actor_id, action_kind, ordinal);
 -- The operators' actions can be asked for by their kind alone.
-CREATE INDEX audit_incident_kind_ordinal_idx ON bpmn_platform.audit_incident_events (action_kind, ordinal);
+CREATE INDEX IF NOT EXISTS audit_incident_kind_ordinal_idx ON bpmn_platform.audit_incident_events (action_kind, ordinal);
 -- Both can be asked for by the instance of the task or the incident, which is the called one where a Call Activity runs it, and not the hosting one.
-CREATE INDEX audit_work_task_process_ordinal_idx ON bpmn_platform.audit_work_events (task_process_instance_id, ordinal);
-CREATE INDEX audit_incident_process_ordinal_idx ON bpmn_platform.audit_incident_events (incident_process_instance_id, ordinal);
+CREATE INDEX IF NOT EXISTS audit_work_task_process_ordinal_idx ON bpmn_platform.audit_work_events (task_process_instance_id, ordinal);
+CREATE INDEX IF NOT EXISTS audit_incident_process_ordinal_idx ON bpmn_platform.audit_incident_events (incident_process_instance_id, ordinal);
 
 -- The history of one instance is read from both records, and so needs the first ones by instance too.
-CREATE INDEX work_audit_outbox_host_ordinal_idx ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal);
-CREATE INDEX operate_incident_action_audit_outbox_host_ordinal_idx ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id, ordinal);
+CREATE INDEX IF NOT EXISTS work_audit_outbox_host_ordinal_idx ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal);
+CREATE INDEX IF NOT EXISTS operate_incident_action_audit_outbox_host_ordinal_idx ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id, ordinal);
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

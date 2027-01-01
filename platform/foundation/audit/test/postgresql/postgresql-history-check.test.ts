@@ -1,6 +1,6 @@
 /** The daily check of both action histories against PostgreSQL: when it is due, what it finds and how it goes on. */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ActionHistoryCheck, dueActionHistoryChecksSql, readActionHistoryCheck } from "@bpmn-lean/platform-audit";
@@ -311,6 +311,29 @@ if (baseUrl === undefined) {
       const { checkedAtEpochMs, ...found } = await readActionHistoryCheck(runtime);
       assert.ok(checkedAtEpochMs! > 1);
       assert.deepEqual(found, { isLate: false, entries: 0, damaged: 0, missing: 0, unmarked: 0, isCompared: true, indexLosses: [], uncountedTables: [] });
+    } finally {
+      await drop();
+    }
+  });
+
+  test("the indexes that the README has built before the update are those of the migration, which leaves them as they are", async () => {
+    const readme = await readFile(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "utf8");
+    const statements = readme.match(/^CREATE INDEX CONCURRENTLY .*;$/gmu) ?? [];
+    const migrations = new URL("../../migrations/", import.meta.url);
+    const name = (await readdir(migrations)).find((file) => file.includes("_known-history-damage__"));
+    const ofMigration = (await readFile(new URL(name!, migrations), "utf8")).match(/^CREATE INDEX .*;$/gmu) ?? [];
+    assert.ok(ofMigration.length > 0);
+    assert.deepEqual(statements.map((text) => text.replace(" CONCURRENTLY", "")), ofMigration);
+    const { runtime, drop, upgrade } = await createOwnDatabase(baseUrl, "known-history-damage");
+    const indexes = async () => (await runtime.query({ text: `SELECT indexdef, indexrelid::text AS id FROM pg_indexes JOIN pg_index ON indexrelid = (schemaname || '.' || indexname)::regclass
+      WHERE schemaname = 'bpmn_platform' AND tablename IN ('audit_work_events', 'audit_incident_events', 'work_audit_outbox', 'operate_incident_action_audit_outbox') AND indisvalid ORDER BY indexname` })).rows;
+    try {
+      const before = (await indexes()).length;
+      for (const text of statements) await runtime.query({ text });
+      const built = await indexes();
+      assert.equal(built.length, before + statements.length);
+      await upgrade();
+      assert.deepEqual(await indexes(), built);
     } finally {
       await drop();
     }
