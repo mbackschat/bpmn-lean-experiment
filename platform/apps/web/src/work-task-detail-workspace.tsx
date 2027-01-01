@@ -37,6 +37,7 @@ import {
 import { MissingForm, MissingValues, TaskWithoutEntries } from "./work-task-without-form.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
+import { submitIfTaken } from "./takes-click.ts";
 
 export { RejectedCompletion } from "./rejected-completion.tsx";
 
@@ -337,7 +338,7 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
       ) : null}
       <p className={styles.helpText}>{changedValuesRule}</p>
       {isDisabled && !isPending ? null : (
-        <Button type="submit" isPending={isPending}>Complete task</Button>
+        <Button type="submit" isPending={isPending} onClick={submitIfTaken}>Complete task</Button>
       )}
     </form>
   );

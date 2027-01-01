@@ -24,6 +24,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import { scriptAttemptText } from "./script-end-texts.ts";
 import styles from "./held-steps.module.css";
+import { takesClick } from "./takes-click.ts";
 
 export type HeldStepReleases = Readonly<{
   notice: HeldStepReleaseNotice | null;
@@ -153,7 +154,8 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
         isOpen={asked !== null}
         title={`Allow one more attempt of step ${asked?.heldStep.id.occurrence.elementId ?? ""}?`}
         onCancel={() => { setAsked(null); }}
-        onConfirm={() => {
+        onConfirm={(click) => {
+          if (!takesClick(click)) return;
           setAsked(null);
           if (asked !== null) releases.release(asked);
         }}
@@ -212,7 +214,7 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
       <Button
         aria-describedby={noteIds[attemptOf(held)]}
         isDisabled={releases.busy || releases.notice?.resubmit === true}
-        onPress={() => { ask(held); }}
+        onClick={(click) => { if (takesClick(click)) ask(held); }}
       >
         {releaseHeldStepLabel}
       </Button>

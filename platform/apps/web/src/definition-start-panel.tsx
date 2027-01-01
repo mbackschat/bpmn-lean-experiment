@@ -19,7 +19,7 @@ import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
-import { takesClick } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 import { OpenRequestNotice } from "./open-request-notice.tsx";
 import { OpenRequestKind } from "./open-requests.ts";
 

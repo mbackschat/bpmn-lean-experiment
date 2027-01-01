@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { takesClick, watchKeys } from "../src/use-spent-press.ts";
+import { submitIfTaken, takesClick, watchKeys } from "../src/takes-click.ts";
 
 const mouse = { pointerType: "mouse" };
 const finger = { pointerType: "touch" };
@@ -52,4 +52,18 @@ test("a press that a held key repeats is not taken, and the one press at its rel
   assert.equal(press(31_000), false);
   key("keyup");
   assert.equal(press(32_000), true);
+});
+
+test("a click that is not taken sends no form, and a key's click always goes through", () => {
+  let prevented = 0;
+  const click = (detail: number, timeStamp: number): void => {
+    submitIfTaken({ detail, timeStamp, currentTarget: button, nativeEvent: mouse, preventDefault: () => { prevented += 1; } });
+  };
+  click(1, 40_000);
+  click(2, 40_100);
+  assert.equal(prevented, 1);
+  // The button library tells one press of the space bar twice, and the browser sends the form with the second telling.
+  click(0, 41_000);
+  click(0, 41_001);
+  assert.equal(prevented, 1);
 });

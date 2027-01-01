@@ -8,7 +8,7 @@ import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
 import styles from "./definition-schedule-panel.module.css";
 import { UnnamedEntries } from "./unnamed-entries.tsx";
 import { useDefinitionSchedules } from "./use-definition-schedules.ts";
-import { takesClick } from "./use-spent-press.ts";
+import { takesClick } from "./takes-click.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;

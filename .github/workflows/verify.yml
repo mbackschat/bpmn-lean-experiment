@@ -1,5 +1,5 @@
 name: Verify
-# A branch that is never merged: it runs once what the simpler click rule (d5319edad, on bundle 175) changes and cannot run on the development computer.
+# A branch that is never merged: it runs once what the simpler click rule (fba0665ea, on bundle 175) changes and cannot run on the development computer.
 # A miss is a reading, not a red run: every test step goes on, and each job's last step says what ran and what failed.
 on:
   workflow_dispatch:
@@ -48,7 +48,7 @@ jobs:
 
       - name: Put the bundle's own verify.yml back for the tests that read it
         run: |
-          git show d5319edad3790c254f55dc82c7e4b78333644cf2:.github/workflows/verify.yml > .github/workflows/verify.yml
+          git show fba0665eaf492f1e86f69b80dab4a28bb4719f80:.github/workflows/verify.yml > .github/workflows/verify.yml
           git -c user.name=trial -c user.email=trial@invalid commit -qm "trial: the bundle's own verify.yml" -- .github/workflows/verify.yml
 
       - name: Compile every TypeScript project
@@ -155,7 +155,7 @@ jobs:
 
       - name: Put the bundle's own verify.yml back for the tests that read it
         run: |
-          git show d5319edad3790c254f55dc82c7e4b78333644cf2:.github/workflows/verify.yml > .github/workflows/verify.yml
+          git show fba0665eaf492f1e86f69b80dab4a28bb4719f80:.github/workflows/verify.yml > .github/workflows/verify.yml
           git -c user.name=trial -c user.email=trial@invalid commit -qm "trial: the bundle's own verify.yml" -- .github/workflows/verify.yml
 
       - name: Verify Product 2 platform
