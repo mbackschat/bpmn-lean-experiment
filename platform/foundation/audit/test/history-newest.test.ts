@@ -48,6 +48,23 @@ test("what the daily check found is known to every look and judged anew, so a re
   assert.deepEqual([repaired.marks, repaired.completeness.damaged, repaired.completeness.missing], [[], 0, 1]);
 });
 
+test("of the damage that the check found a look reads what its page or the newest entries reach, and counts the rest as the check did", async () => {
+  const { records, look, lookAtInstance, check, asked } = history(head);
+  const kept = records.first.get(200)!;
+  for (let ordinal = 101; ordinal <= 400; ordinal += 1) damage(records.first, ordinal, null);
+  for (const record of [records.first, records.second]) damage(record, 401, null);
+  records.second.set(300, { ...records.second.get(300)!, event_json: "{" });
+  damage(records.first, head - 100, null);
+  await check();
+  const newest = await look({ order: "newestFirst" });
+  assert.deepEqual([newest.marks, newest.completeness.damaged, newest.completeness.missing, asked().length], [[], 301, 1, 51 + 1]);
+  records.first.set(200, kept);
+  assert.equal((await look({ order: "newestFirst" })).completeness.damaged, 301, "what was repaired is counted until a page reaches it or the next check ends");
+  // Nobody can say whose a damaged or missing entry is, so a page that is not filled reads all of them.
+  const { marks, completeness } = await lookAtInstance("nobody's");
+  assert.deepEqual([marks, completeness.damaged, completeness.missing, asked().length], [[{ kind: "unreadable", position: 0, count: 1 }, { kind: "missing", position: 0, count: 1 }], 1, 1, 302]);
+});
+
 test("a look names how many entries the check counted and no look marks, because there are too many or the database cannot read them", async () => {
   const unreadable = history(head);
   unreadable.unreadableEntries.set(unreadable.records.first, 300);

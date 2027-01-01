@@ -11,8 +11,12 @@ export type HistoryName = typeof HistoryName[keyof typeof HistoryName];
 
 /** How far the daily checks have come and what the last ones found, a row for each history. */
 export const checksTable = "bpmn_platform.action_history_checks";
-/** Which entries they found damaged or missing, of each history the first `maximumDifferingEntries` of a check, and which of them the database could not read. */
+/** Which entries they found not whole, of each history the first `maximumDifferingEntries` of a check, and what they found of each. */
 export const damageTable = "bpmn_platform.action_history_damage";
+
+/** What a check found of an entry that is not whole. `Unreadable` is what the database refused to read, and `Damaged` any other that is there. */
+export const KnownDamage = { Damaged: "damaged", Missing: "missing", Unreadable: "unreadable" } as const;
+export type KnownDamage = typeof KnownDamage[keyof typeof KnownDamage];
 
 export const nowSql = "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint";
 
@@ -27,24 +31,24 @@ export const isLateSql = (endedAt: string) => `${endedAt} < ${nowSql} - ${String
  * read. To read one of these would refuse the whole look.
  */
 export const unmarkedSql = `least(stored.result_damaged + stored.result_missing, greatest(0, stored.result_damaged + stored.result_missing - ${String(maximumDifferingEntries)})
-  + (SELECT count(*) FROM ${damageTable} AS unread WHERE unread.history = stored.history AND unread.is_unreadable))`;
+  + (SELECT count(*) FROM ${damageTable} AS unread WHERE unread.history = stored.history AND unread.kind = '${KnownDamage.Unreadable}'))`;
 
-/** The newest of the entries up to `through` that the daily check found damaged or missing, and what came of the last one. One that began and never ended is late as well, from its begin on. */
+/** The entries up to `through` that the daily check found damaged or missing and that the database can read, and what came of the last one. One that began and never ended is late as well, from its begin on. */
 export async function readKnownDamage(
   database: Pick<PostgresqlRuntime, "query">, history: HistoryName, through: number,
-): Promise<Readonly<{ ordinals: readonly number[]; lastCheck: LastHistoryCheck }>> {
+): Promise<Readonly<{ damaged: readonly number[]; missing: readonly number[]; lastCheck: LastHistoryCheck }>> {
+  const upTo = (kind: KnownDamage) => `ARRAY(SELECT ordinal::text FROM ${damageTable} AS damage WHERE damage.history = $1 AND damage.ordinal <= $2::bigint AND damage.kind = '${kind}' ORDER BY damage.ordinal LIMIT ${String(maximumDifferingEntries)})`;
   const { rows: [row] } = await database.query<PostgresqlRow>({
     text: `SELECT stored.result_entries::text AS entries, stored.result_began_at_epoch_ms::text AS began_at, stored.result_compared AS is_compared, ${isLateSql("COALESCE(stored.result_at_epoch_ms, stored.began_at_epoch_ms)")} AS is_late, ${unmarkedSql}::text AS unmarked,
-        ARRAY(SELECT ordinal::text FROM ${damageTable} AS damage WHERE damage.history = $1 AND damage.ordinal <= $2::bigint AND NOT damage.is_unreadable ORDER BY damage.ordinal DESC LIMIT ${String(maximumDifferingEntries)}) AS known
+        ${upTo(KnownDamage.Damaged)} AS known_damaged, ${upTo(KnownDamage.Missing)} AS known_missing
       FROM (SELECT $1::text AS name) AS asked LEFT JOIN ${checksTable} AS stored ON stored.history = asked.name`,
     values: [history, through],
   });
-  const known = row?.known;
-  if (!Array.isArray(known)) throw new TypeError("the numbers of the damaged entries are no list");
-  return {
-    ordinals: known.map((ordinal: unknown) => requireAuditOrdinal(ordinal, "number of a damaged entry")),
-    lastCheck: lastCheckOf(row!),
-  };
+  const [damaged, missing] = [row?.known_damaged, row?.known_missing].map((known) => {
+    if (!Array.isArray(known)) throw new TypeError("the numbers of the damaged entries are no list");
+    return known.map((ordinal: unknown) => requireAuditOrdinal(ordinal, "number of a damaged entry"));
+  }) as [number[], number[]];
+  return { damaged, missing, lastCheck: lastCheckOf(row!) };
 }
 
 function lastCheckOf(row: PostgresqlRow): LastHistoryCheck {

@@ -73,13 +73,14 @@ if (baseUrl === undefined) {
         assert.equal(await step(history), true);
         assert.deepEqual(await found(), [16, 4, 1, true, false, 0]);
         assert.equal(await step(history), true, "the same damage is told again");
-        const named = async () => (await ask(`SELECT ordinal::text AS ordinal FROM bpmn_platform.action_history_damage WHERE history = '${history}' ORDER BY action_history_damage.ordinal`)).map(({ ordinal }) => Number(ordinal));
-        assert.deepEqual(await named(), [2, 3, 4, 5, 6]);
+        const named = async () => (await ask(`SELECT ordinal::text AS ordinal, kind FROM bpmn_platform.action_history_damage AS damage WHERE history = '${history}' ORDER BY damage.ordinal`))
+          .map(({ ordinal, kind }) => kind === "damaged" ? Number(ordinal) : `${String(ordinal)} ${String(kind)}`);
+        assert.deepEqual(await named(), [2, 3, "4 missing", 5, 6]);
         await ask(`UPDATE ${source} SET hosting_process_instance_id = (SELECT hosting_process_instance_id FROM ${sink} WHERE ordinal = 6) WHERE ordinal = 6`);
         await ask(`INSERT INTO ${source} (ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
           SELECT ordinal, event_id, action_id, ${sinkOutcome}, event_json, true, hosting_process_instance_id FROM ${sink} WHERE ordinal = 3`);
         await step(history);
-        assert.deepEqual(await named(), [2, 4, 5], "what was repaired is named no more");
+        assert.deepEqual(await named(), [2, "4 missing", 5], "what was repaired is named no more");
       } finally {
         await drop();
       }
@@ -116,8 +117,8 @@ if (baseUrl === undefined) {
         await runtime.transaction(apply);
       }
       assert.deepEqual([await due(), await found()], [[], [16, 4, 0, true, false, 4]]);
-      assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, is_unreadable FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
-        ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, is_unreadable: true }))));
+      assert.deepEqual(await ask("SELECT history, ordinal::integer AS ordinal, kind FROM bpmn_platform.action_history_damage AS damage ORDER BY history, damage.ordinal"),
+        ["incident", "work"].flatMap((history) => [4, 5].map((ordinal) => ({ history, ordinal, kind: "unreadable" }))));
     } finally {
       await drop();
     }

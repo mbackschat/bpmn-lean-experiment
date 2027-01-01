@@ -7,7 +7,7 @@ import { workStream } from "./postgresql-audit-repository.js";
 import { readHeads, sourceColumnsSql, sourceCopy } from "./postgresql-audit-stream.js";
 import type { PostgresqlAuditStream, PostgresqlAuditTables, SourceRow } from "./postgresql-audit-stream.js";
 import { decodeAuditInteger, rowsByOrdinal } from "./postgresql-audit-values.js";
-import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
+import { checkEveryMs, checksTable, damageTable, HistoryName, isLateSql, KnownDamage, nowSql, unmarkedSql } from "./postgresql-history-damage.js";
 import { incidentStream } from "./postgresql-incident-audit-repository.js";
 
 /** How many entries are read and judged at once. Nothing else of the recovery Worker runs while they are judged. */
@@ -36,7 +36,7 @@ export type ActionHistoryCheckResult = Result & Readonly<{ unmarked: number; che
 /** Where a check stands. Entries are never changed or removed, so one that goes on later tells of the same history. */
 type Progress = Readonly<{ beganAtEpochMs: number; through: number; checked: number; damaged: number; missing: number }>;
 
-type NotWhole = Readonly<{ ordinal: number; isMissing: boolean; isUnreadable: boolean }>;
+type NotWhole = Readonly<{ ordinal: number; kind: KnownDamage }>;
 
 /** What one attempt found of the entries behind `after`: those to name that are damaged or missing, up to `through` or, where that is null, of all. */
 type Found = Readonly<{ named: readonly NotWhole[]; after: number; through: number | null }>;
@@ -94,7 +94,7 @@ export class ActionHistoryCheck {
       const last = Math.min(progress.checked + portionLength, progress.through);
       const nameable = Math.max(0, maximumDifferingEntries - progress.damaged - progress.missing);
       const notWhole = await this.#portion(stream, progress.checked + 1, last, nameable === 0 ? 0 : narrowsUntilMs);
-      const missing = notWhole.filter(({ isMissing }) => isMissing).length;
+      const missing = notWhole.filter(({ kind }) => kind === KnownDamage.Missing).length;
       progress = { ...progress, checked: last, damaged: progress.damaged + notWhole.length - missing, missing: progress.missing + missing };
       named.push(...notWhole.slice(0, nameable));
       if (progress.checked < progress.through && (Date.now() >= endsAtMs || signal.aborted)) {
@@ -157,7 +157,7 @@ export class ActionHistoryCheck {
       const source = sources.get(ordinal);
       const entry = judgedEntry(ordinal, copyOfRow(source, (row) => sourceCopy(stream, row)), copyOfRow(sinks.get(ordinal), (row) => readableCopy(() => stream.decodeRow(row).event)));
       if (isUnreadable || entry.kind !== "whole" || !namesItsProcess(source?.hosting_process_instance_id, entry.event)) {
-        notWhole.push({ ordinal, isMissing: !isUnreadable && entry.kind === HistoryMarkKind.Missing, isUnreadable });
+        notWhole.push({ ordinal, kind: isUnreadable ? KnownDamage.Unreadable : entry.kind === HistoryMarkKind.Missing ? KnownDamage.Missing : KnownDamage.Damaged });
       }
     }
     return notWhole;
@@ -183,8 +183,8 @@ async function store(session: PostgresqlSession, history: string, progress: Prog
     text: `DELETE FROM ${damageTable} WHERE history = $1 AND ordinal > $2::bigint AND ($3::bigint IS NULL OR ordinal <= $3::bigint)`, values: [history, found.after, found.through],
   });
   if (found.named.length > 0) await session.query({
-    text: `INSERT INTO ${damageTable} (history, ordinal, is_unreadable) SELECT $1::text, named.* FROM unnest($2::bigint[], $3::boolean[]) AS named`,
-    values: [history, found.named.map(({ ordinal }) => ordinal), found.named.map(({ isUnreadable }) => isUnreadable)],
+    text: `INSERT INTO ${damageTable} (history, ordinal, kind) SELECT $1::text, named.* FROM unnest($2::bigint[], $3::text[]) AS named`,
+    values: [history, found.named.map(({ ordinal }) => ordinal), found.named.map(({ kind }) => kind)],
   });
 }
 

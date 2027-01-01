@@ -56,8 +56,9 @@ const newestLength = 10_000;
 
 /**
  * Reads one stream. Every look compares the newest entries of source and sink, whomever they concern, and reads from both each entry that it
- * shows or that the daily check found damaged. Each of these that differs is marked in its place. What was damaged among the older ones since
- * they were last checked shows only where a page leads to it, so the answer says up to where and when that was done.
+ * shows or, as far as its page reaches, that the daily check found damaged. Each of these that differs is marked in its place. What else the
+ * check found is counted as it was then. What was damaged among the older ones since shows only where a page leads to it, so the answer says up
+ * to where and when that was done.
  *
  * No connection is held between two statements, and since no entry ever changes, they tell of one and the same history.
  *
@@ -113,14 +114,19 @@ export class PostgresqlHistoryReader<Event extends HostedEvent, Row extends Post
     if (differing === null) throw this.#disagrees("has two records that differ in too many entries");
     // Among the newest too, since the check judges each entry, and what both records hold alike and damaged does not differ.
     const known = await readKnownDamage(this.#database, this.#stream.history, copied);
-    const judged = await this.#entries(selection, inOrder([...known.ordinals, ...differing, ...await this.#shown(selection, copied)]));
+    const shown = await this.#shown(selection, copied);
+    const [pageFrom, pageTo] = stretchOf(selection, shown, copied);
+    const asked = inOrder([...[...known.damaged, ...known.missing].filter((ordinal) => ordinal >= newestFrom || (ordinal >= pageFrom && ordinal <= pageTo)), ...differing, ...shown]);
+    const judged = await this.#entries(selection, asked);
+    const isAsked = new Set(asked);
+    const [otherDamaged, otherMissing] = [known.damaged, known.missing].map((ordinals) => ordinals.filter((ordinal) => !isAsked.has(ordinal))) as [number[], number[]];
     const { damaged, missing } = damageOf([...judged.map(({ entry }) => entry), ...waiting.notWhole]);
     const completeness = {
-      comparison: HistoryComparison.Compared, damaged, missing, notCopied: Math.max(0, throughHead - copied) - waiting.notWhole.length,
+      comparison: HistoryComparison.Compared, damaged: damaged + otherDamaged.length, missing: missing + otherMissing.length, notCopied: Math.max(0, throughHead - copied) - waiting.notWhole.length,
       ...(newestFrom === 1 ? {} : { older: { newestCompared: newestLength, upTo: newestFrom - 1, lastCheck: known.lastCheck } }),
     };
     const soundNow = new Set(judged.flatMap(({ entry }) => entry.kind === "whole" ? [entry.ordinal] : []));
-    this.#tell(completeness, [...judged.map(({ entry }) => entry), ...waiting.notWhole].flatMap(({ kind, ordinal }) => kind === "whole" ? [] : [ordinal]),
+    this.#tell(completeness, [...[...judged.map(({ entry }) => entry), ...waiting.notWhole].flatMap(({ kind, ordinal }) => kind === "whole" ? [] : [ordinal]), ...otherDamaged, ...otherMissing],
       (ordinal) => ordinal < newestFrom && !soundNow.has(ordinal));
     const waits = waiting.entries.map((entry): HistoryEntry<Event> => entry.kind === "whole" ? { ...entry, kind: HistoryMarkKind.NotCopied } : entry);
     const entries = judged.flatMap(({ entry, isSelectedByColumns }) => selectedEntry(entry, selection, isSelectedByColumns) ?? []);
@@ -293,6 +299,17 @@ async function readOr<Value>(instead: Value, read: Promise<Value>): Promise<Valu
 
 function standsAtOdds(error: unknown): boolean {
   return error instanceof Error && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
+}
+
+/**
+ * The first and last number between which the page of `selection` lies if `shown` are the numbers that it selects up to `through`. A page that
+ * they do not fill goes on to the end. Nobody may be able to say whose an entry in between is that is damaged or gone, so it belongs there too.
+ */
+function stretchOf({ order, afterOrdinal, limit }: HistorySelection, shown: readonly number[], through: number): readonly [first: number, last: number] {
+  const numbers = inOrder(shown);
+  return order === "newestFirst"
+    ? [numbers.at(-limit) ?? 1, Math.min(through, (afterOrdinal ?? through + 1) - 1)]
+    : [(afterOrdinal ?? 0) + 1, numbers.at(limit - 1) ?? through];
 }
 
 function inOrder(ordinals: readonly number[]): readonly number[] {

@@ -32,9 +32,11 @@ export function history(head: number) {
   let isLate = false;
   /** What the daily check stored, by the column. */
   let check: PostgresqlRow | undefined;
-  /** The numbers that it stored of damaged and missing entries, and of each whether the database could not read it. */
-  let known: readonly (readonly [ordinal: number, isUnreadable: boolean])[] = [];
-  const named = (isUnreadable: boolean) => known.filter((entry) => entry[1] === isUnreadable).map(([ordinal]) => ordinal);
+  /** The numbers that it stored, and what it found of each. */
+  let known: readonly (readonly [ordinal: number, kind: string])[] = [];
+  const named = (...kinds: readonly string[]) => known.filter(([, kind]) => kinds.includes(kind)).map(([ordinal]) => ordinal);
+  /** The entries whose texts the last look read by their number. */
+  let asked: readonly number[] = [];
   const answers = (kind: string, rows: readonly PostgresqlRow[]) => {
     statements.push(kind);
     if (late.has(kind)) throw new Error("Query read timeout");
@@ -54,10 +56,11 @@ export function history(head: number) {
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     if (text.includes("AS known")) {
       const through = values[1] as number;
+      const upTo = (kind: string) => named(kind).filter((ordinal) => ordinal <= through).map(String);
       return answers("known", [{
         entries: check?.result_entries ?? null, began_at: check?.result_began_at_epoch_ms ?? null, is_compared: check?.result_compared ?? null, is_late: isLate,
-        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named(true).length),
-        known: named(false).filter((ordinal) => ordinal <= through).toReversed().map(String),
+        unmarked: String(Math.max(0, Number(check?.result_damaged ?? 0) + Number(check?.result_missing ?? 0) - 1_000) + named("unreadable").length),
+        known_damaged: upTo("damaged"), known_missing: upTo("missing"),
       }]);
     }
     if (text.includes("DELETE FROM bpmn_platform.action_history_damage")) {
@@ -66,7 +69,7 @@ export function history(head: number) {
       return answers("forget", []);
     }
     if (text.includes("INSERT INTO bpmn_platform.action_history_damage")) {
-      known = [...known, ...(values[1] as readonly number[]).map((ordinal, index) => [ordinal, (values[2] as readonly boolean[])[index]!] as const)].toSorted(([one], [other]) => one - other);
+      known = [...known, ...(values[1] as readonly number[]).map((ordinal, index) => [ordinal, (values[2] as readonly string[])[index]!] as const)].toSorted(([one], [other]) => one - other);
       return answers("remember", []);
     }
     if (text.includes("bpmn_platform.action_history_checks")) {
@@ -137,6 +140,7 @@ export function history(head: number) {
       const rows = sorted(record.keys()).filter((ordinal) => ordinal >= from && ordinal <= to && !but.includes(ordinal) && textOf(record, ordinal)!.includes(actor));
       return stored("record", (direction === 1 ? rows : rows.toReversed()).slice(0, values.at(-1) as number).map((ordinal) => record.get(ordinal)!));
     }
+    asked = values[0] as readonly number[];
     return answers("entries", rowsOf(record, values[0] as readonly number[]).map((row) => ({ ...row, selected: isSelected(row) })));
   };
   const told: HistoryCompleteness[] = [];
@@ -148,8 +152,9 @@ export function history(head: number) {
     sent: () => statements,
     refusals: () => refusals,
     passDays: () => { isLate = true; },
-    known: () => named(false),
-    unreadableToTheCheck: () => named(true),
+    asked: () => asked,
+    known: () => named("damaged", "missing"),
+    unreadableToTheCheck: () => named("unreadable"),
     /** One attempt of the daily check, with what it stored; `leftMs` is the time that it has. */
     check: async (leftMs = 10_000) => {
       const session = { query } as unknown as PostgresqlRuntime;

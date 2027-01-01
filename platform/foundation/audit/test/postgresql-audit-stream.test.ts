@@ -108,7 +108,7 @@ function databaseWith(
       answered(asked);
       return { rows: [{ source_head: String(next.source), sink_head: String(next.sink), exceeds: false }], rowCount: 1 };
     }
-    if (text.includes("AS known")) return { rows: [{ known: [], is_compared: null, is_late: false }], rowCount: 1 };
+    if (text.includes("AS known")) return { rows: [{ known_damaged: [], known_missing: [], is_compared: null, is_late: false }], rowCount: 1 };
     if (text.includes("AS page")) return { rows: rows(Math.min(sink, values[0] as number)).map(({ ordinal }) => ({ ordinal })), rowCount: null };
     if (text.includes("WHERE ordinal = ANY ($1::bigint[])")) {
       const stored = rows(Math.max(source, sink)).filter(({ ordinal }) => (values[0] as readonly number[]).includes(Number(ordinal)));
