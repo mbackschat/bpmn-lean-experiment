@@ -73,7 +73,7 @@ test("a server whose one person is outside the operations group says at its star
   };
   assert.deepEqual(await startedWith({}), []);
   assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it", PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers","it"]' }), []);
-  const told = { event: "nobodyIsOperator", message: "Nobody can deploy a process model, plan a start for a date or repair an incident: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON." };
+  const told = { event: "nobodyIsOperator", message: "Nobody can deploy a process model, plan a start for a date, send a Message to a waiting instance, free a task that somebody else has claimed or repair an incident, and nobody sees a task for which the model names no group: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON." };
   assert.deepEqual(await startedWith({ PLATFORM_OPERATIONS_GROUP_ID: "it" }), [told]);
   assert.deepEqual(await startedWith({ PLATFORM_FAKE_ACTOR_GROUPS_JSON: '["reviewers"]' }), [told]);
 });

@@ -82,7 +82,7 @@ export function tellWithoutOperator({ gateway, fakeActorGroups, operationsGroupI
   if (gateway != null || fakeActorGroups.includes(operationsGroupId)) return;
   writeFactLine({
     event: "nobodyIsOperator",
-    message: "Nobody can deploy a process model, plan a start for a date or repair an incident: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON.",
+    message: "Nobody can deploy a process model, plan a start for a date, send a Message to a waiting instance, free a task that somebody else has claimed or repair an incident, and nobody sees a task for which the model names no group: the group of PLATFORM_OPERATIONS_GROUP_ID is not among those of PLATFORM_FAKE_ACTOR_GROUPS_JSON.",
   }, writeLine);
 }
 
