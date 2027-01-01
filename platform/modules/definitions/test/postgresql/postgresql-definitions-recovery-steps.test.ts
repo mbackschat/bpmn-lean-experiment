@@ -183,6 +183,41 @@ if (baseUrl === undefined) {
     assert.deepEqual([published.state, published.startedBy, instance.state, instance.starter], ["accepted", undefined, "confirmed", undefined]);
   });
 
+  // The statements of the version before migration 0058, whose Worker may have been left running.
+  test("an earlier recovery Worker beside the starter's columns leaves an instance without a starter, or the name that stands in its row", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const bytes = (value: string) => Buffer.from(value, "utf8");
+    const { instance, locator } = directReservation("found by the earlier", definition);
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.confirmed_process_instances (
+          process_instance_id, public_instance_json, work_locator,
+          direct_intent_json, direct_start_command,
+          state, operate_pending, work_pending
+        ) VALUES ($1, $2, $3, NULL, NULL, 'confirmed', true, true)
+        ON CONFLICT (process_instance_id) DO NOTHING
+      `,
+      values: [bytes(instance.processInstanceId), JSON.stringify(instance), bytes(locator)],
+    });
+    assert.deepEqual([(await confirmed.get("found by the earlier"))?.state, (await confirmed.get("found by the earlier"))?.starter], ["confirmed", undefined]);
+    await confirmed.reserveDirect({ ...directReservation("repeated", definition), starter: { person: "carl" } });
+    for (const [next, before] of [["starting", "reserved"], ["confirmed", "starting"]] as const) {
+      await runtime.query({
+        text: `
+          UPDATE bpmn_platform.confirmed_process_instances
+          SET state = $1,
+            operate_pending = ($1 = 'confirmed'),
+            work_pending = ($1 = 'confirmed')
+          WHERE process_instance_id = $2 AND state = $3
+        `,
+        values: [next, bytes("repeated"), before],
+      });
+    }
+    assert.deepEqual([(await confirmed.get("repeated"))?.state, (await confirmed.get("repeated"))?.starter], ["confirmed", { person: "carl" }]);
+  });
+
   test("direct recovery leaves a start the engine leaves undecided reserved, and sends it once the engine decides", async () => {
     await resetDatabase(runtime);
     const definition = await seedDefinition(runtime, artifacts);
