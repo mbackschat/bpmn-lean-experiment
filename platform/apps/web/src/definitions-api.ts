@@ -59,6 +59,7 @@ import {
   sameExactDefinition,
   snapshotExactDefinition,
 } from "./exact-definition.ts";
+import { sha256 } from "./sha256.ts";
 
 /** Caller-owned bytes are borrowed; deploy captures every byte and literal before I/O. */
 export type DefinitionDeploymentInput = Readonly<{
@@ -465,15 +466,6 @@ function requireXml(response: Response, label: string): void {
     default:
       throw new DefinitionProtocolError(`${label} response has an unexpected media type`);
   }
-}
-
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const ownedBytes = new Uint8Array(bytes.byteLength);
-  ownedBytes.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", ownedBytes);
-  return [...new Uint8Array(digest)]
-    .map((value) => value.toString(16).padStart(2, "0"))
-    .join("");
 }
 
 function requireNonempty(value: string, label: string): void {
