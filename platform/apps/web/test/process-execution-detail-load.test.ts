@@ -89,6 +89,34 @@ test("an error page of a proxy, as while the server is started anew, is no answe
   assert.ok(refused instanceof ProcessExecutionApiError, String(refused));
 });
 
+test("an answer that breaks off is none, and only one that came in full and is no JSON breaks the contract", async () => {
+  const shownState = { ...current({ ...publicationAt(1), headRevision: 1, batches: [], gaps: [] } as unknown as ShownExecution), instance: selected };
+  const answered = async (body: BodyInit, status = 200): Promise<ProcessExecutionDetailSelection> => {
+    const states: ProcessExecutionDetailSelection[] = [];
+    const api = new ProcessExecutionApiClient("https://platform.example", async () => new Response(body, { status, headers: { "content-type": "application/json" } }));
+    await new ProcessExecutionDetailLoader().refresh(shownState, api, (state) => { states.push(state); });
+    return states.at(-1) ?? null;
+  };
+  const brokenOff = (): ReadableStream<Uint8Array> => {
+    let sent = false;
+    return new ReadableStream({
+      pull(controller) {
+        if (sent) controller.error(new TypeError("terminated"));
+        else controller.enqueue(new TextEncoder().encode("{\"headRevision\":"));
+        sent = true;
+      },
+    });
+  };
+  for (const status of [200, 404]) {
+    const kept = await answered(brokenOff(), status);
+    assert.equal(kept?.kind, ProcessExecutionDetailLoadKind.Current, String(status));
+    assert.equal(rereadDelay(kept, false), 2_000);
+  }
+  const damaged = await answered("{\"headRevision\":");
+  assert.equal(damaged?.kind, ProcessExecutionDetailLoadKind.Failed);
+  assert.equal(rereadDelay(damaged, false), null);
+});
+
 test("a history too long for local mode is not read again by the page itself, since it only grows", async () => {
   const tooLong = new ProcessExecutionUnavailableError(LocalExecutionHistoryTooLongMessage);
   assert.equal(rereadDelay(failedLoad(instance, tooLong, { asked: true }), true), null);

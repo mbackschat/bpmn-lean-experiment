@@ -291,8 +291,10 @@ function doesNotGoOn(error: unknown): boolean {
 
 async function readStrictJson(response: Response): Promise<unknown> {
   requireJsonMediaType(response, "execution publication");
+  // A body that breaks off is no answer, and its error stays what it is: only what came in full can break the contract.
+  const bytes = new Uint8Array(await response.arrayBuffer());
   try {
-    return parseWireJson(new Uint8Array(await response.arrayBuffer()));
+    return parseWireJson(bytes);
   } catch (cause: unknown) {
     throw new ProcessExecutionProtocolError(
       "execution publication API returned malformed JSON",
