@@ -561,7 +561,7 @@ async function createHarness(options: Readonly<{
     repository,
     gateway,
     actors,
-    authorization: new TaskAuthorizationPolicy(),
+    authorization: new TaskAuthorizationPolicy("operators"),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     limits: { maxProcesses: 10, maxTasks: 10 },
     reportUnread: (failure) => assert.fail(failure),

@@ -65,7 +65,7 @@ if (baseUrl === undefined) {
     let toldWithoutRecord: "none" | "running" | "unknown" | null = null;
     const counted = countingRuntime(runtime);
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
-    const authorization = new TaskAuthorizationPolicy();
+    const authorization = new TaskAuthorizationPolicy("operators");
     const snapshot = new PostgresqlWorkSnapshotService({
       shownTasks: 10,
       reader: new PostgresqlWorkSnapshotReader({

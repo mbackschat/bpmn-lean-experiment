@@ -1,3 +1,4 @@
+import { candidateGroupOf } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
 import { NotAdmittedError } from "./page-person.ts";
@@ -11,12 +12,11 @@ export function claimedTasksOf({ tasks }: WorkTaskSnapshot): readonly ClaimedTas
 }
 
 export const taskNameOf = ({ task }: PublicWorkTask): string => task.name ?? task.id.elementId;
-export const groupOf = ({ task }: PublicWorkTask): string | undefined => task.metadata?.assignment.candidates[0].id;
 
 /** Everybody who can claim the task once it is free. */
 const colleaguesOf = (task: ClaimedTask): string => {
-  const group = groupOf(task);
-  return group === undefined ? "everybody who may work on it" : `everybody in the group ${group}`;
+  const group = candidateGroupOf(task.task);
+  return group === null ? "every member of the operations group" : `everybody in the group ${group}`;
 };
 
 export function freeQuestion(task: ClaimedTask): Readonly<{ title: string; consequences: readonly string[] }> {

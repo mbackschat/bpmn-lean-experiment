@@ -282,7 +282,7 @@ function composeSharedPlatformServer(
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.ReadingWish, error),
   });
   const actors = new RequestActors();
-  const taskAuthorization = new TaskAuthorizationPolicy();
+  const taskAuthorization = new TaskAuthorizationPolicy(config.operationsGroupId);
   const operationsAuthorization = new OperationsAuthorizationPolicy(
     config.operationsGroupId,
   );

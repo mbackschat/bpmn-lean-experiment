@@ -19,7 +19,7 @@ import type {
 import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
-import { workTaskRowId } from "./work-task-row.ts";
+import { candidateGroupText, workTaskRowId } from "./work-task-row.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
@@ -161,7 +161,7 @@ export function WorkTaskFacts({ task }: Readonly<{ task: PublicWorkTask }>) {
     <dl className={styles.facts}>
       <div><dt>Task element</dt><dd>{task.task.id.elementId}</dd></div>
       <div><dt>Activation</dt><dd>{task.task.id.activation}</dd></div>
-      <div><dt>Candidate group</dt><dd>{task.task.metadata?.assignment.candidates[0].id ?? "Unavailable"}</dd></div>
+      <div><dt>Candidate group</dt><dd>{candidateGroupText(task)}</dd></div>
       <div><dt>Worklist priority</dt><dd>{task.catalogPresentation?.worklistPriority ?? "Default"}</dd></div>
       <div><dt>Task Process instance</dt><dd>{task.task.id.processInstanceId}</dd></div>
       <div><dt>Hosting root Process instance</dt><dd>{task.hostingInstance.processInstanceId}</dd></div>

@@ -70,7 +70,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
     },
   };
   const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
-  const authorization = new TaskAuthorizationPolicy();
+  const authorization = new TaskAuthorizationPolicy("operators");
   const gateway = {
     observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredClone(open)], unsupportedTasks: [] }),
     readWorkDetail: async ({ inputVariableNames }: Readonly<{ inputVariableNames: readonly string[] }>) => ({

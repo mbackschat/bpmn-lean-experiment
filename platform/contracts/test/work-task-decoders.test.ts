@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  candidateGroupOf,
   decodeCanonicalWorkAuditTimestamp,
   decodePublicTaskDetail,
   decodePublicWorkTask,
@@ -282,6 +283,17 @@ test("keeps absent metadata distinct from null and refuses private nested fields
     }),
     /must be null without published form metadata/u,
   );
+});
+
+test("a task whose model names no group says so by having none, with a form or without", () => {
+  const { metadata, ...task } = workTask.task;
+  assert.ok("form" in metadata);
+  const withForm = { ...workTask, task: { ...task, metadata: { form: metadata.form } } };
+  assert.deepEqual(decodePublicWorkTask(withForm), withForm);
+  assert.deepEqual([workTask, withForm, { ...workTask, task }].map((shown) => candidateGroupOf(decodePublicWorkTask(shown).task)), [metadata.assignment.candidates[0].id, null, null]);
+  for (const wrong of [{}, { assignment: null }, { form: metadata.form, group: "reviewers" }, { assignment: { candidates: [] } }]) {
+    assert.throws(() => decodePublicWorkTask({ ...workTask, task: { ...task, metadata: wrong } }));
+  }
 });
 
 test("decodes exact claim, release, and completion requests and results", () => {

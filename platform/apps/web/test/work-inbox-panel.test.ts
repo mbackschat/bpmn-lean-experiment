@@ -162,6 +162,15 @@ test("renders one global task inbox through TanStack Query and native table sema
   assert.doesNotMatch(html, /workflow|run id|task queue|event history/iu);
 });
 
+test("a task for which the model names no group says so in the group's place", () => {
+  const { metadata: _, ...bare } = task.task;
+  const client = createQueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [{ ...task, task: bare }] });
+  const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }) }));
+  assert.match(markup, />The model names no group</u);
+  assert.doesNotMatch(markup, /Unavailable/u);
+});
+
 test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
   const client = createQueryClient();
   const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };

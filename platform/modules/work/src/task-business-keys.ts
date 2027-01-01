@@ -1,3 +1,4 @@
+import { candidateGroupOf } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
 import { InstanceBusinessKeys } from "./instance-business-keys.js";
@@ -39,6 +40,6 @@ export function searchedTask(
 ): SearchedEntry {
   return {
     hostingProcessInstanceId: processInstanceId, processInstanceId: id.processInstanceId,
-    texts: [name, id.elementId, definition.processId, calledProcess?.processId, processInstanceId, id.processInstanceId, metadata?.assignment.candidates[0].id, heldBy],
+    texts: [name, id.elementId, definition.processId, calledProcess?.processId, processInstanceId, id.processInstanceId, candidateGroupOf({ metadata }) ?? undefined, heldBy],
   };
 }

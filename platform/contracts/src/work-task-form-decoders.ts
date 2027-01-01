@@ -152,8 +152,8 @@ function decodeStructuredTaskDetail(
   if (readOwn(formValue, "schemaVersion") !== structuredTaskFormSchemaVersion) {
     throw new UndecodableValueError("Work task detail.form.schemaVersion is unsupported");
   }
-  if (workTask.task.metadata === undefined || hasLegacyForm(workTask.task.metadata)) {
-    throw new UndecodableValueError("Structured Work task detail requires assignment-only metadata");
+  if (hasLegacyForm(workTask.task.metadata)) {
+    throw new UndecodableValueError("Structured Work task detail is of a task without a form of its own");
   }
   const catalogIdentity = decodeCatalogIdentity(readOwn(formValue, "catalogIdentity"));
   const catalog = decodeHumanTaskCatalogV1({

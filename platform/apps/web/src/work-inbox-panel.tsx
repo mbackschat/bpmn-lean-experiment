@@ -24,7 +24,7 @@ import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { laterFile, LaterPart, laterPart } from "./later-part.ts";
 import { WorkTaskFrame } from "./work-task-frame.tsx";
-import { isClaimedAs, workTaskRowId } from "./work-task-row.ts";
+import { candidateGroupText, isClaimedAs, workTaskRowId } from "./work-task-row.ts";
 import { TaskInstance } from "./listed-step.tsx";
 import styles from "./work-inbox.module.css";
 import { EntryMark } from "./entry-mark.tsx";
@@ -172,7 +172,7 @@ export function WorkInboxPanel({
     id: "candidate",
     header: "Candidate group",
     responsiveLabel: "Candidate group",
-    cell: (row) => row.task.metadata?.assignment.candidates[0].id ?? "Unavailable",
+    cell: candidateGroupText,
   }, {
     id: "claim",
     header: "Claim",

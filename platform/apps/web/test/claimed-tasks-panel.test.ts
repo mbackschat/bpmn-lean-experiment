@@ -11,7 +11,7 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-import { freeQuestion, notFreedText } from "../src/claimed-task-texts.ts";
+import { freedText, freeQuestion, notFreedText } from "../src/claimed-task-texts.ts";
 import type { ClaimedTask } from "../src/claimed-task-texts.ts";
 import { createQueryClient } from "../src/query-client.ts";
 import { WorkApiClient, WorkApiError, WorkProtocolError } from "../src/work-tasks-api.ts";
@@ -41,6 +41,14 @@ test("the question says who can claim then, what becomes of entries that were no
   const { title, consequences } = freeQuestion(held);
   assert.equal(title, "Free Check invoice?");
   assert.match(consequences.join(" "), /everybody in the group clerks can claim it.*What anna has entered but not sent stays on their own page alone.*action history records/su);
+});
+
+test("where the model names no group, the row says so and the question and the answer name the operators", () => {
+  const { metadata: _, ...bare } = held.task;
+  const ofNoGroup = { ...held, task: bare };
+  assert.match(markup({ tasks: [ofNoGroup] }), /The model names no group/u);
+  assert.match(freeQuestion(ofNoGroup).consequences.join(" "), /every member of the operations group can claim it/u);
+  assert.match(freedText(ofNoGroup), /Now every member of the operations group can claim it\./u);
 });
 
 /** The page with the answers of `api`, on which a person presses the button of the first row and confirms. */

@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { readAgainWhileFresh, useOldSince } from "./answer-age.ts";
-import { claimedTasksOf, freedText, freeQuestion, groupOf, notFreedText, taskNameOf } from "./claimed-task-texts.ts";
+import { claimedTasksOf, freedText, freeQuestion, notFreedText, taskNameOf } from "./claimed-task-texts.ts";
 import type { ClaimedTask } from "./claimed-task-texts.ts";
+import { candidateGroupText } from "./work-task-row.ts";
 import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { claimedSearchResult } from "./list-search.ts";
@@ -138,7 +139,7 @@ function claimedColumns(isBusy: boolean, ask: (task: ClaimedTask) => void): read
     cell: (row) => <TaskInstance entry={row} />,
   }, {
     id: "candidate", header: "Candidate group", responsiveLabel: "Candidate group",
-    cell: (row) => groupOf(row) ?? "Unavailable",
+    cell: candidateGroupText,
   }, {
     id: "action", header: "Action", responsiveLabel: "Action",
     cell: (row) => (

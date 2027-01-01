@@ -312,7 +312,7 @@ async function createLocalPlatformServer(
       incidentAuditRepository,
     );
     const actors = new RequestActors();
-    const authorization = new TaskAuthorizationPolicy();
+    const authorization = new TaskAuthorizationPolicy(snapshot.operationsGroupId);
     const operationsAuthorization = new OperationsAuthorizationPolicy(
       snapshot.operationsGroupId,
     );

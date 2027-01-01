@@ -225,16 +225,15 @@ test("a deployment near the engine's limit says how many it has taken, beside th
   assert.doesNotMatch(html, /about this model/u);
 });
 
-test("a task without a group is told with what becomes of an instance there and what to do", () => {
+test("a task without a group is told with who can do it and how others can", () => {
   const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "candidateGroups" }]);
-  assert.match(html, /<li>Task <code>Review<\/code>: no group is named for it, so nobody can claim it in Tasks\. The instance then waits there until a program completes the task or an operator cancels the instance\. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field[^<]*<\/li>/u);
+  assert.match(html, /<li>Task <code>Review<\/code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it\. Name one candidate group for the people who are to do it[^<]*<\/li>/u);
 });
 
 test("a task that has a group and cannot be claimed all the same is told with the reason, and with every condition for a claim", () => {
   for (const reason of Object.values(UnsupportedTaskReason)) {
-    if (reason === UnsupportedTaskReason.FormWithoutGroup) continue;
     const always = deployedWorkspace([{ code: "platform.taskNotClaimable", element: "Review", detail: reason }]);
-    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs exactly one candidate group, no assignee/u);
+    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs one candidate group, no assignee/u);
     assert.doesNotMatch(always, /no group is named|undefined|its \w+ is not supported/u);
   }
   assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "assignee" }]),

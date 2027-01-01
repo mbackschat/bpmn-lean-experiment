@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  candidateGroupOf,
   decodeCatalogIdentity,
   decodeHumanTaskCatalogV1,
   decodePublicWorkTask,
@@ -189,7 +190,7 @@ function publicWorkTask({ task, registration, claim, structuredTask }: SystemWor
 
 function decideTask({ task, claim }: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): TaskAuthorizationDecision {
   return authorization.decideTask(actors.resolveActor(), {
-    candidateGroupId: task.metadata?.assignment.candidates[0].id ?? null,
+    candidateGroupId: candidateGroupOf(task),
     claimActorId: claim.claim?.actorId ?? null,
   });
 }

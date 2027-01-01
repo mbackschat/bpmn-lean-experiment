@@ -788,7 +788,7 @@ async function createHarness(options: HarnessOptions = {}) {
       repository,
       gateway,
       actors,
-      authorization: new TaskAuthorizationPolicy(),
+      authorization: new TaskAuthorizationPolicy("operators"),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       limits: { maxProcesses: 10, maxTasks: 10 },

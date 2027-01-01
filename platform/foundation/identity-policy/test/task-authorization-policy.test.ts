@@ -13,7 +13,7 @@ const actor = Object.freeze({
   id: "demo-user",
   groups: Object.freeze(["reviewers"]),
 });
-const policy = new TaskAuthorizationPolicy();
+const policy = new TaskAuthorizationPolicy("operators");
 
 test("shows and permits claiming an eligible unclaimed task", () => {
   const decision = policy.decideTask(actor, {
@@ -59,6 +59,16 @@ test("uniformly hides another actor's claim even when the group matches", () => 
   assert.equal(claimedByAnotherActor, metadataFree);
   assert.equal(isTaskVisible(claimedByAnotherActor), false);
   assert.equal(isTaskClaimable(claimedByAnotherActor), false);
+});
+
+test("the operations group stands in for the group that a model does not name, and for no other", () => {
+  const operator = { id: "olga", groups: ["operators"] };
+  const decide = (who: typeof operator, candidateGroupId: string | null, claimActorId: string | null) => policy.decideTask(who, { candidateGroupId, claimActorId });
+  assert.equal(decide(operator, null, null), TaskAuthorizationDecision.VisibleClaimable);
+  assert.equal(decide(operator, null, "olga"), TaskAuthorizationDecision.VisibleClaimedByCurrentActor);
+  assert.equal(decide(operator, null, "otto"), TaskAuthorizationDecision.Hidden);
+  assert.equal(decide(operator, "reviewers", null), TaskAuthorizationDecision.Hidden, "a task with a group stays with it");
+  for (const groups of [["reviewers"], ["Operators"], []]) assert.equal(decide({ id: "ada", groups }, null, "ada"), TaskAuthorizationDecision.Hidden);
 });
 
 test("uses exact group identifiers without canonicalization", () => {

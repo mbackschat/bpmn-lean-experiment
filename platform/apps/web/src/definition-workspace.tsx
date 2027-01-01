@@ -445,7 +445,7 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "reader.outputArrowIgnored":
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
     case "platform.taskWithoutGroup":
-      return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
+      return <>Task <code>{element}</code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it. Name one candidate group for the people who are to do it.</>;
     case "platform.taskNotClaimable":
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.taskPerhapsNotClaimable":
@@ -486,7 +486,7 @@ const claimHindrances: Readonly<Record<string, string>> = {
 };
 
 /** True of every task that nobody can claim, whatever else keeps it out of Tasks besides the reason that the notice names. */
-const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean.";
+const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs one candidate group, no assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean. Without a group, only the operations group can do it.";
 
 /** The most findings shown of a refusal, since a large DMN file can have a hundred. */
 const shownFindings = 20;

@@ -64,14 +64,22 @@ export type PublicWorkTaskAssignment = DeepReadonly<{
   };
 }>;
 
+export type PublicWorkTaskForm = DeepReadonly<{
+  form: {
+    fields: [{ key: string; type: "string" | "boolean" }];
+  };
+}>;
+
+/** At least one of both. A task whose model names no group has no `assignment`, and only the operations group is told of it. */
 export type PublicWorkTaskMetadata =
   | PublicWorkTaskAssignment
-  | DeepReadonly<{
-      assignment: PublicWorkTaskAssignment["assignment"];
-      form: {
-        fields: [{ key: string; type: "string" | "boolean" }];
-      };
-    }>;
+  | PublicWorkTaskForm
+  | (PublicWorkTaskAssignment & PublicWorkTaskForm);
+
+/** The group whose members may claim the task, `null` where its model names none. */
+export function candidateGroupOf({ metadata }: Readonly<{ metadata?: PublicWorkTaskMetadata | undefined }>): string | null {
+  return metadata !== undefined && "assignment" in metadata ? metadata.assignment.candidates[0].id : null;
+}
 
 export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
   worklistPriority: number;

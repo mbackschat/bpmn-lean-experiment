@@ -459,6 +459,14 @@ An operator can [take a claimed task from its holder](../../../docs/BPM-PLATFORM
 - **Replace all servers and recovery Workers before anybody frees a task.** One of the version before cannot read that entry of the action history and stops delivering the history of all tasks until it is replaced.
 - The action `release` in the audit can have the new member `heldBy`, and a refused release or freeing the code `completionUnderway`. A strict reader of the former answers refuses them.
 
+### Tasks for which the model names no group
+
+The operations group now [sees, claims and completes](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-task-for-which-the-model-names-no-group) them. No migration belongs to it; replace all servers and recovery Workers together.
+
+- Look at Work once after the update: tasks that waited unseen until now stand in the inbox of every member of the operations group. Nobody else sees them.
+- An instance with a task that has a form field and no group is told as one that could not be read until the recovery Workers have read it again, which begins at once. Nothing is lost and nothing has to be done. A server of the version before says the same of an instance that a new Worker has read.
+- In the answers about tasks `metadata` can have a `form` without an `assignment`, and the notice reason `formWithoutGroup` is gone. A strict reader of the former answer refuses the new one.
+
 ## Tests
 
 The ordinary package loop is database-free:

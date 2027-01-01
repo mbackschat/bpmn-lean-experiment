@@ -48,7 +48,7 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
     callersOf: () => [],
     withoutRecord: async () => assert.fail("every instance here has a record"),
     actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
-    authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
   const answer = async (find: string) => {
     const value = await taskKeys.addTo((await service.listTasks(taskKeys.searchFor(find))).value, find);
@@ -179,6 +179,25 @@ test("the list of claimed tasks is cut like the other one, and looks at each hol
   assert.deepEqual([tasks.length, omittedTasks], [500, count - 500]);
   assert.deepEqual([...new Set(tasks.map(({ claim }) => claim!.actorId))], ["person-00", "person-01", "person-02", "person-03", "person-04"]);
   assert.ok(names.read < 3 * count, `${String(names.read)} looks for ${String(count)} tasks`);
+});
+
+test("an operator sees the tasks for which the model names no group beside those of their own groups, and nobody else learns of one", async () => {
+  const withoutGroup = (elementId: string, more: Made = {}) => {
+    const { task: made, ...item } = task({ elementId, ...more });
+    const { metadata: _, ...bare } = made;
+    return { ...item, task: bare };
+  };
+  const tasks = [task({ elementId: "Of_reviewers", host: "a" }), withoutGroup("Open", { host: "b" }), withoutGroup("Of_Otto", { host: "c", claimedBy: "otto" }), withoutGroup("Mine", { host: "d", claimedBy: "ada" })];
+  const keys = { "b/b": "4711" };
+  const operators = listOf(tasks, { groups: ["operators"], keys });
+  assert.deepEqual([await operators.found("host-nobody"), await operators.found("4711"), await operators.found("otto")], [[], ["Open"], []]);
+  assert.deepEqual((await operators.answer("e")).tasks.map(({ task: { id }, claimableByCurrentActor }) => [id.elementId, claimableByCurrentActor]), [["Mine", false], ["Open", true]]);
+  assert.deepEqual((await operators.claimed()).tasks.map(({ task: { id } }) => id.elementId), ["Mine", "Of_Otto"]);
+  for (const groups of [["reviewers"], []]) {
+    const others = listOf(tasks, { groups, keys });
+    for (const find of ["open", "4711", "mine", "otto"]) assert.deepEqual(await others.answer(find), { tasks: [] }, find);
+    assert.equal(others.state.asked.includes("b/b"), false);
+  }
 });
 
 test("the list of claimed tasks is searched by the holder too, and no other list is", async () => {

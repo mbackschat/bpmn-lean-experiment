@@ -85,4 +85,5 @@ test("labels semantic task and hosting root Process identities separately", () =
   assert.match(html, /<dt>Task Process instance<\/dt><dd>called-process-17<\/dd>/u);
   assert.match(html, /<dt>Hosting root Process instance<\/dt><dd>root-process-4<\/dd>/u);
   assert.doesNotMatch(html, /<dt>Process instance<\/dt>/u);
+  assert.match(html, /<dt>Candidate group<\/dt><dd>The model names no group<\/dd>/u);
 });
