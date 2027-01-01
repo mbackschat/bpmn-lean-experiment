@@ -221,6 +221,7 @@ function ProcessInstanceExecutionDetail({
       data-ui="process-execution-detail"
       data-instance-id={instance.processInstanceId}
       aria-labelledby="process-execution-detail-heading"
+      data-watches-presses
       onClickCapture={(event) => { chooseLoneTab(event.target); }}
       onKeyDownCapture={(event) => { if (event.key === "Enter" || event.key === " ") chooseLoneTab(event.target); }}
     >
