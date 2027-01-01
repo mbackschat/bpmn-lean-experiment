@@ -14,8 +14,10 @@ import {
   type FanOutMachine, type Program, type State, type Value,
 } from "@bpmn-lean/kernel";
 
+import type { Action, Answer } from "../src/population.ts";
 import type { PopulationChain } from "../src/population-memory.ts";
 import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.ts";
+import { cibProgram } from "./fixtures/capacity-journey.ts";
 import { advancedPastRecords, answeredAndRecorded } from "./fixtures/records.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -130,6 +132,82 @@ test("a command is refused for a number no value can hold wherever it carries on
   for (const [kind, command] of cases) {
     assert.throws(() => binding.populationPort.decodeCommand(kind, command), /codec\.valueOutsideDomain/u, JSON.stringify(command));
   }
+});
+
+test("the readings an ingress carries refuse a name's criterion only where names address, and a channel's under any", () => {
+  const code = "profile-message-correlation-api-criteria";
+  const refusals = (readings: readonly string[], address: JsonValue) => ["processInstance", "businessKey", "localVariable"].map((kind) => {
+    const target = kind === "localVariable" ? { kind, name: "x" } : { kind };
+    const sent = { commandId: "c", address, criteria: [{ target, expected: { kind: "string", value: "I" } }], variables: [], mode: "any" };
+    const registry = { counts: [], current: [], readings } as unknown as Wire;
+    const refusal = binding.populationPort.publicationRefusal(registry, binding.populationPort.decodeCommand("publish", sent).command);
+    return refusal === null ? null : (refusal as { readonly code: string }).code;
+  });
+  const channel = { channel: { kind: "directMessage", messageId: "M" } };
+  const none = [null, null, null], all = [code, code, code];
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["modeledKey"], { name: "M" }), none);
+  assert.deepEqual(refusals(["apiCriteria", "modeledKey"], channel), all);
+  assert.deepEqual(refusals(["apiCriteria"], channel), none);
+});
+
+// The ingress registers deployments while a command is in flight. The kernel's `publish` asks the criteria of every
+// deployment the sought receiver comes from, so one arriving between the first answer and the receiver is asked too.
+test("a deployment arriving during a publication has its reading asked before an instance starts or a wait is reached", async () => {
+  type Chains = Map<string, PopulationChain<Program, State>>;
+  type Memory = InstanceType<typeof MemoryPopulation<Program, State, FanOutMachine>>;
+  const bpmn = (key: string, start: string, rest: string) => cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><message id="M" name="order"/>
+  <process id="${key}" isExecutable="true"><startEvent id="S">${start}</startEvent><sequenceFlow id="f1" sourceRef="S" targetRef="N"/>${rest}</process>
+</definitions>`)) as Promise<{ readonly options: object }>;
+  const byMessage = '<messageEventDefinition messageRef="M"/>';
+  const started = await bpmn("Orders", byMessage, '<endEvent id="N"/>');
+  const waiting = await bpmn("Waits", "", `<intermediateCatchEvent id="N">${byMessage}</intermediateCatchEvent><sequenceFlow id="f2" sourceRef="N" targetRef="E"/><endEvent id="E"/>`);
+  const read = (program: object) => kernelPort.decodeProgram(program as JsonValue);
+  const addressed = read(started);
+  const keyed = read({ ...await bpmn("Keyed", "", '<endEvent id="N"/>'),
+    options: { ...started.options, messageNames: "description", messageCorrelation: "modeledKey" } });
+  const sent = (first: Program, during: Action["kind"], arrive: (memory: Memory, chains: Chains) => void, overrides: object) => {
+    const chains: Chains = new Map();
+    const memory = new MemoryPopulation(binding.populationPort, kernelPort.hostView, populationCapacity.receivers, heldChains(chains), frame);
+    memory.deploy("first", "first", first, 0);
+    const driven = memory as unknown as { perform: (action: Action, atMs: number) => Answer };
+    const perform = driven.perform.bind(memory);
+    let arrived = false;
+    driven.perform = (action, atMs) => {
+      if (action.kind === during && !arrived) {
+        arrived = true;
+        arrive(memory, chains);
+      }
+      return perform(action, atMs);
+    };
+    const command = { kind: "publish", commandId: "c", address: { name: "order" }, criteria: [], variables: [], mode: "any", ...overrides };
+    const { resolution } = answerOf(memory.command("c", "publish", command, "c", 1)) as { resolution: JsonValue };
+    assert.ok(arrived, `no ${during} in this publication`);
+    return resolution;
+  };
+  const criterion = (target: object, expected: object) => ({ criteria: [{ target, expected }] });
+  const local = { kind: "localVariable", name: "x" };
+  const deploys = (program: Program) => (memory: Memory) => void memory.deploy("arriving", "arriving", program, 1);
+
+  const waits = read(waiting);
+  assert.deepEqual([
+    sent(keyed, "scanMessage", deploys(addressed), criterion(local, { kind: "stringList", value: ["a"] })),
+    sent(keyed, "readRegistry", deploys(addressed), { ...criterion(local, { kind: "string", value: "a" }), mode: "startOnly",
+      address: { name: "order", definition: { processKey: "Orders" } } }),
+    // An instance that began to wait only after the keyed deployment: no order of the three lets the Message reach it.
+    sent(waits, "scanMessage", (memory, chains) => {
+      memory.deploy("arriving", "arriving", keyed, 1);
+      const begun = kernelPort.step(waits, null, kernelPort.decodeStimulus({ kind: "start", commandId: "I", instanceId: "I", variables: [] }).input);
+      if (!begun.committed) throw new Error(`the instance did not start: ${begun.code}`);
+      chains.set("I", { deploymentId: 1, program: waits, state: begun.state });
+      memory.committed("I", 1, waits, begun.state, "I");
+    }, { address: { channel: { kind: "directMessage", messageId: "M" } }, ...criterion({ kind: "processInstance" }, { kind: "string", value: "I" }) }),
+  ], [
+    { kind: "unsupported", code: "correlation-criterion-not-primitive" },
+    { kind: "rejected", code: "criteria-start-only" },
+    { kind: "unsupported", code: "profile-message-correlation-api-criteria" },
+  ]);
 });
 
 // A queue holds a command as it came and decodes it on use, and a Run that continues rebuilds the broadcast it was in.

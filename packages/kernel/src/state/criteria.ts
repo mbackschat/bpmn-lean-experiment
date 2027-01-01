@@ -108,13 +108,31 @@ function readingRefusal(reading: MessageCorrelation, startOnly: boolean, criteri
 }
 
 /**
+ * Whether a publication's criteria are read under a registered deployment's `reading`. One by channel reaches waits and
+ * starts under every reading. One by name reaches a deployment under `ModeledKey` only where names address and keys are
+ * modeled, which no shipped profile selects together (CIB-LIM-0022, CIB-EXT-0025); there the reached wait or start
+ * refuses the criteria itself (`correlationMatches`, `startCriteriaRefusal`). So a deployment no name reaches refuses no
+ * criterion of a publication by name.
+ */
+export function readingAsked(byName: boolean, reading: MessageCorrelation): boolean {
+  switch (reading) {
+    case MessageCorrelation.ApiCriteria:
+      return true;
+    case MessageCorrelation.ModeledKey:
+      return !byName;
+  }
+  return assertNever(reading);
+}
+
+/**
  * Why a publication whose `criteria` reach a root Message start of a deployment under `reading` is refused, or `null`.
  * Under `ApiCriteria` a business-key or process-instance criterion is `unsupported`: CIB starts the instance under a
  * business-key criterion's key (`AbstractCorrelateMessageCmd.java:85`) and ignores a process-instance criterion when it
  * seeks a start (`DefaultCorrelationHandler.java:148-165`), neither of which the kernel reproduces. A variable criterion
  * reaches the start as in CIB, which uses it only to seek a waiting execution (`DefaultCorrelationHandler.java:46-72`) and
  * starts with the delivered variables alone (`AbstractCorrelateMessageCmd.java:81-95`). Under `ModeledKey` a criterion
- * names a modeled key, which a start does not read.
+ * names a modeled key, which a start does not read; any other is `unsupported`, as `criteriaRefusal` answers for a
+ * publication that reads its criteria under that reading.
  */
 export function startCriteriaRefusal(reading: MessageCorrelation, criteria: readonly CorrelationMatch[]): Failure | null {
   switch (reading) {
@@ -124,7 +142,7 @@ export function startCriteriaRefusal(reading: MessageCorrelation, criteria: read
         // dynamic-only(extension CIB-EXT-0025): a publication's criteria are its caller's.
         : { tag: FailureTag.Unsupported, code: "start-criterion-not-variable" };
     case MessageCorrelation.ModeledKey:
-      return null;
+      return criteriaRefusal([MessageCorrelation.ModeledKey], false, criteria);
   }
   return assertNever(reading);
 }

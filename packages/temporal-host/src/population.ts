@@ -680,6 +680,16 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, at
   return held === null ? started : settle(started, repeated(port, held, item, ordinal, atMs));
 }
 
+/**
+ * The publication in flight refused where a look-up found a receiver and a deployment registered since `begun` asked
+ * refuses the criteria: the receiver may come from it or have begun after it, so the publication comes after it. One
+ * that found none came before it. A reading once registered stays, so a command passed here was passed all along.
+ */
+function refusedOnceFound<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, command: Wire, found: readonly unknown[]): IngressState<M> | null {
+  const refusal = found.length === 0 ? null : port.publicationRefusal(readingsOf(port, state), command);
+  return refusal === null ? null : resolve(port, state, refusal);
+}
+
 /** The first step of the command in flight, whose identifier is `_unrecorded`. */
 function begun<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, _unrecorded: Unrecorded): IngressState<M> {
   const { view, command } = inFlight(state);
@@ -1077,7 +1087,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       return settle(state, { kind: "emit", workflowId, revision, entries: phase.entries });
     }
     case "messageScan": {
-      if (given.kind !== "messageScan" || view?.kind !== "publish") break;
+      if (given.kind !== "messageScan" || view?.kind !== "publish" || current.command === null) break;
       // A reached wait's refusal is the command's, whatever the other chains reach, and the least code wins whatever the
       // registrations' order (`Population.publish`, `leastScanRefusal`).
       const refused = leastScanRefusal(
@@ -1085,6 +1095,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (refused !== null) return resolve(port, state, refused.refusal, refused.workflowId);
       const matches = given.chains.flatMap((chain) => chain.scan.kind === "receivers"
         ? chain.scan.receivers.map(([target, channel]) => ({ workflowId: chain.workflowId, target, channel })) : []);
+      const late = refusedOnceFound(port, state, current.command, matches);
+      if (late !== null) return late;
       if (matches.length > 1) return resolve(port, state, { kind: "ambiguous" });
       const [only] = matches;
       if (only !== undefined) return withPhase(state, { kind: "messageDeliver", ...only });
@@ -1093,6 +1105,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     case "messageStarts": {
       if (given.kind !== "messageStarts" || current.command === null) break;
       const candidates = given.starts.flatMap((start) => start.candidates.map(([startEvent, channel]) => ({ deploymentId: start.deploymentId, startEvent, channel })));
+      const late = refusedOnceFound(port, state, current.command, candidates);
+      if (late !== null) return late;
       if (candidates.length > 1) return resolve(port, state, { kind: "ambiguous" });
       const [only] = candidates;
       if (only === undefined) return resolve(port, state, { kind: "noMatch" });
