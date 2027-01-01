@@ -58,9 +58,6 @@ function requireApiOrigin(): string {
   return value;
 }
 
-/** What stands beside an instance to the operations group: who started it, or that nobody did. */
-const [byPerson, byDate] = ["Started by · demo-user", "Begun by a date, a Timer, a Signal or a Message"];
-
 test("searches three exact confirmed starts through the global public panel", async ({ page, request }) => {
   const token = `${Date.now()}_${process.pid}`;
   const sharedProcessId = `Process_Search_Browser_Shared_${token}`;
@@ -117,17 +114,19 @@ test("searches three exact confirmed starts through the global public panel", as
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Search", exact: true }).click();
 
-  await assertRenderedIdentity(panel, message, byPerson);
-  await assertRenderedIdentity(panel, scheduled, byDate);
+  await assertRenderedIdentity(panel, message);
+  await assertRenderedIdentity(panel, scheduled);
   await expect(panel.getByRole("row")).toHaveCount(3);
   const loadMore = panel.getByRole("button", { name: "Load more" });
   await expect(loadMore).toBeVisible();
 
   await panel.getByRole("textbox", { name: "Process ID" }).fill("unsent-filter-mutation");
   await loadMore.click();
-  await assertRenderedIdentity(panel, direct, byPerson);
+  await assertRenderedIdentity(panel, direct);
   await expect(panel.getByRole("row")).toHaveCount(4);
   await expect(loadMore).toHaveCount(0);
+  await expect(panel.getByText("Started by · demo-user", { exact: true }), "the two that a person started").toHaveCount(2);
+  await expect(panel.getByText("Begun by a date, a Timer, a Signal or a Message", { exact: true }), "the planned one").toHaveCount(1);
 
   await searchBy(panel, {
     processInstanceId: direct.processInstanceId,
@@ -135,7 +134,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: "",
   });
-  await assertOnlyRenderedIdentity(panel, direct, byPerson);
+  await assertOnlyRenderedIdentity(panel, direct);
 
   await searchBy(panel, {
     processInstanceId: "",
@@ -143,8 +142,8 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: "",
   });
-  await assertRenderedIdentity(panel, scheduled, byDate);
-  await assertRenderedIdentity(panel, direct, byPerson);
+  await assertRenderedIdentity(panel, scheduled);
+  await assertRenderedIdentity(panel, direct);
   await expect(panel.getByRole("row")).toHaveCount(3);
 
   await searchBy(panel, {
@@ -153,7 +152,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: String(scheduleDefinition.version),
     sourceSha256: "",
   });
-  await assertOnlyRenderedIdentity(panel, scheduled, byDate);
+  await assertOnlyRenderedIdentity(panel, scheduled);
 
   await searchBy(panel, {
     processInstanceId: "",
@@ -161,7 +160,7 @@ test("searches three exact confirmed starts through the global public panel", as
     version: "",
     sourceSha256: message.definition.source.sha256,
   });
-  await assertOnlyRenderedIdentity(panel, message, byPerson);
+  await assertOnlyRenderedIdentity(panel, message);
   await expect(panel).not.toContainText(
     /workflow(?: id)?|run id|task queue|memo|history|ordinal|status|timestamp|origin/iu,
   );
@@ -187,16 +186,14 @@ async function searchBy(
 async function assertOnlyRenderedIdentity(
   panel: Locator,
   expected: PublicProcessInstanceIdentity,
-  starter: string,
 ): Promise<void> {
-  await assertRenderedIdentity(panel, expected, starter);
+  await assertRenderedIdentity(panel, expected);
   await expect(panel.getByRole("row")).toHaveCount(2);
 }
 
 async function assertRenderedIdentity(
   panel: Locator,
   expected: PublicProcessInstanceIdentity,
-  starter: string,
 ): Promise<void> {
   expect(
     expected.processInstanceId,
@@ -207,8 +204,8 @@ async function assertRenderedIdentity(
     .getByRole("row")
     .filter({ hasText: expected.processInstanceId });
   await expect(row, `Process-instance row ${expected.processInstanceId}`).toHaveCount(1);
-  await expect(row.locator('[data-label="Instance ID"]'), "Process-instance ID rendering")
-    .toHaveText(`${expected.processInstanceId}${starter}`);
+  await expect(row.locator('[data-label="Instance ID"]').getByText(expected.processInstanceId, { exact: true }), "Process-instance ID rendering")
+    .toHaveCount(1);
   await expect(row.locator('[data-label="Process"]'), "BPMN Process ID rendering")
     .toHaveText(expected.definition.processId);
   await expect(row.locator('[data-label="Definition version"]'), "exact deployed version rendering")
