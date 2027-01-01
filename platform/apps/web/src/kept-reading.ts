@@ -25,17 +25,23 @@ export type KeptReading<Answer> = Readonly<{
  * What a page shows of one question, read anew whenever the reader comes to it (`isActive`). The last answer stays until the next one
  * is there and when none comes, which is then asked for again by itself. A refusal is an answer: it takes the last one away, and is asked
  * about again when the reader comes back. `question` holds all that tells one question from another, so an answer never stands under
- * another one: the version or the instance belongs into it.
+ * another one: the version or the instance belongs into it. `rereadAfterMs` tells of an answer after how long it is read again by itself, and
+ * `null` where only the person reads it again.
  */
-export function useKeptReading<Answer extends object>(question: QueryKey, read: () => Promise<Answer>, isActive = true): KeptReading<Answer> {
+export function useKeptReading<Answer extends object>(
+  question: QueryKey, read: () => Promise<Answer>, isActive = true, rereadAfterMs: (shown: Answer) => number | null = () => null,
+): KeptReading<Answer> {
   const client = useQueryClient();
   const reading = useQuery({ queryKey: question, queryFn: async () => await answerOf(read), enabled: isActive, retry: false });
   const { data, dataUpdatedAt, error, isError, isFetching, refetch } = reading;
   const shown = data !== undefined && "answer" in data ? data.answer : null;
   const refusal = data !== undefined && "refusal" in data ? data.refusal : null;
   const isShown = shown !== null;
+  const quietMs = shown === null ? null : rereadAfterMs(shown);
   const { isFailing, isReadingOld } = useReadAgain({
-    isOn: isActive && data !== undefined && isError, afterMs: readAgainAfterMs.waiting, readAtMs: isShown ? dataUpdatedAt : null, failuresBefore: 1,
+    isOn: isActive && data !== undefined && (isError || quietMs !== null), afterMs: isError ? readAgainAfterMs.waiting : quietMs,
+    // Where the clock runs already it counts the first failure itself.
+    readAtMs: isShown ? dataUpdatedAt : null, failuresBefore: quietMs === null ? 1 : 0,
     isReading: isFetching,
     read: async () => await refetch({ cancelRefetch: false, throwOnError: true }),
   });
@@ -46,7 +52,8 @@ export function useKeptReading<Answer extends object>(question: QueryKey, read: 
     shown,
     failure: isShown ? null : refusal ?? error,
     isRefused: refusal !== null,
-    isRefreshing: isShown && isFetching && !isError && !isReadingOld,
+    // What is read again by itself is not told at each reading, which would be announced every time.
+    isRefreshing: isShown && isFetching && !isError && !isReadingOld && quietMs === null,
     oldSinceMs: isReadingOld && !isError ? dataUpdatedAt : null,
     notReadSinceMs: isShown && isError && isFailing ? dataUpdatedAt : null,
     readNow: () => { void refetch(); },

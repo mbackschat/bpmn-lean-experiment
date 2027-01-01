@@ -32,7 +32,8 @@ test("owns metrics in Operations with the existing honest metric states", () => 
 
 test("metrics that add up old instances say how many are old and how old the oldest is, and announce only that the engine was not read", async () => {
   const OldMetricsNote = await loadOldMetricsNote();
-  const note = (aged?: object, cameOldMs = 360_000, shownMs = 0) => renderToStaticMarkup(createElement(OldMetricsNote, {
+  const note = (aged?: object, cameOldMs = 360_000, shownMs = 0, kept: object = {}) => renderToStaticMarkup(createElement(OldMetricsNote, {
+    ...kept,
     metrics: {
       age: { oldestEpochMs: 1_000, ageMs: cameOldMs, freshForMs: 30_000 - cameOldMs, cameAt: { steadyMs: performance.now() - shownMs, dateMs: Date.now() - shownMs } },
       ...(aged === undefined ? {} : { aged }),
@@ -47,6 +48,12 @@ test("metrics that add up old instances say how many are old and how old the old
   assert.match(silent, /<p role="status">Nothing has been read from the engine since <time dateTime="1970-01-01T00:00:02\.000Z">[^<]*<\/time>\.<\/p>/u);
   assert.match(note(undefined, 0, 90_000), /<p>These metrics are as of <time [^>]*>[^<]*<\/time>, 1 minute ago\. Process instances may have gone on since\.<\/p>/u);
   assert.equal(note(undefined, 0), "");
+  const unanswered = note({ ...stuck, nothingReadSinceEpochMs: 2_000 }, 360_000, 0, { notReadSinceMs: 3_000 });
+  assert.match(unanswered, /<p>1 of 40 open Process instances .*, 6 minutes ago\..*<p role="status">The platform has given no newer numbers since <time dateTime="1970-01-01T00:00:03\.000Z">[^<]*<\/time>\. This page tries again by itself\.<\/p>/u);
+  assert.doesNotMatch(unanswered, /from the engine/u, "nobody knows that any more");
+  assert.match(note(stuck, 360_000, 0, { oldSinceMs: 3_000 }), /6 minutes ago/u, "the age of the numbers stays while they are read, and not that of the answer");
+  assert.match(note(undefined, 0, 0, { notReadSinceMs: 3_000 }), /^<div[^>]*><p role="status">This set of metrics could not be read again since/u);
+  assert.match(note(undefined, 0, 0, { oldSinceMs: 3_000 }), /This set of metrics is from .*being read again/u);
 });
 
 /** Builds the panel without its diagram, which needs a browser. */

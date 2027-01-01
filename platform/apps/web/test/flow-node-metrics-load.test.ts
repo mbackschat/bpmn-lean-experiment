@@ -146,6 +146,39 @@ test("what is minutes old is told so from the first moment of its reading, and a
   leave();
 });
 
+test("metrics that came old are read again every 30 seconds until they are fresh, and stay with the time of their answer while none comes", async (t) => {
+  const { asked, settle, shown, leave } = opened(t);
+  const old = { oldestEpochMs: 1, ageMs: 360_000, freshForMs: -330_000, cameAt: { steadyMs: 0, dateMs: 0 } };
+  const fresh = { ...old, ageMs: 0, freshForMs: 30_000 };
+  await settle();
+  asked[0]!.resolve({ ...available(first), age: old });
+  await settle();
+  const read = { ...nothing, shown: { ...available(first).snapshot, age: old } };
+  for (let minute = 1; minute <= 2; minute += 1) {
+    await settle(30_000);
+    assert.equal(asked.length, minute + 1, "time passes, and nobody presses a button");
+    assert.deepEqual(shown(), read, "no note comes and goes with each reading");
+    asked[minute]!.resolve({ ...available(first), age: old });
+    await settle();
+    assert.deepEqual(shown(), read);
+  }
+  await settle(30_000);
+  asked[3]!.reject(new TypeError("fetch failed"));
+  await settle();
+  assert.deepEqual(shown(), read, "a server that is started anew");
+  await settle(5_000);
+  asked[4]!.reject(new TypeError("fetch failed"));
+  await settle();
+  assert.deepEqual(shown(), { ...read, notReadSinceMs: readAtMs + 60_000 });
+  await settle(5_000);
+  asked[5]!.resolve({ ...available(first, 2), age: fresh });
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: { ...available(first, 2).snapshot, age: fresh } });
+  await settle(3_600_000);
+  assert.equal(asked.length, 6, "fresh ones are read again by the person");
+  leave();
+});
+
 test("a refusal takes the metrics away with its reason and is asked about again only at the next return", async (t) => {
   for (const [status, code] of [[403, "forbidden"], [404, "notFound"]] as const) {
     await t.test(code, async (inner) => {
