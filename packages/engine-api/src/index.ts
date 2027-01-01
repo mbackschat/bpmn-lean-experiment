@@ -81,7 +81,7 @@ export { TemporalSettingsError, readTemporalTls, type TemporalTls } from "@bpmn-
  * What a call throws while the deployment's population is not there or stands, and the code of a request it did not take
  * then; only an operator ends either.
  */
-export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailedCode as enginePopulationStandsCode, shardLostCode as engineShardLostCode } from "@bpmn-lean/temporal-host/host";
+export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailedCode as enginePopulationStandsCode, receiverUnansweredCode as engineReceiverUnansweredCode, shardLostCode as engineShardLostCode } from "@bpmn-lean/temporal-host/host";
 /** Bounds what everything an engine operation asks may still send, for a caller that gives up at a known time. */
 export { ListRefusedError as EngineListRefusedError, sendingBefore } from "@bpmn-lean/temporal-host/host";
 export {
