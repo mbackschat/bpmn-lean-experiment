@@ -2,6 +2,7 @@ import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import {
   decodeDeployedDefinitionVersion,
   decodePublicTimerStartCapability,
+  sameMessageStart,
 } from "./deployed-definition-decoder.js";
 import {
   readOwn,
@@ -226,13 +227,7 @@ function definitionsEqual(
       right.startCapabilities.messageStarts.length &&
     left.startCapabilities.messageStarts.every((capability, index) => {
       const other = right.startCapabilities.messageStarts[index];
-      return other !== undefined &&
-        capability.startEventId === other.startEventId &&
-        capability.channel.kind === other.channel.kind &&
-        capability.channel.interfaceId === other.channel.interfaceId &&
-        capability.channel.interfaceOperationId ===
-          other.channel.interfaceOperationId &&
-        capability.channel.messageId === other.channel.messageId;
+      return other !== undefined && sameMessageStart(capability, other);
     }) &&
     left.startCapabilities.timerStarts.length ===
       right.startCapabilities.timerStarts.length &&

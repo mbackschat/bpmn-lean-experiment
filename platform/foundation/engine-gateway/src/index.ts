@@ -38,10 +38,12 @@ import {
 } from "@bpmn-lean/engine-api";
 import type {
   ExactPublicSourceIdentity,
+  PublicMessageName,
   TimerStartSchedule,
   VariableBinding as PlatformVariableBinding,
 } from "@bpmn-lean/platform-contracts";
 
+import { startMessageNames } from "./definition-capabilities.js";
 import type { DefinitionStartCapabilities } from "./definition-capabilities.js";
 import { platformCompilationResult, rejectedCompilation } from "./definition-compilation-result.js";
 import { BpmnDefinitionCorrelatedMessageGateway } from "./definition-correlated-message-host.js";
@@ -159,6 +161,8 @@ const registrationAskedMs = 1_000;
 export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
   /** The processes of the source, its own first. */
   declared: readonly string[];
+  /** Of the Messages that start a process of the source. */
+  messageNames: readonly PublicMessageName[];
   /** There where the engine holds the version with another program than its files give now. */
   isRegisteredOtherwise?: true;
 }>;
@@ -350,7 +354,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
     if (!("notices" in read)) return null;
     const isOtherwise = version !== undefined && await this.#isRegisteredOtherwise(read.compiled, version);
-    return { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
+    return { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses, messageNames: startMessageNames(read.compiled.compilation.capabilities), ...(isOtherwise ? { isRegisteredOtherwise: true } : {}) };
   }
 
   /** `false` also where the engine does not say it in time: the notices are not kept back for it. */
@@ -561,6 +565,7 @@ export {
   engineTimerSchedule,
   mapDefinitionStartCapabilities,
   sameStartCapabilities,
+  startMessageNames,
   unaddressableMessageStartCode,
   type DefinitionMessageStartCapability,
   type DefinitionOperationMessageChannel,

@@ -7,7 +7,7 @@
  */
 import { CapacityBound, capacityCode, oversized, utf8Bytes } from "./capacity.js";
 import { admittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
-import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryRecords } from "./population-keys.js";
+import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import type { DeploymentRequest } from "./population-contract.js";
 import type { RegistrationRefusalCode, WaitAddress } from "./population-registry.js";
 import { withoutDeployments } from "./population-timers.js";
@@ -38,6 +38,8 @@ const contentCodes = [
   processKeyBoundCode, messageStartNameBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
 ] as const;
 type ContentCode = (typeof contentCodes)[number];
+export type ModelRefusalCode =
+  | typeof deploymentKeysBoundCode | typeof deploymentMessageStartsBoundCode | typeof processKeyBoundCode | typeof messageStartNameBoundCode;
 export const deploymentContentCodes: readonly string[] = contentCodes;
 
 /**
@@ -144,7 +146,14 @@ function boundRefusal<P, S, M>(port: PopulationPort<P, S, M>, deploymentRequestI
   candidate: DeploymentCandidate): ContentCode | null {
   const refused = identifierRefusal({ deploymentRequestId, digest });
   if (refused !== null || !("summary" in candidate)) return refused;
-  const { keys, names } = port.registryReads(candidate.summary);
+  return modelRefusal(port.registryReads(candidate.summary));
+}
+
+/**
+ * The code of the first bound that the process keys and root Message start names of a deployment pass, each listed once, `null` for
+ * none. They stand in the model, so its author can be told before the version is stored.
+ */
+export function modelRefusal({ keys, names }: RegistryAsk): ModelRefusalCode | null {
   if (keys.length > populationCapacity.deploymentKeys) return deploymentKeysBoundCode;
   if (names.length > populationCapacity.deploymentMessageStarts) return deploymentMessageStartsBoundCode;
   if (keys.some((key) => utf8Bytes(key) > populationCapacity.processKeyBytes)) return processKeyBoundCode;

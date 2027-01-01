@@ -14,6 +14,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogV1,
+  PublicMessageStartCapability,
   PublicSourceOverlayIdentity,
   PublicTimerStart,
   EngineRefusal,
@@ -63,17 +64,7 @@ export type DefinitionScheduledTimerStart = Readonly<{
   durationMs: number | null;
 }>;
 
-export type DefinitionOperationMessageChannel = Readonly<{
-  kind: "operationMessage";
-  interfaceId: string;
-  interfaceOperationId: string;
-  messageId: string;
-}>;
-
-export type DefinitionMessageStartCapability = Readonly<{
-  startEventId: string;
-  channel: DefinitionOperationMessageChannel;
-}>;
+export type DefinitionMessageStartCapability = PublicMessageStartCapability;
 
 export type DefinitionStartCapabilities = Readonly<{
   messageStarts: ReadonlyArray<DefinitionMessageStartCapability>;

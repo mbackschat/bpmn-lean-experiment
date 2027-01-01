@@ -47,6 +47,20 @@ test("from four fifths of the limit on each deployment tells its sender and the 
   }
 });
 
+test("any other refusal of the engine's that is for good tells its sender the version, the code and that the file must change", async () => {
+  for (const answer of [
+    { refused: "host.population.deploymentMessageStartsBound" }, { refused: "host.capacity.stimulus" },
+    { refused: "process.notExecutable", earlier: { refused: "process.notExecutable" } }, { refused: "any.later", earlier: { refused: "any.later" } },
+  ]) {
+    const platform = platformAfter(0);
+    platform.host.population.registerDeployment = async () => answer;
+    const [status, { error }] = await platform.post() as readonly [number, { error: { code: string; message: string } }];
+    assert.deepEqual([status, error.code], [409, "conflict"], answer.refused);
+    assert.equal(error.message, `The engine refused version 1 of P for good (${answer.refused}). That version cannot be started and is not listed. ` +
+      "Sending the same file again does not help: change what the code names and deploy the changed file.");
+  }
+});
+
 test("after the last one a deployment is refused with its own code, the limit and what still works", async () => {
   const platform = platformAfter(engineDeploymentCapacity);
   platform.host.population.registerDeployment = async () => ({ refused: "host.population.deploymentCapacity" });

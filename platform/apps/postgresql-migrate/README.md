@@ -460,6 +460,16 @@ Stop all servers and recovery Workers, as always. The migration writes the table
 
 If you [go on all the same](#if-you-go-on-all-the-same), every open instance is read anew after this update, as after each one. Until then the lists show what they had, with its age.
 
+### Processes that begin with a Message
+
+With migration 0057 a model whose Message start names its Message without an Operation can be deployed, as nearly every model made for CIB Seven. It was refused with `platform.messageStartChannel` before, so deploy such a model again. The migration lets two columns of the stored Message starts be empty and reads that table once. It changes no row, and what was stored before keeps its Interface and its Operation. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch, and in local mode on a `definitions.sqlite` that this version has opened.
+
+- `startCapabilities` of a version and `messageStart` of a publication have a second kind of `channel`, `{ "kind": "directMessage", "messageId": … }`. A program that reads `interfaceId` or `interfaceOperationId` has to look at `kind` first.
+- `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `messageNames`, with the names of the Messages that start the process.
+- The refusals `message.unspecified`, `message.unnamed` and `message.duplicateName` now say what to change in the model. Their codes are as before.
+
+Stop every recovery Worker of the version before, and start servers only after that. One that goes on running cannot read a start by a Message without an Operation. It gives up its recovery for good as `storedCorruption`, and no new Worker takes it up again. A start that was stored and whose server then ended before it was sent, or before its answer was recorded, is then carried on only when the same request is sent again under its `publicationId`. In the prescribed order nothing is lost: such starts exist only once a server of this version runs, and every recovery Worker of the version before has stopped by then.
+
 ## Tests
 
 The ordinary package loop is database-free:

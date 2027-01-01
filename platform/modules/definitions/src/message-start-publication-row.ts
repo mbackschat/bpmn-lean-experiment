@@ -1,3 +1,5 @@
+import { sameMessageStart } from "@bpmn-lean/platform-contracts";
+
 import type { DefinitionMetadata } from "./contracts.js";
 import { equalDefinitionMetadata } from "./definition-values.js";
 import type {
@@ -6,7 +8,6 @@ import type {
   MessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { MessageStartPublicationIntegrityError, MessageStartPublicationState } from "./message-start-publication-contracts.js";
-import { equalMessageStart } from "./message-start-publication-values.js";
 
 /**
  * Why a stored publication may not be used. Only a `proven` corruption of the row ends it; any other finding may be the
@@ -48,7 +49,7 @@ export function messageStartRowFault(
     return { proven: true, evidence: "stored publication private identity drifted" };
   }
   const selected = record.definition.startCapabilities.messageStarts
-    .filter((candidate) => equalMessageStart(candidate, record.messageStart));
+    .filter((candidate) => sameMessageStart(candidate, record.messageStart));
   if (selected.length !== 1) {
     return { proven: true, evidence: "stored publication does not select one Message Start of its definition" };
   }

@@ -53,3 +53,10 @@ test("a date that started nothing says what helps at a planned date and at the T
     assert.match(refusedDateMessage("some-code", date), /^Tell whoever maintains the process model, with the code some-code\.$/u);
   }
 });
+
+test("a Message start that demands content says that no other key helps and what to change in the model", () => {
+  const told = refusedStartMessage({ outcome: "rejected", code: "message-payload-required" }, "businessKey");
+  assert.match(told, /^Nothing was started, and nothing runs\. The Start Event stores what the Message brings, and the platform cannot send a Message with content yet\. No other business key helps: /u);
+  assert.match(told, /remove the data output from the Start Event, or add a Start Event without a trigger/u);
+  assert.doesNotMatch(told, /Publishing again/u);
+});

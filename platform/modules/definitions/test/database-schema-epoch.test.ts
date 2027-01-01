@@ -14,6 +14,7 @@ import {
   SqliteDefinitionTimerStartRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
+import type { PublicMessageStartCapability } from "@bpmn-lean/platform-contracts";
 import type { NewDefinitionMetadata, NewDefinitionScheduleRecord } from "@bpmn-lean/platform-definitions";
 
 test("rejects a prior-epoch database before old definition or terminal schedule decoding", async () => {
@@ -79,7 +80,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 13);
+      assert.equal(row?.user_version, 14);
     } finally {
       database.close();
     }
@@ -165,7 +166,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 14);
     } finally {
       migrated.close();
     }
@@ -286,7 +287,7 @@ test("opens an epoch-11 store, whose versions tell no calls, and keeps those of 
     }
     // An earlier version of the platform would store versions without their calls into it.
     const now = new DatabaseSync(databaseFile);
-    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 13);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 14);
     now.close();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -329,7 +330,7 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 14);
       const [directBefore = [], messageBefore = []] = before;
       assert.deepEqual(migrated.prepare("SELECT * FROM confirmed_process_instances").all(), directBefore);
       assert.deepEqual(migrated.prepare("SELECT * FROM message_start_publications").all().map((row) => ({ ...row })), messageBefore.map((row) => ({ ...row, business_key: null })));
@@ -389,7 +390,7 @@ for (const epoch of [4, 12]) test(`frees the date of each cancelled planned star
     }
     const now = new DatabaseSync(databaseFile);
     try {
-      assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 14);
       // The store itself refuses it, also to a program that did not look first.
       assert.throws(() => now.exec("UPDATE definition_schedules SET state = 'creating', cleanup_complete = 0 WHERE schedule_id = 'cancelled'"), /UNIQUE constraint failed/u);
     } finally {
@@ -429,6 +430,45 @@ test("rejects and leaves untouched a structurally divergent epoch-3 confirmed st
     } finally {
       retained.close();
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("opens an epoch-13 store, whose Message starts all had an Operation, keeps them, and takes one without; a later store it refuses", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-thirteen-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const start = (id: string, channel: PublicMessageStartCapability["channel"]) => ({
+    publicationId: id, messageStart: { startEventId: "S", channel }, businessKey: `key of ${id}`,
+    definition: { processId: "Process", version: 1, semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+      source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" as const } },
+    identity: { processInstanceId: `instance:${id}`, commandId: `command:${id}`, workflowId: `workflow:${id}` }, intent: { protocol: "message-start", intentSha256: "b".repeat(64) },
+  });
+  try {
+    const earlier = new SqliteMessageStartPublicationRepository(databaseFile);
+    const { record: kept } = await earlier.reserve(start("kept", { kind: "operationMessage", interfaceId: "I", interfaceOperationId: "O", messageId: "M" }));
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    const { sql } = prior.prepare("SELECT sql FROM sqlite_schema WHERE name = 'message_start_publications'").get() as { sql: string };
+    const before = sql.replace(/(message_interface(?:_operation)?_id TEXT),/gu, "$1 NOT NULL,").replace(/,\s*CHECK \(\(message_interface_id IS NULL\)[^\n]*/u, "");
+    assert.equal(before.match(/_id TEXT NOT NULL,/gu)?.length, sql.match(/_id TEXT NOT NULL,/gu)!.length + 2);
+    assert.doesNotMatch(before, /message_interface_id IS NULL/u);
+    prior.exec(`ALTER TABLE message_start_publications RENAME TO moved; ${before}; INSERT INTO message_start_publications SELECT * FROM moved; DROP TABLE moved; PRAGMA user_version = 13`);
+    prior.close();
+    const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+    try {
+      assert.deepEqual(await publications.get("kept"), kept);
+      const direct = start("direct", { kind: "directMessage", messageId: "M" });
+      assert.deepEqual((await publications.reserve(direct)).record, { ...direct, state: "reserved" });
+    } finally {
+      publications.close();
+    }
+    const now = new DatabaseSync(databaseFile);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 14);
+    assert.throws(() => now.exec("UPDATE message_start_publications SET message_interface_id = NULL WHERE publication_id = 'kept'"), /CHECK constraint failed/u);
+    now.exec("PRAGMA user_version = 15");
+    now.close();
+    assert.throws(() => new SqliteMessageStartPublicationRepository(databaseFile), DefinitionSchemaResetRequiredError);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

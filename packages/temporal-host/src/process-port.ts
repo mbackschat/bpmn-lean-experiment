@@ -17,7 +17,7 @@ import type {
   RegisteredDeployment,
   RegistrationAnswer,
 } from "./population-contract.js";
-import type { DeploymentRequestRecord } from "./population-keys.js";
+import type { DeploymentRequestRecord, NameRecord } from "./population-keys.js";
 import type { DeploymentVersions } from "./population-registration.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
 import type { PendingStep } from "./untaken-steps.js";
@@ -285,6 +285,8 @@ export interface PopulationHost {
    * (`DeploymentRequest.assembledFor`, refused `calledOvertakenCode`).
    */
   newestVersions(keys: readonly string[]): Promise<NewestVersions>;
+  /** The processes whose current deployment begins with a Message of each of `names`, none for a name that no process ever began with. It may be over as soon. */
+  messageStarters(names: readonly string[]): Promise<readonly NameRecord[]>;
   /** The ordinals of every registered deployment in deploy order, a lost one included: the ingress alone tells them. */
   deploymentIds(): Promise<readonly number[]>;
   /** As `registered`, with the label in place of the program. */
