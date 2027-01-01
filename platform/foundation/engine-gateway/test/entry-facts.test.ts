@@ -44,7 +44,7 @@ const incident = { kind: "incident", effect, generation: 1, cancellable: true };
 
 /** Each reason's smallest example beside a presentable entry; a reason without one leaves this file untyped. */
 const taskExamples: Readonly<Record<UnsupportedTaskReason, readonly object[]>> = {
-  assignee: [{ ...userTask, assignee: "ada" }],
+  assignee: ["", " ada", "ada\n"].map((assignee) => ({ ...userTask, assignee })),
   candidateUsers: [{ ...userTask, candidateUsers: ["ada"] }],
   severalGroups: [{ ...userTask, candidateGroups: ["a", "b"] }],
   groupName: ["a,b", "${group}", "#{group}", " a", "a\n"].map((group) => ({ ...userTask, candidateGroups: [group] })),
@@ -93,6 +93,7 @@ test("an entry with none but presented and left-out facts is presented in its st
     { ...userTask, name: null, formFields: [] },
     { ...userTask, candidateGroups: [], formFields: [] },
     { ...userTask, candidateGroups: [] },
+    { ...userTask, assignee: "ada, the first", candidateGroups: [], formFields: [] },
   ].map((detail) => processWorkTask(read(detail).userTask));
   assert.deepEqual(tasks[0], {
     id, name: "Review", state: "active",
@@ -103,6 +104,7 @@ test("an entry with none but presented and left-out facts is presented in its st
   });
   assert.deepEqual(tasks[2], { id, name: "Review", state: "active" });
   assert.deepEqual(tasks[3], { id, name: "Review", state: "active", metadata: { form: { fields: [{ key: "approved", type: "boolean" }] } } });
+  assert.deepEqual(tasks[4], { id, name: "Review", state: "active", namedPerson: "ada, the first" });
   for (const task of tasks) assert.equal("reason" in task, false);
   assert.equal(userTaskFacts["priority"], FactUse.LeftOut);
 
@@ -270,14 +272,14 @@ test("a state without a readable status is damage and closes nothing, and an eng
 
 test("one entry Product 2 cannot present leaves the instance's others in its observation", async () => {
   const { work, operations, request } = await gatewaysOver({ openWaits: [
-    wait(userTask, at("Readable")), wait({ ...userTask, assignee: "ada" }, at("Assigned")),
+    wait(userTask, at("Readable")), wait({ ...userTask, candidateUsers: ["ada"] }, at("Assigned")),
     wait(incident, at("Effect")), wait(incidentExamples.job.detail, { ...at("Job"), role: "job" }),
   ] });
 
   const tasks = await work.observeOpenWork(request);
   assert.ok(tasks.status === ProcessWorkObservationStatus.Open);
   assert.deepEqual(tasks.openUserTasks.map((task) => task.id.elementId), ["Readable"]);
-  assert.deepEqual(tasks.unsupportedTasks, [{ processInstanceId: hosting, elementId: "Assigned", reason: "assignee" }]);
+  assert.deepEqual(tasks.unsupportedTasks, [{ processInstanceId: hosting, elementId: "Assigned", reason: "candidateUsers" }]);
   const detail = await work.readWorkDetail({ ...request, taskId: at("Assigned"), inputVariableNames: [] });
   assert.deepEqual(detail, { status: ProcessWorkDetailStatus.NotFound });
 

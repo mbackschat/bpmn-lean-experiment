@@ -12,19 +12,25 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
   EngineDefinitionCompilationStatus,
+  EngineDefinitionMessageStartStatus,
   EngineDefinitionScheduleStatus,
   EngineDefinitionStartStatus,
   EngineStartDescriptionStatus,
+  EngineStartReadinessStatus,
   EngineTimerStartOccurrencesStatus,
   compileBpmnDefinition,
   createBpmnDefinitionSchedule,
   createEngineHostRuntime,
   deleteBpmnDefinitionSchedule,
   describeBpmnDefinitionVersionStart,
+  engineDefinitionMessageStartWorkflowId,
   engineDefinitionScheduleId,
+  engineProcessWorkflowId,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
+  prepareBpmnDefinitionMessageStart,
   prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionMessageStart,
   startPreparedBpmnDefinitionVersion,
   type EngineDefinitionStartRequest,
   type EngineHostRuntime,
@@ -34,7 +40,7 @@ import { setUpEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
-import { deployed, limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
+import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
 
 const taskQueue = `bpmn-lean-engine-api-start-${randomUUID()}`;
 
@@ -73,10 +79,10 @@ after(async () => {
   await environment.teardown();
 });
 
-async function request(path: string, processId: string, processInstanceId: string): Promise<EngineDefinitionStartRequest> {
+async function request(path: string, processId: string, processInstanceId: string, profile = standardProfile): Promise<EngineDefinitionStartRequest> {
   const bytes = await scenarioBytes(path);
   return deployed({
-    host: runtime.host, bytes, sourceId: processId, expectedSha256: await sha256(bytes), profile: standardProfile,
+    host: runtime.host, bytes, sourceId: processId, expectedSha256: await sha256(bytes), profile,
     expectedProcessId: processId, version: 1, processInstanceId, initialVariables: [], limits,
   });
 }
@@ -97,6 +103,50 @@ test("a committed start is described matching", async () => {
   assert.equal(description, EngineStartDescriptionStatus.Matching);
   assert.ok(started.status === EngineDefinitionStartStatus.Started && retried.status === EngineDefinitionStartStatus.Started);
   assert.deepEqual([started.found, retried.found], [undefined, true], "only the repeat is told that the engine held the start already");
+});
+
+test("the instance holds who started it, and a start under another name, under none or with the name as its own value is not the one that the server holds", async () => {
+  const start = await request("open-rows/initiator/process.bpmn", "Process_Initiator", `asked-${randomUUID()}`, await cibProfile());
+  const { started, description, retried } = await startAndDescribe({ ...start, starter: "anna" });
+  assert.equal(description, EngineStartDescriptionStatus.Matching);
+  assert.ok(started.status === EngineDefinitionStartStatus.Started && retried.status === EngineDefinitionStartStatus.Started);
+  assert.deepEqual([started.provesStarter, retried.found, retried.provesStarter], [undefined, true, true], "the start that is there already was this person's");
+  const { variables } = await runtime.host.processes.observation(engineProcessWorkflowId(runtime.host.population.population, start.processInstanceId)) as unknown as Readonly<{ variables: unknown }>;
+  assert.deepEqual(variables, [{ name: "starter", value: { kind: "string", value: "anna" } }]);
+  const given = [{ name: "starter", value: { kind: "string" as const, value: "anna" } }];
+  for (const asked of [{ starter: "ben" }, { starter: null }, { starter: null, initialVariables: given }]) {
+    const other = await prepareBpmnDefinitionVersionStart({ ...start, ...asked });
+    assert.ok(other.status === EngineDefinitionStartStatus.Admitted);
+    const held = await describeBpmnDefinitionVersionStart({ host: runtime.host, processInstanceId: start.processInstanceId, expectedIntent: other.intent });
+    assert.equal(held, EngineStartDescriptionStatus.Divergent);
+  }
+});
+
+test("an instance that a Message starts holds who sent it, and its repeat is told that it was this person's", async () => {
+  const bytes = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:starter"><message id="Order" name="Order"/>
+<process id="Ordered" isExecutable="true"><startEvent id="Start" camunda:initiator="starter"><messageEventDefinition id="By" messageRef="Order"/></startEvent><sequenceFlow id="F1" sourceRef="Start" targetRef="Check"/>
+<userTask id="Check"/><sequenceFlow id="F2" sourceRef="Check" targetRef="End"/><endEvent id="End"/></process></definitions>`);
+  const { host } = runtime;
+  const processInstanceId = `ordered-${randomUUID()}`, workflowId = engineDefinitionMessageStartWorkflowId(host.population.population, processInstanceId);
+  const start = {
+    ...await deployed({ host, bytes, sourceId: "ordered", expectedSha256: await sha256(bytes), profile: await cibProfile(), expectedProcessId: "Ordered", version: 1, processInstanceId, initialVariables: [], limits }),
+    expectedByteLength: bytes.byteLength, messageStart: { startEventId: "Start", channel: { kind: "directMessage" as const, messageId: "Order" } }, commandId: "send", workflowId, starter: "anna",
+  };
+  const prepared = await prepareBpmnDefinitionMessageStart({
+    ...start, expectedStarts: [{ startEventId: "Start", trigger: { kind: "message", channel: start.messageStart.channel, messageName: "Order" }, schedule: null }],
+  });
+  assert.ok(prepared.status === EngineDefinitionMessageStartStatus.Admitted, JSON.stringify(prepared));
+  const answers = [];
+  for (const _ of ["first", "repeat"]) {
+    const ready = await readyBpmnDefinitionMessageStart({ ...start, expectedIntent: prepared.intent });
+    assert.ok(ready.status === EngineStartReadinessStatus.Ready, JSON.stringify(ready));
+    answers.push(await ready.send());
+  }
+  const { Started: status } = EngineDefinitionMessageStartStatus;
+  assert.deepEqual(answers, [{ status }, { status, found: true, provesStarter: true }]);
+  const { variables } = await host.processes.observation(workflowId) as unknown as Readonly<{ variables: unknown }>;
+  assert.deepEqual(variables, [{ name: "starter", value: { kind: "string", value: "anna" } }]);
 });
 
 test("a start the kernel refuses is described notCommitted and its retry answers that refusal", async () => {

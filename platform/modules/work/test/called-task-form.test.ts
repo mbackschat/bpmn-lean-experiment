@@ -90,7 +90,7 @@ async function platform(t: TestContext, { open = task(), known = "known" }: Setu
     gateway, actors, authorization, catalogs,
     candidates: { findTaskCandidate: async () => ({
       registration: { instance, locator: "private:host-1", observation: "active" }, task: open, structuredTask: null,
-      claim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: open.id }),
+      storedClaim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: open.id }),
     }) },
   });
   const outbox = new WorkAuditOutboxService(repository, { record: async () => 1 });

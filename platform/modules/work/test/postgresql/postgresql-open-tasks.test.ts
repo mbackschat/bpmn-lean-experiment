@@ -52,7 +52,7 @@ if (baseUrl === undefined) {
     const read = await reader(undefined, counting).read();
     assert.equal(asked.length, 1);
     assert.deepEqual(read.value.tasks.map(({ registration }) => registration.instance.processInstanceId), [first, second]);
-    assert.deepEqual([read.value.tasks[0]?.task, read.value.tasks[0]?.claim.claim?.actorId, read.value.tasks[0]?.structuredTask?.taskDefinition.worklistPriority], [task, "demo-user", 90]);
+    assert.deepEqual([read.value.tasks[0]?.task, read.value.tasks[0]?.storedClaim.claim?.actorId, read.value.tasks[0]?.structuredTask?.taskDefinition.worklistPriority], [task, "demo-user", 90]);
 
     const listedBy = async (groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
       shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
@@ -63,6 +63,24 @@ if (baseUrl === undefined) {
     assert.deepEqual([reviewer.tasks.length, reviewer.tasks[0]?.catalogPresentation?.worklistPriority, "unsupportedTasks" in reviewer], [2, 90, false]);
     const operator = await listedBy(["operators"]);
     assert.deepEqual([operator.tasks, operator.unsupportedTasks?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry])], [[], [[first, notice]]]);
+  });
+
+  test("a stored task that names a person is theirs, and its group's once its claim was freed", async () => {
+    await repository.recordConfirmedProcessInstance(publication("a"));
+    const task = { ...openTask("a", "Review", 1), namedPerson: "anna" };
+    await storeOpenTasks(runtime, "a", [task]);
+    const shown = async (id: string, groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
+      shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
+      withoutRecord: async () => assert.fail("every instance here has a record"),
+      actors: new FakeActorResolver({ id, groups }), authorization: new TaskAuthorizationPolicy("operators"), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    }).listTasks()).value.tasks.map(({ claim, claimGeneration }) => [claim?.actorId, claimGeneration]);
+    const stored = async () => [(await reader().read()).value.tasks[0], await new PostgresqlWorkTaskLookup(runtime).find(task.id)].map((item) => item?.task);
+    assert.deepEqual(await stored(), [task, task]);
+    assert.deepEqual([await shown("anna", []), await shown("ben", ["reviewers"])], [[["anna", 1]], []]);
+    await runtime.query({
+      text: "INSERT INTO bpmn_platform.work_claims (hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, actor_id) VALUES ('a', 'a', 'Review', 1, 2, NULL)",
+    });
+    assert.deepEqual([await shown("anna", []), await shown("ben", ["reviewers"])], [[], [[undefined, 2]]]);
   });
 
   test("a called task is stored and read back with the form of its own file, and one of a file that is not there without any", async () => {

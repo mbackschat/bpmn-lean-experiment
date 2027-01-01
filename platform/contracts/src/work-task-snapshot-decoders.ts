@@ -31,6 +31,7 @@ export function decodePublicWorkTask(
   requireObject(value, label);
   const hasPresentation = Object.hasOwn(value, "catalogPresentation");
   const hasKeys = Object.hasOwn(value, "businessKeys");
+  const isLost = Object.hasOwn(value, "lostByRelease");
   requireExactKeys(value, label, [
     ...(hasKeys ? ["businessKeys"] : []),
     ...(hasPresentation ? ["catalogPresentation"] : []),
@@ -38,6 +39,7 @@ export function decodePublicWorkTask(
     "claimGeneration",
     "claimableByCurrentActor",
     "hostingInstance",
+    ...(isLost ? ["lostByRelease"] : []),
     "task",
   ]);
   const claimGeneration = requireNonnegativeSafeInteger(
@@ -49,15 +51,20 @@ export function decodePublicWorkTask(
     readOwn(value, "hostingInstance"),
     `${label}.hostingInstance`,
   );
+  const claim = decodeClaim(readOwn(value, "claim"), claimGeneration, `${label}.claim`);
+  if (isLost && (claim === null || readOwn(value, "lostByRelease") !== true)) {
+    throw new UndecodableValueError(`${label}.lostByRelease must be true of a claimed task where it is present`);
+  }
   return {
     task,
     hostingInstance,
     claimGeneration,
-    claim: decodeClaim(readOwn(value, "claim"), claimGeneration, `${label}.claim`),
+    claim,
     claimableByCurrentActor: requireBoolean(
       readOwn(value, "claimableByCurrentActor"),
       `${label}.claimableByCurrentActor`,
     ),
+    ...(isLost ? { lostByRelease: true } : {}),
     ...(hasKeys
       ? { businessKeys: decodeEntryBusinessKeys(
           readOwn(value, "businessKeys"),

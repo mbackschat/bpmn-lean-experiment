@@ -155,17 +155,18 @@ if (baseUrl === undefined) {
     assert.equal(startCalls, 1);
   });
 
-  test("recovery that meets a start in the engine already does not keep who stands in the row as its starter", async () => {
+  for (const proof of [{}, { provesStarter: true }] as const) test(`recovery that meets a start in the engine already ${"provesStarter" in proof ? "keeps who stands in the row, where the start is theirs alone" : "does not keep who stands in the row as its starter"}`, async () => {
+    const known = "provesStarter" in proof ? "carl" : undefined, person = known === undefined ? undefined : { person: known };
     await resetDatabase(runtime);
     const definition = await seedDefinition(runtime, artifacts);
     const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     await confirmed.reserveDirect({ ...directReservation("lost", definition), starter: { person: "carl" } });
     const direct = new PostgresqlDirectStartRecoveryStep({
-      runtime, host: { ready: readyStart(async () => ({ status: "started", found: true })), describe: async () => assert.fail("its start was answered") },
+      runtime, host: { ready: readyStart(async () => ({ status: "started", found: true, ...proof })), describe: async () => assert.fail("its start was answered") },
     });
     await apply(runtime, await continueIntermediate(runtime, await direct.prepare(directKey("lost"))));
     const { state, starter } = (await confirmed.get("lost"))!;
-    assert.deepEqual([state, starter], ["confirmed", undefined]);
+    assert.deepEqual([state, starter], ["confirmed", person]);
 
     const publications = new PostgresqlMessageStartPublicationRepository(runtime);
     const record = { ...messageRecord(definition, "lost message"), startedBy: "carl" };
@@ -173,14 +174,14 @@ if (baseUrl === undefined) {
     const message = new PostgresqlMessageStartRecoveryStep({
       runtime, artifacts, definitions: new PostgresqlDefinitionRepository(runtime), identities: messageIdentities, locators: { canonicalLocator: (id) => `message:${id}` },
       host: {
-        ready: async () => ({ status: "ready", send: async () => ({ status: "started", found: true }) }),
+        ready: async () => ({ status: "ready", send: async () => ({ status: "started", found: true, ...proof }) }),
         describe: async () => assert.fail("its start was answered"),
       },
     });
     await apply(runtime, await continueIntermediate(runtime, await message.prepare(messageKey("lost message"))));
     const published = (await publications.get("lost message"))!;
     const instance = (await confirmed.get(record.identity.processInstanceId))!;
-    assert.deepEqual([published.state, published.startedBy, instance.state, instance.starter], ["accepted", undefined, "confirmed", undefined]);
+    assert.deepEqual([published.state, published.startedBy, instance.state, instance.starter], ["accepted", known, "confirmed", person]);
   });
 
   // The statements of the version before migration 0058, whose Worker may have been left running.

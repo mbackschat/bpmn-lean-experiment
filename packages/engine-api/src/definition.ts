@@ -41,6 +41,7 @@ import { callRemedy, calledElsewhere, calledProcessMissingCode, declaredProcesse
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
 import { definitionUserTasks, type EngineDefinitionUserTask } from "./definition-user-tasks.js";
 import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
+import { starterNotices } from "./starter-variable.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
 export type EngineHostRequirements = ReturnType<typeof hostRequirements>;
@@ -210,7 +211,8 @@ export async function readDefinition(
   const decoded = decodeProgram(programJson);
   if (!decoded.ok) return rejected(source, "kernel.decode", null, decoded.refusal);
   return { source, profile, overlay, resources: selected.map(({ name, sha256 }) => ({ name, sha256 })),
-    refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value, notices: read.notices };
+    refusedTimesToLive: read.refusedTimesToLive, program: programJson, decoded: decoded.value,
+    notices: [...read.notices, ...starterNotices(decoded.value)] };
 }
 
 /** What the author of a model can do about its Messages, where the code alone does not tell it. */

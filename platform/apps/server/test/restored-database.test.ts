@@ -232,7 +232,7 @@ async function afterTheLoss({ before, lost, search, repeated, later = async () =
 
 const started = (status: number) => ({ status, body: "started" });
 const refused = (body: string) => ({ status: 409, body });
-const anotherStart = "This start ID was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new start ID only if you want to start another instance.";
+const anotherStart = "This start ID was already used with different details or by another person. You can't add or change a business key by retrying. This request started nothing. To retry your own start, send its original details. Use a new start ID only if you want to start another instance.";
 const answer = ({ status, body }: Started) => ({ status, body: body.error?.message ?? body.status ?? "" });
 
 test("a start repeated after the loss of its row is found again, and answers for the instance it began", async () => {

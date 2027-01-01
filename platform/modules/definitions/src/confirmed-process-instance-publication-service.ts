@@ -22,7 +22,7 @@ import type {
   DirectProcessInstanceReservation,
   InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
-import { isOtherPerson, operatePublication, sameIntent, sameStart, starterMember } from "./confirmed-process-instance-values.js";
+import { isOtherPerson, isStarterLost, operatePublication, sameIntent, sameStart, starterMember } from "./confirmed-process-instance-values.js";
 import type { UnsentStarts } from "./unsent-starts.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
@@ -147,7 +147,7 @@ export class ConfirmedProcessInstancePublicationService {
         const result = await dispatch.start();
         switch (result.status) {
           case "started":
-            record = result.found === true ? await this.#confirmFound(record) : await this.#transitionToConfirmed(record);
+            record = isStarterLost(result) ? await this.#confirmFound(record) : await this.#transitionToConfirmed(record);
             break;
           case "addressTaken":
             record = await this.#convergeDefinitiveState(record, ConfirmedProcessInstanceState.AddressTaken);
@@ -239,14 +239,15 @@ export class ConfirmedProcessInstancePublicationService {
   /**
    * Puts the start `held`, which the engine confirmed at the address of `judged`, in the place of that one, and delivers it; `null`
    * when the row is no longer `judged`. Whoever asks for `held` now proves only that it is the same start, and not that it was theirs,
-   * so they never become its starter.
+   * so they become its starter only where the start itself holds their name (`provesStarter`).
    */
   async takeOver(
     judged: ConfirmedProcessInstanceRecord,
     held: DirectProcessInstanceReservation,
+    provesStarter = false,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    const { instance, locator, intent, startCommandBytes } = snapshotDirectReservation(held);
-    const taken = await this.#repository.takeOver(judged, { instance, locator, intent, startCommandBytes, ...starterMember(starterOf(judged, intent)) });
+    const { instance, locator, intent, startCommandBytes, starter } = snapshotDirectReservation(held);
+    const taken = await this.#repository.takeOver(judged, { instance, locator, intent, startCommandBytes, ...starterMember(provesStarter ? starter : starterOf(judged, intent)) });
     if (taken !== null) await this.#deliver(taken);
     return taken;
   }
@@ -438,8 +439,8 @@ export class ConfirmedProcessInstancePublicationService {
   }
 
   /**
-   * Confirms a sent start that the engine held already, as after a loss of the row that belonged to it. Whoever sent it again is not
-   * known to have begun it, so the row names no starter any more. A reader may move it from `starting` on meanwhile.
+   * Confirms a sent start that the engine held already, as after a loss of the row that belonged to it, where whoever sent it again is not
+   * known to have begun it (`isStarterLost`), so the row names no starter any more. A reader may move it from `starting` on meanwhile.
    */
   async #confirmFound(sent: ConfirmedProcessInstanceRecord): Promise<ConfirmedProcessInstanceRecord> {
     let current = sent;

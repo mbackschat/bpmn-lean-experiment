@@ -14,6 +14,8 @@ export type DefinitionUserTask = Pick<EngineDefinitionUserTask, "elementId" | "e
   claimHindrance: ClaimHindrance | null;
   /** Then only the operations group may claim the task, unless something hinders that too. */
   namesNoGroup: boolean;
+  /** Whether it names one person, or has an expression that can, who then holds the task from its beginning. */
+  namesPerson: boolean;
 }>;
 
 export type DefinitionUserTasksRequest = Readonly<{
@@ -42,6 +44,7 @@ export function definitionUserTask({ elementId, expectedEntries, lostEntries, co
   return {
     elementId, expectedEntries, lostEntries, counterFields, undeclaredReads, claimHindrance: claimHindrance(written, computed),
     namesNoGroup: written.candidateGroups.length === 0 && !computed.includes("candidateGroups"),
+    namesPerson: written.assignee !== null || computed.includes("assignee"),
   };
 }
 
@@ -52,7 +55,6 @@ function claimHindrance(written: EngineDefinitionUserTask["written"], computed: 
     candidateGroups: computed.includes("candidateGroups") ? ["computed"] : written.candidateGroups,
   });
   if (always !== null) return { reason: always, always: true };
-  if (computed.includes("assignee")) return { reason: UnsupportedTaskReason.Assignee, always: false };
   if (computed.includes("candidateUsers")) return { reason: UnsupportedTaskReason.CandidateUsers, always: false };
   return computed.includes("formKey") ? { reason: UnsupportedTaskReason.FormKey, always: false } : null;
 }

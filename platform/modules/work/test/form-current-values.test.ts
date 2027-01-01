@@ -115,7 +115,7 @@ async function answer(form: "structured" | "string" | "boolean", values: Readonl
       findVisibleTask: async () => ({
         registration: { instance: hostingInstance, locator: "private:host-1", observation: "active" },
         task,
-        claim,
+        storedClaim: claim,
         structuredTask: structured ? { catalogIdentity: { ...identity, sourceSha256 }, taskDefinition } : null,
         publicTask: {
           task, hostingInstance, ...claim, claimableByCurrentActor: false,

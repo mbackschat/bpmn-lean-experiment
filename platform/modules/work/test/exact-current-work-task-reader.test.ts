@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
@@ -90,6 +91,21 @@ test("omits absent current tasks, shows changed ones as they are now and fails u
   );
 });
 
+test("whom the model names is taken from the engine as it is now, whatever was stored of the task", async () => {
+  const stored = candidate("host", "Review");
+  const named = (namedPerson: string): SystemWorkTask => ({ ...stored, task: { ...stored.task, namedPerson } });
+  const shown = async (item: SystemWorkTask, task: SystemWorkTask["task"]) => {
+    const visible = await exactReader([item], async () => ({ status: "found", detail: { task, inputVariables: [] } })).findVisibleTask(stored.task.id);
+    return visible === null ? null : [visible.publicTask.claim?.actorId, visible.publicTask.claimGeneration, visible.publicTask.claimableByCurrentActor, "namedPerson" in visible.publicTask.task];
+  };
+  assert.deepEqual(await shown(stored, named("demo-user").task), ["demo-user", 1, false, false]);
+  assert.equal(await shown(named("demo-user"), named("anna").task), null);
+  assert.deepEqual(await shown(named("anna"), stored.task), [undefined, 0, true, false]);
+  for (const mistaken of ["", " anna", 7, null]) {
+    await assert.rejects(shown(stored, { ...stored.task, namedPerson: mistaken } as never), DiagnosedFailure);
+  }
+});
+
 test("fetches declared detail values in the same single exact Product 1 read", async () => {
   const projected = candidate("detail", "Review");
   const requestedNames: string[][] = [];
@@ -175,7 +191,7 @@ function candidate(
       observation: "active",
     },
     task,
-    claim: { claimGeneration: 0, claim: null },
+    storedClaim: { claimGeneration: 0, claim: null },
     structuredTask: null,
   };
 }

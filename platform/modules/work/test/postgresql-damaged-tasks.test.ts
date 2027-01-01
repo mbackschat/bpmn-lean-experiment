@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { decodeHumanTaskCatalogV1, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { damagedJson } from "../../../contracts/test/support/damaged-json.ts";
@@ -24,7 +25,7 @@ const calledProcess = { processId: "Check", version: 3, sourceSha256: "c".repeat
 const id = { processInstanceId: "called", elementId: "Review", activation: 1 };
 const row = {
   now_epoch_ms: "1000", has_begun: true, last_answer_at_epoch_ms: "999", deleted_readings: "0", work_action_head: "0", operate_action_head: "0", population_head: "2", registration_count: "2", lost_records: "0",
-  population_ordinal: "1", read_at_epoch_ms: "999", unanswered_since_epoch_ms: null, fresh_at_epoch_ms: "999", unread_cause: null, unread_since_epoch_ms: null, later_actions: null,
+  population_ordinal: "1", read_at_epoch_ms: "999", unanswered_since_epoch_ms: null, fresh_at_epoch_ms: "999", unread_cause: null, unread_since_epoch_ms: null, later_actions: null, schema_epoch: platformSchemaEpoch,
   ...identity("one"),
   task_process_instance_id: Buffer.from("called"), element_id: Buffer.from("Review"), activation: "1", claim_generation: "1", actor_id: Buffer.from("somebody"), worklist_priority: 30,
   task_json: JSON.stringify({ id, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } }, calledProcess }),
@@ -54,6 +55,9 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   for (const column of ["task_json", "structured_task_json", "unsupported_tasks_json", "public_instance_json"] as const) {
     for (const json of damagedJson(row[column])) await judge({ [column]: json }, `${column} ${json}`);
   }
+  const named = (namedPerson: unknown) => ({ task_json: JSON.stringify({ ...JSON.parse(row.task_json) as object, namedPerson }) });
+  assert.equal((await read({ ...row, ...named("anna") })).tasks, 1);
+  for (const name of ["", " anna", 7, null, {}]) assert.equal((await read({ ...row, ...named(name) })).unread, 1, JSON.stringify(name));
   for (const column of ["task_process_instance_id", "element_id", "activation", "claim_generation", "actor_id", "worklist_priority", "work_locator", "observation"]) {
     for (const value of [undefined, "", "other", "-1", "0.5", Buffer.alloc(0), Buffer.of(0xff)]) await judge({ [column]: value }, `${column} ${String(value)}`);
   }
@@ -65,6 +69,14 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   }
   for (const unread_cause of ["", "other", "unreadable"]) await judge({ unread_cause }, unread_cause);
   assert.ok(counts.left > 500 && counts.read > 0, JSON.stringify(counts));
+});
+
+test("a notice that another release stored says so, since this one may present the task", async () => {
+  for (const [schema_epoch, beforeUpdate] of [[platformSchemaEpoch, {}], [platformSchemaEpoch - 1, { beforeUpdate: true }]] as const) {
+    const reader = new PostgresqlWorkSnapshotReader({ runtime: { query: async () => ({ rows: [{ ...row, schema_epoch }, beside] }) } as never, maxAgeMs: 60_000, reportUnread: () => undefined });
+    const [notice] = (await reader.read()).value.unsupportedTasks;
+    assert.deepEqual(notice, { hostingInstance: { ...publication.instance, processInstanceId: "one" }, entry: { processInstanceId: "one", elementId: "Other", reason: "groupName" }, ...beforeUpdate });
+  }
 });
 
 test("a mistake while the tasks are decoded leaves that instance alone unread and is not told as damage", async () => {

@@ -144,9 +144,11 @@ export type DirectProcessInstanceDescription = Readonly<{
   refusal?: EngineRefusal | null;
 }>;
 
+/** What the engine tells of a start that went on: `found` that it held this very one already, and `provesStarter` beside it that the start holds the name of who asked for it now. */
+export type FoundStart = Readonly<{ found?: true; provesStarter?: true }>;
+
 export type DirectProcessInstanceDispatchResult =
-  /** `found`: the engine held this very start already, so whoever asked for it now is not known to have begun it. */
-  | Readonly<{ status: "started"; found?: true }>
+  | (Readonly<{ status: "started" }> & FoundStart)
   | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";

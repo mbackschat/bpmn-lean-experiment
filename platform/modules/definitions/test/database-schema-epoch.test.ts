@@ -80,7 +80,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 15);
+      assert.equal(row?.user_version, 16);
     } finally {
       database.close();
     }
@@ -166,7 +166,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 15);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 16);
     } finally {
       migrated.close();
     }
@@ -287,7 +287,7 @@ test("opens an epoch-11 store, whose versions tell no calls, and keeps those of 
     }
     // An earlier version of the platform would store versions without their calls into it.
     const now = new DatabaseSync(databaseFile);
-    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 16);
     now.close();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -336,7 +336,7 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 15);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 16);
       const [directBefore = [], messageBefore = []] = before;
       const rows = (table: string) => migrated.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row }));
       assert.deepEqual(rows("confirmed_process_instances"), directBefore.map((row) => ({ ...row, starter_kind: null, started_by: null })));
@@ -397,7 +397,7 @@ for (const epoch of [4, 12]) test(`frees the date of each cancelled planned star
     }
     const now = new DatabaseSync(databaseFile);
     try {
-      assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 15);
+      assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 16);
       // The store itself refuses it, also to a program that did not look first.
       assert.throws(() => now.exec("UPDATE definition_schedules SET state = 'creating', cleanup_complete = 0 WHERE schedule_id = 'cancelled'"), /UNIQUE constraint failed/u);
     } finally {
@@ -471,9 +471,9 @@ test("opens an epoch-13 store, whose Message starts all had an Operation, keeps 
       publications.close();
     }
     const now = new DatabaseSync(databaseFile);
-    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 15);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 16);
     assert.throws(() => now.exec("UPDATE message_start_publications SET message_interface_id = NULL WHERE publication_id = 'kept'"), /CHECK constraint failed/u);
-    now.exec("PRAGMA user_version = 16");
+    now.exec("PRAGMA user_version = 17");
     now.close();
     assert.throws(() => new SqliteMessageStartPublicationRepository(databaseFile), DefinitionSchemaResetRequiredError);
   } finally {
@@ -591,6 +591,30 @@ test("opens an epoch-14 store, whose starts do not tell who began them, and keep
     for (const wrong of ["started_by = NULL", "starter_kind = 'nobody'", "starter_kind = NULL", "started_by = ''", "starter_kind = 'timer'"]) {
       assert.throws(() => now.exec(`UPDATE confirmed_process_instances SET ${wrong} WHERE process_instance_id = 'later'`), /CHECK constraint failed/u, wrong);
     }
+    now.close();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("opens an epoch-15 store, whose starts never held the name of their starter, and keeps them as they are", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-fifteen-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const definition = { processId: "Process", version: 1, semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+    source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" as const } };
+  try {
+    const earlier = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+    const { record } = await earlier.reserveDirect({ instance: { processInstanceId: "kept", definition }, locator: "locator", intent: { protocol: "direct", intentSha256: "b".repeat(64) },
+      startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'), starter: { person: "anna" } });
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    prior.exec("PRAGMA user_version = 15");
+    prior.close();
+    const starts = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+    assert.deepEqual(await starts.get("kept"), record);
+    starts.close();
+    const now = new DatabaseSync(databaseFile);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 16, "the version before refuses the store from now on");
     now.close();
   } finally {
     await rm(root, { recursive: true, force: true });

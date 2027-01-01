@@ -311,18 +311,18 @@ async function prepare(snapshot: Snapshot, host: EngineHost, expected: EngineInt
   const rejected = (failure: EngineFailure): EngineDefinitionStartRefusal =>
     ({ status: EngineDefinitionStartStatus.Rejected, source: compiled.compilation.source, definition, failure });
   return asStored((starter) => {
-    const variables = startedBy(runnable, begunAt, snapshot.initialVariables, starter);
-    if ("code" in variables) return rejected(variables);
+    const values = startedBy(runnable, begunAt, snapshot.initialVariables, starter);
+    if ("code" in values) return rejected(values);
     const stimulus: JsonValue = {
       kind: "start",
       commandId: `start:${snapshot.processInstanceId}`,
       instanceId: snapshot.processInstanceId,
       ...(startEventId === null ? {} : { startEvent: startEventId }),
       ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
-      variables: variables as unknown as JsonValue,
+      variables: values.variables as unknown as JsonValue,
     };
     const prepared = prepareStart(host, engineDirectStartProtocol, compiled, runnable,
-      engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus);
+      engineProcessWorkflowId(host.population.population, snapshot.processInstanceId), snapshot.processInstanceId, stimulus, values.namesStarter);
     return "code" in prepared ? rejected(prepared) : prepared;
   }, snapshot.starter, expected);
 }

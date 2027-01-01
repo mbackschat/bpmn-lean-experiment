@@ -1,5 +1,6 @@
 import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UndecodableValueError, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -128,6 +129,7 @@ const workSnapshotReadSql = `
     process.population_ordinal,
     reading.read_at_epoch_ms,
     reading.unanswered_since_epoch_ms,
+    reading.schema_epoch,
     fresh.fresh_at_epoch_ms,
     ${laterActionsValueSql("reading")} AS later_actions,
     part.unsupported_tasks_json,
@@ -213,7 +215,7 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[], report: (
   const later = new Map<string, LaterAction[]>();
   const ended = new Set<string>();
   const finished = new Set<string>();
-  const claims = new Map<string, SystemWorkTask["claim"]>();
+  const claims = new Map<string, SystemWorkTask["storedClaim"]>();
   for (const row of rows) {
     if (row.event_json !== null) {
       const task = finishedTask(row.event_json);
@@ -254,7 +256,7 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[], report: (
         ...value,
         tasks: value.tasks.flatMap((item) => {
           const key = claimKey(item.registration.instance.processInstanceId, item.task.id);
-          return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, claim: claims.get(key) ?? unclaimed }] : [];
+          return isOpen(item.registration.instance) && !finished.has(key) ? [{ ...item, storedClaim: claims.get(key) ?? unclaimed }] : [];
         }),
         unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
         unread: value.unread.filter(({ hostingInstance }) => isOpen(hostingInstance)),
@@ -301,7 +303,7 @@ function claimKey(hostingProcessInstanceId: string, { processInstanceId, element
   return JSON.stringify([hostingProcessInstanceId, processInstanceId, elementId, activation]);
 }
 
-const unclaimed: SystemWorkTask["claim"] = { claimGeneration: 0, claim: null };
+const unclaimed: SystemWorkTask["storedClaim"] = { claimGeneration: 0, claim: null };
 
 type DecodedRead = Readonly<{
   /** How many readings of ended instances were deleted before it. */
@@ -410,6 +412,7 @@ function decodeInstance(
       ? { hostingInstance, cause: UnreadCause.NotReadYet, sinceEpochMs: observedAfterEpochMs }
       : { hostingInstance, cause: UnreadCause.Unanswered, sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unanswered_since_epoch_ms, "unanswered since")) } };
   }
+  const beforeUpdate = row.schema_epoch === platformSchemaEpoch ? {} : { beforeUpdate: true } as const;
   const tasks = rows.filter(({ task_json: json }) => json !== null).map((taskRow) => decodeSnapshotTask(taskRow, registration));
   return {
     hostingInstance,
@@ -417,7 +420,7 @@ function decodeInstance(
     askedEpochMs: safeCount(row.read_at_epoch_ms, "time of a question"),
     later: decodeLaterActions(row.later_actions),
     tasks,
-    unsupportedTasks: decodeStoredUnsupportedTasks(row.unsupported_tasks_json).map((entry) => ({ hostingInstance, entry })),
+    unsupportedTasks: decodeStoredUnsupportedTasks(row.unsupported_tasks_json).map((entry) => ({ hostingInstance, entry, ...beforeUpdate })),
   };
 }
 
@@ -485,10 +488,10 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
   if ((structuredTask?.taskDefinition.worklistPriority ?? null) !== nullableNumber(row.worklist_priority)) {
     throw new UndecodableValueError("snapshot priority disagrees with structured task");
   }
-  const claim = row.claim_generation === null
+  const storedClaim = row.claim_generation === null
     ? unclaimed
     : decodePostgresqlClaim(row);
-  return { registration, task, claim, structuredTask };
+  return { registration, task, storedClaim, structuredTask };
 }
 
 function safeCount(value: unknown, label: string): number {
@@ -521,6 +524,7 @@ type SnapshotReadRow = SnapshotTaskRow & Readonly<{
   population_ordinal: unknown;
   read_at_epoch_ms: unknown;
   unanswered_since_epoch_ms: unknown;
+  schema_epoch: unknown;
   fresh_at_epoch_ms: unknown;
   later_actions: unknown;
   unsupported_tasks_json: unknown;

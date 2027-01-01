@@ -286,14 +286,24 @@ test("a task without a group is told with who can do it and how others can", () 
   assert.match(html, /<li>Task <code>Review<\/code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it\. Name one candidate group for the people who are to do it[^<]*<\/li>/u);
 });
 
+test("a task for one person without a group is told with who sees it, and who does it when that person cannot", () => {
+  const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "assignee" }]);
+  assert.match(html, /<li>Task <code>Review<\/code>: it is for one person, and the model names no group beside them\. Nobody else sees it in Tasks\. [^<]*an operator has to free it under Claimed tasks, and then only members of the operations group can claim it\.[^<]*<\/li>/u);
+});
+
+test("a task for one person beside a group is told with when that group sees it", () => {
+  const html = deployedWorkspace([{ code: "platform.taskForOnePerson", element: "Review", detail: "candidateGroups" }]);
+  assert.match(html, /<li>Task <code>Review<\/code>: it is for one person first\. Its candidate group sees nothing of it in Tasks until that person releases it or an operator frees it under Claimed tasks\. Where an expression names nobody, the group sees it from the beginning\.[^<]*<\/li>/u);
+});
+
 test("a task that has a group and cannot be claimed all the same is told with the reason, and with every condition for a claim", () => {
   for (const reason of Object.values(UnsupportedTaskReason)) {
     const always = deployedWorkspace([{ code: "platform.taskNotClaimable", element: "Review", detail: reason }]);
-    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs one candidate group, no assignee/u);
+    assert.match(always, /<li>Task <code>Review<\/code>: [^<]+, so nobody can claim it in Tasks\. [^<]*it needs one candidate group or one person as its assignee, no candidate users/u);
     assert.doesNotMatch(always, /no group is named|undefined|its \w+ is not supported/u);
   }
-  assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "assignee" }]),
-    /it is assigned to one person if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
+  assert.match(deployedWorkspace([{ code: "platform.taskPerhapsNotClaimable", element: "Review", detail: "candidateUsers" }]),
+    /it names candidate users if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
 });
 
 test("an entry that something of its task writes over is told with the task and the words of the platform", () => {
@@ -321,6 +331,11 @@ test("a retry cycle at a Sub-Process or Call Activity is told with where it coun
 test("a retry cycle that counts for a Sub-Process's own job alone is told with what CIB Seven does and where to write it", () => {
   assert.match(deployedWorkspace([{ code: "reader.retryCycleOwnJobOnly", element: "Billing", detail: "R5/PT10M" }]),
     /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> counts here only for entering or leaving the step, not for work inside it or in the called Process\. In CIB Seven it also counts for a step inside that runs before the next wait and before the next asynchronous continuation, if the outer step has an asynchronous start\. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
+});
+
+test("a start at which the model's variable for the starter stays empty is told with why and with two ways to keep the name", () => {
+  assert.match(deployedWorkspace([{ code: "engine.starterNotGiven", element: "Begin", detail: "starter" }]),
+    /<li>Start Event <code>Begin<\/code>: an instance begun here does not know who started it, and <code>starter<\/code> stays empty\. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice\. Name the one variable the condition is about with <code>camunda:variableName<\/code>; this helps unless that is <code>starter<\/code> itself\. Or mark the start Event <code>camunda:asyncBefore=&quot;true&quot;<\/code>\. That keeps the name too, but no start value begins such an Event Sub-Process once more then, and the start is answered before the first step has run\.<\/li>/u);
 });
 
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {

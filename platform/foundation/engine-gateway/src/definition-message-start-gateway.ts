@@ -31,6 +31,8 @@ export type DefinitionMessageStartRequest = Readonly<{
   definition: StoredDefinitionVersion;
   messageStart: DefinitionMessageStartCapability;
   businessKey?: string;
+  /** Who sends the Message, as of a start by hand (`DefinitionVersionStartRequest.starter`). */
+  starter?: string | null;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -61,8 +63,8 @@ export type DefinitionMessageStartPreparationResult =
   | Readonly<{ status: DefinitionMessageStartStatus.IntegrityFailure; evidence: string }>;
 
 export type DefinitionMessageStartResult =
-  /** `found`: the engine held this very start already (`EngineStartedDefinition`). */
-  | Readonly<{ status: DefinitionMessageStartStatus.Started; found?: true }>
+  /** `found`: the engine held this very start already, and with `provesStarter` it was who asks now who began it (`EngineStartedDefinition`). */
+  | Readonly<{ status: DefinitionMessageStartStatus.Started; found?: true; provesStarter?: true }>
   | Readonly<{ status: DefinitionMessageStartStatus.AddressTaken }>
   | (Exclude<DefinitionMessageStartPreparationResult, { status: DefinitionMessageStartStatus.Admitted }> & RefusedStart);
 
@@ -128,6 +130,7 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
       version: definition.version,
       messageStart: { startEventId: request.messageStart.startEventId, channel: { ...request.messageStart.channel } },
       businessKey: request.businessKey ?? null,
+      starter: request.starter ?? null,
       processInstanceId: request.processInstanceId,
       commandId: request.commandId,
       workflowId: request.workflowId,
@@ -150,7 +153,7 @@ function mapPreparation(result: EngineDefinitionMessageStartPreparationResult): 
 function mapStart(result: EngineDefinitionMessageStartResult): DefinitionMessageStartResult {
   switch (result.status) {
     case EngineDefinitionMessageStartStatus.Started:
-      return { status: DefinitionMessageStartStatus.Started, ...(result.found === undefined ? {} : { found: result.found }) };
+      return { status: DefinitionMessageStartStatus.Started, ...(result.found === undefined ? {} : { found: result.found }), ...(result.provesStarter === undefined ? {} : { provesStarter: result.provesStarter }) };
     case EngineDefinitionMessageStartStatus.Rejected:
       return { status: DefinitionMessageStartStatus.Rejected, evidence: result.failure.evidence, ...refusedStart(result) };
     case EngineDefinitionMessageStartStatus.IntegrityFailure:

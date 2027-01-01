@@ -218,6 +218,11 @@ export type DefinitionVersionStartRequest = Readonly<{
   startEventId?: string | null;
   /** The instance's business key; absent for none, so that the intent of a start without one never changes. */
   businessKey?: string;
+  /**
+   * Who starts the instance, for the variable that the model names with `camunda:initiator`; it belongs to the intent of such a start. The
+   * readiness of a start that was prepared without it takes it, too, and sends that start as it is.
+   */
+  starter?: string | null;
 }>;
 
 /** A start prepared earlier, with the `deployment` its preparation read, or `null` to read it again. */
@@ -233,7 +238,7 @@ export type DefinitionVersionStartDescriptionRequest = Readonly<{
 }>;
 
 /** A stored definition version, named as Product 2 stored it, to register with the engine's population. */
-export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables" | "startEventId" | "businessKey">;
+export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRequest, "processInstanceId" | "initialVariables" | "startEventId" | "businessKey" | "starter">;
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
@@ -265,12 +270,12 @@ export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDep
 /** The code of an undecided registration whose population another version of the project made. */
 export { EngineListRefusedError, engineConfigurationConflictCode as definitionRegistrationOtherVersionCode, sendingBefore } from "@bpmn-lean/engine-api";
 /**
- * The codes of the starts that end with a registration's arrival, and with another deployment of the document, and of the sent
- * start whose address another one holds.
+ * The codes of the starts that end with a registration's arrival, and with another deployment of the document, of the sent
+ * start whose address another one holds, and of one that gives the variable of its starter a value of its own.
  */
 export {
   engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,
-  engineStartAddressTakenCode as definitionStartAddressTakenCode,
+  engineStartAddressTakenCode as definitionStartAddressTakenCode, engineStarterValueCode as definitionStarterValueCode,
 } from "@bpmn-lean/engine-api";
 
 /**
@@ -457,6 +462,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       processInstanceId: request.processInstanceId,
       startEventId: request.startEventId ?? null,
       businessKey: request.businessKey ?? null,
+      starter: request.starter ?? null,
       initialVariables: engineBindings(request.initialVariables),
       limits: this.#context.limits,
     };

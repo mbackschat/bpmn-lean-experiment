@@ -17,12 +17,12 @@ const instance = (processInstanceId: string, processId = "Order") => ({
   },
 } as SystemWorkTask["registration"]["instance"]);
 
-type Made = Readonly<{ host?: string; own?: string; name?: string | null; elementId?: string; group?: string; claimedBy?: string; processId?: string; calledProcessId?: string }>;
-const task = ({ host = "host", own = host, name = null, elementId = "Step", group = "reviewers", claimedBy, processId, calledProcessId }: Made): SystemWorkTask => ({
+type Made = Readonly<{ host?: string; own?: string; name?: string | null; elementId?: string; group?: string; claimedBy?: string; namedPerson?: string; generation?: number; processId?: string; calledProcessId?: string }>;
+const task = ({ host = "host", own = host, name = null, elementId = "Step", group = "reviewers", claimedBy, namedPerson, generation = claimedBy === undefined ? 0 : 1, processId, calledProcessId }: Made): SystemWorkTask => ({
   registration: { instance: instance(host, processId), locator: "private", observation: "active" },
   task: { id: { processInstanceId: own, elementId, activation: 1 }, name, state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: group }] } },
-    ...(calledProcessId === undefined ? {} : { calledProcess: { processId: calledProcessId, version: 1, sourceSha256: "b".repeat(64) } }) },
-  claim: claimedBy === undefined ? { claimGeneration: 0, claim: null } : { claimGeneration: 1, claim: { actorId: claimedBy, generation: 1 } },
+    ...(calledProcessId === undefined ? {} : { calledProcess: { processId: calledProcessId, version: 1, sourceSha256: "b".repeat(64) } }), ...(namedPerson === undefined ? {} : { namedPerson }) },
+  storedClaim: { claimGeneration: generation, claim: claimedBy === undefined ? null : { actorId: claimedBy, generation } },
   structuredTask: null,
 } as SystemWorkTask);
 
@@ -160,6 +160,38 @@ test("an operator sees every claimed task of every group with its holder, in the
   assert.deepEqual(rest, {});
 });
 
+test("the holder is told that a release loses them the task for good exactly where they could not claim it again", async () => {
+  const held = [
+    task({ elementId: "Outside", host: "a", group: "accountants", namedPerson: "ada" }), task({ elementId: "Inside", host: "b", namedPerson: "ada" }),
+    task({ elementId: "Claimed", host: "c", claimedBy: "ada" }), task({ elementId: "Free", host: "d" }),
+    task({ elementId: "Stored", host: "e", group: "accountants", namedPerson: "ada", claimedBy: "ada", generation: 1 }), task({ elementId: "For_Anna", host: "f", group: "accountants", namedPerson: "anna" }),
+  ];
+  const lost = (snapshot: Awaited<ReturnType<ReturnType<typeof listOf>["answer"]>>) => snapshot.tasks.flatMap(({ task: { id }, lostByRelease }) => lostByRelease === true ? [id.elementId] : []);
+  assert.deepEqual(lost(await listOf(held).answer("")), ["Outside", "Stored"]);
+  assert.deepEqual(lost(await listOf(held, { groups: ["reviewers", "accountants"] }).answer("")), []);
+  assert.deepEqual(lost(await listOf(held, { groups: ["operators"] }).claimed()), ["Outside", "Inside", "Claimed", "Stored"]);
+});
+
+test("a task that names a person is theirs at once, also outside its group, is nobody else's, and tells an operator whose it is", async () => {
+  const named = [
+    task({ elementId: "For_Ada", host: "a", group: "accountants", namedPerson: "ada" }), task({ elementId: "For_Anna", host: "b", namedPerson: "anna" }),
+    task({ elementId: "Freed", host: "c", namedPerson: "anna", generation: 2 }), task({ elementId: "Freed_elsewhere", host: "d", group: "accountants", namedPerson: "ada", generation: 2 }),
+    task({ elementId: "Taken_on", host: "e", namedPerson: "anna", claimedBy: "ada", generation: 3 }),
+  ];
+  const { answer, claimed } = listOf(named, { groups: ["reviewers"] });
+  const { tasks } = await answer("");
+  assert.deepEqual(tasks.map(({ task: { id }, claim, claimGeneration, claimableByCurrentActor }) => [id.elementId, claim?.actorId, claimGeneration, claimableByCurrentActor]),
+    [["For_Ada", "ada", 1, false], ["Taken_on", "ada", 3, false], ["Freed", undefined, 2, true]]);
+  assert.equal(JSON.stringify(tasks).includes("anna"), false, "the name of whom the model names is told to nobody who may not see it");
+  for (const find of ["anna", "for_anna", "elsewhere"]) assert.deepEqual(await answer(find), { tasks: [] }, find);
+  await assert.rejects(claimed(), ClaimsForbiddenError);
+  const overseen = await listOf(named, { groups: ["operators"] }).claimed();
+  assert.deepEqual(overseen.tasks.map(({ task: { id }, claim }) => [id.elementId, claim]), [
+    ["For_Ada", { actorId: "ada", generation: 1 }], ["Taken_on", { actorId: "ada", generation: 3 }], ["For_Anna", { actorId: "anna", generation: 1 }],
+  ]);
+  assert.deepEqual((await listOf(named, { groups: ["operators"] }).claimed("anna")).tasks.map(({ task: { id } }) => id.elementId), ["For_Anna"]);
+});
+
 test("one person's tasks stand by their priority and age, and names beyond the first plane come last", async () => {
   const names = ["\u{1f600}", "\uffee", "anna", "ann", "Anna"];
   const { claimed } = listOf(names.flatMap((claimedBy, index) => [1, 2].map((part) => task({ elementId: `Of_${String(index)}`, host: `host-${String(part)}-${String(index)}`, claimedBy }))), { groups: ["operators"] });
@@ -173,7 +205,7 @@ test("the list of claimed tasks is cut like the other one, and looks at each hol
   const { claimed } = listOf(Array.from({ length: count }, (_, index) => {
     const made = task({ elementId: "Check", host: `host-${String(index)}` });
     const actorId = `person-${String((index * 7) % 40).padStart(2, "0")}`;
-    return { ...made, claim: { claimGeneration: 1, claim: { get actorId() { names.read += 1; return actorId; }, generation: 1 } } };
+    return { ...made, storedClaim: { claimGeneration: 1, claim: { get actorId() { names.read += 1; return actorId; }, generation: 1 } } };
   }), { groups: ["operators"] });
   const { tasks, omittedTasks } = await claimed();
   assert.deepEqual([tasks.length, omittedTasks], [500, count - 500]);

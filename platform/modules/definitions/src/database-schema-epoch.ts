@@ -22,7 +22,9 @@ const dateKeepingDefinitionDatabaseSchemaEpoch = 12;
 const operationOnlyDefinitionDatabaseSchemaEpoch = 13;
 /** Before a start told who began it; its tables are the current ones, but for `confirmed_process_instances` and `message_start_publications`, which had no column for that. */
 const starterFreeDefinitionDatabaseSchemaEpoch = 14;
-const currentDefinitionDatabaseSchemaEpoch = 15;
+/** Before a start of a process that asks for its starter held the name; its tables are the current ones, and a version of then would end such a start for good. */
+const namelessStartDefinitionDatabaseSchemaEpoch = 15;
+const currentDefinitionDatabaseSchemaEpoch = 16;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -100,6 +102,7 @@ export const definitionSqliteStore = Object.freeze({
     dateKeepingDefinitionDatabaseSchemaEpoch,
     operationOnlyDefinitionDatabaseSchemaEpoch,
     starterFreeDefinitionDatabaseSchemaEpoch,
+    namelessStartDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),

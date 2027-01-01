@@ -112,6 +112,33 @@ test("an operator of another group frees the task for its group, and its holder 
   }
 });
 
+test("the person that the model names completes the task without claiming it, until they give it back or an operator frees it, and a colleague never before", async () => {
+  for (const how of ["completes", "gives back", "is relieved"] as const) {
+    const harness = await createHarness({ namedPerson: "anna" });
+    try {
+      const [anna, ben, olga] = [harness.serviceFor("anna", []), harness.serviceFor("ben", ["reviewers"]), harness.serviceFor("olga", ["operators"])];
+      const claimed = async (actionId: string, expectedGeneration: number) => (await ben.claimTask(task.id, { actionId, expectedGeneration })).kind;
+      for (const generation of [0, 1]) assert.equal(await claimed(`early-${String(generation)}`, generation), "notFound");
+      assert.deepEqual(await ben.completeTask("ben-early", completionRequest()), { kind: "notFound" });
+      assert.deepEqual([harness.completionCalls, harness.audit], [0, []], "whoever may not know of the task leaves no trace");
+      if (how === "completes") {
+        const answer = await anna.completeTask("complete-1", completionRequest());
+        assert.equal(answer.kind === "result" && answer.result.state, "committed");
+        assert.deepEqual(harness.audit.map(({ actorId, action }) => [actorId, action.outcome]), [["anna", "reserved"], ["anna", "committed"]]);
+        continue;
+      }
+      const given = how === "gives back" ? await anna.releaseTask(task.id, { actionId: "release-1", generation: 1 })
+        : await olga.freeTask("free-1", { ...freeRequest, heldBy: "anna" });
+      assert.equal(given.kind, "released");
+      assert.deepEqual(await anna.completeTask("complete-1", completionRequest()), { kind: "notFound" });
+      assert.equal(await claimed("claim-ben", 2), "claimed");
+      assert.equal(harness.completionCalls, 0);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
 test("nobody but an operator frees a task, not even a colleague of its group: no task is read for the attempt, and no trace is left of it", async () => {
   const harness = await createHarness();
   try {
@@ -717,6 +744,8 @@ type HarnessOptions = Readonly<{
   detailVariables?: readonly EngineInputVariable[];
   /** Whether the task's one form field is a text instead of a Boolean. */
   stringField?: true;
+  /** Whom the model names for the task. */
+  namedPerson?: string;
   complete?: (commandId: string) => Promise<CompletionResult>;
 }>;
 
@@ -728,7 +757,7 @@ async function createHarness(options: HarnessOptions = {}) {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
   });
-  const shown = options.stringField === undefined ? task : withStringField(task);
+  const shown = { ...(options.stringField === undefined ? task : withStringField(task)), ...(options.namedPerson === undefined ? {} : { namedPerson: options.namedPerson }) };
   const openTasks: PublicWorkTask["task"][] = [structuredClone(shown)];
   const openTasksByHost = new Map<string, PublicWorkTask["task"][]>([
     ["host-1", openTasks],

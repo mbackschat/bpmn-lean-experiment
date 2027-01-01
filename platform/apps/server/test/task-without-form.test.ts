@@ -104,8 +104,8 @@ test("a deployment names each task without a group, which operators alone see, c
     const json = async (path: string, body: object) => await send("PUT", path, JSON.stringify(body), "application/json");
     const listed = async () => decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body);
     assert.deepEqual(await noticesOf(grouped()), []);
-    for (const [assignee, codes] of [["ada", ["platform.taskNotClaimable"]], ["${person}", ["platform.taskWithoutGroup", "platform.taskPerhapsNotClaimable"]]] as const) {
-      assert.deepEqual((await noticesOf(`<bpmn:userTask id="Review" camunda:assignee="${assignee}"/>`)).map(({ code }) => code), codes);
+    for (const [users, codes] of [["ada", ["platform.taskNotClaimable"]], ["${person}", ["platform.taskWithoutGroup", "platform.taskPerhapsNotClaimable"]]] as const) {
+      assert.deepEqual((await noticesOf(`<bpmn:userTask id="Review" camunda:candidateUsers="${users}"/>`)).map(({ code }) => code), codes);
     }
     const field = '<bpmn:extensionElements><camunda:formData><camunda:formField id="approved" type="boolean"/></camunda:formData></bpmn:extensionElements>';
     for (const [index, inside] of ["", field].entries()) {

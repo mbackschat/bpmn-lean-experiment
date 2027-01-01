@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  compileBpmnDefinition,
   EngineDefinitionMessageStartStatus,
   EngineDefinitionStartStatus,
   EngineStartReadinessStatus,
@@ -17,7 +18,9 @@ import {
   readyBpmnDefinitionVersionStart,
   startBpmnDefinitionVersion,
   startPreparedBpmnDefinitionVersion,
+  readDefinitionNotices,
   type EngineBinding,
+  type EngineDefinitionNotice,
   type EngineDefinitionStartRequest,
   type EngineHost,
 } from "@bpmn-lean/engine-api";
@@ -52,6 +55,15 @@ async function start(host: EngineHost, bytes: Uint8Array, change: Partial<Engine
     host, bytes, sourceId: "request", expectedSha256: await sha256(bytes), profile: await cibProfile(), expectedProcessId: "Request", version: 1,
     processInstanceId: instance, initialVariables: [], limits, ...change,
   });
+}
+
+/** What the author of the model is told, by its compilation as by its reading alone. */
+async function noticesOf(bytes: Uint8Array): Promise<readonly EngineDefinitionNotice[]> {
+  const request = { bytes, sourceId: "request", profile: await cibProfile(), limits };
+  const [read, compiled] = [await readDefinitionNotices(request), await compileBpmnDefinition(request)];
+  assert.ok("notices" in read && "notices" in compiled, JSON.stringify([read, compiled]));
+  assert.deepEqual(compiled.notices, read.notices);
+  return read.notices;
 }
 
 /** The instance's variables, and the steps that wait in it. */
@@ -139,6 +151,54 @@ test("a stored start whose intent lacks the name of its starter is sent without 
   assert.deepEqual((await begun(host)).variables, [{ name: "starter", value: { kind: "null" } }]);
 });
 
+// The instance holds the same value either way, so only the intent can tell who put it there.
+test("a name that the caller gives as its own value is another start than the same name as who asked", async () => {
+  for (const [first, second] of [[{ starter: "anna" }, { initialVariables: [anna] }], [{ initialVariables: [anna] }, { starter: "anna" }]]) {
+    const host = testHost();
+    const request = await start(host, definitions(named));
+    assert.equal((await startBpmnDefinitionVersion({ ...request, ...first })).status, EngineDefinitionStartStatus.Started);
+    assert.deepEqual((await begun(host)).variables, [anna]);
+    const other = await startBpmnDefinitionVersion({ ...request, ...second });
+    assert.ok(other.status === EngineDefinitionStartStatus.IntegrityFailure, JSON.stringify(other));
+    assert.equal(other.failure.code, "startAddressTaken");
+  }
+});
+
+// A caller that lost its record of a start gets it back by asking again, and could not tell whose it is otherwise.
+test("a start found again tells that it is its asker's only where its intent holds their name", async () => {
+  const told = async (model: Uint8Array, change: Partial<EngineDefinitionStartRequest>, later = change) => {
+    const host = testHost();
+    const request = await start(host, model, change);
+    const prepared = await prepareBpmnDefinitionVersionStart(request);
+    assert.ok(prepared.status === EngineDefinitionStartStatus.Admitted);
+    const send = async (asked: Partial<EngineDefinitionStartRequest>) => {
+      const answer = await startPreparedBpmnDefinitionVersion({ ...request, ...asked, expectedIntent: prepared.intent, deployment: prepared.deployment });
+      assert.ok(answer.status === EngineDefinitionStartStatus.Started, JSON.stringify(answer));
+      return [answer.found, answer.provesStarter];
+    };
+    return [await send(change), await send(later)];
+  };
+  const first = [undefined, undefined];
+  assert.deepEqual(await told(definitions(named), { starter: "anna" }), [first, [true, true]]);
+  assert.deepEqual(await told(definitions(named), {}, { starter: "anna" }), [first, [true, undefined]], "one from before the name went along");
+  assert.deepEqual(await told(definitions(""), { starter: "anna" }), [first, [true, undefined]]);
+  assert.deepEqual(await told(definitions(named, notice("", false)), { starter: "anna" }), [first, [true, undefined]], "where the engine gives no name");
+  for (const isNamed of [true, false]) {
+    const host = testHost();
+    const request = { ...await messageRequest(host), starter: isNamed ? "anna" : null };
+    const prepared = await prepareBpmnDefinitionMessageStart({ ...request, expectedStarts });
+    assert.ok(prepared.status === EngineDefinitionMessageStartStatus.Admitted);
+    const answers = [];
+    for (const _ of [1, 2]) {
+      const ready = await readyBpmnDefinitionMessageStart({ ...request, starter: "anna", expectedIntent: prepared.intent });
+      assert.ok(ready.status === EngineStartReadinessStatus.Ready);
+      answers.push(await ready.send());
+    }
+    const { Started: status } = EngineDefinitionMessageStartStatus;
+    assert.deepEqual(answers, [{ status }, { status, found: true, ...(isNamed ? { provesStarter: true } : {}) }]);
+  }
+});
+
 // The engine sets the variable empty before the start values, so the name is a change of it, which can begin such a start once more.
 for (const [filters, isInterrupting, keeps] of [
   ["", false, false],
@@ -156,6 +216,7 @@ for (const [filters, isInterrupting, keeps] of [
     const without = await started(model, { initialVariables });
     const withName = await started(model, { initialVariables, starter: "anna" });
     assert.ok(without.waits.includes("Tell"));
+    assert.deepEqual(await noticesOf(model), keeps ? [] : [{ code: "engine.starterNotGiven", element: "Start", detail: "starter" }], "its author is told where the name stays empty");
     // Given by the caller itself, as CIB's callers can, the same value does begin it once more.
     const byItself = await started(model, { initialVariables: [...initialVariables, anna] });
     assert.equal(byItself.waits.length > without.waits.length, !keeps, JSON.stringify(byItself.waits));
@@ -190,6 +251,7 @@ test("where the start waits for its job the changes of the start begin nothing, 
   const ordered = { startEventId: "Ordered", channel: messageStart.channel };
   const request = { ...await start(testHost(), both), expectedByteLength: both.byteLength, messageStart: ordered, commandId: "send", workflowId,
     expectedStarts: [{ startEventId: "Start", trigger: { kind: "none" as const }, schedule: null }, { ...expectedStarts[0]!, startEventId: "Ordered" }] };
+  assert.deepEqual([await noticesOf(model), await noticesOf(both)], [[], [{ code: "engine.starterNotGiven", element: "Ordered", detail: "starter" }]]);
   const unnamed = await prepareBpmnDefinitionMessageStart(request);
   assert.equal(unnamed.status, EngineDefinitionMessageStartStatus.Admitted, JSON.stringify(unnamed));
   assert.deepEqual(await prepareBpmnDefinitionMessageStart({ ...request, starter: "anna" }), unnamed);

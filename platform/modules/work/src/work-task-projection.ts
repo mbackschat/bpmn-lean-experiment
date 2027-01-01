@@ -8,6 +8,7 @@ import {
   decodeUnsupportedEntries,
   decodeUnsupportedTask,
   isFormOfTask,
+  isWorkMetadataIdentity,
   parseStrictJson,
   publicUnreadInstances,
   publicUnsupportedEntries,
@@ -33,6 +34,8 @@ import {
 
 import type { EntrySearch } from "./instance-business-keys.js";
 import { searchedTask } from "./task-business-keys.js";
+import type { WorkClaimSnapshot } from "./work-contracts.js";
+import { claimInForce } from "./work-transition-values.js";
 import type {
   ActorVisibleSystemWorkTask,
   SystemWorkSnapshot,
@@ -69,6 +72,9 @@ export function requireClaimOverseer({ actors, operationsAuthorization }: Pick<W
   }
 }
 
+/** Who holds the task, by a claim or because its model names them. */
+export const holdingOf = ({ task, storedClaim }: Pick<SystemWorkTask, "task" | "storedClaim">): WorkClaimSnapshot => claimInForce(storedClaim, task.namedPerson);
+
 /** What a search looks at of the list, `tasks` in its order and before the cut. */
 type ListedEntries = Readonly<{ tasks: readonly SystemWorkTask[]; unsupportedTasks: SystemWorkSnapshot["unsupportedTasks"] }>;
 
@@ -82,7 +88,7 @@ export async function findWorkTasks(
   const visible = list === WorkTaskList.Claimed ? claimedEntries(system, policies) : visibleEntries(system, policies);
   if (search === undefined) return listOf(system, visible, policies, shownTasks);
   const { matches, hasAllKeys } = await search([
-    ...visible.tasks.map(({ registration: { instance }, task, claim }) => searchedTask(task, instance, list === WorkTaskList.Claimed ? claim.claim?.actorId : undefined)),
+    ...visible.tasks.map((item) => searchedTask(item.task, item.registration.instance, list === WorkTaskList.Claimed ? holdingOf(item).claim?.actorId : undefined)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
       texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
@@ -108,7 +114,7 @@ export async function findWorkTasks(
 function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
   const { actors, authorization } = policies;
   const { id: actorId } = actors.resolveActor();
-  const isOwn = ({ claim }: SystemWorkTask) => claim.claim?.actorId === actorId;
+  const isOwn = (item: SystemWorkTask) => holdingOf(item).claim?.actorId === actorId;
   const visible = system.tasks.filter((item) => isTaskVisible(decideTask(item, actors, authorization)));
   const byUrgency = compareUrgency(visible);
   const tasks = visible.toSorted((left, right) => Number(isOwn(right)) - Number(isOwn(left)) || byUrgency(left, right));
@@ -116,16 +122,18 @@ function visibleEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies):
 }
 
 /**
- * Every claimed task, by who holds it. The actor's own are among them: whoever left a group no longer finds in Work what they claimed
+ * Every claimed task, by who holds it, also one that its model gives to a person. The actor's own are among them: whoever left a group no longer finds in Work what they claimed
  * as its member, and can free it here.
  */
 function claimedEntries(system: SystemWorkSnapshot, policies: WorkTaskPolicies): ListedEntries {
   requireClaimOverseer(policies);
   // Each name is compared with other names, not each task with other tasks: a few people can hold very many, and the server has one thread.
-  const claimed = system.tasks.filter(({ claim }) => claim.claim !== null);
+  const claimed: SystemWorkTask[] = [];
   const heldBy = new Map<string, SystemWorkTask[]>();
-  for (const item of claimed) {
-    const holder = item.claim.claim?.actorId ?? "";
+  for (const item of system.tasks) {
+    const holder = holdingOf(item).claim?.actorId;
+    if (holder === undefined) continue;
+    claimed.push(item);
     const held = heldBy.get(holder);
     if (held === undefined) heldBy.set(holder, [item]);
     else held.push(item);
@@ -155,7 +163,7 @@ function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
   return {
     tasks: tasks.slice(0, shownTasks).map((item) => ({
-      ...publicWorkTask(item, isTaskClaimable(decideTask(item, actors, authorization))), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
+      ...publicWorkTask(item, actors, authorization), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
     })),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
@@ -172,26 +180,32 @@ export function projectVisibleSystemWorkTask(
   actors: ActorResolver,
   authorization: TaskAuthorizationPolicy,
 ): ActorVisibleSystemWorkTask | null {
-  const decision = decideTask(item, actors, authorization);
-  return isTaskVisible(decision) ? { ...item, publicTask: publicWorkTask(item, isTaskClaimable(decision)) } : null;
+  return isTaskVisible(decideTask(item, actors, authorization)) ? { ...item, publicTask: publicWorkTask(item, actors, authorization) } : null;
 }
 
 /** The task without what is private of its instance, as a copy, since many persons share what `item` is of. */
-function publicWorkTask({ task, registration, claim, structuredTask }: SystemWorkTask, claimableByCurrentActor: boolean): PublicWorkTask {
+function publicWorkTask(item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): PublicWorkTask {
+  const { task: { namedPerson: _private, ...task }, registration, structuredTask } = item;
+  const { claimGeneration, claim } = holdingOf(item);
+  const isLost = claim?.actorId === actors.resolveActor().id && !isTaskClaimable(decideTask(item, actors, authorization, null));
   return {
     task: structuredClone(task),
     hostingInstance: structuredClone(registration.instance),
-    claimGeneration: claim.claimGeneration,
-    claim: structuredClone(claim.claim),
-    claimableByCurrentActor,
+    claimGeneration,
+    claim: structuredClone(claim),
+    claimableByCurrentActor: isTaskClaimable(decideTask(item, actors, authorization)),
+    ...(isLost ? { lostByRelease: true } : {}),
     ...(structuredTask === null ? {} : { catalogPresentation: { worklistPriority: structuredTask.taskDefinition.worklistPriority } }),
   };
 }
 
-function decideTask({ task, claim }: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy): TaskAuthorizationDecision {
+function decideTask(
+  item: SystemWorkTask, actors: ActorResolver, authorization: TaskAuthorizationPolicy, claimActorId = holdingOf(item).claim?.actorId ?? null,
+): TaskAuthorizationDecision {
   return authorization.decideTask(actors.resolveActor(), {
-    candidateGroupId: candidateGroupOf(task),
-    claimActorId: claim.claim?.actorId ?? null,
+    candidateGroupId: candidateGroupOf(item.task),
+    claimActorId,
+    namedPersonId: item.task.namedPerson,
   });
 }
 
@@ -209,8 +223,8 @@ function compareUnicodeScalarStrings(left: string, right: string): number {
 
 const isHalfOfPair = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdfff;
 
-/** The Product 1 open-task fields the Work contract owns and republishes. */
-const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess"] as const;
+/** The Product 1 open-task fields the Work contract owns and republishes, and `namedPerson`, which stays here. */
+const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess", "namedPerson"] as const;
 
 /**
  * Narrows one engine-observed open task to the fields the Work contract owns.
@@ -245,18 +259,23 @@ export function isSameTask(left: SystemWorkTask["task"], right: SystemWorkTask["
   return isDeepStrictEqual(left, right);
 }
 
-/** Normalizes an untrusted Product 1 task into the exact public task contract. */
+/** Normalizes an untrusted Product 1 task into the exact public task contract, and the name that it can have besides. */
 export function snapshotOpenWorkTask(
   value: unknown,
   hostingInstance: SystemWorkTask["registration"]["instance"],
 ): SystemWorkTask["task"] {
-  return decodePublicWorkTask({
-    task: structuredClone(value),
+  const namesPerson = typeof value === "object" && value !== null && Object.hasOwn(value, "namedPerson");
+  const { namedPerson, ...published } = namesPerson ? value as Readonly<{ namedPerson: unknown }> : { namedPerson: undefined };
+  const { task } = decodePublicWorkTask({
+    task: structuredClone(namesPerson ? published : value),
     hostingInstance: structuredClone(hostingInstance),
     claimGeneration: 0,
     claim: null,
     claimableByCurrentActor: false,
-  }).task;
+  });
+  if (!namesPerson) return task;
+  if (typeof namedPerson !== "string" || !isWorkMetadataIdentity(namedPerson)) throw new UndecodableValueError("the person that a task names cannot be anybody's name");
+  return { ...task, namedPerson };
 }
 
 export function decodeStoredOpenWorkTask(

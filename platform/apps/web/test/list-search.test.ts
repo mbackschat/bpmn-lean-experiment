@@ -13,7 +13,7 @@ const aged = { processInstances: 1, ofProcessInstances: 2, oldestEpochMs: 1, not
 test("an answer without a match is final only where everything was read, and never says that a task does not exist", () => {
   const whole = taskSearchResult("4711", nothing);
   assert.equal(whole.sentence, "No matches found in the open tasks that you can see.");
-  assert.equal(whole.reasons[0], "Tasks that somebody else has claimed are not shown. Operators find them under Operations, Claimed tasks.");
+  assert.equal(whole.reasons[0], "Tasks that somebody else holds are not shown. Operators find them under Operations, Claimed tasks.");
   assert.equal(whole.reasons[1],
     "A Process instance without an open task is not in this list. It may have ended, or wait for something else than a person. Operators can search for it by its business key on the Process instances page.");
   for (const [snapshot, reason] of [
@@ -32,8 +32,8 @@ test("an answer without a match is final only where everything was read, and nev
 test("a search among the claimed tasks counts them and says what this list does not have", () => {
   assert.equal(claimedSearchResult("ada", { tasks: [{}] as unknown as WorkTaskSnapshot["tasks"] }).sentence, "1 task matches.");
   const { sentence, reasons } = claimedSearchResult("ada", nothing);
-  assert.deepEqual([sentence, reasons[0]], ["No matches found in the claimed tasks.", "A task that nobody has claimed is not in this list. Whoever may claim it finds it under Work."]);
-  assert.doesNotMatch(reasons.join(" "), /somebody else has claimed are not shown/u);
+  assert.deepEqual([sentence, reasons[0]], ["No matches found in the claimed tasks.", "A task that nobody holds is not in this list. Whoever may claim it finds it under Work."]);
+  assert.doesNotMatch(reasons.join(" "), /somebody else holds are not shown/u);
   assert.deepEqual(validateOperationsSearch({ tab: "claimed-tasks", findClaimed: "ada", find: "charge" }), { tab: "claimed-tasks", findClaimed: "ada", find: "charge" });
 });
 

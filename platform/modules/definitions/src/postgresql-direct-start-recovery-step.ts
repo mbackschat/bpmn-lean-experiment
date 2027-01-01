@@ -4,6 +4,7 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type { DirectProcessInstanceHost, DirectProcessInstanceReadiness } from "./confirmed-process-instance-contracts.js";
+import { isStarterLost } from "./confirmed-process-instance-values.js";
 import {
   decodeDefinitionsRecoveryCandidateKey,
   DefinitionsRecoveryFamily,
@@ -125,7 +126,7 @@ export class PostgresqlDirectStartRecoveryStep {
         }
         switch (result.status) {
           case "started":
-            return transition(starting, ConfirmedProcessInstanceState.Confirmed, result.found === true);
+            return transition(starting, ConfirmedProcessInstanceState.Confirmed, isStarterLost(result));
           case "addressTaken":
             return transition(starting, ConfirmedProcessInstanceState.AddressTaken);
           case "rejected":
@@ -175,14 +176,14 @@ function transition(
   next: typeof ConfirmedProcessInstanceState[
     keyof typeof ConfirmedProcessInstanceState
   ],
-  isFound = false,
+  losesStarter = false,
 ): PostgresqlDefinitionsRecoveryStepResult {
   const expected = structuredClone(record);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      const applied = await applyConfirmedRecoveryState(session, expected, next, isFound);
+      const applied = await applyConfirmedRecoveryState(session, expected, next, losesStarter);
       if (applied && (next === ConfirmedProcessInstanceState.IntegrityFailure || next === ConfirmedProcessInstanceState.AddressTaken)) return startGivenUp;
     },
   };

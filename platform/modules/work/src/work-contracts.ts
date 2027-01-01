@@ -43,7 +43,10 @@ export type WorkClaimSnapshot = DeepReadonly<{
   claim: null | { actorId: string; generation: number };
 }>;
 
-export type WorkClaimTransitionInput = DeepReadonly<{
+/** Whom the model names for the task that an action is about, as the engine has it now. Without it a task that nobody claimed yet passes for free. */
+type NamedForTask = Readonly<{ namedPerson?: string | undefined }>;
+
+export type WorkClaimTransitionInput = NamedForTask & DeepReadonly<{
   actionId: string;
   actorId: string;
   task: WorkTaskReference;
@@ -84,7 +87,7 @@ export type StoredWorkClaimReleaseAction =
       result: WorkReleaseResult;
     }>;
 
-export type WorkReleaseTransitionInput = DeepReadonly<{
+export type WorkReleaseTransitionInput = NamedForTask & DeepReadonly<{
   actionId: string;
   actorId: string;
   task: WorkTaskReference;
@@ -188,7 +191,7 @@ export type StoredWorkCompletionAction = DeepReadonly<{
   result: WorkCompletionResult | null;
 }>;
 
-export type WorkCompletionReservationInput = DeepReadonly<{
+export type WorkCompletionReservationInput = NamedForTask & DeepReadonly<{
   binding: WorkCompletionBinding;
   audit: WorkAuditEvent;
 }>;

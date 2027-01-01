@@ -15,6 +15,7 @@ import type {
   HeldStartAddress,
 } from "./contracts.js";
 import type {
+  FoundStart,
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";
 import type {
@@ -116,6 +117,7 @@ export type MessageStartPublicationHostRequest = Readonly<{
   }>;
   messageStart: DefinitionMessageStartCapability;
   businessKey?: string;
+  starter?: string;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -132,8 +134,7 @@ export type MessageStartPublicationPreparationResult =
     }>;
 
 export type MessageStartPublicationHostStartResult =
-  /** `found`: as of a direct start (`DirectProcessInstanceDispatchResult`). */
-  | Readonly<{ status: "started"; found?: true }>
+  | (Readonly<{ status: "started" }> & FoundStart)
   | Readonly<{ status: "addressTaken" }>
   | Readonly<{
       status: "rejected" | "integrityFailure";

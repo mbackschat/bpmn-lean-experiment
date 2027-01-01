@@ -17,6 +17,7 @@ import type {
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceStart,
   DirectProcessInstanceIntent,
+  FoundStart,
   InstanceStarter,
 } from "./confirmed-process-instance-contracts.js";
 
@@ -122,6 +123,11 @@ export function operatePublication({ instance, locator, startCommandBytes }: Con
 export function starterMember(starter: InstanceStarter | undefined): Readonly<{ starter?: InstanceStarter }> {
   if (starter === undefined) return {};
   return { starter: { person: starter.person === null ? null : requireNonemptyWellFormed(starter.person, "starter.person") } };
+}
+
+/** Whether nobody can tell who began a start: the engine held it already, and its name of a starter does not stand in it. */
+export function isStarterLost({ found, provesStarter }: FoundStart): boolean {
+  return found === true && provesStarter !== true;
 }
 
 /** The two columns of a starter, both empty where it is not known. */

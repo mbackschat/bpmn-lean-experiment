@@ -48,6 +48,7 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  claimInForce,
   holdsClaim,
   isStoredClaimAction,
   isStoredReleaseAction,
@@ -241,6 +242,17 @@ export class SqliteWorkRepository {
     return readClaim(this.#claimRow(snapshotTaskReference(task)));
   }
 
+  /**
+   * The claim as it stands within the transaction. Where the model names a person and nothing was done with the claim yet, it becomes
+   * theirs here, so that nothing that comes later and knows no name, such as a recovery, takes the task for a free one.
+   */
+  #lockedClaim(task: WorkTaskReference, namedPerson: string | undefined): WorkClaimSnapshot {
+    const stored = this.#getClaim(task);
+    const claim = claimInForce(stored, namedPerson);
+    if (claim !== stored) this.#upsertClaim(task, claim.claimGeneration, claim.claim?.actorId ?? null);
+    return claim;
+  }
+
   async getClaimReleaseAction(actionId: string): Promise<StoredWorkClaimReleaseAction | null> {
     return this.#getClaimReleaseAction(actionId);
   }
@@ -267,7 +279,7 @@ export class SqliteWorkRepository {
           this.#outbox(input.audit.conflict);
           return { kind: "conflict" };
         }
-        const current = this.#getClaim(task);
+        const current = this.#lockedClaim(task, input.namedPerson);
         const retainedGeneration = retained.result.claim.generation;
         if (
           current.claim === null ||
@@ -280,7 +292,7 @@ export class SqliteWorkRepository {
         this.#outbox(input.audit.idempotent);
         return { kind: "idempotent", result: retained.result };
       }
-      const current = this.#getClaim(task);
+      const current = this.#lockedClaim(task, input.namedPerson);
       if (current.claim !== null || current.claimGeneration !== input.expectedGeneration) {
         this.#outbox(input.audit.conflict);
         return { kind: "conflict" };
@@ -317,7 +329,7 @@ export class SqliteWorkRepository {
         this.#outbox(input.audit.idempotent);
         return { kind: "idempotent", result: retained.result };
       }
-      const hindrance = releaseHindrance(this.#getClaim(task), input) ?? (this.#mayHaveBeenSent(task, input.generation) ? "completionUnderway" : null);
+      const hindrance = releaseHindrance(this.#lockedClaim(task, input.namedPerson), input) ?? (this.#mayHaveBeenSent(task, input.generation) ? "completionUnderway" : null);
       if (hindrance !== null) {
         if (hindrance !== "notFound") this.#outbox(input.audit.conflict);
         return { kind: hindrance };
@@ -371,7 +383,7 @@ export class SqliteWorkRepository {
           ? { kind: "retained", action }
           : { kind: "conflict" };
       }
-      if (!holdsClaim(this.#getClaim(binding.task), binding)) return { kind: "notFound" };
+      if (!holdsClaim(this.#lockedClaim(binding.task, input.namedPerson), binding)) return { kind: "notFound" };
       try {
         this.#database.prepare(`
           INSERT INTO work_completions (

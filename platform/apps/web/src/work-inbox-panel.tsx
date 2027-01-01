@@ -39,6 +39,8 @@ import { WhyMissing } from "./why-missing.ts";
 const tasksQueryKey = ["work", "tasks"] as const;
 // Each brings the calls of `WorkApiClient` along that it makes, which so never wait for a file of their own.
 const OpenWorkTask = laterPart(async () => (await Promise.all([import("./open-work-task.tsx"), import("./work-task-calls.ts")]))[0].OpenWorkTask);
+// Few releases ask, and the dialog brings 40 kB along that the list would wait for (2 January 2027).
+const ReleaseTaskQuestion = laterPart(async () => (await import("./release-task-question.tsx")).ReleaseTaskQuestion);
 const claimOfTask = laterFile(async () => (await Promise.all([import("./work-task-without-form.tsx"), import("./work-task-calls.ts")]))[0]);
 
 export type WorkInboxPanelProps = Readonly<{
@@ -113,11 +115,13 @@ export function WorkInboxPanel({
   }, [openRow]);
   const refresh = (): Promise<void> => queryClient.invalidateQueries({ queryKey: ["work"] });
   const toldRef = useRef(new Set<string>());
+  const [askedRelease, setAskedRelease] = useState<PublicWorkTask | null>(null);
   /** Shows what a claim or a release answered at once, also where the list cannot be read again, which stays as old as it was. */
   const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
     const rowId = workTaskRowId(task);
+    const isGone = claim === null && task.lostByRelease === true;
     const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
-    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
+    queryClient.setQueryData<WorkTaskSnapshot>(listKey, (snapshot) => snapshot && { ...snapshot, tasks: isGone ? snapshot.tasks.filter((shown) => workTaskRowId(shown) !== rowId) : snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
     queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
@@ -209,7 +213,10 @@ export function WorkInboxPanel({
         <Button
           variant={ButtonVariant.Secondary}
           isPending={release.isPending}
-          onPress={() => { release.mutate(row); }}
+          onPress={() => {
+            if (row.lostByRelease === true) setAskedRelease(row);
+            else release.mutate(row);
+          }}
         >
           Release
         </Button>
@@ -271,6 +278,18 @@ export function WorkInboxPanel({
         }}
       />
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
+      {askedRelease === null ? null : (
+        <LaterPart key={workTaskRowId(askedRelease)} loading={<p role="status">Loading the question about this release…</p>}>
+          <ReleaseTaskQuestion
+            task={askedRelease}
+            onCancel={() => { setAskedRelease(null); }}
+            onConfirm={() => {
+              setAskedRelease(null);
+              release.mutate(askedRelease);
+            }}
+          />
+        </LaterPart>
+      )}
       {find === undefined
         ? tasks.isPending ? <p role="status">Loading current tasks…</p> : null
         : <p role="status">{tasks.isPending ? "Searching…" : result?.sentence}</p>}

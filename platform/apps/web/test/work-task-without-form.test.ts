@@ -201,6 +201,14 @@ test("an open task with a form key says why it is not here and what can be done 
   assert.doesNotMatch(incidents, /claim|complete/u);
 });
 
+test("a task for one person that an earlier release could not show is not said to have a wrong name, and nothing is to be done about it", () => {
+  const notice = { hostingInstance: { processInstanceId: "process-1", definition: { processId: "Review_Process" } }, entry: { processInstanceId: "process-1", elementId: "Review", reason: "assignee" } };
+  const told = (entry: object) => renderToStaticMarkup(createElement(UnsupportedTasks, { entries: [entry] }));
+  assert.match(told({ ...notice, beforeUpdate: true }), /It is for one person, and the platform has not read it since the update\. It does so by itself: change no model and cancel nothing for it/u);
+  assert.doesNotMatch(told({ ...notice, beforeUpdate: true }), /is not supported/u);
+  assert.match(told(notice), /The name of the person it is for is not supported/u);
+});
+
 async function load<Module>(source: string): Promise<Readonly<Module>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts"];
   const built = await build({

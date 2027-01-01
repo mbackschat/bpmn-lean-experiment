@@ -21,12 +21,12 @@ const withoutTask = "A Process instance without an open task is not in this list
 /** The result of a search in the list of tasks. */
 export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): SearchResult {
   return tasksFound(find, snapshot, "the open tasks that you can see",
-    ["Tasks that somebody else has claimed are not shown. Operators find them under Operations, Claimed tasks.", withoutTask]);
+    ["Tasks that somebody else holds are not shown. Operators find them under Operations, Claimed tasks.", withoutTask]);
 }
 
 /** The result of a search among the tasks that anybody has claimed. */
 export function claimedSearchResult(find: string, snapshot: WorkTaskSnapshot): SearchResult {
-  return tasksFound(find, snapshot, "the claimed tasks", ["A task that nobody has claimed is not in this list. Whoever may claim it finds it under Work."]);
+  return tasksFound(find, snapshot, "the claimed tasks", ["A task that nobody holds is not in this list. Whoever may claim it finds it under Work."]);
 }
 
 function tasksFound(find: string, snapshot: WorkTaskSnapshot, among: string, limits: readonly string[]): SearchResult {

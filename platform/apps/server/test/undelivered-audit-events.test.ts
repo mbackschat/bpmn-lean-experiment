@@ -127,7 +127,7 @@ test("while another program holds the history's file, a task action waits for on
     locator: "private:host-1",
   };
   const visible = async (id: { activation: number }) => ({
-    registration, task: { id }, detail: { form: null }, claim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: { ...taskId, ...id } }),
+    registration, task: { id }, detail: { form: null }, storedClaim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: { ...taskId, ...id } }),
   });
   const mutations = new WorkMutationService({
     work: { findVisibleTask: visible }, details: { findVisibleTaskDetail: visible }, repository, reportFailure: () => undefined,

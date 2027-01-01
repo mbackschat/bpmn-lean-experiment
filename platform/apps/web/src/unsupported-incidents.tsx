@@ -12,7 +12,7 @@ const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
 };
 
 /** Of a Script that failed the operator is told that instead, since it says what to change. */
-const incidentReason = ({ reason, scriptFailure }: UnsupportedIncident): string =>
+const incidentReason = ({ entry: { reason, scriptFailure } }: PublicUnsupportedIncident): string =>
   scriptFailure === undefined ? incidentReasons[reason] : `${scriptEndText[scriptFailure]} ${scriptWithoutAttemptText}`;
 
 /** Stands apart from the tasks' notice, because the texts about Scripts would else be loaded with the start page. */

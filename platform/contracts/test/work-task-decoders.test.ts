@@ -108,6 +108,19 @@ test("a task names the business keys that are known, and that of the original pr
   }
 });
 
+test("a task says that a release loses it, and only of a task that somebody holds", () => {
+  const held = { ...workTask, claimGeneration: 1, claim: { actorId: "anna", generation: 1 }, claimableByCurrentActor: false, lostByRelease: true };
+  assert.deepEqual(decodePublicWorkTask(held), held);
+  for (const wrong of [{ ...held, lostByRelease: false }, { ...held, claim: null }]) assert.throws(() => decodePublicWorkTask(wrong), TypeError);
+});
+
+test("a notice says that another release stored it, and only that it did", () => {
+  const notice = { hostingInstance: workTask.hostingInstance, entry: { processInstanceId: "process-child", elementId: "Step", reason: "assignee" } };
+  const snapshot = (beforeUpdate: unknown) => ({ tasks: [], unsupportedTasks: [notice, { ...notice, beforeUpdate }] });
+  assert.deepEqual(decodeWorkTaskSnapshot(snapshot(true)), snapshot(true));
+  for (const wrong of [false, null, 1]) assert.throws(() => decodeWorkTaskSnapshot(snapshot(wrong)), TypeError);
+});
+
 test("only a task of a list says that it may be over, and only that it may", () => {
   const listed = (mayBeOver: unknown) => ({ tasks: [{ ...workTask, mayBeOver }] });
   assert.deepEqual(decodeWorkTaskSnapshot(listed(true)), listed(true));

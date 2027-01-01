@@ -8,6 +8,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
+import { isStarterLost } from "./confirmed-process-instance-values.js";
 import { HeldStartAddress, KeptBackStart, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMessageStartCapability,
@@ -144,14 +145,14 @@ export class MessageStartPublicationService {
     const messageStart = this.#requireSelectedMessageStart(definition, request);
     const identity = messageStartPrivateIdentity(publicationId, this.#dependencies.identities);
     const { businessKey, startedBy } = request;
-    const target = { definition, messageStart, identity, ...(businessKey === undefined ? {} : { businessKey }) };
+    const target = { definition, messageStart, identity, ...(businessKey === undefined ? {} : { businessKey }), ...(startedBy === undefined ? {} : { startedBy }) };
     const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#prepare(target));
     if ("refused" in prepared) {
       throw prepared.refused === "rejected"
         ? new MessageStartPublicationValidationError(prepared.evidence)
         : new MessageStartPublicationIntegrityError(prepared.evidence);
     }
-    return { start: { publicationId, ...target, ...(startedBy === undefined ? {} : { startedBy }), intent: prepared.intent }, request: prepared.request };
+    return { start: { publicationId, ...target, intent: prepared.intent }, request: prepared.request };
   }
 
   /**
@@ -252,7 +253,16 @@ export class MessageStartPublicationService {
     }
     if (!asksFor(record, request)) return await this.#contest(record, request);
     if (isAnotherPersons(record, request)) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherPerson);
-    const settled = await this.#settle(record, fresh);
+    let settled: MessageStartPublicationRecord;
+    try {
+      settled = await this.#settle(record, fresh);
+    } catch (error: unknown) {
+      if (!(error instanceof MessageStartPublicationConflictError) || request.startedBy === undefined) throw error;
+      // The address turned out to be another start's, which may be this one without the name.
+      const current = await this.#requireCurrent(record.publicationId);
+      if (current.state !== MessageStartPublicationState.AddressTaken) throw error;
+      return await this.#contest(current, request);
+    }
     // The start that the engine holds may have taken the place of this one meanwhile.
     if (!asksFor(settled, request) || isAnotherPersons(settled, request)) throw new MessageStartPublicationConflictError(otherStart(settled, request));
     return projectMessageStartPublication(settled);
@@ -262,18 +272,20 @@ export class MessageStartPublicationService {
    * Decides between the stored publication `held` and `request` by what the engine holds at their address, and sends nothing. Only a
    * chain that retained the intent of `request` proves the address to be its, whatever was published there since: after a restored
    * database lost a publication, a wrong repeat of it may stand in its row. An address once seen with another start is never sent to
-   * again, because the engine forgets an ended instance and would begin a second one.
+   * again, because the engine forgets an ended instance and would begin a second one. A start that the engine accepted before the name
+   * of its starter went along has the intent without it, which is asked for next, as `unnamed`.
    */
-  async #contest(held: MessageStartPublicationRecord, request: AskedStart): Promise<MessageStartPublication> {
+  async #contest(held: MessageStartPublicationRecord, request: AskedStart, unnamed: NewMessageStartPublicationRecord | null = null): Promise<MessageStartPublication> {
     if (held.state === MessageStartPublicationState.Accepted) throw new MessageStartPublicationConflictError(otherStart(held, request));
-    const { start } = await this.#prepareNew(held.publicationId, request);
+    const start = unnamed ?? (await this.#prepareNew(held.publicationId, request)).start;
     const isOwn = asksFor(held, request);
     const found = await this.#describe(start);
     switch (found.status) {
       case "matching": {
-        // Whoever asks proves only that the engine holds this very start, and not that it was theirs, so they never become its starter.
-        const { startedBy: _asking, ...same } = start;
-        const startedBy = sameIntent(held.intent, start.intent) ? held.startedBy : undefined;
+        // Whoever asks proves only that the engine holds this very start, and that it was theirs only where it holds their name.
+        const { startedBy: asking, ...same } = start;
+        const isTheirs = await this.#withoutStarter(start, request) !== null;
+        const startedBy = isTheirs ? asking : sameIntent(held.intent, start.intent) ? held.startedBy : undefined;
         const accepted = await this.#dependencies.publications.takeOver(held, { ...same, ...(startedBy === undefined ? {} : { startedBy }) });
         if (accepted === null) return await this.#answer(await this.#requireCurrent(held.publicationId), request);
         await this.#publishAccepted(accepted);
@@ -281,6 +293,8 @@ export class MessageStartPublicationService {
         return projectMessageStartPublication(accepted);
       }
       case "divergent": {
+        const accepted = unnamed === null ? await this.#withoutStarter(start, request) : null;
+        if (accepted !== null) return await this.#contest(held, request, accepted);
         if (isOwn && held.state === MessageStartPublicationState.IntegrityFailure) await this.#move(held, MessageStartPublicationState.AddressTaken);
         if (await this.#isRefused(held, isOwn)) throw new MessageStartPublicationConflictError(HeldStartAddress.Refused);
         const holder = heldStartAddress(found.held, start.definition);
@@ -301,8 +315,16 @@ export class MessageStartPublicationService {
     }
   }
 
+  /** The start `request` asks for as the engine accepted it before the name of its starter went along; `null` where that is `start` itself. */
+  async #withoutStarter({ publicationId, intent }: NewMessageStartPublicationRecord, request: AskedStart): Promise<NewMessageStartPublicationRecord | null> {
+    if (request.startedBy === undefined) return null;
+    const { startedBy: _starter, ...unnamed } = request;
+    const { start } = await this.#prepareNew(publicationId, unnamed);
+    return sameIntent(start.intent, intent) ? null : start;
+  }
+
   async #prepare(
-    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
+    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "startedBy" | "identity">,
   ): Promise<PreparedStart | Readonly<{ refused: "rejected" | "integrityFailure"; evidence: string }>> {
     const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, target.definition);
     const request = () => messageStartPublicationHostRequest(retained, target);
@@ -320,7 +342,7 @@ export class MessageStartPublicationService {
   }
 
   async #hostRequest(
-    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
+    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "startedBy" | "identity">,
   ): Promise<MessageStartPublicationHostRequest> {
     const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, target.definition);
     return messageStartPublicationHostRequest(retained, target);
@@ -452,7 +474,7 @@ export class MessageStartPublicationService {
     }
     switch (result.status) {
       case "started": {
-        const accepted = result.found === true ? await this.#acceptFound(starting) : await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
+        const accepted = isStarterLost(result) ? await this.#acceptFound(starting) : await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
         return accepted === null ? null : await this.#publishAccepted(accepted);
       }
       case "addressTaken":
@@ -483,8 +505,8 @@ export class MessageStartPublicationService {
   }
 
   /**
-   * As `#endDispatched`, for a start that the engine held already, as after a loss of its row: whoever sent it again is not known to
-   * have begun it, so the publication names no starter any more.
+   * As `#endDispatched`, for a start that the engine held already, as after a loss of its row, where whoever sent it again is not known to
+   * have begun it (`isStarterLost`), so the publication names no starter any more.
    */
   async #acceptFound(starting: MessageStartPublicationRecord): Promise<MessageStartPublicationRecord | null> {
     const { startedBy: _sender, state: _state, ...start } = starting;

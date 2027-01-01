@@ -462,7 +462,12 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "reader.outputArrowIgnored":
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
     case "platform.taskWithoutGroup":
+      if (detail === "assignee") {
+        return <>Task <code>{element}</code>: it is for one person, and the model names no group beside them. Nobody else sees it in Tasks. If that person cannot do it, an operator has to free it under Claimed tasks, and then only members of the operations group can claim it. So it is from the beginning where an expression names nobody. Name one candidate group as well if others are to take over.</>;
+      }
       return <>Task <code>{element}</code>: the model names no group for it, so only members of the operations group see it in Tasks, where they can claim and complete it. Name one candidate group for the people who are to do it.</>;
+    case "platform.taskForOnePerson":
+      return <>Task <code>{element}</code>: it is for one person first. Its candidate group sees nothing of it in Tasks until that person releases it or an operator frees it under Claimed tasks. Where an expression names nobody, the group sees it from the beginning. Leave the assignee out if the whole group is to see it at once.</>;
     case "platform.taskNotClaimable":
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.taskPerhapsNotClaimable":
@@ -473,6 +478,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Task <code>{element}</code>: {detail}</>;
     case "platform.messageStartNeedsContent":
       return <>Start Event <code>{element}</code>: {detail}</>;
+    case "engine.starterNotGiven":
+      return <>Start Event <code>{element}</code>: an instance begun here does not know who started it, and <code>{detail}</code> stays empty. The process has an Event Sub-Process that begins on a condition without interrupting, and the name could begin it twice. Name the one variable the condition is about with <code>camunda:variableName</code>; this helps unless that is <code>{detail}</code> itself. Or mark the start Event <code>camunda:asyncBefore="true"</code>. That keeps the name too, but no start value begins such an Event Sub-Process once more then, and the start is answered before the first step has run.</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     case "reader.outputCollectionIgnored":
@@ -494,7 +501,7 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
 
 /** What keeps a task out of Tasks for good, by `UnsupportedTaskReason`. */
 const claimHindrances: Readonly<Record<string, string>> = {
-  assignee: "it is assigned to one person",
+  assignee: "the name of the person it is for is not supported",
   candidateUsers: "it names candidate users",
   formFieldKey: "the name of its form field is not supported",
   formFieldType: "the type of its form field is not supported",
@@ -505,7 +512,7 @@ const claimHindrances: Readonly<Record<string, string>> = {
 };
 
 /** True of every task that nobody can claim, whatever else keeps it out of Tasks besides the reason that the notice names. */
-const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs one candidate group, no assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean. Without a group, only the operations group can do it.";
+const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs one candidate group or one person as its assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean. Without either, only the operations group can do it.";
 
 /** The most findings shown of a refusal, since a large DMN file can have a hundred. */
 const shownFindings = 20;

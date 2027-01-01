@@ -360,7 +360,7 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
     };
     try {
       await runtime.listen();
-      const assigned = await startWith("Assigned_Process", `camunda:assignee="mary"`);
+      const assigned = await startWith("Assigned_Process", `camunda:candidateUsers="mary"`);
       const readable = await startWith("Readable_Process", `camunda:candidateGroups="reviewers"`);
       await runtime.close();
       runtime = await serverFor(fakeActorGroups);
@@ -372,7 +372,7 @@ test("lists and claims the readable tasks beside one Product 2 cannot present, w
       assert.deepEqual(tasks.map(({ task }) => task.id.processInstanceId), [readable]);
       assert.deepEqual(unsupportedTasks?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]),
         fakeActorGroups.includes("operators")
-          ? [[assigned, { processInstanceId: assigned, elementId: "Review", reason: "assignee" }]]
+          ? [[assigned, { processInstanceId: assigned, elementId: "Review", reason: "candidateUsers" }]]
           : undefined);
       assert.equal(JSON.stringify(listed.body).includes("mary"), false);
 

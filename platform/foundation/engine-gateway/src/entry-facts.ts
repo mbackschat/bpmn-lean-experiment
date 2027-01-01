@@ -30,7 +30,7 @@ type FactRules<Detail, Reason> = Readonly<Record<string, FactUse | ((detail: Det
 export const userTaskFacts: FactRules<EngineUserTaskDetail, UnsupportedTaskReason> = {
   kind: FactUse.Presented,
   name: FactUse.Presented,
-  assignee: ({ assignee }) => assignee === null ? null : UnsupportedTaskReason.Assignee,
+  assignee: ({ assignee }) => assignee === null || isWorkMetadataIdentity(assignee) ? null : UnsupportedTaskReason.Assignee,
   candidateUsers: ({ candidateUsers }) => candidateUsers.length === 0 ? null : UnsupportedTaskReason.CandidateUsers,
   candidateGroups: ({ candidateGroups: [group, ...others] }) => {
     if (others.length > 0) return UnsupportedTaskReason.SeveralGroups;
