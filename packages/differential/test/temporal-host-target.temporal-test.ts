@@ -68,8 +68,9 @@ after(async () => {
  */
 let compared = 0;
 const restricted = new Set<string>();
+const scenarios = await discoverScenarios();
 
-for (const scenario of await discoverScenarios()) {
+for (const scenario of scenarios) {
   if (scenario.kind !== DiscoveredKind.Scenario) continue;
   test(`the Temporal host returns the kernel's result on ${scenario.relativePath}`, async () => {
     const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);

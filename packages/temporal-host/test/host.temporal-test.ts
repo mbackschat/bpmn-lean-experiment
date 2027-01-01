@@ -891,7 +891,7 @@ for (const [how, close, serving, refusal] of unreadable) {
 }
 
 // The Run is started without the Update that asks for its start, as one is whose Update a moving shard lost.
-for (const [what, program, kept] of [["committed", await closing.quiet("timer"), "committed"], ["found its program refused", { format: "none" }, "failed"]] as const) {
+for (const [what, programOf, kept] of [["committed", () => closing.quiet("timer"), "committed"], ["found its program refused", () => ({ format: "none" }), "failed"]] as const) {
   test(`closed scan: a population start that ${what} and that nobody asked about is told by its closed Run though its replay fails`, async () => {
     const queue = `${taskQueue}-unasked-${randomUUID()}`;
     const [name, instance] = [`witness-${randomUUID()}`, "unasked"];
@@ -903,7 +903,7 @@ for (const [what, program, kept] of [["committed", await closing.quiet("timer"),
     const worker = await workerOf(queue, activities);
     const chain = await worker.runUntil(async () => {
       const started = await environment.client.workflow.start("runProcess", { workflowId: id, taskQueue: queue,
-        args: [{ kind: "populationStart", program, config, population: { population: name, deploymentId: 1 }, request }] });
+        args: [{ kind: "populationStart", program: await programOf(), config, population: { population: name, deploymentId: 1 }, request }] });
       await until("its first Workflow Task", () => firstTaskOf(started), (completed) => completed !== undefined);
       return started;
     });

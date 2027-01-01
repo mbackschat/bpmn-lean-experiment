@@ -46,6 +46,14 @@ const listening = await wireProgram("signal", ["S"], [signal("intermediateCatchE
   flows(["Start", "Heard"], ["Heard", "Next"], ["Next", "End"])].join(""));
 const throwing = await wireProgram("signal", ["S"], [user("Before"), signal("intermediateThrowEvent", "Throw"), user("Next"),
   flows(["Start", "Before"], ["Before", "Throw"], ["Throw", "Next"], ["Next", "End"])].join(""));
+/** Waits for the event `definition` at `id`. */
+const catching = (id: string, definition: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definition}</bpmn:intermediateCatchEvent>`;
+/** Throws `S` after its task `Before` and `T` after `Middle`. Beside these it waits for the Message `M`, upon which it throws too, so that it refuses `M` while it owes a hand-off. */
+const throwingTwice = await wireProgram("message", ["M"], [`<bpmn:parallelGateway id="Fork"/>`, catching("Asked", `<bpmn:messageEventDefinition id="AskedD" messageRef="M"/>`),
+  signal("intermediateThrowEvent", "Third"), user("Before"), signal("intermediateThrowEvent", "First"), user("Middle"),
+  signal("intermediateThrowEvent", "Second").replace(`signalRef="S"`, `signalRef="T"`), user("Next"),
+  flows(["Start", "Fork"], ["Fork", "Asked"], ["Asked", "Third"], ["Third", "End"], ["Fork", "Before"], ["Before", "First"], ["First", "Middle"], ["Middle", "Second"], ["Second", "Next"], ["Next", "End"])].join(""),
+  "S", { beside: `<bpmn:signal id="T" name="T"/>` });
 
 let environment: TestWorkflowEnvironment;
 /** What the Workers of this file wrote into their log, from a warning on. */
@@ -129,16 +137,9 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
   assert.equal((await chain.describe()).status.name, "RUNNING", "it goes on once a Worker can replay it");
 });
 
-/** Waits for the event `definition` at `id`. */
-const catching = (id: string, definition: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definition}</bpmn:intermediateCatchEvent>`;
+/** Waits for one `name` alone. */
 const asksFor = (event: "message" | "signal", name: string) => wireProgram(event, [name],
   [catching("Heard", `<bpmn:${event}EventDefinition id="HeardD" ${event}Ref="${name}"/>`), user("Next"), flows(["Start", "Heard"], ["Heard", "Next"], ["Next", "End"])].join(""));
-/** Throws `S` after its task `Before` and `T` after `Middle`. Beside these it waits for the Message `M`, upon which it throws too, so that it refuses `M` while it owes a hand-off. */
-const throwingTwice = await wireProgram("message", ["M"], [`<bpmn:parallelGateway id="Fork"/>`, catching("Asked", `<bpmn:messageEventDefinition id="AskedD" messageRef="M"/>`),
-  signal("intermediateThrowEvent", "Third"), user("Before"), signal("intermediateThrowEvent", "First"), user("Middle"),
-  signal("intermediateThrowEvent", "Second").replace(`signalRef="S"`, `signalRef="T"`), user("Next"),
-  flows(["Start", "Fork"], ["Fork", "Asked"], ["Asked", "Third"], ["Third", "End"], ["Fork", "Before"], ["Before", "First"], ["First", "Middle"], ["Middle", "Second"], ["Second", "Next"], ["Next", "End"])].join(""),
-  "S", { beside: `<bpmn:signal id="T" name="T"/>` });
 
 /** The commands that the backup guide prints for such an instance, in their order: the deletion, and by which one sees that it is over. */
 async function guidesCommands(): Promise<readonly [string, string]> {
