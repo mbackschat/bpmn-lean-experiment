@@ -29,6 +29,7 @@ import { deadlined, looping, manyDates } from "../fixtures/missed-dates.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../../dist/${name}.js`, import.meta.url).href);
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../../src/capacity.ts");
 const { RunKind, workflowType } = await load("host-contract") as typeof import("../../src/host-contract.ts");
 const { EngineWorker, faultLine } = await load("engine-worker") as typeof import("../../src/engine-worker.ts");
 const { awaitsRebuild, wasGivenBack } = await load("rebuild-gate") as typeof import("../../src/rebuild-gate.ts");
@@ -84,7 +85,25 @@ async function cold(count: number, lastNamed = "rebuilt"): Promise<Readonly<{ qu
 
 const quiet = (value: boolean): readonly JsonValue[] => [{ name: "quiet", value: { kind: "boolean", value } }];
 
-const lengthOf = async ({ id }: Chain): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).historyLength;
+/** The Events of the Run that a test follows. A Worker that comes later builds only the last Run, so a test that waits for an earlier one would wait in vain. */
+async function lengthOf({ id, runId }: Chain): Promise<number> {
+  const present = await environment.client.workflow.getHandle(id).describe();
+  assert.equal(present.runId, runId, `${id} went on in another Run (\`rolloverDue\`), and this test needs it to stay in its first one`);
+  return present.historyLength;
+}
+/**
+ * The Events from which a Run of `looping` is to come to rest, so that it is nearly as long as a Run gets and yet does not go on in the
+ * next one: nine tenths of what it may publish until then (`rolloverDue`), by what its first turns published. A turn of a loop leaves
+ * two Events, its Timer's firing and the next Timer's start, and a share of its Workflow Task's four, so the Run has made fewer turns than half its Events.
+ * Until it rests come up to two more turns of each loop, one before the test sees the length and one that ends the loop.
+ */
+async function nearlyFull(client: ProcessClient, { id }: Chain): Promise<number> {
+  const page = await until("the first turns", () => client.publication(id, 0), (read) => read.kind === "available" && read.execution.length > 40);
+  assert.ok(page.kind === "available");
+  const [start = 0, ...turns] = page.execution.map((batch, index) => canonicalBytes(batch) + canonicalBytes(page.occurrences[index]));
+  const room = chainCapacity.retainedPublicationBytes - chainCapacity.inputPublicationBytes - start;
+  return 2 * Math.floor(0.9 * room * turns.length / turns.reduce((sum, bytes) => sum + bytes, 0));
+}
 /** Lets `chains` of `looping` run until each has a Run of `events` Events, and then come to rest; `instanceOf` names the instance of each. */
 async function grown(client: ProcessClient, chains: readonly Chain[], events: number, instanceOf: (chain: Chain) => string = () => instanceId): Promise<void> {
   await Promise.all(chains.map(async (chain) => {
@@ -298,7 +317,7 @@ test("ten long Runs get home, of which none would in the time of a Workflow Task
 const dates = 36;
 const reminders = 4;
 /**
- * By when all is made up for, from the test's start. By the same runs the long ones have grown after 40 s, the Worker is gone after 43
+ * By when all is made up for, from the test's start. By the same runs, whose long ones grew to 2,800 Events, they have grown after 40 s, the Worker is gone after 43
  * and the next one comes after 55; the four long rebuilds take 13 to 20 s, the dates 36 to 40 s, and the Signals 1 to 2 s each beside them.
  * That makes 112 to 131 s if none goes on beside another. The 25 s behind it are for the reading of a failure and the Worker's end.
  */
@@ -325,8 +344,9 @@ test("after an outage ten instances make up for what they missed beside each oth
       }
     };
     await begin("long", 4, await looping(true));
-    // At 7 MiB, near 3,400 Events, a Run goes on in the next one (`capacity.ts`).
-    await grown(client, chains.long, 2_800, ({ id }) => id);
+    const events = await nearlyFull(client, chains.long[0]!);
+    await grown(client, chains.long, events, ({ id }) => id);
+    context.diagnostic(`the four long ones were to rest from ${String(events)} Events on and do at ${(await Promise.all(chains.long.map(lengthOf))).join(", ")}`);
     // From here on all dates lie ahead, and the Worker stops before the first deadline.
     const pausedAt = Date.now();
     for (const chain of chains.long) await completed(client, chain, "Rest", [], chain.id);
@@ -336,6 +356,7 @@ test("after an outage ten instances make up for what they missed beside each oth
   });
   // The last date of all, the deadline of the instance that began last, passes too.
   await sleep(Math.max(leftAloneMs, 2_000 * reminders + 1_000));
+  await Promise.all(Object.values(chains).flat().map(lengthOf));
   built.length = 0;
 
   await rebuiltBy(queue, async (warned) => {
