@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import {
   BpmnDefinitionMessageStartGateway,
+  DefinitionStartDescriptionStatus,
   DefinitionStartReadinessStatus,
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
@@ -194,7 +195,7 @@ test("where the engine cannot compare the start data any more, another person is
 
 test("a start with its own value for the starter stays open where the engine does not tell whether it holds it, and stores nothing", async () => {
   const one = await world(noTrigger);
-  const { start, row } = platform(one, undefined, false, { describeDefinitionVersionStart: async () => ({ status: "unavailable" }) });
+  const { start, row } = platform(one, undefined, false, { describeDefinitionVersionStart: async () => ({ status: DefinitionStartDescriptionStatus.Unavailable }) });
   await assert.rejects(start("anna", "ben"), DefinitionStartUndecidedError);
   assert.deepEqual([await row(), await one.starters()], [null, []]);
 });
