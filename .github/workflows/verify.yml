@@ -1,44 +1,23 @@
 name: Verify
-
+# A branch that is never merged: one trial of its parent commit, which joins the readings that are due, starts by a Message that names no
+# Operation, the page for a signed-in person and late starts told by their cause. Every job resets its checkout to that parent. The other
+# jobs begin only if everything compiles. No failed test turns a job red: read the lines that begin with READING. Each part says how many
+# tests ran and how many were expected at least, which it counts in the files or takes from an earlier green run. To try another
+# version, put this one commit on it. Nothing is published, and no step signs in anywhere.
 on:
-  pull_request:
-  # Branch pushes are covered by their pull request, so restricting this to the
-  # default branch keeps one run per change instead of two.
-  push:
-    branches:
-      - main
-  # A weekly run catches a default branch that went red without a push, and its
-  # cache-free Lean build keeps a from-scratch signal that cached runs hide.
-  schedule:
-    - cron: "17 4 * * 1"
   workflow_dispatch:
-    inputs:
-      skip_lean_cache:
-        description: Verify without the Lean build cache
-        type: boolean
-        default: false
-      replace_cib_evidence:
-        description: Regenerate every retained CIB evidence file, upload it, and verify the runtime against it
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Superseded branch runs are cancelled, while every commit on the default
-  # branch keeps its own completed verification record.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
+  group: measure-bundle-178-1-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  changes:
-    name: classify verification scope
+  compile:
+    name: "0 every TypeScript project"
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
-      product1: ${{ steps.classify.outputs.product1 }}
-      pipeline_minutes: ${{ steps.pipeline_ceiling.outputs.minutes }}
+      compiles: ${{ steps.gate.outputs.compiles }}
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -46,402 +25,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Derive the integration pipeline job ceiling
-        id: pipeline_ceiling
-        run: node --input-type=module -e 'const { pipelineJobTimeoutMinutes } = await import("./scripts/pipeline-budget.ts"); console.log(`minutes=${pipelineJobTimeoutMinutes()}`);' >> "$GITHUB_OUTPUT"
-
-      - name: Classify changed paths
-        id: classify
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -eu
-          case "$EVENT_NAME" in
-            schedule|workflow_dispatch)
-              printf 'product1=true\n' >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-            pull_request)
-              base="$BASE_SHA"
-              ;;
-            *)
-              base="$BEFORE_SHA"
-              ;;
-          esac
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}"; then
-            printf 'product1=true\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --name-only "$base" "$GITHUB_SHA" | node scripts/ci-change-selection.ts >> "$GITHUB_OUTPUT"
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 5
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_lean:
-    name: verify Lean library
-    needs: changes
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    # Run 36366543661 (2026-09-28) lost a productive cold build at 524/692
-    # jobs to the old 30-minute limit. Leave recovery time outside compilation.
-    timeout-minutes: 135
-    env:
-      # One decision for the Lean build cache, announced by the first step so
-      # every run records which mode produced its result. The weekly schedule
-      # and an explicit dispatch both verify from scratch.
-      LEAN_CACHE: ${{ github.event_name != 'schedule' && github.event.inputs.skip_lean_cache != 'true' }}
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Report Lean cache mode
-        run: |
-          echo "event=${{ github.event_name }} LEAN_CACHE=$LEAN_CACHE"
-          test "$LEAN_CACHE" = "true" || echo "verifying from scratch: no Lean build cache"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Restore Lean build output
-        id: lean-cache
-        if: env.LEAN_CACHE == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: lake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lakefile.toml', 'lake-manifest.json', 'Kernel.lean', 'Kernel/**/*.lean') }}
-          restore-keys: |
-            lake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'lakefile.toml', 'lake-manifest.json', 'Kernel.lean', 'Kernel/**/*.lean') }}-partial-
-            lake-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Lean library
-        id: lean-build
-        timeout-minutes: 120
-        # The CI Lean pin runs several Lean processes at once, so every run reports
-        # the largest process-tree footprint the memory brake sampled.
-        env:
-          LEAN_MEMORY_PEAK_FILE: ${{ runner.temp }}/lean-memory-peak-kib
-        run: ./scripts/verify.sh lean-library
-
-      - name: Report Lean memory peak
-        if: always()
-        env:
-          LEAN_MEMORY_PEAK_FILE: ${{ runner.temp }}/lean-memory-peak-kib
-        run: |
-          echo "lean process-tree peak KiB: $(cat "$LEAN_MEMORY_PEAK_FILE" 2>/dev/null || echo none)"
-          echo "runner cgroup memory.peak bytes: $(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unavailable)"
-
-      - name: Save completed Lean build output
-        if: env.LEAN_CACHE == 'true' && steps.lean-build.outcome == 'success' && steps.lean-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 5
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: ${{ steps.lean-cache.outputs.cache-primary-key }}
-
-      - name: Preserve partial Lean build output
-        # A partial cache accelerates retry but must never occupy the immutable
-        # completed-source key (actions/cache save documentation).
-        if: always() && env.LEAN_CACHE == 'true' && steps.lean-cache.outputs.cache-primary-key != '' && (steps.lean-build.outcome == 'failure' || steps.lean-build.outcome == 'cancelled')
-        timeout-minutes: 5
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: ${{ steps.lean-cache.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Stage Lean library output
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 135
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_lean_checks:
-    name: verify Lean executable checks
-    needs:
-      - changes
-      - verify_lean
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Restore Lean library output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Lean executable checks
-        run: ./scripts/verify.sh lean-checks
-
-      - name: Stage checked Lean output for the integration lane
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: verify-lean-checks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # Guard 15's two clean-build readings, each a job that calibrates and builds a fresh clone of HEAD and nothing else,
-  # so each runs beside the Lean library job and its time follows only the clean build: beside guard 22's increments a
-  # 288 s reading held the growth job at 429 s of its 10 minutes on the reference runner, past 70% before the 300 s bound
-  # (Verify run 50432487873, 2026-12-19). `verify_lean_bound` holds their mean to the bound.
-  verify_lean_clean_1:
-    name: verify Lean clean build (reading 1)
-    needs:
-      - changes
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      clean: ${{ steps.clean.outputs.clean }}
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Lean clean build
-        id: clean
-        run: ./scripts/verify.sh lean-clean
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # Guard 15's second reading, identical to the first on a runner of its own.
-  verify_lean_clean_2:
-    name: verify Lean clean build (reading 2)
-    needs:
-      - changes
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      clean: ${{ steps.clean.outputs.clean }}
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Lean clean build
-        id: clean
-        run: ./scripts/verify.sh lean-clean
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # Guard 15's edit bounds and guard 22's growth probe measure builds on a built kernel, so they restore the Lean library
-  # job's output instead of building HEAD clean again (`kernel-build-budget.ts increments` copies it into a clone of HEAD
-  # and fails unless no target rebuilds).
-  verify_lean_increments:
-    name: verify Lean incremental builds
-    needs:
-      - changes
-      - verify_lean
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      - name: Restore Lean library output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Lean incremental builds
-        run: ./scripts/verify.sh lean-increments
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # The retained-evidence replay ran every scenario in one job and outgrew its 20-minute limit as scenarios were retained
-  # (Verify run 43375697737 was cancelled at that limit; the replay step alone took 15.5 minutes in run 43370273960), so
-  # each shard replays its own deterministic part (`scripts/cib-evidence-shards.ts`) in a job of its own, and
-  # `verify_runtime` verifies the runtime once, against the evidence of every shard. The libxml2, Lean and external-source
-  # setup of the runtime job is absent here because the replay reads only the repository and the Maven bridge.
-  replace_cib_evidence:
-    name: replace CIB evidence (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
-    if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      # A shard that fails on scenarios CIB cannot run still uploads what it produced, so the others must not be cancelled.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          fetch-depth: 2
 
       - name: Resolve pinned toolchain versions
         id: pins
@@ -463,65 +47,66 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
           cache: pnpm
 
-      - name: Set up Java
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: maven
-          cache-dependency-path: runners/cibseven/pom.xml
-
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
 
-      # Evidence pins its scenario and profile bytes, so a profile change needs fresh CIB runs; the oracle runs here
-      # because its suites stay off the development computer.
-      - name: Replace retained CIB evidence
-        run: ./scripts/pnpm.sh run replace:cib-evidence --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
+      - name: types
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "types" 300 "0" "0" './scripts/pnpm.sh run check:all-types'
 
-      # Stages and uploads even when the replacement failed: it reports harness failures that differ from their declaration
-      # (`scripts/cib-declared-harness-failures.ts`) only after writing the evidence it took.
-      - name: Stage this shard's CIB evidence
+      - name: lane policy
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "lane policy" 100 "1" "0" './scripts/pnpm.sh run test:feedback-policy'
+
+      - name: self-test that must say FEWER TESTS THAN EXPECTED
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "self-test that must say FEWER TESTS THAN EXPECTED" 30 "1" "1" 'true'
+
+      - name: Let the other jobs begin only if everything compiles
+        id: gate
         if: always()
-        run: node scripts/cib-evidence-shards.ts stage "${{ matrix.shard }}/${{ strategy.job-total }}" "$RUNNER_TEMP/cib-evidence-shard"
+        run: |
+          result="$RUNNER_TEMP/trial-parts/types"
+          if [ -f "$result" ] && [ ! -s "$result" ]; then echo "compiles=yes" >> "$GITHUB_OUTPUT"; else echo "READING nothing else of this trial ran, because something does not compile"; fi
 
-      - name: Upload replaced CIB evidence
+      - name: Name what did not run
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: replaced-cib-evidence-${{ matrix.shard }}-of-${{ strategy.job-total }}
-          if-no-files-found: error
-          retention-days: 14
-          path: ${{ runner.temp }}/cib-evidence-shard
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "types" "lane policy" "self-test that must say FEWER TESTS THAN EXPECTED"
 
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
         env:
-          LIMIT_MINUTES: 20
+          LIMIT_MINUTES: 8
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
           test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
-  verify_runtime:
-    name: verify runtime
-    needs:
-      - changes
-      - replace_cib_evidence
-    # `!cancelled()` lets the job run when the replay was not requested (its job is then skipped); only a replay that
-    # succeeded in every shard lets it run otherwise.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && (needs.replace_cib_evidence.result == 'success' || needs.replace_cib_evidence.result == 'skipped')
+  script_tests:
+    name: "1 kernel guards, package boundary and all tests of scripts"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # `gh run download` reads this run's shard artifacts, as cib-evidence-branch.yml reads a finished run's.
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      built: ${{ steps.runtime.outputs.built }}
+    timeout-minutes: 15
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -556,7 +141,6 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
           cache: pnpm
 
-      # The contributor check and its test ask for the whole pinned toolchain, Java included; the lane runs nothing on it.
       - name: Set up Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
@@ -584,428 +168,34 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
 
-      # The replay shards (`replace_cib_evidence`) produced fresh evidence; the runtime step below verifies it. Installing
-      # refuses a set that lacks a shard, so a lost artifact never verifies against a mix of old and new evidence.
-      - name: Download the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Install the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Verify runtime
-        id: runtime
+      - name: kernel guards and boundaries
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
         env:
           CI: "true"
-        run: ./scripts/verify.sh runtime
-
-      # Saved in its own step: `actions/cache` saves only after a green job, and a red test here must not hide what the
-      # Temporal and integration jobs find.
-      - name: Stage runtime output for the integration lane
-        if: always() && steps.runtime.outputs.built == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 20
         run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          node "$RUNNER_TEMP/trial-part.mjs" part "kernel guards and boundaries" 150 "$(echo scripts/kernel-guards.test.ts scripts/kernel-guards-host.test.ts scripts/kernel-guards-boundary.test.ts scripts/temporal-package-boundary.test.ts scripts/platform-product-boundary.test.ts)" "0" 'node --test --test-concurrency=1 scripts/kernel-guards.test.ts scripts/kernel-guards-host.test.ts scripts/kernel-guards-boundary.test.ts scripts/temporal-package-boundary.test.ts scripts/platform-product-boundary.test.ts'
 
-  # The live CIB Seven engine against the retained evidence, split from `verify_runtime` (see `verify_cib_oracle` in
-  # scripts/verify.sh). A requested replay's evidence is installed first, as in the runtime job.
-  verify_cib_oracle:
-    name: verify CIB oracle
-    needs:
-      - changes
-      - replace_cib_evidence
-    # `!cancelled()` lets the job run when the replay was not requested (its job is then skipped); only a replay that
-    # succeeded in every shard lets it run otherwise.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && (needs.replace_cib_evidence.result == 'success' || needs.replace_cib_evidence.result == 'skipped')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # `gh run download` reads this run's shard artifacts, as cib-evidence-branch.yml reads a finished run's.
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up libxml2 tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes libxml2-utils
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Set up Java
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: maven
-          cache-dependency-path: runners/cibseven/pom.xml
-
-      - name: Resolve the external source root
-        run: printf 'BPMN_EXTERNAL_ROOT=%s\n' "$(cd "$GITHUB_WORKSPACE/.." && pwd)/oss" >> "$GITHUB_ENV"
-
-      - name: Cache the pinned OMG corpus
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.BPMN_EXTERNAL_ROOT }}/omg-bpmn-2.0.2
-          key: bpmn-corpus-${{ runner.os }}-${{ hashFiles('docs/reference/bpmn-2.0.2/LOCAL-CORPUS.sha256') }}
-
-      - name: Provision pinned external inputs
-        run: ./scripts/setup-external-sources.sh verify
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      # The replay shards (`replace_cib_evidence`) produced fresh evidence; the oracle step below verifies it. Installing
-      # refuses a set that lacks a shard, so a lost artifact never verifies against a mix of old and new evidence.
-      - name: Download the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Install the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
-
-      # The CIB test Maven call took 99 s of the 120 s workstation deadline on main (run 42787486975, 733 retained
-      # evidence files, 2026-11-10), and each retained file adds a reproduction; 1,000 files breached it in three runs.
-      # One call over about 1,600 files then took 139 s of 180 s (run 43477500928) and breached it (run 43480579624,
-      # 2026-11-13), so run-cibseven-tests.ts replays the evidence in batches of at most 500 files, a call each (#70).
-      - name: Verify the CIB oracle
+      - name: all tests of scripts
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
         env:
           CI: "true"
-          BPMN_CIB_MAVEN_TIMEOUT_MS: "180000"
-        run: ./scripts/verify.sh cib-oracle
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 20
         run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          node "$RUNNER_TEMP/trial-part.mjs" part "all tests of scripts" 420 "786" "0" './scripts/pnpm.sh run test:infrastructure:runtime'
 
-  # The differential suite, split from `verify_runtime` (see `verify_differential` in scripts/verify.sh). It reads the
-  # retained evidence, so a requested replay's evidence is installed first, as in the runtime job.
-  verify_differential:
-    name: verify differential
-    needs:
-      - changes
-      - replace_cib_evidence
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && (needs.replace_cib_evidence.result == 'success' || needs.replace_cib_evidence.result == 'skipped')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "kernel guards and boundaries" "all tests of scripts"
 
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Download the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Install the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Verify differential
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh differential
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 20
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-
-  # The differential suite's metamorphic and build-equivalence contracts (`*.invariance-test.ts`: the checked build answers
-  # byte-identically to the normal build, renaming and permuting witnesses changes nothing, every state a witness rests in can
-  # be cancelled): beside the rest of the suite the first two held `verify_differential` at 656 s of its 20 minutes, 806 s on
-  # a slower runner (Verify run 48639758713).
-  verify_differential_invariance:
-    name: verify differential invariance
-    needs:
-      - changes
-      - replace_cib_evidence
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && (needs.replace_cib_evidence.result == 'success' || needs.replace_cib_evidence.result == 'skipped')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Download the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Install the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Verify differential invariance
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh differential-invariance
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 20
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # The schedule oracle (packages/differential/test/schedule-oracle.hosted-test.ts): admission's order-invariance refusals
-  # against every queue order of seeded generated shapes and of the admitted corpus scenarios; the seed rotates with the run
-  # and is printed first, so a failure replays with SCHEDULE_ORACLE_SEED. The families of shapes share the 15-minute hunt
-  # (schedule-oracle-families.ts), and one line for each says what it covered. The hunt plus build stays below 70%.
-  verify_schedule_oracle:
-    name: verify schedule oracle
-    needs: changes
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Hunt order races
-        env:
-          CI: "true"
-          SCHEDULE_ORACLE_SECONDS: "900"
-        run: ./scripts/verify.sh schedule-oracle
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 30
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_temporal:
-    name: verify Temporal
-    needs:
-      - changes
-      - verify_runtime
-    # Explicit results with `!cancelled()`: the replay job upstream is skipped unless requested, and a skipped
-    # ancestor makes the implicit success() false.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
         env:
           LIMIT_MINUTES: 15
@@ -1014,631 +204,1055 @@ jobs:
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
           test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
 
-  verify_temporal_capacity:
-    name: verify Temporal capacity
-    needs:
-      - changes
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
+  database:
+    name: "2 all PostgreSQL tests"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal capacity
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal-capacity
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 15
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_temporal_failing:
-    name: verify Temporal failing
-    needs:
-      - changes
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal failing
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal-failing
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 15
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_temporal_silent:
-    name: verify Temporal silent
-    needs:
-      - changes
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal silent
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal-silent
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 15
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_temporal_rebuild:
-    name: verify Temporal rebuild
-    needs:
-      - changes
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal rebuild
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal-rebuild
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 15
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_temporal_differential:
-    name: verify Temporal differential
-    needs:
-      - changes
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      - name: Verify Temporal differential
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh temporal-differential
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 15
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  verify_pipeline:
-    name: verify integration pipeline
-    needs:
-      - changes
-      - verify_lean_checks
-      - verify_runtime
-    # As for verify_temporal: the skipped replay upstream would otherwise skip this job.
-    if: needs.changes.outputs.product1 == 'true' && !cancelled() && needs.verify_lean_checks.result == 'success' && needs.verify_runtime.outputs.built == 'true'
-    runs-on: ubuntu-latest
-    # Derived by the classify job from `scripts/pipeline-budget.ts` (scenario count × the per-scenario bound, plus
-    # setup), so a pathological run ends as that budget failure; the bound itself is unchanged.
-    timeout-minutes: ${{ fromJSON(needs.changes.outputs.pipeline_minutes) }}
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Resolve pinned toolchain versions
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          {
-            printf 'node=%s\n' "$required_node_version"
-            printf 'pnpm=%s\n' "$required_pnpm_version"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        with:
-          version: ${{ steps.pins.outputs.pnpm }}
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-          cache: pnpm
-
-      - name: Set up Lean
-        uses: ./.github/actions/set-up-lean
-
-      # The model corpus reads pinned external models: the OMG examples of the verify scope and three research checkouts,
-      # provisioned alone so the lane clones no other research tree.
-      - name: Resolve the external source root
-        run: printf 'BPMN_EXTERNAL_ROOT=%s\n' "$(cd "$GITHUB_WORKSPACE/.." && pwd)/oss" >> "$GITHUB_ENV"
-
-      - name: Cache the pinned OMG corpus
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.BPMN_EXTERNAL_ROOT }}/omg-bpmn-2.0.2
-          key: bpmn-corpus-${{ runner.os }}-${{ hashFiles('docs/reference/bpmn-2.0.2/LOCAL-CORPUS.sha256') }}
-
-      - name: Provision pinned external inputs
-        run: |
-          ./scripts/setup-external-sources.sh verify
-          ./scripts/setup-external-sources.sh research cibseven/cibseven uniba-dsg/betsy camunda/camunda-bpm-examples
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore Lean output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: verify-lean-checks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-lean-checks-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Restore runtime output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            examples/*/dist
-            packages/*/dist
-            .cache/temporal-cli
-            .cache/temporal-test-server
-          key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verify-runtime-${{ runner.os }}-${{ github.run_id }}-
-          fail-on-cache-miss: true
-
-      - name: Require clean committed HEAD
-        run: node scripts/clean-committed-head.ts
-
-      # The pipeline compares the kernel with the retained answers, so a replay's own run compares the new set.
-      - name: Download the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-*' --dir "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Install the replaced CIB evidence
-        if: github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true
-        run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"
-
-      - name: Verify integration pipeline
-        env:
-          CI: "true"
-        run: ./scripts/verify.sh pipeline
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: ${{ fromJSON(needs.changes.outputs.pipeline_minutes) }}
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference build's
-  # noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
-  verify_lean_bound:
-    name: verify Lean clean-build bound
-    needs:
-      - changes
-      - verify_lean_clean_1
-      - verify_lean_clean_2
-    if: needs.changes.outputs.product1 == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Resolve pinned Node version
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Bound the run's mean clean build
-        run: node scripts/kernel-build-budget.ts bound ${{ needs.verify_lean_clean_1.outputs.clean }} ${{ needs.verify_lean_clean_2.outputs.clean }}
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 5
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # One stable check name for branch protection. `always()` is required:
-  # without it a failed verification leaves this job skipped, and a skipped
-  # check can satisfy a required-check rule instead of blocking it.
-  verify-complete:
-    name: verify-complete
-    needs:
-      - changes
-      - verify_lean
-      - verify_lean_checks
-      - verify_lean_clean_1
-      - verify_lean_clean_2
-      - verify_lean_increments
-      - verify_lean_bound
-      - verify_runtime
-      - verify_cib_oracle
-      - verify_differential
-      - verify_differential_invariance
-      - verify_schedule_oracle
-      - verify_temporal
-      - verify_temporal_capacity
-      - verify_temporal_failing
-      - verify_temporal_silent
-      - verify_temporal_rebuild
-      - verify_temporal_differential
-      - verify_pipeline
-      - replace_cib_evidence
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Require selected verification to have succeeded
-        run: |
-          echo "Product 1 selected: ${{ needs.changes.outputs.product1 }}"
-          echo "Lean library result: ${{ needs.verify_lean.result }}"
-          echo "Lean executable checks result: ${{ needs.verify_lean_checks.result }}"
-          echo "Lean clean build reading 1 result: ${{ needs.verify_lean_clean_1.result }}"
-          echo "Lean clean build reading 2 result: ${{ needs.verify_lean_clean_2.result }}"
-          echo "Lean incremental builds result: ${{ needs.verify_lean_increments.result }}"
-          echo "runtime verification result: ${{ needs.verify_runtime.result }}"
-          echo "CIB oracle verification result: ${{ needs.verify_cib_oracle.result }}"
-          echo "differential verification result: ${{ needs.verify_differential.result }}"
-          echo "differential invariance verification result: ${{ needs.verify_differential_invariance.result }}"
-          echo "schedule oracle result: ${{ needs.verify_schedule_oracle.result }}"
-          echo "Temporal verification result: ${{ needs.verify_temporal.result }}"
-          echo "Temporal capacity verification result: ${{ needs.verify_temporal_capacity.result }}"
-          echo "Temporal failing verification result: ${{ needs.verify_temporal_failing.result }}"
-          echo "Temporal silent verification result: ${{ needs.verify_temporal_silent.result }}"
-          echo "Temporal rebuild verification result: ${{ needs.verify_temporal_rebuild.result }}"
-          echo "Temporal differential verification result: ${{ needs.verify_temporal_differential.result }}"
-          echo "integration verification result: ${{ needs.verify_pipeline.result }}"
-          echo "CIB evidence replay result: ${{ needs.replace_cib_evidence.result }}"
-          test "${{ needs.changes.outputs.product1 }}" = "false" || {
-            test "${{ needs.verify_lean.result }}" = "success"
-            test "${{ needs.verify_lean_checks.result }}" = "success"
-            test "${{ needs.verify_lean_clean_1.result }}" = "success"
-            test "${{ needs.verify_lean_clean_2.result }}" = "success"
-            test "${{ needs.verify_lean_increments.result }}" = "success"
-            test "${{ needs.verify_lean_bound.result }}" = "success"
-            test "${{ needs.verify_runtime.result }}" = "success"
-            test "${{ needs.verify_cib_oracle.result }}" = "success"
-            test "${{ needs.verify_differential.result }}" = "success"
-            test "${{ needs.verify_differential_invariance.result }}" = "success"
-            test "${{ needs.verify_schedule_oracle.result }}" = "success"
-            test "${{ needs.verify_temporal.result }}" = "success"
-            test "${{ needs.verify_temporal_capacity.result }}" = "success"
-            test "${{ needs.verify_temporal_failing.result }}" = "success"
-            test "${{ needs.verify_temporal_silent.result }}" = "success"
-            test "${{ needs.verify_temporal_rebuild.result }}" = "success"
-            test "${{ needs.verify_temporal_differential.result }}" = "success"
-            test "${{ needs.verify_pipeline.result }}" = "success"
-          }
-          # A requested replay must have run and succeeded in every shard; a skipped job is no success.
-          test "${{ github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true }}" = "false" || test "${{ needs.replace_cib_evidence.result }}" = "success"
-
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
-        env:
-          LIMIT_MINUTES: 5
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
-
-  # Staged handoffs are restored only within their own run, so a verified run
-  # deletes them instead of leaving them to crowd the incremental `lake-` caches
-  # out of the repository's Actions cache budget. A failed run keeps them for a
-  # partial rerun. A token without cache write access (a fork pull request)
-  # leaves them to eviction and says so rather than failing a verified run.
-  release_staged_outputs:
-    name: release staged outputs
-    needs:
-      - verify-complete
-    if: always() && needs.verify-complete.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Delete this run's staged handoff caches
-        run: |
-          for stage in verify-lean-library verify-lean-checks verify-runtime; do
-            gh cache list --key "$stage-$RUNNER_OS-${{ github.run_id }}-" --limit 100 --json id --jq '.[].id' |
-              while read -r id; do
-                gh cache delete "$id" || echo "::warning::staged cache $id was not deleted"
-              done
-          done
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:platform-postgresql
+
+      - name: database tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "database tests" 480 "681" "0" './scripts/pnpm.sh run test:platform-postgresql:built'
+
+      - name: restore
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "restore" 120 "showcase/m4-incident-operations/test/restore/restore.test.ts" "0" './scripts/pnpm.sh run test:restore:hosted:built'
+
+      - name: backup guide
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "backup guide" 120 "showcase/m4-incident-operations/test/restore/backup-guide.test.ts" "0" './scripts/pnpm.sh run test:backup-guide:hosted:built'
+
+      - name: calls between files
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "calls between files" 120 "$(echo showcase/m4-incident-operations/test/calls/*.test.ts)" "0" './scripts/pnpm.sh run test:calls:hosted:built'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "database tests" "restore" "backup guide" "calls between files"
+
       - name: Warn past 70% of the job's limit
         env:
-          LIMIT_MINUTES: 5
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  lists:
+    name: "3 changes in the lists among 500 instances"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BPMN_TEST_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:platform-postgresql
+
+      - name: changes in the lists
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "changes in the lists" 420 "$(echo showcase/m4-incident-operations/test/lists/*.test.ts)" "0" './scripts/pnpm.sh run test:lists:hosted:built'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "changes in the lists"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 12
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  platform_engine:
+    name: "4a platform tests, part engine, as its workflow runs it"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: platform part engine
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "platform part engine" 600 "2075" "0" 'PLATFORM_PART=engine NODE_COMPILE_CACHE="$RUNNER_TEMP/node-compile-cache" ./scripts/pnpm.sh run test:pre-push:platform'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "platform part engine"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  platform_product:
+    name: "4b platform tests, part product, as its workflow runs it"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: platform part product
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "platform part product" 600 "2340" "0" 'PLATFORM_PART=product NODE_COMPILE_CACHE="$RUNNER_TEMP/node-compile-cache" ./scripts/pnpm.sh run test:pre-push:platform'
+
+      - name: page size
+        if: ${{ !cancelled() && steps.exact.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "page size" 60 "1" "0" './scripts/pnpm.sh --filter @bpmn-lean/platform-web exec node --test --test-concurrency=1 test/web-bundle-boundaries.test.ts'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "platform part product" "page size"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  ui:
+    name: "5 the page in a browser without a server"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      options: --init
+    env:
+      CI: "true"
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Trust checked-out workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:platform-web
+
+      - name: ui quality
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "ui quality" 660 "0" "322" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-platform-ui-quality exec playwright test --reporter=list --grep-invert "@visual"'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "ui quality"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  showcases_changed:
+    name: "6 showcases of Message starts and human work"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      options: --init
+    env:
+      CI: "true"
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Trust checked-out workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:release-product2
+
+      - name: Message start test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "Message start test" 90 "$(echo showcase/m2-message-start-ingress/test/*.test.ts)" "0" './scripts/pnpm.sh --filter @bpmn-lean/showcase-m2-message-start-ingress exec node --test --test-concurrency=1 test/m2-message-start-ingress.test.ts'
+
+      - name: Message start in the browser 1 of 3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "Message start in the browser 1 of 3" 120 "0" "showcase/m2-message-start-ingress/e2e/message-start-ingress.spec.ts" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m2-message-start-ingress exec playwright test --reporter=list --retries=0'
+
+      - name: Message start in the browser 2 of 3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "Message start in the browser 2 of 3" 120 "0" "showcase/m2-message-start-ingress/e2e/message-start-ingress.spec.ts" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m2-message-start-ingress exec playwright test --reporter=list --retries=0'
+
+      - name: Message start in the browser 3 of 3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "Message start in the browser 3 of 3" 120 "0" "showcase/m2-message-start-ingress/e2e/message-start-ingress.spec.ts" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m2-message-start-ingress exec playwright test --reporter=list --retries=0'
+
+      - name: human work tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "human work tests" 90 "12" "0" './scripts/pnpm.sh --filter @bpmn-lean/showcase-m3-human-work exec node --test --test-concurrency=1 test/definition-overlay-transport.test.ts test/headline-demo.test.ts test/host-log.test.ts test/m3-human-work.test.ts'
+
+      - name: human work in the browser
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "human work in the browser" 330 "0" "10" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m3-human-work exec playwright test --reporter=list --retries=0'
+
+      - name: invoice journey
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "invoice journey" 120 "0" "2" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m3-human-work exec playwright test --reporter=list --config playwright.invoice.config.ts'
+
+      - name: invoice recovery
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "invoice recovery" 120 "0" "1" 'env PLAYWRIGHT_PREBUILT_WEB=true ./scripts/pnpm.sh --filter @bpmn-lean/showcase-m3-human-work exec playwright test --reporter=list --config playwright.invoice-recovery.config.ts'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "Message start test" "Message start in the browser 1 of 3" "Message start in the browser 2 of 3" "Message start in the browser 3 of 3" "human work tests" "human work in the browser" "invoice journey" "invoice recovery"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  showcases_other:
+    name: "7 the other showcases and the release candidate"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      options: --init
+    env:
+      CI: "true"
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Trust checked-out workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:release-product2
+
+      - name: definition deployment
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "definition deployment" 60 "0" "1" './scripts/pnpm.sh run test:showcase:m1:built'
+
+      - name: definition scheduling
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "definition scheduling" 150 "2" "1" './scripts/pnpm.sh run test:showcase:m2-definition-scheduling:built'
+
+      - name: instance search
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "instance search" 90 "1" "1" './scripts/pnpm.sh run test:showcase:m2-process-instance-search:built'
+
+      - name: correlated message
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "correlated message" 70 "0" "1" './scripts/pnpm.sh run test:showcase:m2-correlated-message-ingress:built'
+
+      - name: incident operations
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "incident operations" 90 "3" "2" './scripts/pnpm.sh run test:showcase:m4-incident-operations:built'
+
+      - name: preview alpha
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "preview alpha" 90 "39" "2" './scripts/pnpm.sh run test:showcase:mue-preview-alpha:built'
+
+      - name: release candidate journeys
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "release candidate journeys" 300 "1" "20" './scripts/pnpm.sh run test:showcase:mue-rc:built'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "definition deployment" "definition scheduling" "instance search" "correlated message" "incident operations" "preview alpha" "release candidate journeys"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  host_units:
+    name: "8 all unit tests of temporal-host"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:verification-typescript
+
+      - name: tests that read the changed documents
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "tests that read the changed documents" 90 "$(echo packages/bpmn-source/test/kernel-reader-classification.test.ts packages/differential/test/cib-disagreement-ledger.test.ts)" "0" 'node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/bpmn-source/test/kernel-reader-classification.test.ts packages/differential/test/cib-disagreement-ledger.test.ts'
+
+      - name: unit tests of temporal-host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "unit tests of temporal-host" 660 "1660" "0" 'node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/temporal-host/test/*.test.ts'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "tests that read the changed documents" "unit tests of temporal-host"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  temporal:
+    name: "9 engine on a Temporal server"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: ./scripts/pnpm.sh run build:verification-typescript
+
+      - name: engine-api on a server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "engine-api on a server" 420 "$(echo packages/engine-api/test/*.temporal-test.ts)" "0" './scripts/pnpm.sh run test:engine-api:hosted:built'
+
+      - name: host on a server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "host on a server" 620 "$(echo packages/temporal-host/test/*.temporal-test.ts)" "0" './scripts/pnpm.sh run test:temporal-host:hosted:built'
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "engine-api on a server" "host on a server"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  compose:
+    name: "10 Compose stack as the README starts it"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: |
+          commands="$(awk '/^## /{here=($0=="## Evaluate the current kernel")} /^```/{code=(here && $0=="```sh"); next} code' README.md)"
+          bash -euxc "${commands:?the README prints no commands}"
+
+      - name: who reaches the stack
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "who reaches the stack" 420 "$RUNNER_TEMP/trial-compose.test.mjs" "0" 'node --test --test-concurrency=1 "$RUNNER_TEMP/trial-compose.test.mjs"'
+
+      - name: restart
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "restart" 90 "0" "0" 'node scripts/evaluation-distribution-restart.ts source'
+
+      - name: a Worker that hangs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "a Worker that hangs" 300 "0" "0" 'node scripts/evaluation-distribution-restart.ts hung'
+
+      - name: backup put back
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "backup put back" 200 "0" "0" 'node scripts/evaluation-distribution-restart.ts restored'
+
+      - name: Show the state of the stack
+        if: always()
+        run: docker ps --all && docker ps --all --quiet | xargs --no-run-if-empty --max-args=1 docker logs --tail 200
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "who reaches the stack" "restart" "a Worker that hangs" "backup put back"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  launcher:
+    name: "11 launcher of the bundle and the walkthrough"
+    needs: compile
+    if: needs.compile.outputs.compiles == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          {
+            printf 'node=%s\n' "$required_node_version"
+            printf 'pnpm=%s\n' "$required_pnpm_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install screenshot Chromium
+        run: ./scripts/pnpm.sh --filter @bpmn-lean/showcase-platform-browser-walkthrough exec playwright install --with-deps chromium
+
+      - name: Stand on exactly the version under test
+        id: exact
+        run: |
+          cp .github/trial-* "$RUNNER_TEMP/"
+          git reset --quiet --hard "$GITHUB_SHA^"
+          test -z "$(git status --porcelain)"
+          echo "READING version under test: $(git rev-parse HEAD)"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: |
+          export BPMN_EVALUATION_SOURCE_REVISION="$(git rev-parse HEAD)"
+          export BPMN_EVALUATION_SOURCE_TREE_SHA256="$(git ls-tree -r --full-tree -z HEAD | sha256sum | cut -d ' ' -f 1)"
+          docker compose build
+          bundle_root="$RUNNER_TEMP/bundle"
+          environment_file="$bundle_root/deploy/evaluation/published-images.env"
+          mkdir -p "$bundle_root/deploy/evaluation/postgresql" "$bundle_root/scenarios"
+          cp compose.yaml "$bundle_root/compose.yaml"
+          cp deploy/evaluation/demo deploy/evaluation/published-images.compose.yaml "$bundle_root/deploy/evaluation/"
+          cp deploy/evaluation/postgresql/001_roles.sql "$bundle_root/deploy/evaluation/postgresql/"
+          cp -R scenarios/expense-exception-review scenarios/service-task-effect scenarios/sequential-multi-instance "$bundle_root/scenarios/"
+          node scripts/write-evaluation-showcases.ts "$bundle_root"
+          {
+            printf 'BPMN_EVALUATION_SOURCE_REVISION=%s\n' "$BPMN_EVALUATION_SOURCE_REVISION"
+            printf 'BPMN_EVALUATION_SOURCE_TREE_SHA256=%s\n' "$BPMN_EVALUATION_SOURCE_TREE_SHA256"
+            printf 'BPMN_EVALUATION_ORIGIN=http://127.0.0.1:3000\n'
+            printf 'BPMN_EVALUATION_PORT=3000\n'
+            printf 'BPMN_EVALUATION_PROJECTION_MAX_AGE_MS=30000\n'
+            printf 'BPMN_EVALUATION_PROJECTION_REFRESH_AFTER_MS=5000\n'
+          } > "$environment_file"
+          # The launcher takes images by their digest under the published name alone. Docker finds the ones built here under that name.
+          for target in platform-api platform-recovery-worker platform-migrate bpmn-worker; do
+            image="ghcr.io/mbackschat/bpmn-lean-experiment/evaluation-$target"
+            docker tag "bpmn-lean/evaluation-$target:local" "$image:trial"
+            digest="$(docker image inspect --format '{{.Id}}' "$image:trial")"
+            docker image inspect "$image@$digest" > /dev/null
+            variable="BPMN_EVALUATION_$(printf '%s' "$target" | tr 'a-z-' 'A-Z_')_IMAGE"
+            printf '%s=%s@%s\n' "$variable" "$image" "$digest" >> "$environment_file"
+          done
+          # In place of `docker` for the launcher: its download leaves out the four images, which nobody published. All else is Docker's.
+          mkdir "$RUNNER_TEMP/without-download"
+          {
+            printf '#!/bin/sh\n'
+            printf 'for last; do :; done\n'
+            printf 'if [ "$1" = compose ] && [ "$last" = pull ]; then set -- "$@" postgresql temporal; fi\n'
+            printf 'exec "%s" "$@"\n' "$(command -v docker)"
+          } > "$RUNNER_TEMP/without-download/docker"
+          chmod +x "$RUNNER_TEMP/without-download/docker"
+
+      - name: launcher
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "launcher" 300 "$RUNNER_TEMP/trial-launcher.test.mjs" "0" 'PATH="$RUNNER_TEMP/without-download:$PATH" TRIAL_BUNDLE="$RUNNER_TEMP/bundle" node --test --test-concurrency=1 "$RUNNER_TEMP/trial-launcher.test.mjs"'
+
+      - name: restart through the launcher
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "restart through the launcher" 120 "0" "0" 'PATH="$RUNNER_TEMP/without-download:$PATH" node scripts/evaluation-distribution-restart.ts published "$RUNNER_TEMP/bundle/deploy/evaluation/demo"'
+
+      - name: walkthrough
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          CI: "true"
+        run: |
+          node "$RUNNER_TEMP/trial-part.mjs" part "walkthrough" 420 "0" "2" './scripts/pnpm.sh run walkthrough:screenshots:refresh'
+
+      - name: Show the state of the stack
+        if: always()
+        run: docker ps --all && docker ps --all --quiet | xargs --no-run-if-empty --max-args=1 docker logs --tail 200
+
+      - name: Name what did not run
+        if: always()
+        run: node "$RUNNER_TEMP/trial-part.mjs" end "launcher" "restart through the launcher" "walkthrough"
+
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 20
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
