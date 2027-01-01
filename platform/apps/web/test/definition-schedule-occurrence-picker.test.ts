@@ -33,7 +33,7 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(runnable)
 
 const noop = () => undefined;
 const render = (props: Partial<OccurrencePickerProps>) => renderToStaticMarkup(createElement(module.OccurrencePicker, {
-  page: null, paged: false, busy: false, onSelect: noop, onLater: noop, onFirst: noop, ...props,
+  page: null, paged: false, busy: false, markOf: () => null, onSelect: noop, onLater: noop, onFirst: noop, ...props,
 }));
 const hourly = ["2026-08-11T12:00:01.250Z", "2026-08-11T13:00:01.250Z"].map((dueAt) => ({ dueAt }));
 
@@ -46,6 +46,13 @@ test("offers exactly the listed occurrences as one radio choice each, the select
   assert.doesNotMatch(html, /type="(?:text|date|datetime-local)"/u);
   assert.match(html, /Later occurrences/u, "a full page offers the later ones");
   assert.doesNotMatch(html, /Next occurrences/u, "the first page offers no return");
+});
+
+test("marks a date that a planned start holds already, and whether that one was cancelled", () => {
+  const held = new Map([[hourly[0]!.dueAt, "cancelled"]]);
+  const html = render({ page: occurrencePage(hourly, null, 3), markOf: (dueAt) => held.get(dueAt) ?? null });
+  assert.match(html, /12:00:01\.250Z<\/time><span[^>]*>cancelled<\/span>/u);
+  assert.equal(html.match(/<span/gu)?.length, 1, "a free date has no mark");
 });
 
 test("says so when no occurrence remains, and offers the first page again after paging", () => {

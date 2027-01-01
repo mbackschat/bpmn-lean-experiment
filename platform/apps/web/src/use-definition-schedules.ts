@@ -26,6 +26,9 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   const planned = useSpentPress();
   const [isStoredOnly, setStoredOnly] = useState(false);
 
+  /** The planned start that has the chosen date already. A date takes only one, and a cancelled one keeps it for good. */
+  const holder = listed?.find(({ dueAt }) => dueAt === page?.selected) ?? null;
+
   /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
   const loadOccurrences = useCallback(async (from: string | null) => {
     setBusy("occurrences");
@@ -68,6 +71,17 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
   /** Tells why `asked` failed. One that the engine does not have as stored is stored all the same, so its entry is read as it stands now; without that it stays as it was. */
   async function tellFailure(cause: unknown, asked: string): Promise<boolean> {
     setError(errorMessage(cause));
+    if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.Conflict) {
+      // The entry that stands against it may be another person's, which this list lacks.
+      try {
+        const { schedules, unnamed: damaged } = await api.list(definition);
+        setListed(schedules);
+        setUnnamed(damaged);
+      } catch {
+        // The refusal says more than a reading that failed after it.
+      }
+      return false;
+    }
     if (!(cause instanceof DefinitionApiError) || (cause.code !== PublicApiErrorCode.ScheduleIdTaken && cause.code !== PublicApiErrorCode.ScheduleNotInForce)) return false;
     try {
       replace(await api.get(definition, asked));
@@ -79,7 +93,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
 
   async function create(): Promise<void> {
     const dueAt = page?.selected ?? null;
-    if (dueAt === null || planned.refuses(dueAt)) return;
+    if (dueAt === null || holder !== null || planned.refuses(dueAt)) return;
     setBusy("create");
     setError(null);
     try {
@@ -115,7 +129,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     setBusy(schedule.scheduleId);
     setError(null);
     setRemoved(null);
-    // The button is free again. Only an entry that leaves the list frees its date: a cancelled one keeps it.
+    // What the list tells of the date holds from here on.
     planned.again();
     try {
       const answer = await api.cancel(definition, schedule.scheduleId);
@@ -138,7 +152,7 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
     isListed: listed !== null,
     /** Whether the list was answered and has none, and nothing the page tells beside it could mean otherwise. */
     isKnownEmpty: listed?.length === 0 && unnamed === undefined && listError === null && error === null && busy !== "list",
-    listError, scheduleId, setScheduleId, page, pageFrom,
+    listError, scheduleId, setScheduleId, page, pageFrom, holder,
     /** Whether the chosen date has just been planned, so that its button takes no press. */
     isPlanned: page !== null && page.selected !== null && planned.isSpentOn(page.selected),
     /** Whether the plan of that date is stored without standing in the engine. */

@@ -29,6 +29,7 @@ import {
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionSchedule,
+  DefinitionScheduleHolder,
   DefinitionScheduleReference,
 } from "./definition-schedule-contracts.js";
 import type {
@@ -107,6 +108,13 @@ function notInForceWords({ record: { reference: { scheduleId }, state }, status 
     : `The planned start "${scheduleId}" is stored here, but not confirmed: ${doubt} ${ask} Before you start the process by hand, look in the list of process instances whether it began one.`;
 }
 
+/** Why a date that another planned start holds cannot be planned, and what to do instead. One that is being cancelled may still start its instance, so only a cancelled one leads to a start by hand. */
+function heldDateWords({ scheduleId, isCancelled }: DefinitionScheduleHolder): string {
+  return isCancelled
+    ? `This date cannot be planned again for this version: its planned start "${scheduleId}" was cancelled, and that is final. Plan another date with another ID, or start the process by hand at that time, unless its own timer is active, which starts an instance at that date by itself.`
+    : `This version already has the planned start "${scheduleId}" for this date, and a date takes only one. Read how it stands. To plan a further one, choose another date and another ID.`;
+}
+
 /** Fetch-compatible definition scheduling boundary with no Temporal representation. */
 export class DefinitionScheduleHttpRoutes {
   readonly #schedules: ScheduleOperations;
@@ -156,7 +164,7 @@ export class DefinitionScheduleHttpRoutes {
       return errorResponse(
         409,
         PublicApiErrorCode.Conflict,
-        "The definition schedule conflicts with an existing immutable schedule.",
+        error.holder === null ? "The definition schedule conflicts with an existing immutable schedule." : heldDateWords(error.holder),
       );
     }
     if (error instanceof DefinitionScheduleNotInForceError) {

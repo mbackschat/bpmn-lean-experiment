@@ -171,6 +171,30 @@ export function registerDefinitionScheduleRepositoryContract(
     });
   });
 
+  test(`${label}: a date that a schedule holds is refused with that one's name, and whether it was cancelled`, async () => {
+    await usingFixture(createFixture, async ({ definitions, schedules }) => {
+      const definition = await definitions.allocateNext(timerMetadata(), null, []);
+      const later = await definitions.allocateNext(timerMetadata(), null, []);
+      const reference = scheduleReference(definition, "first");
+      const { record } = await schedules.reserve(schedule(definition, "first", 1));
+      const holderTold = async (version: typeof definition) => {
+        const taken = schedule(version, "second", 2);
+        Object.assign(taken.identity, { processInstanceId: record.identity.processInstanceId });
+        const refused: unknown = await schedules.reserve(taken).then(() => null, (error: unknown) => error);
+        assert.ok(refused instanceof DefinitionScheduleConflictError);
+        return refused.holder;
+      };
+      assert.deepEqual(await holderTold(definition), { scheduleId: "first", isCancelled: false });
+      assert.equal(await holderTold(later), null, "the list of that version lacks it");
+      await schedules.compareAndSet(record, { state: DefinitionScheduleState.CreatingHost });
+      const cancelling = (await schedules.requestCancellation(reference))!;
+      assert.equal(cancelling.state, DefinitionScheduleState.Cancelling);
+      assert.deepEqual(await holderTold(definition), { scheduleId: "first", isCancelled: false }, "it may still start its instance");
+      await schedules.compareAndSet(cancelling, { state: DefinitionScheduleState.Cancelled });
+      assert.deepEqual(await holderTold(definition), { scheduleId: "first", isCancelled: true });
+    });
+  });
+
   test(`${label}: only a schedule being cancelled is taken away, and only as it was judged`, async () => {
     await usingFixture(createFixture, async ({ definitions, schedules }) => {
       const definition = await definitions.allocateNext(timerMetadata(), null, []);

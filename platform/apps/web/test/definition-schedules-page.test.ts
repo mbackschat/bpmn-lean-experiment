@@ -96,13 +96,13 @@ test("a list that lacks a damaged planned start says how many, and never that th
   page.leave();
 });
 
-test("a press after a planned start was made sends nothing, until another date is chosen or the plan is cancelled", async () => {
+test("a press after a planned start was made sends nothing until another date is chosen, also once the plan is cancelled", async () => {
   const [one, two] = ["2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z"];
   const planned: string[] = [];
   const page = await opened({
     occurrences: async () => ({ occurrences: [{ dueAt: one }, { dueAt: two }] }),
-    create: async (_definition: unknown, scheduleId: string, { dueAt }: { dueAt: string }) => { planned.push(dueAt); return entry(scheduleId, DefinitionScheduleStatus.Scheduled); },
-    cancel: async (_definition: unknown, scheduleId: string) => entry(scheduleId, DefinitionScheduleStatus.Cancelled),
+    create: async (_definition: unknown, scheduleId: string, { dueAt }: { dueAt: string }) => { planned.push(dueAt); return entry(scheduleId, DefinitionScheduleStatus.Scheduled, { definition, dueAt }); },
+    cancel: async (_definition: unknown, scheduleId: string) => entry(scheduleId, DefinitionScheduleStatus.Cancelled, { definition, dueAt: two }),
   });
   // The handler the page had when it was pressed, which a press uses that arrives before the page is drawn anew.
   const first = page.result.create;
@@ -117,12 +117,28 @@ test("a press after a planned start was made sends nothing, until another date i
   assert.equal(page.result.isPlanned, false);
   await page.result.create();
   await page.settle();
-  await page.result.cancel(page.result.schedules.at(-1)!);
+  const made = page.result.schedules.find(({ dueAt }) => dueAt === two)!;
+  await page.result.cancel(made);
   await page.settle();
-  assert.equal(page.result.isPlanned, false);
+  assert.deepEqual([page.result.isPlanned, page.result.holder?.scheduleId, page.result.holder?.status], [false, made.scheduleId, DefinitionScheduleStatus.Cancelled]);
   await page.result.create();
   await page.settle();
-  assert.deepEqual(planned, [one, two, two]);
+  assert.deepEqual([planned, page.result.error], [[one, two], null], "the server would refuse it");
+  page.leave();
+});
+
+test("a date that another person's planned start holds by now is refused, and that entry shown", async () => {
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const theirs = entry("evening", DefinitionScheduleStatus.Cancelled, { definition, dueAt });
+  const lists: DefinitionSchedule[][] = [[], [theirs]];
+  const page = await opened({
+    list: async () => ({ definition, schedules: lists.shift() }),
+    create: async () => { throw new DefinitionApiError(409, PublicApiErrorCode.Conflict, "This date cannot be planned again."); },
+  });
+  assert.equal(page.result.holder, null);
+  await page.result.create();
+  await page.settle();
+  assert.deepEqual([page.result.schedules, page.result.holder, page.result.error], [[theirs], theirs, "This date cannot be planned again."]);
   page.leave();
 });
 
@@ -164,6 +180,9 @@ type Entry = Readonly<{ children?: ReactNode; schedule?: DefinitionSchedule; dro
 const elementsOf = (node: ReactNode): readonly Entry[] => Array.isArray(node) ? node.flatMap(elementsOf)
   : isValidElement<Entry>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
 
+const textOf = (node: ReactNode): string => Array.isArray(node) ? node.map(textOf).join("")
+  : isValidElement<Entry>(node) ? textOf(node.props.children) : typeof node === "string" ? node : "";
+
 test("a quick second click cancels no planned start, where the entry that went has moved another up", async () => {
   const DefinitionSchedulePanel = await loadPanel();
   const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
@@ -192,6 +211,28 @@ test("a quick second click cancels no planned start, where the entry that went h
   await click(1, performance.now() + 600);
   page.leave();
   assert.deepEqual(cancelled, ["a", "b"]);
+});
+
+test("the page names the planned start that holds the chosen date, before anybody tries, and its button takes no press", async () => {
+  const DefinitionSchedulePanel = await loadPanel();
+  const timed = { ...definition, startCapabilities: { messageStarts: [], timerStarts: [{ startEventId: "S", durationMs: 1 }] } };
+  const dueAt = "2027-01-01T00:00:00.000Z";
+  const shownWith = async (status: DefinitionSchedule["status"], more: object = {}) => {
+    const held = entry("evening", status, { definition, dueAt, timerStart: { startEventId: "S" }, ...more });
+    const api = { list: async () => ({ definition, schedules: [held] }), occurrences: async () => ({ occurrences: [{ dueAt }] }) };
+    const page = pageOf(() => DefinitionSchedulePanel({ api, definition: timed }));
+    await page.settle();
+    const elements = elementsOf(page.result) as readonly Readonly<Record<string, unknown>>[];
+    const button = elements.find(({ type }) => type === "submit")!;
+    const said = textOf(elements.find(({ role }) => role === "status")!.children as ReactNode);
+    page.leave();
+    return [button["aria-disabled"], said];
+  };
+  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Cancelled), [true,
+    "This date cannot be planned again for this version: its planned start evening was cancelled, and that is final. Choose another date, or start the process by hand at that time, unless its own timer is active, which starts an instance at that date by itself. Operations, Timers, shows whether it is."]);
+  const taken = "This version already has the planned start evening for this date, and a date takes only one. The list below tells how it stands. Choose another date to plan a further one.";
+  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Scheduled), [true, taken]);
+  assert.deepEqual(await shownWith(DefinitionScheduleStatus.Unconfirmed, { cancelling: true }), [true, taken], "it may still start its instance");
 });
 
 test("a click that the rule drops is told at its button until the next press", async (t) => {

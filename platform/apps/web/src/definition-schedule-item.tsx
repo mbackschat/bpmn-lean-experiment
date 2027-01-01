@@ -112,6 +112,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
             : "Cancel stores the cancellation, which can stay unconfirmed as well until that is repaired."}
         </p>
       ) : null}
+      {canCancel ? <p className={styles.hint}>Cancel is final: this version cannot be planned for this date again.</p> : null}
       <div className={styles.actions}>
         <Button
           variant={ButtonVariant.Secondary}

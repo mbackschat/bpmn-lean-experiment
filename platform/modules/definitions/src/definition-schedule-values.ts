@@ -59,6 +59,19 @@ export function requireSameScheduleIntent(
   }
 }
 
+/** The refusal of a date that `holder` has already, named only where it is of the same version, whose list has it. */
+export function dateHeld(
+  requested: DefinitionScheduleReference,
+  holder: DefinitionScheduleReference,
+  state: unknown,
+): DefinitionScheduleConflictError {
+  const isListed = holder.processId === requested.processId && holder.version === requested.version;
+  return new DefinitionScheduleConflictError(
+    "the occurrence's process instance already belongs to another schedule",
+    isListed ? { scheduleId: holder.scheduleId, isCancelled: state === DefinitionScheduleState.Cancelled } : null,
+  );
+}
+
 export function requireCanonicalDueAt(value: string): string {
   try {
     return decodeCanonicalUtcInstant(value, "dueAt");

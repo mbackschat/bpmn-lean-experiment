@@ -337,9 +337,17 @@ export type PutDefinitionScheduleResult = Readonly<{
   schedule: DefinitionSchedule;
 }>;
 
+/** The planned start that holds a date of its version for good. */
+export type DefinitionScheduleHolder = Readonly<{ scheduleId: string; isCancelled: boolean }>;
+
+/** The request cannot be met beside a planned start that is stored. */
 export class DefinitionScheduleConflictError extends Error {
-  constructor(message: string) {
+  /** Which planned start holds the date that was asked for, `null` where the conflict is another one. */
+  readonly holder: DefinitionScheduleHolder | null;
+
+  constructor(message: string, holder: DefinitionScheduleHolder | null = null) {
     super(message);
+    this.holder = holder;
     this.name = "DefinitionScheduleConflictError";
   }
 }

@@ -8,6 +8,8 @@ export type OccurrencePickerProps = Readonly<{
   /** Whether the page shown starts after the next occurrence, so the first page can be listed again. */
   paged: boolean;
   busy: boolean;
+  /** What to say beside a date that a planned start has already, `null` for a free one. */
+  markOf: (dueAt: string) => string | null;
   onSelect: (dueAt: string) => void;
   onLater: (from: string) => void;
   onFirst: () => void;
@@ -17,7 +19,7 @@ export type OccurrencePickerProps = Readonly<{
  * Chooses one of the engine's occurrences of the version's Timer Start: a schedule fires exactly one of them, so the
  * picker offers only listed due instants and never a free date.
  */
-export function OccurrencePicker({ page, paged, busy, onSelect, onLater, onFirst }: OccurrencePickerProps) {
+export function OccurrencePicker({ page, paged, busy, markOf, onSelect, onLater, onFirst }: OccurrencePickerProps) {
   return (
     <fieldset className={styles.occurrences}>
       <legend>Occurrence</legend>
@@ -39,6 +41,7 @@ export function OccurrencePicker({ page, paged, busy, onSelect, onLater, onFirst
                   onChange={() => { onSelect(dueAt); }}
                 />
                 <time dateTime={dueAt}>{dueAt}</time>
+                {markOf(dueAt) === null ? null : <span className={styles.hint}>{markOf(dueAt)}</span>}
               </label>
             </li>
           ))}

@@ -66,6 +66,14 @@ test("one that the engine has not taken says why, whom to tell and when it count
   for (const html of [unserved, unconfirmed, cancelled]) assert.doesNotMatch(html, /unserved|unconfirmed<|Temporal|Namespace|Task Queue/u);
 });
 
+test("before somebody cancels a planned start, its entry says that the date cannot be planned again", () => {
+  const final = /Cancel is final: this version cannot be planned for this date again\./u;
+  assert.match(render(DefinitionScheduleStatus.Scheduled), final);
+  assert.match(render(DefinitionScheduleStatus.Unserved, { cancelling: false }), final);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Unserved, { cancelling: true }), final);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Cancelled), final);
+});
+
 test("only a scheduled one offers the cancellation, and a finished one neither that nor the removal", () => {
   assert.match(render(DefinitionScheduleStatus.Scheduled), />Cancel</u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled), /Remove from the list/u);

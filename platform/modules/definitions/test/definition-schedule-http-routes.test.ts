@@ -274,6 +274,25 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
   }
 });
 
+test("a date that another planned start holds is refused with that one's name and a way on, also once it was cancelled", async () => {
+  const refused = async (isCancelled: boolean): Promise<string> => {
+    const error = new DefinitionScheduleConflictError("private conflict detail", { scheduleId: "evening", isCancelled });
+    const response = await createFixture({ putError: error }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.Conflict);
+    return message;
+  };
+  assert.equal(
+    await refused(true),
+    'This date cannot be planned again for this version: its planned start "evening" was cancelled, and that is final. Plan another date with another ID, or start the process by hand at that time, unless its own timer is active, which starts an instance at that date by itself.',
+  );
+  assert.equal(
+    await refused(false),
+    'This version already has the planned start "evening" for this date, and a date takes only one. Read how it stands. To plan a further one, choose another date and another ID.',
+  );
+});
+
 test("an ID of the engine that another installation holds has a code of its own, what is so and who can end it, and fills no log", async () => {
   const words = async (state: DefinitionScheduleState, cancellationOrigin: "creatingHost" | "scheduled" | null = null): Promise<string> => {
     const error = new DefinitionScheduleNotInForceError({ ...takenRecord, state, cancellationOrigin }, definitionScheduleIdTaken);

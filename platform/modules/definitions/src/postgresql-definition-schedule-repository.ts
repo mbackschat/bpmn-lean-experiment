@@ -11,7 +11,6 @@ import { DamagedEntryKind, UndecodableValueError } from "@bpmn-lean/platform-con
 import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { DefinitionReference } from "./contracts.js";
 import {
-  DefinitionScheduleConflictError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
@@ -24,7 +23,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
+import { dateHeld, isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -101,9 +100,7 @@ export class PostgresqlDefinitionScheduleRepository
             holder.reference.version !== exact.reference.version ||
             holder.reference.scheduleId !== exact.reference.scheduleId)
         ) {
-          throw new DefinitionScheduleConflictError(
-            "the occurrence's process instance already belongs to another schedule",
-          );
+          throw dateHeld(exact.reference, holder.reference, holder.state);
         }
         throw new DefinitionScheduleIntegrityError(
           "schedule private identity collides with another durable schedule",
