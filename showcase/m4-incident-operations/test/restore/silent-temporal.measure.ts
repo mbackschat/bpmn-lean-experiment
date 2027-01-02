@@ -98,7 +98,8 @@ async function until(what: string, limitMs: number, isSo: () => Promise<boolean>
   return false;
 }
 
-const processPrefix = engineProcessWorkflowId(taskQueue, "x").slice(0, -1);
+// The rest of the name is a checksum over the population and the instance.
+const processPrefix = `${engineProcessWorkflowId(taskQueue, "x").split(":")[0]!}:`;
 /** Every instance that Temporal itself has, whatever the platform was told. */
 async function instances(): Promise<ReadonlySet<string>> {
   const found = new Set<string>();
@@ -159,9 +160,12 @@ async function play(platform: Platform, wire: Line): Promise<void> {
   const usual = await all([byHandPress("usual-hand"), messagePress("usual-message"), timerPress("held", 1, "usual-hold"), reading("usual-dates", dates), reading("usual-failing", failingInstancesPath()), planPress("kept")]);
   const usualEnd = await toTheEnd([timerPress("active", 2, "usual-resume")], isDone, 60_000);
   tell(`as usual: ${usual.map(words).join(" | ")}`);
-  bar("B0", usual.every(isDone) && usualEnd.size === 1, `${String(usual.filter(isDone).length)} of ${String(usual.length)} presses have their usual answer and the timer was resumed`);
+  const seen = await instances();
+  bar("B0", usual.every(isDone) && usualEnd.size === 1 && seen.size === 2, `${String(usual.filter(isDone).length)} of ${String(usual.length)} presses have their usual answer and the timer was resumed; the trial sees ${String(seen.size)} instances in Temporal, 2 are wanted`);
 
   // 1. Temporal hangs: nothing that is asked reaches it before the line opens.
+  // One answer about the failing instances serves everybody for a moment, so the one from above has to be over.
+  await pause(6_000);
   const before = await instances();
   wire.asked.isHeld = wire.answered.isHeld = true;
   const silentSince = Date.now();

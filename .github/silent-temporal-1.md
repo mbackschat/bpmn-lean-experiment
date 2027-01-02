@@ -39,3 +39,7 @@ Every database test of the platform, every test of the platform without a databa
 - The pages in a browser.
 - The date of a planned start that comes while Temporal is silent.
 - A correlated Message of a version, whose answer comes earlier now and is otherwise as before.
+
+## The second run
+
+In the first run (53281796533) the trial looked for instances under the beginning of a name that no instance has, since the rest is a checksum, so it saw none: S2 and R1 said nothing of them, and L1 and L2 were not measured. B0 now also demands that it sees the two that it started. The first run also asked for the failing instances while an answer from a moment before still served everybody, so six seconds pass before the silence. No bar was moved.
