@@ -556,7 +556,7 @@ test("Must 5: a Run hands on at most 1,000 words, and who misses one hears it af
   const heard = (): Set<number> => new Set(part.heard.flatMap(({ ids }) => ids));
   for (let round = 0; round < 12 && heard().size < 10_000; round += 1) {
     const known = heard();
-    for (let to = 0; to < 5; to += 1) { const { puts, ...rest } = many(to); part.tell({ ...rest, puts: puts.filter(({ id }) => !known.has(id)) }); }
+    for (let to = 0; to < 5; to += 1) { const { puts, ...rest } = many(to); part.tell({ ...rest, puts: puts.filter(({ id }) => !known.has(id as number)) }); }
     await part.settled();
   }
   assert.equal(heard().size, 10_000);
