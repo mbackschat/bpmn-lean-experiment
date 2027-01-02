@@ -1,11 +1,12 @@
 /** The search in the pages of the open tasks beside the one in the whole list, over SQLite and over the real database. */
 import assert from "node:assert/strict";
 
-import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { WorkTaskList } from "@bpmn-lean/platform-work";
 import type { WorkTaskPage } from "@bpmn-lean/platform-work";
 
 import { claimInput, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { listened } from "./listened-runtime.ts";
 import { maxAgeMs, openLists, reviewOf } from "./open-lists.ts";
 import type { OpenLists } from "./open-lists.ts";
 import { allPages, comparePagesWithWholeList, tasksFor } from "./pages-beside-whole-list.ts";
@@ -38,10 +39,6 @@ async function giveKeys(runtime: PostgresqlRuntime, keys: readonly (readonly [ho
   }
 }
 
-function listened(runtime: PostgresqlRuntime): Readonly<{ over: PostgresqlRuntime; sent: PostgresqlQuery[] }> {
-  const sent: PostgresqlQuery[] = [];
-  return { sent, over: { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime };
-}
 const searchesIn = (sent: readonly PostgresqlQuery[]): number => sent.filter(({ text }) => text.includes("strpos(")).length;
 
 export const searchedTasksContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {

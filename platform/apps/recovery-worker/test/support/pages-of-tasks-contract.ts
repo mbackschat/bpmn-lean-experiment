@@ -4,7 +4,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { takingUp } from "@bpmn-lean/platform-operate";
 import { PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 import { ClaimsForbiddenError, WorkSnapshotUnavailableError, WorkTaskList } from "@bpmn-lean/platform-work";
@@ -12,6 +12,7 @@ import type { PostgresqlWorkTaskListOptions, WorkTaskPage } from "@bpmn-lean/pla
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { claimInput, completionBinding, releaseInput } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { listened, runtimeAfter } from "./listened-runtime.ts";
 import { completeAs, maxAgeMs, openLists, operateOn, retryOf, reviewOf } from "./open-lists.ts";
 import type { OpenLists } from "./open-lists.ts";
 import { allPages, comparePagesWithWholeList, tasksFor } from "./pages-beside-whole-list.ts";
@@ -45,12 +46,6 @@ async function release(p: OpenLists, actorId: string, id: string, activation: nu
 async function cancel(runtime: PostgresqlRuntime, id: string): Promise<void> {
   const { incident: _incident, interaction: _retry, ...common } = retryOf(id);
   await operateOn(runtime, { ...common, interaction: { kind: "cancelInstance", processInstanceId: id } }, "committed");
-}
-
-/** `runtime` with the statements that were sent through it. */
-function listened(runtime: PostgresqlRuntime): Readonly<{ over: PostgresqlRuntime; sent: PostgresqlQuery[] }> {
-  const sent: PostgresqlQuery[] = [];
-  return { sent, over: { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime };
 }
 
 /** The statement that asks for everything done with instances since they were read, and not only for what was done after a number. */
@@ -162,15 +157,11 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     await complete("a");
     let meanwhile: (() => Promise<void>) | null = null;
     let times = 0;
-    const over = {
-      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => {
-        if (goesThroughAllOwed(query.text)) {
-          times += 1;
-          await meanwhile?.();
-        }
-        return await runtime.query<Row>(query);
-      },
-    } as unknown as PostgresqlRuntime;
+    const over = runtimeAfter(runtime, async ({ text }) => {
+      if (!goesThroughAllOwed(text)) return;
+      times += 1;
+      await meanwhile?.();
+    });
     // Every look finds the shared one old and has it read anew for those after it.
     const more = { sharedForMs: 600_000, doneSharedForMs: 1, shownTasks: 10 };
     const servers = [1, 2].map(() => tasksFor(over, maxAgeMs, ada, more));
@@ -219,7 +210,7 @@ export const pagesOfTasksContract: Readonly<Record<string, (runtime: PostgresqlR
     sent.length = 0;
     assert.deepEqual([named(await list.read(WorkTaskList.Inbox)), sent.length], [["a/1"], 2], "the first look reads the page and what was done since, as every other");
     const answer = Promise.withResolvers<void>();
-    const slow = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { await answer.promise; return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+    const slow = runtimeAfter(runtime, async () => { await answer.promise; });
     const waiting = tasksFor(slow, maxAgeMs, ada, { sharedForMs: 600_000 });
     await waiting.list.prepare(10);
     const looking = waiting.list.read(WorkTaskList.Inbox);

@@ -26,7 +26,7 @@ import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkTaskListOptions = WorkTaskPolicies & Pick<PostgresqlOpenTaskPagesOptions, "countedTasks" | "shownTasks"> & Readonly<{
   businessKeys: Pick<InstanceBusinessKeys, "ownAndOriginal" | "reasonsFor" | "searchFor">;
-  runtime: Pick<PostgresqlRuntime, "query">;
+  runtime: Pick<PostgresqlRuntime, "query" | "transaction">;
   /** So many instances are counted of one cause, as many as in every list (`countedInstances`) without this. */
   countedInstances?: number;
   /** The age from which on the list says how old it is. No age takes it away. */

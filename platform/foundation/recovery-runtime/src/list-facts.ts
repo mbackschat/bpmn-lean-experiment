@@ -6,6 +6,7 @@ import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-rea
 import { HeldReading } from "./held-reading.js";
 import { joinByKeySql } from "./join-by-key.js";
 import { actionsSinceSql, anyKeySql, committedSinceReadSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks } from "./later-actions.js";
+import { inOrderOfIndex } from "./order-of-index.js";
 import { isReadSql, latestTimeSql, nowSql } from "./reading-clock.js";
 
 /** The tables of the module whose list it is: the registrations, and what the last reading of each instance told for this list. */
@@ -69,13 +70,13 @@ export class PostgresqlListFacts {
   readonly #acted: SharedReading<SharedActedOn> | null;
 
   /** Without `actedOnSharing` each look goes through all that is owed a reading. */
-  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query">; maxAgeMs: number; actedOnSharing?: ActedOnSharing | undefined; reportFailure: (error: unknown) => void }>) {
+  constructor(private readonly options: ListTables & Readonly<{ runtime: Pick<PostgresqlRuntime, "query" | "transaction">; maxAgeMs: number; actedOnSharing?: ActedOnSharing | undefined; reportFailure: (error: unknown) => void }>) {
     const { runtime, maxAgeMs, registrations, actedOnSharing, reportFailure } = options;
     this.#acted = actedOnSharing === undefined ? null
       : new SharedReading(async () => await this.#readActedOn(), actedOnSharing.sharedForMs, undefined, actedOnSharing.meanwhileForMs);
     this.#whole = new HeldReading({
       read: async () => {
-        const { rows: [row] } = await runtime.query({ text: wholeSql(options), values: [maxAgeMs] });
+        const { rows: [row] } = await inOrderOfIndex(runtime, { text: wholeSql(options), values: [maxAgeMs] });
         return { aged: Number(row!.aged), nowEpochMs: Number(row!.now_epoch_ms), oldestFoundEpochMs: timeOrNull(row!.oldest_found_epoch_ms), oldestBehindEpochMs: timeOrNull(row!.oldest_behind_epoch_ms) };
       },
       heldForMs: wholeEveryMs, reportFailure,
@@ -90,7 +91,7 @@ export class PostgresqlListFacts {
   async read(): Promise<ListFacts | null> {
     const { runtime, maxAgeMs } = this.options;
     const askedAtMs = performance.now();
-    const { rows: [state] } = await runtime.query({ text: stateSql(this.options) });
+    const { rows: [state] } = await inOrderOfIndex(runtime, { text: stateSql(this.options) });
     if (state?.has_begun !== true) return null;
     const [nowEpochMs, silentSinceEpochMs] = [Number(state.now_epoch_ms), timeOrNull(state.silent_since_epoch_ms)];
     const [lookedAtEpochMs, lastReadEpochMs, firstReadEpochMs] = [timeOrNull(state.looked_at_epoch_ms), timeOrNull(state.last_read_at_epoch_ms), timeOrNull(state.first_read_at_epoch_ms)];
@@ -105,12 +106,12 @@ export class PostgresqlListFacts {
         const whole = this.#whole.look();
         age = whole === null ? { aged: await this.#open.need(), oldestEpochMs: atRestUntilEpochMs } : { aged: whole.aged, oldestEpochMs: oldestOf(whole, atRestUntilEpochMs, this.options) };
       } else {
-        const { rows: [behind] } = await runtime.query({ text: behindSql(this.options), values: [maxAgeMs] });
+        const { rows: [behind] } = await inOrderOfIndex(runtime, { text: behindSql(this.options), values: [maxAgeMs] });
         age = { aged: Number(behind!.aged), oldestEpochMs: earliest(atRestUntilEpochMs, timeOrNull(behind!.oldest_epoch_ms)) };
       }
     }
     const lastReadingEpochMs = Math.min(nowEpochMs, silentSinceEpochMs ?? latestOf(lookedAtEpochMs, lastReadEpochMs, timeOrNull(state.listed_at_epoch_ms)) ?? nowEpochMs);
-    const { rows } = await runtime.query({ text: lackedSql(this.options) });
+    const { rows } = await inOrderOfIndex(runtime, { text: lackedSql(this.options) });
     const isFailure = ({ cause }: PostgresqlRow) => cause !== UnreadCause.NotReadYet;
     return {
       nowEpochMs, askedAtMs, observedAfterEpochMs: earliest(lastReadingEpochMs, age.oldestEpochMs) ?? lastReadingEpochMs,
@@ -210,13 +211,9 @@ const isListed = ({ registrations, part }: ListTables): string => `
  */
 const isNotEnded = "(reading.read_mark = 'missing' AND reading.incomplete_readings = 0) IS NOT TRUE";
 
-/**
- * A range of `column` in the order of one of these two indexes, whose second column is the key. With a range for that as well, which leaves nothing out, PostgreSQL
- * expects hardly any row also where nothing was analyzed, and begins at the first one. With the first range alone it collected and sorted all that are in
- * it, however few of them are wanted (run 53302039815).
- */
-const inOrderOf = (column: string, until: string): string =>
-  `reading.${column} BETWEEN (SELECT 0::bigint) AND (SELECT ${until}) AND ${anyKeySql("reading.process_instance_id")} AND ${isNotEnded}`;
+/** The readings with the time `column` up to `until`, and the order of the one of these two indexes that has it. Only with all its columns no other index can give that order (`inOrderOfIndex`). */
+const untilSql = (column: string, until: string): string => `reading.${column} <= (${until}) AND ${isNotEnded}`;
+const firstOfIndex = (column: string): string => `ORDER BY reading.${column}, reading.process_instance_id`;
 
 const stateSql = (tables: ListTables): string => `
   SELECT ${nowSql} AS now_epoch_ms,
@@ -225,19 +222,15 @@ const stateSql = (tables: ListTables): string => `
     (SELECT unshown_since_epoch_ms FROM ${look}) AS unshown_since_epoch_ms,
     (SELECT listed_at_epoch_ms FROM ${look} WHERE listed_at_epoch_ms <= ${latest}) AS listed_at_epoch_ms,
     (SELECT since_epoch_ms FROM bpmn_platform.engine_silence) AS silent_since_epoch_ms,
-    (SELECT max(read_at_epoch_ms) FROM ${readings} WHERE read_at_epoch_ms <= ${latest}) AS last_read_at_epoch_ms,
-    (SELECT reading.read_at_epoch_ms FROM ${readings} AS reading WHERE ${inOrderOf("read_at_epoch_ms", latest)} AND ${isListed(tables)} ORDER BY reading.read_at_epoch_ms LIMIT 1) AS first_read_at_epoch_ms
+    (SELECT read_at_epoch_ms FROM ${readings} WHERE read_at_epoch_ms <= ${latest} ORDER BY read_at_epoch_ms DESC LIMIT 1) AS last_read_at_epoch_ms,
+    (SELECT reading.read_at_epoch_ms FROM ${readings} AS reading WHERE ${untilSql("read_at_epoch_ms", latest)} AND ${isListed(tables)} ${firstOfIndex("read_at_epoch_ms")} LIMIT 1) AS first_read_at_epoch_ms
 `;
 
-/**
- * Since when the instances are behind of which the engine's list has shown another step than was read, the first `atMost` of them up to the time `until`.
- * `isReadSql` keeps PostgreSQL from taking the index of the times of the readings beside the one of these times, and with that all of them.
- */
+/** Since when the instances are behind of which the engine's list has shown another step than was read, the first `atMost` of them up to the time `until`. */
 const behindFirstSql = (tables: ListTables, until: string, atMost: number): string => `
   SELECT reading.behind_since_epoch_ms FROM ${readings} AS reading
-  WHERE ${inOrderOf("behind_since_epoch_ms", until)}
-    AND ${isReadSql("reading")} AND ${isListed(tables)}
-  ORDER BY reading.behind_since_epoch_ms LIMIT ${String(atMost)}
+  WHERE ${untilSql("behind_since_epoch_ms", until)} AND ${isReadSql("reading")} AND ${isListed(tables)}
+  ${firstOfIndex("behind_since_epoch_ms")} LIMIT ${String(atMost)}
 `;
 const oldestBehindSql = (tables: ListTables): string => `(${behindFirstSql(tables, `${String(Number.MAX_SAFE_INTEGER)}::bigint`, 1)})`;
 
@@ -253,8 +246,8 @@ const wholeSql = (tables: ListTables): string => `
   FROM (
     SELECT fresh.fresh_at_epoch_ms FROM ${readings} AS reading
     ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = reading.process_instance_id")}
-    WHERE ${inOrderOf("read_at_epoch_ms", latest)} AND fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint AND ${isListed(tables)}
-    ORDER BY reading.read_at_epoch_ms LIMIT ${String(tables.countedInstances + 1)}
+    WHERE ${untilSql("read_at_epoch_ms", latest)} AND fresh.fresh_at_epoch_ms < ${nowSql} - $1::bigint AND ${isListed(tables)}
+    ${firstOfIndex("read_at_epoch_ms")} LIMIT ${String(tables.countedInstances + 1)}
   ) AS old
 `;
 

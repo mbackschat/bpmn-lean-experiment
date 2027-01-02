@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 import { boundedKey, TaskPart, WorkTaskList } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkTaskList, TaskPlace } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { seedInPortions } from "../../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { runtimeAfter } from "../../support/listened-runtime.ts";
 import { openLists } from "../../support/open-lists.ts";
 import { tasksFor } from "../../support/pages-beside-whole-list.ts";
 import { copyInstance, explain, planSettings, rowsSeen, tablesOfOne } from "../../support/statement-plans.ts";
@@ -77,7 +78,12 @@ if (baseUrl === undefined) {
    */
   async function explained(ask: (list: PostgresqlWorkTaskList, sent: PostgresqlQuery[]) => Promise<void>, more: Parameters<typeof tasksFor>[3] = {}) {
     const sent: PostgresqlQuery[] = [];
-    const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+    /** The settings that a statement is sent under, by what its transaction sent before it. */
+    const under = new Map<PostgresqlQuery, readonly string[]>();
+    const over = runtimeAfter(runtime, (query, settings) => {
+      sent.push(query);
+      under.set(query, [...settings]);
+    });
     const { list, reported } = tasksFor(over, maxAgeMs, person, { shownTasks, countedTasks, ...more });
     await ask(list, sent);
     assert.deepEqual(reported, []);
@@ -85,7 +91,7 @@ if (baseUrl === undefined) {
     for (const query of sent.filter(({ text }) => !text.includes("population_ordinal >") && !text.includes("AS open_instances"))) {
       for (const [setting, statement] of Object.entries(planSettings([]))) {
         if (setting.startsWith("histories")) continue;
-        const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, statement);
+        const { Plan: plan, "Execution Time": ms } = await explain(runtime, "ANALYZE, BUFFERS", query, [statement, ...under.get(query)!].join("; "));
         const nodesOf = (node: PlanNode): readonly PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
         plans.push({ setting, query, nodes: nodesOf(plan), ms });
       }

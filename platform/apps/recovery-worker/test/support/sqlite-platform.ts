@@ -77,6 +77,8 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const database = new DatabaseSync(":memory:");
   database.function("now_ms", () => BigInt(Date.now()));
   // The bytes of a text in UTF-8, whose number the export is told. SQLite holds its texts in that encoding.
+  // It chooses its plans itself.
+  database.function("set_config", (_name, value, _isLocal) => value);
   database.function("getdatabaseencoding", () => "UTF8");
   database.function("convert_to", (value, _encoding) => value === null ? null : Buffer.from(String(value)));
   database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
